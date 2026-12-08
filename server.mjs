@@ -375,7 +375,13 @@ async function addLog(entry) {
  * 거르던 예전 방식보다 훨씬 빠릅니다. filters를 생략하면(관리자 화면 등) 예전처럼 전체를 읽습니다.
  */
 async function pgReadDb(tenantId, filters = {}) {
-  const { from, to, advertiserId, channels } = filters;
+  const { from, to, advertiserId, channels, tables } = filters;
+  // (2026-12-08) Neon 네트워크 전송량(egress) 한도 초과 사고 대응.
+  // 예전에는 어떤 API든 성과 4개 테이블 + 검증로그 + 활동로그를 전부 읽어서, 홈 화면 한 번에
+  // 키워드/소재 일별 테이블(가장 큰 테이블)을 3번씩 DB에서 내려받았습니다. 이제 tables로
+  // 필요한 테이블만 읽습니다. tables를 생략하면 예전처럼 전부 읽습니다.
+  const want = (key) => !Array.isArray(tables) || tables.includes(key);
+  const EMPTY = Promise.resolve({ rows: [] });
   // 일별/캠페인별/소재별/키워드별 4개 테이블에 공통으로 적용할 WHERE 조각을 만듭니다.
   // 파라미터 번호($2, $3...)는 테이블마다 다시 매겨야 하므로, 이 함수가 그 값들을 직접 만들어 돌려줍니다.
   function dateScopedWhere() {
@@ -397,12 +403,24 @@ async function pgReadDb(tenantId, filters = {}) {
               )) FILTER (WHERE m.id IS NOT NULL), '[]') as accounts
        FROM advertisers a LEFT JOIN media_accounts m ON m.advertiser_id = a.id
        WHERE a.tenant_id = $1 GROUP BY a.id`, [tenantId]),
-    pgPool.query(`SELECT advertiser_id as "advertiserId", channel, to_char(date,'YYYY-MM-DD') as date, impressions, clicks, spend, db_count as "dbCount", purchases, revenue, add_to_cart as "addToCart", complete_registration as "completeRegistration", initiate_checkout as "initiateCheckout", unconfirmed_count as "unconfirmed" FROM daily_metrics WHERE ${dm.where} ${AD_CHANNELS_EXCLUDE_CLAUSE}`, dm.params),
-    pgPool.query(`SELECT advertiser_id as "advertiserId", channel, to_char(date,'YYYY-MM-DD') as date, campaign_id as "campaignId", campaign_name as "campaignName", campaign_type as "campaignType", impressions, clicks, spend, db_count as "dbCount", purchases, revenue, add_to_cart as "addToCart", complete_registration as "completeRegistration", initiate_checkout as "initiateCheckout", unconfirmed_count as "unconfirmed" FROM campaign_daily_metrics WHERE ${cm.where}`, cm.params),
-    pgPool.query(`SELECT advertiser_id as "advertiserId", channel, to_char(date,'YYYY-MM-DD') as date, campaign_id as "campaignId", campaign_name as "campaignName", campaign_type as "campaignType", adgroup_id as "adgroupId", adgroup_name as "adgroupName", ad_id as "adId", ad_name as "adName", impressions, clicks, spend, db_count as "dbCount", purchases, revenue, add_to_cart as "addToCart", complete_registration as "completeRegistration", initiate_checkout as "initiateCheckout", unconfirmed_count as "unconfirmed", thumbnail_url as "thumbnailUrl", media_type as "mediaType", video_url as "videoUrl", title, body, description, cta, carousel_images as "carouselImages" FROM creative_daily_metrics WHERE ${cdm.where}`, cdm.params),
-    pgPool.query(`SELECT advertiser_id as "advertiserId", channel, to_char(date,'YYYY-MM-DD') as date, campaign_id as "campaignId", campaign_name as "campaignName", campaign_type as "campaignType", adgroup_id as "adgroupId", adgroup_name as "adgroupName", keyword_id as "keywordId", keyword, impressions, clicks, spend, db_count as "dbCount", purchases, revenue, add_to_cart as "addToCart", complete_registration as "completeRegistration", initiate_checkout as "initiateCheckout", unconfirmed_count as "unconfirmed" FROM keyword_daily_metrics WHERE ${kdm.where}`, kdm.params),
-    pgPool.query(`SELECT id, advertiser_id as "advertiserId", channel, account_id as "accountId", to_char(date_from,'YYYY-MM-DD') as since, to_char(date_to,'YYYY-MM-DD') as until, source_label as "sourceLabel", source_totals as source, stored_totals as stored, delta, ok, created_at as "createdAt" FROM sync_validation_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500`, [tenantId]),
-    pgPool.query(`SELECT id, action, data, created_at as "createdAt" FROM activity_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500`, [tenantId]),
+    !want('daily') ? EMPTY : pgPool.query(`SELECT advertiser_id as "advertiserId", channel, to_char(date,'YYYY-MM-DD') as date, impressions, clicks, spend, db_count as "dbCount", purchases, revenue, add_to_cart as "addToCart", complete_registration as "completeRegistration", initiate_checkout as "initiateCheckout", unconfirmed_count as "unconfirmed" FROM daily_metrics WHERE ${dm.where} ${AD_CHANNELS_EXCLUDE_CLAUSE}`, dm.params),
+    !want('campaign') ? EMPTY : pgPool.query(`SELECT advertiser_id as "advertiserId", channel, to_char(date,'YYYY-MM-DD') as date, campaign_id as "campaignId", campaign_name as "campaignName", campaign_type as "campaignType", impressions, clicks, spend, db_count as "dbCount", purchases, revenue, add_to_cart as "addToCart", complete_registration as "completeRegistration", initiate_checkout as "initiateCheckout", unconfirmed_count as "unconfirmed" FROM campaign_daily_metrics WHERE ${cm.where}`, cm.params),
+    // 소재 문구·썸네일·캐러셀 같은 긴 텍스트는 날짜와 무관하게 거의 같으므로, 일별 행마다 반복해서
+    // 받지 않고(전송량의 대부분이었음) 숫자만 일별로 받은 뒤, 텍스트는 소재당 1행(기간 내 최신값)만 받아 붙입니다.
+    !want('creative') ? EMPTY : Promise.all([
+      pgPool.query(`SELECT advertiser_id as "advertiserId", channel, to_char(date,'YYYY-MM-DD') as date, campaign_id as "campaignId", campaign_name as "campaignName", campaign_type as "campaignType", adgroup_id as "adgroupId", adgroup_name as "adgroupName", ad_id as "adId", ad_name as "adName", impressions, clicks, spend, db_count as "dbCount", purchases, revenue, add_to_cart as "addToCart", complete_registration as "completeRegistration", initiate_checkout as "initiateCheckout", unconfirmed_count as "unconfirmed" FROM creative_daily_metrics WHERE ${cdm.where}`, cdm.params),
+      pgPool.query(`SELECT DISTINCT ON (advertiser_id, channel, ad_id) advertiser_id as "advertiserId", channel, ad_id as "adId", thumbnail_url as "thumbnailUrl", media_type as "mediaType", video_url as "videoUrl", title, body, description, cta, carousel_images as "carouselImages" FROM creative_daily_metrics WHERE ${cdm.where} ORDER BY advertiser_id, channel, ad_id, date DESC`, cdm.params),
+    ]).then(([numRes, metaRes]) => {
+      const metaMap = new Map(metaRes.rows.map(m => [`${m.advertiserId}|${m.channel}|${m.adId}`, m]));
+      return { rows: numRes.rows.map(r => { const m = metaMap.get(`${r.advertiserId}|${r.channel}|${r.adId}`); return { ...r, thumbnailUrl: m?.thumbnailUrl ?? null, mediaType: m?.mediaType ?? null, videoUrl: m?.videoUrl ?? null, title: m?.title ?? null, body: m?.body ?? null, description: m?.description ?? null, cta: m?.cta ?? null, carouselImages: m?.carouselImages ?? null }; }) };
+    }),
+    !want('keyword') ? EMPTY : filters.aggregateKeywords
+      // 키워드 목록 화면은 키워드별 합계만 쓰므로, 일별 원본(키워드 × 날짜) 대신 DB에서 미리 합산해
+      // 키워드당 1행만 내려받습니다. 30일이면 전송량이 약 1/30로 줄어듭니다.
+      ? pgPool.query(`SELECT advertiser_id as "advertiserId", channel, campaign_id as "campaignId", campaign_name as "campaignName", campaign_type as "campaignType", adgroup_id as "adgroupId", adgroup_name as "adgroupName", keyword_id as "keywordId", keyword, SUM(impressions) as impressions, SUM(clicks) as clicks, SUM(spend) as spend, SUM(db_count) as "dbCount", SUM(purchases) as purchases, SUM(revenue) as revenue, SUM(add_to_cart) as "addToCart", SUM(complete_registration) as "completeRegistration", SUM(initiate_checkout) as "initiateCheckout", SUM(unconfirmed_count) as "unconfirmed" FROM keyword_daily_metrics WHERE ${kdm.where} GROUP BY advertiser_id, channel, campaign_id, campaign_name, campaign_type, adgroup_id, adgroup_name, keyword_id, keyword`, kdm.params)
+      : pgPool.query(`SELECT advertiser_id as "advertiserId", channel, to_char(date,'YYYY-MM-DD') as date, campaign_id as "campaignId", campaign_name as "campaignName", campaign_type as "campaignType", adgroup_id as "adgroupId", adgroup_name as "adgroupName", keyword_id as "keywordId", keyword, impressions, clicks, spend, db_count as "dbCount", purchases, revenue, add_to_cart as "addToCart", complete_registration as "completeRegistration", initiate_checkout as "initiateCheckout", unconfirmed_count as "unconfirmed" FROM keyword_daily_metrics WHERE ${kdm.where}`, kdm.params),
+    !want('validation') ? EMPTY : pgPool.query(`SELECT id, advertiser_id as "advertiserId", channel, account_id as "accountId", to_char(date_from,'YYYY-MM-DD') as since, to_char(date_to,'YYYY-MM-DD') as until, source_label as "sourceLabel", source_totals as source, stored_totals as stored, delta, ok, created_at as "createdAt" FROM sync_validation_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500`, [tenantId]),
+    !want('logs') ? EMPTY : pgPool.query(`SELECT id, action, data, created_at as "createdAt" FROM activity_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500`, [tenantId]),
   ]);
   return {
     advertisers: advRes.rows.map(r => ({ id: r.id, name: r.name, accounts: r.accounts || [] })),
@@ -3674,7 +3692,7 @@ async function handleApi(req, res, pathname) {
       await pgPool.query(`DELETE FROM advertisers WHERE id = $1 AND tenant_id = $2`, [id, tenantId]);
       return sendJson(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && pathname === '/api/logs') { const tenantId = await getCurrentTenantId(); return sendJson(res, 200, (await pgReadDb(tenantId)).logs); }
+    if (req.method === 'GET' && pathname === '/api/logs') { const tenantId = await getCurrentTenantId(); return sendJson(res, 200, (await pgReadDb(tenantId, { tables: ['logs'] })).logs); }
 
     // ---- Meta 광고 API 연동 ----
     if (req.method === 'GET' && pathname === '/api/integrations/meta/status') {
@@ -3721,7 +3739,8 @@ async function handleApi(req, res, pathname) {
       if (!advertiserName || !year || !monthNum) return sendJson(res, 400, { error: 'advertiserName과 month가 필요합니다.' });
 
       const tenantId = await getCurrentTenantId();
-      const db = await pgReadDb(tenantId);
+      // 해당 월의 일별 성과만 읽습니다(예전엔 전체 기간·전체 테이블을 읽었음).
+      const db = await pgReadDb(tenantId, { tables: ['daily'], from: `${yearStr}-${String(monthNum).padStart(2, '0')}-01`, to: `${yearStr}-${String(monthNum).padStart(2, '0')}-31` });
       const advertiser = db.advertisers.find(a => a.name === advertiserName);
       if (!advertiser) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
       if (!canAccessAdvertiser(req.requester, advertiser.id)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
@@ -4559,23 +4578,23 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
 
     // ── 광고주 포털 전용 대시보드 - 세션의 advertiserId로 강제 고정합니다 ──────
     if (req.method === 'GET' && pathname === '/api/metrics/daily') {
-      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, filters));
+      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['daily'] }));
       const rows = decorateRows(filterMetricRows(db.dailyMetrics, filters), db).sort((a,b) => String(a.date).localeCompare(String(b.date)));
       return sendJson(res, 200, { rows, meta: metricMeta(db, filters) });
     }
     if (req.method === 'GET' && pathname === '/api/metrics/summary') {
-      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, filters)); const source = filterMetricRows(db.dailyMetrics, filters);
+      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['daily'] })); const source = filterMetricRows(db.dailyMetrics, filters);
       const summary = withDerived(aggregateMetricRows(source));
       return sendJson(res, 200, { summary, meta: metricMeta(db, filters) });
     }
     if (req.method === 'GET' && pathname === '/api/metrics/media') {
-      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, filters)); const names = advertiserNameMap(db); const source = filterMetricRows(db.dailyMetrics, filters);
+      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['daily'] })); const names = advertiserNameMap(db); const source = filterMetricRows(db.dailyMetrics, filters);
       const rows = groupMetrics(source, r => `${r.channel}`, r => ({ channel: r.channel, impressions:0, clicks:0, spend:0, dbCount:0, purchases:0, revenue:0 })).sort((a,b)=>b.spend-a.spend);
       void names;
       return sendJson(res, 200, { rows, meta: metricMeta(db, filters) });
     }
     if (req.method === 'GET' && pathname === '/api/metrics/advertisers') {
-      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, filters)); const names = advertiserNameMap(db); const source = filterMetricRows(db.dailyMetrics, filters);
+      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['daily'] })); const names = advertiserNameMap(db); const source = filterMetricRows(db.dailyMetrics, filters);
       const rows = groupMetrics(source, r => `${r.advertiserId}`, r => ({ advertiserId: r.advertiserId, advertiserName: names.get(String(r.advertiserId)) || String(r.advertiserId), impressions:0, clicks:0, spend:0, dbCount:0, purchases:0, revenue:0 })).sort((a,b)=>b.spend-a.spend);
       return sendJson(res, 200, { rows, meta: metricMeta(db, filters) });
     }
@@ -4640,12 +4659,12 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (requesterForTier?.isAdvertiserAccount && (requesterForTier.tier ?? 0) < 2) {
         return sendJson(res, 403, { error: `이 기능은 INSIGHT 이상 구독에서 이용할 수 있습니다. (현재: ${PORTAL_TIER_LABEL[requesterForTier.tier ?? 0]})`, requiredTier: 2, currentTier: requesterForTier.tier ?? 0 });
       }
-      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, filters)); const names = advertiserNameMap(db); const source = filterMetricRows(db.campaignMetrics, filters);
+      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['campaign'] })); const names = advertiserNameMap(db); const source = filterMetricRows(db.campaignMetrics, filters);
       const rows = groupMetrics(source, r => `${r.advertiserId}|${r.channel}|${r.campaignId}`, r => ({ advertiserId:r.advertiserId, advertiserName:names.get(String(r.advertiserId))||String(r.advertiserId), channel:r.channel, campaignId:r.campaignId, campaignName:r.campaignName, impressions:0, clicks:0, spend:0, dbCount:0, purchases:0, revenue:0 })).sort((a,b)=>b.spend-a.spend);
       return sendJson(res, 200, { rows, dailyRows: decorateRows(source, db), meta: metricMeta(db, filters) });
     }
     if (req.method === 'GET' && pathname === '/api/metrics/creatives') {
-      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, filters)); const names = advertiserNameMap(db); const source = filterMetricRows(db.creativeDailyMetrics, filters);
+      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['creative'] })); const names = advertiserNameMap(db); const source = filterMetricRows(db.creativeDailyMetrics, filters);
       const grouped = new Map();
       for (const row of source) {
         const key=`${row.advertiserId}|${row.channel}|${row.adId}`;
@@ -6115,7 +6134,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
 
     if (req.method === 'GET' && pathname === '/api/metrics/keywords') {
-      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, filters)); const names = advertiserNameMap(db); const source = filterMetricRows(db.keywordDailyMetrics, filters);
+      const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['keyword'], aggregateKeywords: true })); const names = advertiserNameMap(db); const source = filterMetricRows(db.keywordDailyMetrics, filters);
       const rows=groupMetrics(source,r=>`${r.advertiserId}|${r.channel}|${r.keywordId||r.keyword}`,r=>({advertiserId:r.advertiserId,advertiserName:names.get(String(r.advertiserId))||String(r.advertiserId),channel:r.channel,campaignId:r.campaignId||'',campaignName:r.campaignName||'',campaignType:r.campaignType||'',adgroupId:r.adgroupId||'',adgroupName:r.adgroupName||'',keywordId:r.keywordId||'',keyword:r.keyword,impressions:0,clicks:0,spend:0,dbCount:0,purchases:0,revenue:0})).sort((a,b)=>b.spend-a.spend);
       // 지금 현재 ON/OFF 상태를 조인합니다(네이버 파워링크 키워드만 지원됩니다).
       const kwStatusRows = pgPool ? (await pgPool.query(`SELECT advertiser_id, channel, entity_id, status FROM ad_entity_status WHERE tenant_id=$1 AND entity_type='keyword'`, [tenantId])).rows : [];
@@ -6129,15 +6148,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 200, { rows, connectedKeywordChannels, keywordCapableChannels:KEYWORD_CAPABLE_CHANNELS, meta:metricMeta(db,filters) });
     }
     if (req.method === 'GET' && pathname === '/api/metrics/funnel') {
-      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true; const db=(await pgReadDb(tenantId, filters)); const source=filterMetricRows(db.dailyMetrics,filters);
+      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true; const db=(await pgReadDb(tenantId, { ...filters, tables: ['daily'] })); const source=filterMetricRows(db.dailyMetrics,filters);
       const rows=groupMetrics(source,r=>r.channel,r=>({channel:r.channel,impressions:0,clicks:0,spend:0,dbCount:0,purchases:0,revenue:0})).sort((a,b)=>b.spend-a.spend);
       return sendJson(res,200,{rows,meta:metricMeta(db,filters)});
     }
     if (req.method === 'GET' && pathname === '/api/metrics/status') {
-      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true; const db=(await pgReadDb(tenantId, filters)); return sendJson(res,200,{rows:metricConnectionStatus(db,filters),meta:metricMeta(db,filters)});
+      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true; const db=(await pgReadDb(tenantId, { ...filters, tables: [] })); return sendJson(res,200,{rows:metricConnectionStatus(db,filters),meta:metricMeta(db,filters)});
     }
     if (req.method === 'GET' && pathname === '/api/integrations/sync-validation') {
-      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true; const db=(await pgReadDb(tenantId, filters)); let rows=db.syncValidationLogs||[];
+      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true; const db=(await pgReadDb(tenantId, { ...filters, tables: ['validation'] })); let rows=db.syncValidationLogs||[];
       const totalBeforeFilter = rows.length;
       if(filters.advertiserId)rows=rows.filter(r=>String(r.advertiserId)===filters.advertiserId);if(filters.channels.length)rows=rows.filter(r=>filters.channels.includes(String(r.channel)));
       const limit=Math.min(200,Math.max(1,Number(filters.query.get('limit')||50)));
@@ -6273,10 +6292,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
 
 
     if (req.method === 'GET' && pathname === '/api/daily-metrics') {
-      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true;const db=(await pgReadDb(tenantId, filters));const rows=decorateRows(filterMetricRows(db.dailyMetrics,filters),db).sort((a,b)=>String(a.date).localeCompare(String(b.date)));return sendJson(res,200,{rows,meta:metricMeta(db,filters)});
+      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true;const db=(await pgReadDb(tenantId, { ...filters, tables: ['daily'] }));const rows=decorateRows(filterMetricRows(db.dailyMetrics,filters),db).sort((a,b)=>String(a.date).localeCompare(String(b.date)));return sendJson(res,200,{rows,meta:metricMeta(db,filters)});
     }
     if (req.method === 'GET' && pathname === '/api/creative-metrics') {
-      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true;const db=(await pgReadDb(tenantId, filters));const names=advertiserNameMap(db);const source=filterMetricRows(db.creativeDailyMetrics,filters);const grouped=new Map();
+      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true;const db=(await pgReadDb(tenantId, { ...filters, tables: ['creative'] }));const names=advertiserNameMap(db);const source=filterMetricRows(db.creativeDailyMetrics,filters);const grouped=new Map();
       // 일별 CTR 추이를 계산하기 위한 날짜별 데이터 맵
       const dailyData=new Map();
       for(const row of source){const key=`${row.advertiserId}|${row.channel}|${row.adId}`;const cur=grouped.get(key)||{advertiserId:row.advertiserId,advertiserName:names.get(String(row.advertiserId))||String(row.advertiserId),channel:row.channel,campaignId:row.campaignId||'',campaignName:row.campaignName||'',campaignType:row.campaignType||'',adgroupId:row.adgroupId||'',adgroupName:row.adgroupName||'',adId:row.adId,adName:row.adName,thumbnailUrl:row.thumbnailUrl||null,mediaType:row.mediaType||null,carouselImages:row.carouselImages||null,title:row.title||'',body:row.body||'',description:row.description||'',cta:row.cta||'',impressions:0,clicks:0,spend:0,dbCount:0,purchases:0,addToCart:0,completeRegistration:0,initiateCheckout:0,revenue:0};cur.impressions+=metricNumber(row.impressions);cur.clicks+=metricNumber(row.clicks);cur.spend+=metricNumber(row.spend);cur.dbCount+=metricNumber(row.dbCount);cur.purchases+=metricNumber(row.purchases);cur.addToCart+=metricNumber(row.addToCart);cur.completeRegistration+=metricNumber(row.completeRegistration);cur.initiateCheckout+=metricNumber(row.initiateCheckout);cur.revenue+=metricNumber(row.revenue);grouped.set(key,cur);
@@ -6295,7 +6314,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res,200,{rows,meta:metricMeta(db,filters)});
     }
     if (req.method === 'GET' && pathname === '/api/keyword-metrics') {
-      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true;const db=(await pgReadDb(tenantId, filters));const source=filterMetricRows(db.keywordDailyMetrics,filters);const names=advertiserNameMap(db);const rows=groupMetrics(source,r=>`${r.advertiserId}|${r.channel}|${r.keywordId||r.keyword}`,r=>({advertiserId:r.advertiserId,advertiserName:names.get(String(r.advertiserId))||String(r.advertiserId),channel:r.channel,campaignId:r.campaignId||'',campaignName:r.campaignName||'',campaignType:r.campaignType||'',adgroupId:r.adgroupId||'',adgroupName:r.adgroupName||'',keywordId:r.keywordId||'',keyword:r.keyword,impressions:0,clicks:0,spend:0,dbCount:0,purchases:0,revenue:0})).sort((a,b)=>b.spend-a.spend);const connectedKeywordChannels=[...new Set(metricConnectionStatus(db,filters).filter(x=>KEYWORD_CAPABLE_CHANNELS.includes(x.channel)&&x.status==='connected').map(x=>x.channel))];return sendJson(res,200,{rows,connectedKeywordChannels,keywordCapableChannels:KEYWORD_CAPABLE_CHANNELS,meta:metricMeta(db,filters)});
+      const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true;const db=(await pgReadDb(tenantId, { ...filters, tables: ['keyword'] }));const source=filterMetricRows(db.keywordDailyMetrics,filters);const names=advertiserNameMap(db);const rows=groupMetrics(source,r=>`${r.advertiserId}|${r.channel}|${r.keywordId||r.keyword}`,r=>({advertiserId:r.advertiserId,advertiserName:names.get(String(r.advertiserId))||String(r.advertiserId),channel:r.channel,campaignId:r.campaignId||'',campaignName:r.campaignName||'',campaignType:r.campaignType||'',adgroupId:r.adgroupId||'',adgroupName:r.adgroupName||'',keywordId:r.keywordId||'',keyword:r.keyword,impressions:0,clicks:0,spend:0,dbCount:0,purchases:0,revenue:0})).sort((a,b)=>b.spend-a.spend);const connectedKeywordChannels=[...new Set(metricConnectionStatus(db,filters).filter(x=>KEYWORD_CAPABLE_CHANNELS.includes(x.channel)&&x.status==='connected').map(x=>x.channel))];return sendJson(res,200,{rows,connectedKeywordChannels,keywordCapableChannels:KEYWORD_CAPABLE_CHANNELS,meta:metricMeta(db,filters)});
     }
 
     // ---- 캠페인 관리 / 전환 퍼널 (ApiAdControlRepository가 호출) --------------------------
@@ -6411,7 +6430,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
 
     if (req.method === 'GET' && pathname === '/api/funnels/channels') {
       const tenantId = await getCurrentTenantId();
-      const db = await pgReadDb(tenantId);
+      const db = await pgReadDb(tenantId, { tables: ['daily'] });
       const byChannel = new Map();
       for (const m of db.dailyMetrics) {
         const cur = byChannel.get(m.channel) || { spend: 0, impressions: 0, clicks: 0, leads: 0, purchases: 0, purchaseValue: 0 };
