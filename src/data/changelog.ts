@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-08-calendar-advertiser-save',
+    date: '2026-12-08', time: '18:10', type: '수정', area: '광고 운영',
+    title: '광고 캘린더에 저장한 일정이 안 보이던 문제 수정',
+    details: [
+      '새 일정의 광고주가 빈 값으로 저장돼, 광고주를 고른 화면에서 걸러져 저장이 안 된 것처럼 보였습니다. 이제 지금 보고 있는 광고주가 기본으로 들어갑니다.',
+      '예전에 광고주 없이 저장된 일정도 캘린더에 다시 보이며, 열어서 광고주를 고르고 저장하면 정리됩니다.',
+      '오전 9시 전에 "새 일정 추가"를 누르면 날짜가 하루 전으로 잡히던 문제도 함께 고쳤습니다.',
+    ],
+  },
+  {
     id: '2026-12-08-campaign-kpi-columns',
     date: '2026-12-08', time: '17:55', type: '개선', area: '광고 운영',
     title: '캠페인·세트 목록의 핵심 지표를 광고주 KPI에 맞춰 표시',
