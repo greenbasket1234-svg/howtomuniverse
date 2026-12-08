@@ -23,6 +23,10 @@ export type Campaign = {
   campaignType?: string;
   schedule?: { onAt?: string; offAt?: string; repeat?: string; rules?: string[] };
   lastSyncedAt?: string;
+  /** 'adset'이면 캠페인 예산 없이 세트마다 예산을 씁니다(Meta ABO). */
+  budgetLevel?: 'campaign' | 'adset';
+  /** 구글 공유 예산 여부(공유 예산은 여기서 수정하지 않음) */
+  sharedBudget?: boolean;
   level?: 'campaign' | 'adset' | 'adgroup';
   parentCampaignId?: string;
   capability: { upload: boolean; toggle: boolean; schedule: boolean; budgetEdit: boolean };
@@ -39,6 +43,14 @@ export type AdGroupRow = {
   platform: PlatformKey;
   advertiserId: string;
   parentCampaignId: string;
+  /** 'campaign'이면 캠페인 예산을 함께 씁니다(Meta CBO·구글 광고그룹) */
+  budgetLevel?: 'campaign' | 'adset';
+  startAt?: string;
+  endAt?: string;
+  cpcBid?: number;
+  optimizationGoal?: string;
+  /** 선택 기간 성과 합계(동기화된 데이터 기준). 데이터가 없으면 null */
+  metrics?: { impressions: number; clicks: number; spend: number; dbCount: number; purchases: number; revenue: number } | null;
   capability: { upload: boolean; toggle: boolean; schedule: boolean; budgetEdit: boolean };
 };
 

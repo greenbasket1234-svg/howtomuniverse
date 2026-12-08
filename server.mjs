@@ -708,6 +708,54 @@ async function googleAdsFetchEntityStatuses(customerId) {
   };
 }
 
+/** GAQL에 넣는 숫자 ID는 숫자만 허용합니다(쿼리 문자열에 직접 들어가므로). */
+function googleNumericId(value, label = 'ID') {
+  const id = String(value || '').trim();
+  if (!/^\d{1,20}$/.test(id)) throw Object.assign(new Error(`구글 ${label}가 올바르지 않습니다.`), { status: 400 });
+  return id;
+}
+/** 광고주에 연결된 구글 광고 고객 ID(10자리)를 가져옵니다. 연결이 없으면 400 오류. */
+async function googleCustomerIdForAdvertiser(advertiserId) {
+  const tenantId = await getCurrentTenantId();
+  const account = await pgGetMediaAccountForSync(tenantId, advertiserId, 'google');
+  if (!account || account.status !== 'connected' || !account.account_id) throw Object.assign(new Error('구글 광고 계정이 연결되어 있지 않습니다.'), { status: 400 });
+  return normalizeGoogleCustomerId(account.account_id);
+}
+/** 리소스 하나를 변경(mutate)합니다. resource 예: 'campaigns', 'adGroups', 'campaignBudgets' */
+async function googleAdsMutate(customerId, resource, update, updateMask) {
+  const res = await fetch(`${GOOGLE_ADS_BASE}/customers/${customerId}/${resource}:mutate`, {
+    method: 'POST', headers: await googleAdsHeaders(),
+    body: JSON.stringify({ operations: [{ update, updateMask }] }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw Object.assign(new Error(googleAdsErrorMessage(data, res.status)), { httpStatus: res.status });
+  return data;
+}
+/** 캠페인 목록(캠페인 관리 화면용) - 예산·상태만 가볍게 조회합니다. */
+async function googleAdsListCampaigns(customerId) {
+  const rows = await googleAdsSearch(customerId, `
+    SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type,
+           campaign_budget.amount_micros, campaign_budget.explicitly_shared
+    FROM campaign WHERE campaign.status != 'REMOVED'`);
+  return rows.map(r => ({
+    id: String(r.campaign?.id || ''), name: r.campaign?.name || '', status: r.campaign?.status || '',
+    channelType: r.campaign?.advertisingChannelType || '',
+    budget: Math.round(Number(r.campaignBudget?.amountMicros || 0) / 1e6),
+    sharedBudget: Boolean(r.campaignBudget?.explicitlyShared),
+  }));
+}
+/** 캠페인 하나의 광고그룹 목록 */
+async function googleAdsListAdGroups(customerId, campaignId) {
+  const cid = googleNumericId(campaignId, '캠페인 ID');
+  const rows = await googleAdsSearch(customerId, `
+    SELECT ad_group.id, ad_group.name, ad_group.status, ad_group.type, ad_group.cpc_bid_micros
+    FROM ad_group WHERE campaign.id = ${cid} AND ad_group.status != 'REMOVED'`);
+  return rows.map(r => ({
+    id: String(r.adGroup?.id || ''), name: r.adGroup?.name || '', status: r.adGroup?.status || '',
+    type: r.adGroup?.type || '', cpcBid: Math.round(Number(r.adGroup?.cpcBidMicros || 0) / 1e6),
+  }));
+}
+
 /* ========================================================================
    AI 심층 분석 (인사이트 > AI 추천) - Anthropic Claude API 연동
    -----------------------------------------------------------------------
@@ -3172,6 +3220,21 @@ async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserI
       const e = new Error(error instanceof Error ? `네이버에서 상태 변경을 거부했습니다: ${error.message}` : '상태 변경에 실패했습니다.'); e.status = 502; throw e;
     }
   }
+  if (channel === 'google') {
+    if (!['campaign', 'adset'].includes(targetType)) { const e = new Error('구글은 캠페인·광고그룹 단위 ON/OFF만 지원합니다.'); e.status = 400; throw e; }
+    // 광고주에 연결된 고객 ID 아래 리소스만 바꿀 수 있습니다(다른 계정 ID를 넣으면 구글이 거부합니다).
+    const customerId = await googleCustomerIdForAdvertiser(advertiserId);
+    const id = googleNumericId(targetId, targetType === 'adset' ? '광고그룹 ID' : '캠페인 ID');
+    const resource = targetType === 'adset' ? 'adGroups' : 'campaigns';
+    try {
+      await googleAdsMutate(customerId, resource, { resourceName: `customers/${customerId}/${resource}/${id}`, status: targetStatus === 'on' ? 'ENABLED' : 'PAUSED' }, 'status');
+      addLog({ action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'success', data: { targetStatus } });
+      return { ok: true, status: targetStatus };
+    } catch (error) {
+      addLog({ action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
+      const e = new Error(error instanceof Error ? `구글에서 상태 변경을 거부했습니다: ${error.message}` : '상태 변경에 실패했습니다.'); e.status = 502; throw e;
+    }
+  }
   const e = new Error(`${channel} 매체는 아직 ON/OFF 변경을 지원하지 않습니다.`); e.status = 400; throw e;
 }
 /** 하위 호환용 - 캠페인 전용 호출부에서 그대로 씁니다. */
@@ -3227,6 +3290,26 @@ async function updateCampaignBudget({ campaignId, targetType = 'campaign', chann
     } catch (error) {
       addLog({ action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
       throw Object.assign(new Error(`네이버 예산 변경 실패: ${error instanceof Error ? error.message : error}`), { status: 502 });
+    }
+  }
+
+  if (channel === 'google') {
+    // 구글은 예산이 캠페인 예산(campaign_budget)에만 있습니다. 광고그룹에는 예산이 없습니다.
+    if (targetType === 'adset') throw Object.assign(new Error('구글 광고그룹에는 예산이 없습니다. 캠페인 예산을 수정해 주세요.'), { status: 400 });
+    const customerId = await googleCustomerIdForAdvertiser(advertiserId);
+    const id = googleNumericId(campaignId, '캠페인 ID');
+    try {
+      const rows = await googleAdsSearch(customerId, `SELECT campaign_budget.resource_name, campaign_budget.explicitly_shared FROM campaign WHERE campaign.id = ${id}`);
+      const budgetInfo = rows[0]?.campaignBudget;
+      if (!budgetInfo?.resourceName) throw Object.assign(new Error('이 캠페인의 예산 정보를 찾지 못했습니다.'), { status: 404 });
+      if (budgetInfo.explicitlyShared) throw Object.assign(new Error('공유 예산을 쓰는 캠페인입니다. 다른 캠페인에도 영향을 주므로 구글 광고 화면에서 직접 수정해 주세요.'), { status: 400 });
+      await googleAdsMutate(customerId, 'campaignBudgets', { resourceName: budgetInfo.resourceName, amountMicros: String(amount * 1000000) }, 'amount_micros');
+      addLog({ action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'success', data: { budget: amount, budgetType: 'daily', targetType } });
+      return { ok: true, budget: amount, budgetType: 'daily' };
+    } catch (error) {
+      addLog({ action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
+      if (error?.status === 400 || error?.status === 404) throw error;
+      throw Object.assign(new Error(`구글 예산 변경 실패: ${error instanceof Error ? error.message : error}`), { status: 502 });
     }
   }
 
@@ -4610,23 +4693,50 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const advertiserId = cleanText(q.get('advertiserId') || '', 120);
       if (!campaignId || !channel || !advertiserId) return sendJson(res, 400, { error: 'campaignId, channel, advertiserId가 필요합니다.' });
       if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+      // 선택 기간(from~to)의 세트별 성과를 붙입니다. DB 전송량을 줄이려고 원본 행이 아니라
+      // 세트별 합계(GROUP BY)만 받아옵니다 - 세트 수만큼의 행만 오갑니다.
+      const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') || '') ? q.get('from') : '';
+      const toDate = /^\d{4}-\d{2}-\d{2}$/.test(q.get('to') || '') ? q.get('to') : '';
+      const withAdgroupMetrics = async (list) => {
+        if (!fromDate || !toDate || !pgPool || !list.length) return list;
+        const sumSql = (table) => `SELECT adgroup_id, SUM(impressions)::float8 AS impressions, SUM(clicks)::float8 AS clicks, SUM(spend)::float8 AS spend,
+            SUM(db_count)::float8 AS db_count, SUM(purchases)::float8 AS purchases, SUM(revenue)::float8 AS revenue
+          FROM ${table} WHERE tenant_id=$1 AND advertiser_id::text=$2 AND channel=$3 AND campaign_id=$4 AND date BETWEEN $5 AND $6 AND adgroup_id IS NOT NULL
+          GROUP BY adgroup_id`;
+        const params = [tenantId, advertiserId, channel, campaignId, fromDate, toDate];
+        let rows = (await pgPool.query(sumSql('creative_daily_metrics'), params).catch(() => ({ rows: [] }))).rows;
+        // 검색광고는 소재 단위 성과가 없는 캠페인(쇼핑·키워드 위주)이 있어, 그럴 때만 키워드 합계로 대신합니다.
+        if (!rows.length && channel !== 'meta') rows = (await pgPool.query(sumSql('keyword_daily_metrics'), params).catch(() => ({ rows: [] }))).rows;
+        const byId = new Map(rows.map(r => [String(r.adgroup_id), r]));
+        return list.map(item => {
+          const m = byId.get(String(item.id));
+          return { ...item, metrics: m ? { impressions: Number(m.impressions) || 0, clicks: Number(m.clicks) || 0, spend: Number(m.spend) || 0, dbCount: Number(m.db_count) || 0, purchases: Number(m.purchases) || 0, revenue: Number(m.revenue) || 0 } : null };
+        });
+      };
 
       if (channel === 'meta') {
         if (!metaConfigured()) return sendJson(res, 400, { error: 'Meta API가 설정되지 않았습니다.' });
         try {
           const data = await metaGraphGet(`/${campaignId}/adsets`, {
-            fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,bid_amount,optimization_goal',
+            fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,bid_amount,optimization_goal,start_time,end_time',
             limit: '200',
           });
-          const adsets = (data.data || []).map(s => ({
-            id: s.id, name: s.name, level: 'adset',
-            budget: Number(s.daily_budget || s.lifetime_budget || 0),
-            budgetType: s.daily_budget ? 'daily' : 'total',
-            status: metaCampaignStatus(s.effective_status || s.status),
-            platform: 'meta', advertiserId, parentCampaignId: campaignId,
-            capability: { toggle: true, schedule: true, budgetEdit: true, upload: false },
-          }));
-          return sendJson(res, 200, adsets);
+          const adsets = (data.data || []).map(s => {
+            // 캠페인 예산(CBO)을 쓰면 세트에는 예산이 없습니다 - 이때 세트 예산 수정은 막습니다.
+            const hasBudget = Number(s.daily_budget || s.lifetime_budget || 0) > 0;
+            return {
+              id: s.id, name: s.name, level: 'adset',
+              budget: Number(s.daily_budget || s.lifetime_budget || 0),
+              budgetType: s.daily_budget ? 'daily' : 'total',
+              budgetLevel: hasBudget ? 'adset' : 'campaign',
+              status: metaCampaignStatus(s.effective_status || s.status),
+              startAt: s.start_time || '', endAt: s.end_time || '',
+              optimizationGoal: s.optimization_goal || '',
+              platform: 'meta', advertiserId, parentCampaignId: campaignId,
+              capability: { toggle: true, schedule: true, budgetEdit: hasBudget, upload: false },
+            };
+          });
+          return sendJson(res, 200, await withAdgroupMetrics(adsets));
         } catch (error) {
           return sendJson(res, 502, { error: error?.message || 'Meta 광고세트 조회 실패' });
         }
@@ -4645,9 +4755,28 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             platform: 'naver', advertiserId, parentCampaignId: campaignId,
             capability: { toggle: true, schedule: true, budgetEdit: true, upload: false },
           }));
-          return sendJson(res, 200, adgroups);
+          return sendJson(res, 200, await withAdgroupMetrics(adgroups));
         } catch (error) {
           return sendJson(res, 502, { error: error?.message || '네이버 광고그룹 조회 실패' });
+        }
+      }
+
+      if (channel === 'google') {
+        if (!googleAdsConfigured()) return sendJson(res, 400, { error: `구글 광고 API 환경변수가 설정되지 않았습니다: ${googleAdsMissingEnv().join(', ')}` });
+        try {
+          const customerId = await googleCustomerIdForAdvertiser(advertiserId);
+          const rows = await googleAdsListAdGroups(customerId, campaignId);
+          const adgroups = rows.map(ag => ({
+            id: ag.id, name: ag.name, level: 'adgroup',
+            // 구글 광고그룹에는 예산이 없습니다(캠페인 예산을 함께 씀). 금액 칸에는 0을 두고 화면에서 "캠페인 예산 공유"로 표시합니다.
+            budget: 0, budgetType: 'daily', budgetLevel: 'campaign', cpcBid: ag.cpcBid,
+            status: ag.status === 'ENABLED' ? 'on' : ag.status === 'PAUSED' ? 'off' : 'review',
+            platform: 'google', advertiserId, parentCampaignId: campaignId,
+            capability: { toggle: true, schedule: true, budgetEdit: false, upload: false },
+          }));
+          return sendJson(res, 200, await withAdgroupMetrics(adgroups));
+        } catch (error) {
+          return sendJson(res, error?.status === 400 ? 400 : 502, { error: error?.message || '구글 광고그룹 조회 실패' });
         }
       }
       return sendJson(res, 400, { error: `${channel} 매체는 광고그룹 조회를 지원하지 않습니다.` });
@@ -6337,16 +6466,19 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             const campaignRows = await metaListCampaigns(acc.account_id);
             // 캠페인 행만 반환합니다. 광고세트는 ▶ 펼치기 시 /api/campaigns/adgroups로 별도 로드합니다.
             for (const c of campaignRows) {
+              // 캠페인 예산(CBO)이 없으면 예산은 광고세트마다 따로 있습니다(ABO) - 이때는 캠페인 예산 수정을 막고 세트에서 수정합니다.
+              const hasCampaignBudget = Number(c.daily_budget || c.lifetime_budget || 0) > 0;
               campaigns.push({
                 id: c.id, advertiserId: acc.advertiser_id, platform: 'meta', name: c.name,
                 adgroupName: null, level: 'campaign',
                 accountName: `${advNameMap.get(acc.advertiser_id) || ''} Meta`,
                 budget: Number(c.daily_budget || c.lifetime_budget || 0),
                 budgetType: c.daily_budget ? 'daily' : 'total',
-                startAt: c.start_time || new Date().toISOString(), endAt: c.stop_time,
+                budgetLevel: hasCampaignBudget ? 'campaign' : 'adset',
+                startAt: c.start_time || '', endAt: c.stop_time,
                 status: metaCampaignStatus(c.effective_status || c.status),
                 lastSyncedAt: new Date().toISOString(),
-                capability: { upload: false, toggle: true, schedule: true, budgetEdit: true },
+                capability: { upload: false, toggle: true, schedule: true, budgetEdit: hasCampaignBudget },
               });
             }
           } catch { /* 한 광고주에서 실패해도 나머지는 계속 보여줍니다. */ }
@@ -6365,7 +6497,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
               adgroupName: null, // 캠페인 레벨 - 광고그룹은 펼치기로 로드
               accountName: `${advNameMap.get(acc.advertiser_id) || ''} 네이버`, budget: Number(c.dailyBudget || 0),
               budgetType: c.useDailyBudget === false ? 'total' : 'daily',
-              startAt: c.regTm || new Date().toISOString(), endAt: undefined,
+              startAt: c.regTm || '', endAt: undefined,
               status: c.userLock || String(c.status || '').includes('PAUSE') ? 'off' : (c.status === 'ELIGIBLE' ? 'on' : 'review'),
               lastSyncedAt: new Date().toISOString(),
               campaignType: naverCampaignTypeKo(c.campaignTp),
@@ -6374,6 +6506,31 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             });
           }
         } catch { /* 한 광고주에서 실패해도 나머지는 계속 보여줍니다. */ }
+      }
+      // 구글 광고: 연결된 고객 ID마다 GAQL 한 번으로 캠페인·예산·상태만 가져옵니다(Neon DB는 읽지 않음).
+      if (googleAdsConfigured()) {
+        const googleAccRes = await pgPool.query(`SELECT advertiser_id, account_id FROM media_accounts WHERE tenant_id=$1 AND channel='google' AND status='connected'`, [tenantId]);
+        for (const acc of googleAccRes.rows) {
+          if (!acc.account_id || !scopedAdvertiserIds.has(acc.advertiser_id)) continue;
+          try {
+            const customerId = normalizeGoogleCustomerId(acc.account_id);
+            const rows = await googleAdsListCampaigns(customerId);
+            for (const c of rows) {
+              if (!c.id) continue;
+              campaigns.push({
+                id: c.id, advertiserId: acc.advertiser_id, platform: 'google', name: c.name,
+                adgroupName: null, level: 'campaign',
+                accountName: `${advNameMap.get(acc.advertiser_id) || ''} Google`,
+                budget: c.budget, budgetType: 'daily', budgetLevel: 'campaign', sharedBudget: c.sharedBudget,
+                startAt: '', endAt: undefined,
+                status: c.status === 'ENABLED' ? 'on' : c.status === 'PAUSED' ? 'off' : 'review',
+                lastSyncedAt: new Date().toISOString(),
+                campaignType: googleCampaignTypeKo(c.channelType),
+                capability: { upload: false, toggle: true, schedule: true, budgetEdit: !c.sharedBudget },
+              });
+            }
+          } catch (error) { console.error('[campaigns] 구글 캠페인 조회 실패:', error?.message || error); }
+        }
       }
       return sendJson(res, 200, campaigns);
     }
@@ -6413,7 +6570,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const budget = Number(body.budget);
       const budgetType = body.budgetType === 'total' ? 'total' : 'daily';
       if (!targetId || !channel || !advertiserId || !budget) return sendJson(res, 400, { error: 'id, channel, advertiserId, budget이 필요합니다.' });
-      if (!['meta', 'naver'].includes(channel)) return sendJson(res, 400, { error: `${channel} 매체는 예산 변경을 지원하지 않습니다.` });
+      if (!['meta', 'naver', 'google'].includes(channel)) return sendJson(res, 400, { error: `${channel} 매체는 예산 변경을 지원하지 않습니다.` });
       if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
       if (denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
       try {
@@ -6715,7 +6872,7 @@ async function runCampaignAutomationRule(rule) {
   if (cfg.action === 'budget_change') {
     const budget = Number(cfg.budget);
     if (!budget || budget <= 0) throw Object.assign(new Error('예산 금액이 올바르지 않습니다.'), { status: 400 });
-    const result = await updateCampaignBudget({ campaignId: targetId, channel: cfg.channel, advertiserId: rule.advertiser_id, budget, budgetType: cfg.budgetType || 'daily' });
+    const result = await updateCampaignBudget({ campaignId: targetId, targetType: targetType === 'adset' ? 'adset' : 'campaign', channel: cfg.channel, advertiserId: rule.advertiser_id, budget, budgetType: cfg.budgetType || 'daily' });
     await pgPool.query(
       `INSERT INTO automation_notifications (tenant_id, rule_id, advertiser_id, title, message, recipient, channels) VALUES ($1,$2,$3,$4,$5,'admin','{internal}')`,
       [rule.tenant_id, rule.id, rule.advertiser_id, `[자동화] ${rule.name}`, `캠페인 "${cfg.targetName || targetId}"의 ${cfg.budgetType === 'total' ? '총' : '일'} 예산이 ₩${budget.toLocaleString()}으로 변경됐습니다.`]

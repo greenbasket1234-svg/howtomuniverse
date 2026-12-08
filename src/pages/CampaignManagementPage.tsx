@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Upload, Power, CalendarClock, RefreshCw, Search, Plus, FileSpreadsheet, ExternalLink, Pencil, Check, X, ChevronDown, ChevronRight, Loader } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Upload, Power, CalendarClock, RefreshCw, Search, Plus, FileSpreadsheet, ExternalLink, Pencil, ChevronRight } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { Badge } from '../components/Badge';
 import { ChannelTag } from '../components/ChannelTag';
@@ -8,7 +8,7 @@ import { CampaignTypeTag } from '../components/ChannelTag';
 import { MetricsDateBar } from '../components/MetricsDateBar';
 import { useMetricsQuery } from '../context/MetricsQueryContext';
 import { useAdvertisers } from '../hooks/useAdvertisers';
-import { PLATFORM_LABEL, type Campaign, type CampaignStatus, type PlatformKey, type AdGroupRow } from '../types/operations';
+import { PLATFORM_LABEL, type Campaign, type PlatformKey, type AdGroupRow } from '../types/operations';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { apiFetch } from '../hooks/useApi';
@@ -16,15 +16,16 @@ import { automationApi, ruleScheduleSummary, type AutomationRule } from '../auto
 import { metricQuery } from '../hooks/useMetrics';
 import type { CampaignMetricRow } from '../types/metrics';
 import { splitHighLowPerformers } from '../utils/performanceScoring';
+import { ADSET_PLATFORMS, BudgetEditor, BudgetText, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
-const statusLabel: Record<CampaignStatus,string> = {on:'운영 중',off:'중지',scheduled:'예약 대기',review:'심사 중',error:'오류',unsupported:'지원 불가'};
-const statusTone: Record<CampaignStatus,'success'|'warning'|'danger'|'neutral'|'accent'> = {on:'success',off:'neutral',scheduled:'accent',review:'warning',error:'danger',unsupported:'neutral'};
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
+type ScheduleTarget = { targetType:'campaign'|'adset'; id:string; name:string; channel:string; advertiserId:string; allowBudget:boolean };
 export function CampaignManagementPage() {
   const [rows,setRows] = useState<Campaign[]>([]);
+  const [loaded,setLoaded] = useState(false);
   const [campaignError,setCampaignError]=useState('');
   const [advertisers]=useAdvertisers();
-  const reloadCampaigns=()=>{setCampaignError('');apiFetch<Campaign[]>('/campaigns').then(live=>setRows(live||[])).catch(error=>{setRows([]);setCampaignError(error instanceof Error?error.message:String(error))});};
+  const reloadCampaigns=()=>{setCampaignError('');apiFetch<Campaign[]>('/campaigns').then(live=>setRows(live||[])).catch(error=>{setRows([]);setCampaignError(error instanceof Error?error.message:String(error))}).finally(()=>setLoaded(true));};
   useEffect(()=>{reloadCampaigns();},[]);
   // 예약 작업(AI 자동화 → 예약 작업)에 저장된 캠페인 ON/OFF 규칙을 함께 불러옵니다 -
   // 예전엔 이 화면의 "일정 설정"이 로컬 상태에만 저장되고 서버에 전혀 반영되지 않았습니다.
@@ -33,6 +34,7 @@ export function CampaignManagementPage() {
   useEffect(()=>{reloadAutoRules();},[]);
   const rulesFor=(row:Campaign)=>autoRules.filter(r=>String(r.config?.targetId)===String(row.id)&&r.config?.channel===row.platform);
   const rulesForId=(targetId:string)=>autoRules.filter(r=>String(r.config?.targetId)===String(targetId));
+  const ruleText=(list:AutomationRule[])=>list.length===0?'':`${ruleScheduleSummary(list[0])} · ${list[0].config?.action==='on'?'켜기':list[0].config?.action==='off'?'끄기':'예산 변경'}${list.length>1?` 외 ${list.length-1}개`:''}`;
   // 다른 인사이트 화면들과 같은 상단 기간 선택기(오늘/7일/30일 등)를 그대로 씁니다.
   const {range}=useMetricsQuery();
   const [perf,setPerf] = useState<CampaignMetricRow[]>([]);
@@ -45,64 +47,27 @@ export function CampaignManagementPage() {
   const [platform,setPlatform] = useState<'all'|PlatformKey>('all');
   const [query,setQuery] = useState('');
   const [showUpload,setShowUpload] = useState(false);
-  const [showSchedule,setShowSchedule] = useState<string|null>(null);
-  // 인라인 예산 편집 상태: {campaignId → 편집 중인 금액}
+  const [schedule,setSchedule] = useState<ScheduleTarget|null>(null);
+  // 인라인 예산 편집 상태
   const [editingBudget,setEditingBudget] = useState<string|null>(null);
-  const [budgetInput,setBudgetInput] = useState('');
   const [budgetSaving,setBudgetSaving] = useState(false);
-  // 광고그룹·세트 펼치기 상태: campaignId → 로딩 중 / 완료 / 숨김
-  const [expandedCampaigns,setExpandedCampaigns] = useState<Set<string>>(new Set());
-  const [adgroupMap,setAdgroupMap] = useState<Record<string, AdGroupRow[]>>({});
-  const [adgroupLoading,setAdgroupLoading] = useState<Set<string>>(new Set());
-  // 광고그룹·세트 인라인 예산 편집
-  const [editingAdBudget,setEditingAdBudget] = useState<string|null>(null);
-  const [adBudgetInput,setAdBudgetInput] = useState('');
 
-  const toggleExpand = async (c: Campaign) => {
-    const id = c.id;
-    if (expandedCampaigns.has(id)) {
-      setExpandedCampaigns(prev => { const n = new Set(prev); n.delete(id); return n; });
-      return;
-    }
-    setExpandedCampaigns(prev => new Set([...prev, id]));
-    // undefined일 때만 로드 (빈 배열 []은 undefined가 아니므로 이미 로드 시도한 것)
-    // 단, 재시도를 허용하려면 adgroupMap에서 해당 키를 삭제하면 됨
-    if (adgroupMap[id] !== undefined) return;
-    if (!['meta','naver'].includes(c.platform)) return;
-    setAdgroupLoading(prev => new Set([...prev, id]));
-    try {
-      const rows = await apiFetch<AdGroupRow[]>(`/campaigns/adgroups?campaignId=${encodeURIComponent(id)}&channel=${c.platform}&advertiserId=${encodeURIComponent(c.advertiserId)}`);
-      setAdgroupMap(prev => ({ ...prev, [id]: rows || [] }));
-    } catch (e) {
-      // 오류를 화면에 표시하고, undefined 유지해 재시도 가능하게 함
-      const msg = e instanceof Error ? e.message : '광고그룹·세트 로드 실패';
-      alert(`${c.name}\n${msg}`);
-      setExpandedCampaigns(prev => { const n = new Set(prev); n.delete(id); return n; });
-    } finally {
-      setAdgroupLoading(prev => { const n = new Set(prev); n.delete(id); return n; });
-    }
-  };
+  // 캠페인을 누르면 세트(광고그룹) 관리 화면으로 들어갑니다. 주소(?campaign=)에 남겨서
+  // 브라우저 뒤로가기·새로고침에도 같은 캠페인 화면이 유지됩니다.
+  const [searchParams,setSearchParams] = useSearchParams();
+  const drillKey = searchParams.get('campaign') || '';
+  const drillCampaign = useMemo(()=>{
+    if(!drillKey) return null;
+    const [p,...rest]=drillKey.split('~'); const id=rest.join('~');
+    return rows.find(r=>r.platform===p&&r.id===id)||null;
+  },[drillKey,rows]);
+  const openCampaign=(c:Campaign)=>{const next=new URLSearchParams(searchParams);next.set('campaign',`${c.platform}~${c.id}`);setSearchParams(next);window.scrollTo({top:0});};
+  const closeCampaign=()=>{const next=new URLSearchParams(searchParams);next.delete('campaign');setSearchParams(next);};
 
-  const saveAdBudget = async (ag: AdGroupRow) => {
-    const v = Number(adBudgetInput.replace(/,/g, ''));
-    if (!v || v <= 0) { alert('유효한 금액을 입력하세요.'); return; }
-    setBudgetSaving(true);
-    try {
-      await apiFetch('/campaigns/budget', { method: 'PATCH', body: JSON.stringify({ id: ag.id, targetType: 'adset', channel: ag.platform, advertiserId: ag.advertiserId, budget: v, budgetType: ag.budgetType }) });
-      setAdgroupMap(prev => ({ ...prev, [ag.parentCampaignId]: (prev[ag.parentCampaignId] || []).map(r => r.id === ag.id ? { ...r, budget: v } : r) }));
-      setEditingAdBudget(null);
-    } catch (e) { alert(e instanceof Error ? e.message : '예산 변경 실패'); }
-    finally { setBudgetSaving(false); }
-  };
-
-  const startEditBudget=(c: Campaign)=>{setEditingBudget(c.id);setBudgetInput(String(c.budget));};
-  const cancelEditBudget=()=>{setEditingBudget(null);setBudgetInput('');};
-  const saveBudget=async(c: Campaign)=>{
-    const v=Number(budgetInput.replace(/,/g,''));
-    if(!v||v<=0){alert('유효한 금액을 입력하세요.');return;}
+  const saveBudget=async(c: Campaign, v:number)=>{
     setBudgetSaving(true);
     try{
-      await apiFetch('/campaigns/budget',{method:'PATCH',body:JSON.stringify({id:c.id,targetType:c.level==='adset'||c.level==='adgroup'?'adset':'campaign',channel:c.platform,advertiserId:c.advertiserId,budget:v,budgetType:c.budgetType})});
+      await apiFetch('/campaigns/budget',{method:'PATCH',body:JSON.stringify({id:c.id,targetType:'campaign',channel:c.platform,advertiserId:c.advertiserId,budget:v,budgetType:c.budgetType})});
       setRows(prev=>prev.map(r=>r.id===c.id?{...r,budget:v}:r));
       setEditingBudget(null);
     }catch(e){alert(e instanceof Error?e.message:'예산 변경에 실패했습니다.');}
@@ -156,17 +121,32 @@ export function CampaignManagementPage() {
     issue: filtered.filter(r=>['error','unsupported'].includes(r.status)).length,
   };
 
-  function toggle(id:string) {
-    const row=rows.find(r=>r.id===id); if(!row?.capability.toggle)return;
+  function toggle(row:Campaign) {
+    if(!row.capability.toggle)return;
     const nextStatus=row.status==='on'?'off':'on';
     if(!confirm(`${row.name} 캠페인을 실제로 ${nextStatus==='off'?'중지':'재개'}할까요? 이 작업은 실제 광고 계정에 바로 반영됩니다.`))return;
-    apiFetch('/campaigns',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,channel:row.platform,advertiserId:row.advertiserId,status:nextStatus})}).then(()=>reloadCampaigns()).catch(error=>setCampaignError(error instanceof Error?error.message:String(error)));
+    apiFetch('/campaigns',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:row.id,channel:row.platform,advertiserId:row.advertiserId,status:nextStatus})})
+      .then(()=>setRows(prev=>prev.map(r=>r.id===row.id&&r.platform===row.platform?{...r,status:nextStatus}:r)))
+      .catch(error=>alert(error instanceof Error?error.message:String(error)));
+  }
+  const scheduleCampaign=(c:Campaign)=>setSchedule({targetType:'campaign',id:c.id,name:c.name,channel:c.platform,advertiserId:c.advertiserId,allowBudget:c.capability.budgetEdit});
+  const scheduleAdset=(ag:AdGroupRow)=>setSchedule({targetType:'adset',id:ag.id,name:ag.name,channel:ag.platform,advertiserId:ag.advertiserId,allowBudget:ag.capability.budgetEdit});
+
+  const scheduleModal = schedule && <TargetAutomationModal targetType={schedule.targetType} targetId={schedule.id} targetName={schedule.name} channel={schedule.channel} advertiserId={schedule.advertiserId} allowBudget={schedule.allowBudget} rules={rulesForId(schedule.id).filter(r=>!r.config?.channel||r.config.channel===schedule.channel)} onClose={()=>setSchedule(null)} onChanged={reloadAutoRules}/>;
+
+  // ── 세트(광고그룹) 관리 화면 ──
+  if (drillKey) {
+    return <div>
+      <PageHeader title={drillCampaign?`${childLevelLabel(drillCampaign.platform)} 관리`:'캠페인 관리'} description="캠페인 아래 세트(광고그룹)별 상태·예산·성과를 보고 바로 ON/OFF·예산을 바꿉니다." />
+      {drillCampaign
+        ? <CampaignAdSetsView campaign={drillCampaign} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))}/>
+        : <div className="card">{loaded?<>캠페인을 찾을 수 없습니다. 목록이 바뀌었거나 접근 권한이 없을 수 있습니다. <button className="btn" onClick={closeCampaign}>캠페인 전체로</button></>:'캠페인 불러오는 중...'}</div>}
+      {scheduleModal}
+    </div>;
   }
 
-  const scheduleTarget = rows.find(r=>r.id===showSchedule);
-
   return <div>
-    <PageHeader title="캠페인 관리" description="매체별 캠페인을 한 곳에서 업로드하고, ON/OFF 및 날짜·시간 예약을 관리합니다."
+    <PageHeader title="캠페인 관리" description="매체별 캠페인을 한 곳에서 업로드하고, ON/OFF 및 날짜·시간 예약을 관리합니다. 캠페인을 누르면 세트(광고그룹) 관리로 들어갑니다."
       action={<div className="toolbar-actions"><button className="btn" onClick={()=>setShowUpload(true)}><FileSpreadsheet size={15}/>대량 업로드</button><button className="btn btn-primary" onClick={()=>setShowUpload(true)}><Plus size={15}/>캠페인 업로드</button></div>} />
     <MetricsDateBar/>
 
@@ -188,32 +168,24 @@ export function CampaignManagementPage() {
     </div>
 
     <div className="card" style={{padding:0}}>
-      <div className="table-scroll fixed-scroll-box"><table className="data-table campaign-table"><thead><tr><th>매체</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('name')}>캠페인{sortArrow('name')}</th><th>광고그룹·세트</th><th>광고계정</th><th className="num" style={{cursor:'pointer'}} onClick={()=>toggleSort('budget')}>예산{sortArrow('budget')}</th><th>운영 기간</th><th>자동 일정</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('status')}>상태{sortArrow('status')}</th><th>최근 동기화</th><th>작업</th></tr></thead><tbody>
-        {filtered.map(r=>{const myRules=rulesFor(r);const isEditingBudget=editingBudget===r.id;const isAdset=r.level==='adset'||r.level==='adgroup';const isExpanded=expandedCampaigns.has(r.id);const isLoadingAg=adgroupLoading.has(r.id);const adgroups=adgroupMap[r.id]||[];const supportsAdgroups=['meta','naver'].includes(r.platform)&&!isAdset;return <><tr key={r.id} style={isAdset?{background:'#f8fafc',borderLeft:'3px solid #e0e7ff'}:{}}><td><ChannelTag channel={r.platform}/></td><td><div style={{display:'flex',alignItems:'center',gap:4}}>{isAdset&&<span style={{fontSize:9,background:'#e0e7ff',color:'#4338ca',borderRadius:3,padding:'1px 4px',flexShrink:0}}>{r.level==='adset'?'광고세트':'광고그룹'}</span>}{supportsAdgroups&&<button className="icon-btn" style={{width:20,height:20,flexShrink:0}} title={isExpanded?'접기':(r.platform==='meta'?'광고세트 펼치기':'광고그룹 펼치기')} onClick={()=>toggleExpand(r)}>{isLoadingAg?<Loader size={12}/>:isExpanded?<ChevronDown size={13}/>:<ChevronRight size={13}/>}</button>}<strong style={isAdset?{fontWeight:500,color:'#374151'}:{}}>{r.name}</strong>{r.campaignType&&!isAdset&&<> <CampaignTypeTag type={r.campaignType}/></>}</div></td><td style={{fontSize:12,color: isAdset?'#1e293b':'#94a3b8'}}>{r.adgroupName||(supportsAdgroups?<span style={{color:'#cbd5e1',fontSize:11}}>{r.platform==='meta'?'▷ 광고세트':'▷ 광고그룹'}</span>:'—')}</td><td>{r.accountName}</td>
-        <td className="num metric-emphasis" style={{minWidth:130}}>{isEditingBudget?<div style={{display:'flex',alignItems:'center',gap:4,justifyContent:'flex-end'}}><span style={{fontSize:11,color:'#64748b'}}>{r.budgetType==='daily'?'일':'총'}</span><input type="text" value={budgetInput} onChange={e=>setBudgetInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveBudget(r);if(e.key==='Escape')cancelEditBudget();}} style={{width:90,textAlign:'right',fontSize:13,border:'1px solid #3b82f6',borderRadius:5,padding:'2px 6px'}} autoFocus/><button className="icon-btn" style={{color:'#16a34a',width:22,height:22}} disabled={budgetSaving} onClick={()=>saveBudget(r)} title="저장"><Check size={12}/></button><button className="icon-btn" style={{color:'#dc2626',width:22,height:22}} onClick={cancelEditBudget} title="취소"><X size={12}/></button></div>:<span>{r.budgetType==='daily'?'일 ':'총 '}₩{r.budget.toLocaleString()}</span>}</td>
-        <td>{r.startAt.replace('T',' ')}<br/><span className="muted-text">{r.endAt?.replace('T',' ')||'종료일 없음'}</span></td>
-        <td>{myRules.length===0?'-':<span title={myRules.map(x=>`${x.name}(${x.enabled?'ON':'중지'})`).join('\n')}>{ruleScheduleSummary(myRules[0])} · {myRules[0].config?.action==='on'?'켜기':'끄기'}{myRules.length>1?` 외 ${myRules.length-1}개 규칙`:''}</span>}</td>
-        <td><Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge></td><td>{r.lastSyncedAt||'-'}</td><td><div className="row-actions"><button className="icon-btn" title="ON/OFF" disabled={!r.capability.toggle} onClick={()=>{if(isAdset){apiFetch('/campaigns',{method:'PUT',body:JSON.stringify({id:r.id,targetType:'adset',channel:r.platform,advertiserId:r.advertiserId,status:r.status==='on'?'off':'on'})});}else{toggle(r.id);}}}><Power size={15}/></button><button className="icon-btn" title="예산 즉시 수정" disabled={!r.capability.budgetEdit} onClick={()=>startEditBudget(r)}><Pencil size={14}/></button><button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!r.capability.schedule} onClick={()=>setShowSchedule(isAdset?`adg:${r.id}:${r.platform}:${r.advertiserId}`:r.id)}><CalendarClock size={15}/></button><button className="icon-btn" title="업로드" disabled={!r.capability.upload}><Upload size={15}/></button>{r.platform==='naver' && <Link className="icon-btn" title="네이버 검색광고 관리" to="/search-ads/naver"><ExternalLink size={15}/></Link>}{r.platform==='meta' && <Link className="icon-btn" title="메타 광고 관리" to="/meta-ads"><ExternalLink size={15}/></Link>}</div></td></tr>
-      {isExpanded&&adgroups.map(ag=>{const isEditAg=editingAdBudget===ag.id;return <tr key={ag.id} style={{background:'#f8fafc'}}>
-        <td style={{paddingLeft:28}}><span style={{fontSize:10,color:'#94a3b8',background:'#e5e7eb',borderRadius:4,padding:'1px 5px'}}>{ag.level==='adset'?'광고세트':'광고그룹'}</span></td>
-        <td style={{paddingLeft:8,color:'#64748b',fontSize:12}}>└</td>
-        <td style={{fontWeight:600,fontSize:12}}>{ag.name}</td>
-        <td></td>
-        <td className="num metric-emphasis" style={{minWidth:130}}>{isEditAg?<div style={{display:'flex',alignItems:'center',gap:4,justifyContent:'flex-end'}}><span style={{fontSize:11,color:'#64748b'}}>{ag.budgetType==='daily'?'일':'총'}</span><input type="text" value={adBudgetInput} onChange={e=>setAdBudgetInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveAdBudget(ag);if(e.key==='Escape')setEditingAdBudget(null);}} style={{width:90,textAlign:'right',fontSize:13,border:'1px solid #3b82f6',borderRadius:5,padding:'2px 6px'}} autoFocus/><button className="icon-btn" style={{color:'#16a34a',width:22,height:22}} disabled={budgetSaving} onClick={()=>saveAdBudget(ag)} title="저장"><Check size={12}/></button><button className="icon-btn" style={{color:'#dc2626',width:22,height:22}} onClick={()=>setEditingAdBudget(null)} title="취소"><X size={12}/></button></div>:<span>{ag.budgetType==='daily'?'일 ':'총 '}₩{ag.budget.toLocaleString()}</span>}</td>
-        <td style={{fontSize:12,color:'#94a3b8'}}>-</td><td>-</td>
-        <td><Badge tone={statusTone[ag.status as CampaignStatus]}>{statusLabel[ag.status as CampaignStatus]}</Badge></td>
-        <td></td>
-        <td><div className="row-actions"><button className="icon-btn" title="ON/OFF" onClick={()=>apiFetch('/campaigns',{method:'PUT',body:JSON.stringify({id:ag.id,targetType:'adset',channel:ag.platform,advertiserId:ag.advertiserId,status:ag.status==='on'?'off':'on'})})}><Power size={15}/></button><button className="icon-btn" title="예산 수정" onClick={()=>{setEditingAdBudget(ag.id);setAdBudgetInput(String(ag.budget));}}><Pencil size={14}/></button><button className="icon-btn" title="예산·ON/OFF 예약" onClick={()=>setShowSchedule(`adg:${ag.id}:${ag.platform}:${ag.advertiserId}`)}><CalendarClock size={15}/></button></div></td>
-      </tr>;})}
-      {isExpanded&&isLoadingAg&&<tr><td colSpan={10} style={{textAlign:'center',padding:'8px',color:'#94a3b8',fontSize:12}}>광고그룹·세트 로딩 중...</td></tr>}
-      {isExpanded&&!isLoadingAg&&adgroups.length===0&&adgroupMap[r.id]!==undefined&&<tr><td colSpan={10} style={{textAlign:'center',padding:'8px',color:'#94a3b8',fontSize:12}}>광고그룹·세트 없음</td></tr>}
-      </>;})}
+      <div className="table-scroll fixed-scroll-box"><table className="data-table campaign-table cm-table"><thead><tr><th>매체</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('name')}>캠페인{sortArrow('name')}</th><th>세트·광고그룹</th><th>광고계정</th><th className="num" style={{cursor:'pointer'}} onClick={()=>toggleSort('budget')}>예산{sortArrow('budget')}</th><th>운영 기간</th><th>자동 일정</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('status')}>상태{sortArrow('status')}</th><th>최근 동기화</th><th>작업</th></tr></thead><tbody>
+        {filtered.map(r=>{const myRules=rulesFor(r);const isEditingBudget=editingBudget===`${r.platform}~${r.id}`;const canDrill=ADSET_PLATFORMS.includes(r.platform);return <tr key={`${r.platform}~${r.id}`}>
+        <td><ChannelTag channel={r.platform}/></td>
+        <td><div className="cm-name-cell">{canDrill?<button type="button" className="cm-name-link" title={`${childLevelLabel(r.platform)} 관리로 이동`} onClick={()=>openCampaign(r)}>{r.name}</button>:<strong>{r.name}</strong>}{r.campaignType&&<CampaignTypeTag type={r.campaignType}/>}</div></td>
+        <td>{canDrill?<button type="button" className="cm-drill-btn" onClick={()=>openCampaign(r)}>{childLevelLabel(r.platform)} 보기<ChevronRight size={13}/></button>:<span className="cm-muted">—</span>}</td>
+        <td>{r.accountName}</td>
+        <td className="num metric-emphasis" style={{minWidth:150}}>{isEditingBudget?<BudgetEditor initial={r.budget} budgetType={r.budgetType} saving={budgetSaving} onSave={v=>saveBudget(r,v)} onCancel={()=>setEditingBudget(null)}/>:<BudgetText budget={r.budget} budgetType={r.budgetType} budgetLevel={r.budgetLevel} level="campaign" sharedBudget={r.sharedBudget}/>}</td>
+        <td>{r.startAt?<>{formatDateTime(r.startAt)}<br/><span className="cm-muted">{r.endAt?formatDateTime(r.endAt):'종료일 없음'}</span></>:<span className="cm-muted">-</span>}</td>
+        <td>{myRules.length===0?'-':<span title={myRules.map(x=>`${x.name}(${x.enabled?'ON':'중지'})`).join('\n')}>{ruleText(myRules)}</span>}</td>
+        <td><Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge></td>
+        <td className="cm-muted">{formatSyncTime(r.lastSyncedAt)}</td>
+        <td><div className="row-actions"><button className="icon-btn" title={r.status==='on'?'끄기':'켜기'} disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={15}/></button><button className="icon-btn" title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} disabled={!r.capability.budgetEdit} onClick={()=>setEditingBudget(`${r.platform}~${r.id}`)}><Pencil size={14}/></button><button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}><CalendarClock size={15}/></button><button className="icon-btn" title="업로드" disabled={!r.capability.upload}><Upload size={15}/></button>{r.platform==='naver' && <Link className="icon-btn" title="네이버 검색광고 관리" to="/search-ads/naver"><ExternalLink size={15}/></Link>}{r.platform==='meta' && <Link className="icon-btn" title="메타 광고 관리" to="/meta-ads"><ExternalLink size={15}/></Link>}</div></td></tr>;})}
       </tbody></table></div>
     </div>
 
     <div className="card capability-card"><div className="card-title">매체별 연동 범위</div><div className="capability-grid">
       {platforms.map(([key,label])=>{const sample=rows.find(r=>r.platform===key); const c=sample?.capability ?? {upload:key!=='karrot',toggle:key!=='karrot',schedule:key!=='karrot'}; return <div className="capability-item" key={key}><strong>{label}</strong><span>{c.upload?'업로드 가능':'업로드 제한'}</span><span>{c.toggle?'ON/OFF 가능':'ON/OFF 제한'}</span><span>{c.schedule?'예약 가능':'예약 제한'}</span></div>})}
-    </div><div className="footnote">Instagram은 Meta, YouTube는 Google Ads 계정 체계를 공유합니다. Karrot은 공식 권한 확보 전까지 보고서·수동 상태 관리 GATE로 동작합니다. 네이버 캠페인은 "네이버 검색광고 관리" 메뉴에서도 같은 ON/OFF·예산 데이터를 확인·수정할 수 있습니다(행의 바로가기 버튼).</div></div>
+    </div><div className="footnote">Instagram은 Meta, YouTube는 Google Ads 계정 체계를 공유합니다. Karrot은 공식 권한 확보 전까지 보고서·수동 상태 관리 GATE로 동작합니다. 네이버 캠페인은 "네이버 검색광고 관리" 메뉴에서도 같은 ON/OFF·예산 데이터를 확인·수정할 수 있습니다(행의 바로가기 버튼). Meta·네이버·구글 캠페인은 이름을 누르면 세트(광고그룹) 단위로 관리할 수 있습니다.</div></div>
 
     <div className="keyword-analysis-cards">
       <div className="card"><div className="card-title">고성과 캠페인</div>{highPerf.length?highPerf.map(r=><p key={r.id} className="analysis-item analysis-item-high"><span className="analysis-name-block"><small className="analysis-advertiser">{r.advertiserName}</small><b className="analysis-target analysis-target-high">{r.name}</b></span><span className="analysis-metrics">ROAS {r.roas.toFixed(0)}% · CVR {r.cvr.toFixed(1)}% · DB {r.dbCount}건 · 구매 {r.purchases}건 · 클릭 {r.clicks.toLocaleString()}</span></p>):<p className="muted-text">선택 기간에 확실한 고성과 캠페인이 없습니다.</p>}</div>
@@ -222,24 +194,14 @@ export function CampaignManagementPage() {
     <div className="footnote">고성과·저성과는 선택하신 기간의 실제 매체 성과(캠페인명 기준 매칭)를 ROAS·전환수·CVR·클릭수 종합 기준으로 판단합니다. 성과 데이터가 없는 캠페인(연동 전·집행 전)은 집계에서 제외됩니다.</div>
 
     {showUpload && <div className="modal-backdrop" onClick={()=>setShowUpload(false)}><div className="modal-card" onClick={e=>e.stopPropagation()}><div className="modal-title">캠페인 업로드</div><p className="muted-text">개별 등록 또는 CSV/XLSX 대량 업로드를 선택하세요. 실제 API 키가 연결되면 사전 검증 후 매체로 전송됩니다.</p><div className="upload-drop"><Upload size={24}/><strong>파일을 놓거나 선택하세요</strong><span>CSV, XLSX · 최대 10MB</span></div><div className="modal-actions"><button className="btn" onClick={()=>setShowUpload(false)}>취소</button><button className="btn btn-primary" onClick={()=>setShowUpload(false)}>검증만 실행</button></div></div></div>}
-    {showSchedule && (()=>{
-      if (showSchedule.startsWith('adg:')) {
-        const parts = showSchedule.split(':');
-        const agId=parts[1], agChannel=parts[2], agAdvId=parts[3];
-        const agName = Object.values(adgroupMap).flat().find(a=>a.id===agId)?.name || agId;
-        return <TargetAutomationModal targetType="campaign" targetId={agId} targetName={agName} channel={agChannel} advertiserId={agAdvId} rules={rulesForId(agId)} onClose={()=>setShowSchedule(null)} onChanged={reloadAutoRules}/>;
-      }
-      const t = rows.find(r=>r.id===showSchedule);
-      if (!t) return null;
-      return <TargetAutomationModal targetType="campaign" targetId={t.id} targetName={t.name} channel={t.platform} advertiserId={t.advertiserId} rules={rulesFor(t)} onClose={()=>setShowSchedule(null)} onChanged={reloadAutoRules}/>;
-    })()}
+    {scheduleModal}
   </div>
 }
 
 /** 캠페인 하나에 대한 ON/OFF 예약 규칙을 관리합니다 - 예약 작업(AI 자동화) 화면과 완전히
  * 같은 서버 저장소(automation_rules)를 씁니다. 이 화면에서 만든 규칙은 예약 작업 화면에서도
  * 그대로 보이고, 예약 작업 화면에서 만든 규칙도 여기서 함께 관리할 수 있습니다. */
-export function TargetAutomationModal({targetType,targetId,targetName,channel,advertiserId,rules,onClose,onChanged}:{targetType:'campaign'|'creative'|'keyword';targetId:string;targetName:string;channel:string;advertiserId:string;rules:AutomationRule[];onClose:()=>void;onChanged:()=>void}){
+export function TargetAutomationModal({targetType,targetId,targetName,channel,advertiserId,rules,onClose,onChanged,allowBudget}:{targetType:'campaign'|'adset'|'creative'|'keyword';allowBudget?:boolean;targetId:string;targetName:string;channel:string;advertiserId:string;rules:AutomationRule[];onClose:()=>void;onChanged:()=>void}){
   const WEEKDAYS:[string,number][]=[['일',0],['월',1],['화',2],['수',3],['목',4],['금',5],['토',6]];
   const [tab,setTab]=useState<'onoff'|'budget'>('onoff');
   const [action,setAction]=useState<'on'|'off'>('on');
@@ -253,8 +215,8 @@ export function TargetAutomationModal({targetType,targetId,targetName,channel,ad
   // 예산 예약 전용 상태
   const [budgetAmount,setBudgetAmount]=useState('');
   const [budgetType,setBudgetType]=useState<'daily'|'total'>('daily');
-  const isBudgetChannel=['meta','naver'].includes(channel);
-  const label=targetType==='creative'?'소재':targetType==='keyword'?'키워드':'캠페인';
+  const isBudgetChannel=allowBudget??['meta','naver'].includes(channel);
+  const label=targetType==='creative'?'소재':targetType==='keyword'?'키워드':targetType==='adset'?(channel==='meta'?'광고세트':'광고그룹'):'캠페인';
   const toggleWeekday=(v:number)=>setWeekdays(prev=>prev.includes(v)?prev.filter(x=>x!==v):[...prev,v].sort());
   const onoffRules=rules.filter(r=>r.config?.action!=='budget_change');
   const budgetRules=rules.filter(r=>r.config?.action==='budget_change');

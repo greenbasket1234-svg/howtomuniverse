@@ -1,0 +1,218 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, CalendarClock, ChevronRight, Pencil, Power, RefreshCw, Search } from 'lucide-react';
+import { Badge } from '../components/Badge';
+import { ChannelTag, CampaignTypeTag } from '../components/ChannelTag';
+import { MetricsDateBar } from '../components/MetricsDateBar';
+import { useMetricsQuery } from '../context/MetricsQueryContext';
+import { apiFetch } from '../hooks/useApi';
+import type { AdGroupRow, Campaign, CampaignStatus } from '../types/operations';
+import '../styles/campaigns.css';
+
+export const statusLabel: Record<CampaignStatus,string> = {on:'운영 중',off:'중지',scheduled:'예약 대기',review:'심사 중',error:'오류',unsupported:'지원 불가'};
+export const statusTone: Record<CampaignStatus,'success'|'warning'|'danger'|'neutral'|'accent'> = {on:'success',off:'neutral',scheduled:'accent',review:'warning',error:'danger',unsupported:'neutral'};
+
+/** 매체마다 다른 하위 단위 이름: Meta는 광고세트, 네이버·구글은 광고그룹 */
+export function childLevelLabel(platform: string) { return platform === 'meta' ? '광고세트' : '광고그룹'; }
+/** 이 화면에서 세트(광고그룹) 단위 관리를 지원하는 매체 */
+export const ADSET_PLATFORMS = ['meta', 'naver', 'google'];
+
+const pad = (n: number) => String(n).padStart(2, '0');
+function parseDate(value?: string | null): Date | null {
+  if (!value) return null;
+  // Meta는 "2026-11-17T14:56:51+0900"처럼 콜론 없는 시간대를 줘서 일부 브라우저가 못 읽습니다.
+  const fixed = String(value).replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  const d = new Date(fixed);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+/** 운영 기간 표시용: 2026-11-17 14:56 */
+export function formatDateTime(value?: string | null) {
+  const d = parseDate(value);
+  if (!d) return value ? String(value) : '';
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+/** 최근 동기화 표시용: 오늘이면 "오늘 17:06", 아니면 "12-07 17:06" */
+export function formatSyncTime(value?: string | null) {
+  const d = parseDate(value);
+  if (!d) return '-';
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  return `${sameDay ? '오늘' : `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+const won = (v: number) => `₩${Math.round(v).toLocaleString()}`;
+
+/** 예산 인라인 편집기 - 캠페인 목록과 세트 목록이 같이 씁니다. */
+export function BudgetEditor({ initial, budgetType, saving, onSave, onCancel }: { initial: number; budgetType: 'daily' | 'total'; saving: boolean; onSave: (v: number) => void; onCancel: () => void }) {
+  const [value, setValue] = useState(initial > 0 ? initial.toLocaleString() : '');
+  const submit = () => {
+    const v = Number(value.replace(/[^\d]/g, ''));
+    if (!v || v <= 0) { alert('유효한 금액을 입력하세요.'); return; }
+    onSave(v);
+  };
+  return <div className="cm-budget-editor">
+    <span className="cm-budget-type">{budgetType === 'daily' ? '일' : '총'}</span>
+    <input type="text" inputMode="numeric" value={value} placeholder="금액" autoFocus
+      onChange={e => setValue(e.target.value)}
+      onKeyDown={e => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') onCancel(); }} />
+    <button type="button" className="btn btn-primary cm-mini-btn" disabled={saving} onClick={submit}>{saving ? '저장 중' : '저장'}</button>
+    <button type="button" className="btn cm-mini-btn" onClick={onCancel}>취소</button>
+  </div>;
+}
+
+/** 예산 칸 표시: 캠페인 예산(CBO)/세트 예산(ABO)/구글 광고그룹(캠페인 예산 공유)을 구분합니다. */
+export function BudgetText({ budget, budgetType, budgetLevel, level, sharedBudget }: { budget: number; budgetType: 'daily' | 'total'; budgetLevel?: 'campaign' | 'adset'; level: 'campaign' | 'adset'; sharedBudget?: boolean }) {
+  if (level === 'campaign' && budgetLevel === 'adset') return <span className="cm-muted" title="이 캠페인은 세트마다 예산을 따로 씁니다. 캠페인을 눌러 세트에서 수정하세요.">세트별 예산</span>;
+  if (level === 'adset' && budgetLevel === 'campaign') return <span className="cm-muted" title="캠페인 예산을 세트들이 함께 씁니다.">캠페인 예산 사용</span>;
+  if (!budget) return <span className="cm-muted">-</span>;
+  return <span>{budgetType === 'daily' ? '일 ' : '총 '}{won(budget)}{sharedBudget ? <small className="cm-muted"> (공유)</small> : null}</span>;
+}
+
+type Props = {
+  campaign: Campaign;
+  onBack: () => void;
+  onToggleCampaign: (c: Campaign) => void;
+  onSchedule: (row: AdGroupRow) => void;
+  scheduleSummary: (row: AdGroupRow) => string;
+};
+
+/** 캠페인 하나를 눌러 들어오는 세트(광고그룹) 관리 화면 */
+export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary }: Props) {
+  const { range } = useMetricsQuery();
+  const unit = childLevelLabel(campaign.platform);
+  const [rows, setRows] = useState<AdGroupRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'on' | 'off'>('all');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = () => {
+    setLoading(true); setError('');
+    const q = new URLSearchParams({ campaignId: campaign.id, channel: campaign.platform, advertiserId: campaign.advertiserId, from: range.from, to: range.to });
+    apiFetch<AdGroupRow[]>(`/campaigns/adgroups?${q.toString()}`)
+      .then(r => setRows(r || []))
+      .catch(e => { setRows([]); setError(e instanceof Error ? e.message : `${unit} 목록을 불러오지 못했습니다.`); })
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, [campaign.id, campaign.platform, campaign.advertiserId, range.from, range.to]);
+
+  const filtered = useMemo(() => rows.filter(r =>
+    (statusFilter === 'all' || (statusFilter === 'on' ? r.status === 'on' : r.status !== 'on')) &&
+    r.name.toLowerCase().includes(query.toLowerCase())
+  ), [rows, query, statusFilter]);
+
+  const totals = useMemo(() => rows.reduce((t, r) => {
+    const m = r.metrics; if (!m) return t;
+    return { spend: t.spend + m.spend, clicks: t.clicks + m.clicks, impressions: t.impressions + m.impressions, conv: t.conv + m.dbCount + m.purchases };
+  }, { spend: 0, clicks: 0, impressions: 0, conv: 0 }), [rows]);
+
+  const toggle = async (ag: AdGroupRow) => {
+    const next = ag.status === 'on' ? 'off' : 'on';
+    if (!confirm(`${unit} "${ag.name}"을(를) 실제로 ${next === 'off' ? '중지' : '재개'}할까요? 실제 광고 계정에 바로 반영됩니다.`)) return;
+    setBusy(ag.id);
+    try {
+      await apiFetch('/campaigns', { method: 'PUT', body: JSON.stringify({ id: ag.id, targetType: 'adset', channel: ag.platform, advertiserId: ag.advertiserId, status: next }) });
+      setRows(prev => prev.map(r => r.id === ag.id ? { ...r, status: next } : r));
+    } catch (e) { alert(e instanceof Error ? e.message : '상태 변경에 실패했습니다.'); }
+    finally { setBusy(null); }
+  };
+
+  const saveBudget = async (ag: AdGroupRow, v: number) => {
+    setSaving(true);
+    try {
+      await apiFetch('/campaigns/budget', { method: 'PATCH', body: JSON.stringify({ id: ag.id, targetType: 'adset', channel: ag.platform, advertiserId: ag.advertiserId, budget: v, budgetType: ag.budgetType }) });
+      setRows(prev => prev.map(r => r.id === ag.id ? { ...r, budget: v } : r));
+      setEditing(null);
+    } catch (e) { alert(e instanceof Error ? e.message : '예산 변경에 실패했습니다.'); }
+    finally { setSaving(false); }
+  };
+
+  const onCount = rows.filter(r => r.status === 'on').length;
+
+  return <div>
+    <nav className="cm-breadcrumb" aria-label="경로">
+      <button type="button" className="cm-crumb-link" onClick={onBack}><ArrowLeft size={14} />캠페인 전체</button>
+      <ChevronRight size={14} className="cm-muted" />
+      <span className="cm-crumb-current"><ChannelTag channel={campaign.platform} /> {campaign.name}</span>
+    </nav>
+
+    <div className="card cm-campaign-head">
+      <div className="cm-campaign-title">
+        <div>
+          <div className="cm-campaign-name">{campaign.name} {campaign.campaignType && <CampaignTypeTag type={campaign.campaignType} />}</div>
+          <div className="cm-muted">{campaign.accountName}{campaign.startAt ? ` · ${formatDateTime(campaign.startAt)} ~ ${campaign.endAt ? formatDateTime(campaign.endAt) : '종료일 없음'}` : ''}</div>
+        </div>
+        <div className="cm-campaign-actions">
+          <Badge tone={statusTone[campaign.status]}>{statusLabel[campaign.status]}</Badge>
+          <span className="cm-campaign-budget"><BudgetText budget={campaign.budget} budgetType={campaign.budgetType} budgetLevel={campaign.budgetLevel} level="campaign" sharedBudget={campaign.sharedBudget} /></span>
+          <button type="button" className="btn" disabled={!campaign.capability.toggle} onClick={() => onToggleCampaign(campaign)}><Power size={14} />캠페인 {campaign.status === 'on' ? '끄기' : '켜기'}</button>
+        </div>
+      </div>
+    </div>
+
+    <MetricsDateBar />
+
+    <div className="summary-grid summary-grid-compact">
+      <div className="summary-card"><div className="summary-card-label">{unit}</div><div className="summary-card-value">{rows.length}</div></div>
+      <div className="summary-card"><div className="summary-card-label">운영 중</div><div className="summary-card-value text-success">{onCount}</div></div>
+      <div className="summary-card"><div className="summary-card-label">기간 광고비</div><div className="summary-card-value">{won(totals.spend)}</div></div>
+      <div className="summary-card"><div className="summary-card-label">기간 전환</div><div className="summary-card-value">{totals.conv.toLocaleString()}</div></div>
+    </div>
+
+    <div className="card compact-card">
+      <div className="filter-row">
+        <select className="select-control" value={statusFilter} onChange={e => setStatusFilter(e.target.value as 'all' | 'on' | 'off')}>
+          <option value="all">전체 상태</option><option value="on">운영 중</option><option value="off">중지·기타</option>
+        </select>
+        <div className="campaign-search-box"><Search size={14} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder={`${unit}명 검색`} /></div>
+        <button className="btn" onClick={load} disabled={loading}><RefreshCw size={14} />새로고침</button>
+      </div>
+    </div>
+
+    {error && <div className="card" style={{ color: '#b91c1c', borderColor: '#fecaca' }}>{error}</div>}
+
+    <div className="card" style={{ padding: 0 }}>
+      <div className="table-scroll fixed-scroll-box"><table className="data-table campaign-table cm-table">
+        <thead><tr>
+          <th>{unit}</th><th>상태</th><th className="num">예산</th><th>운영 기간</th>
+          <th className="num">노출</th><th className="num">클릭</th><th className="num">CTR</th><th className="num">광고비</th><th className="num">전환</th><th className="num">전환당 비용</th>
+          <th>자동 일정</th><th>작업</th>
+        </tr></thead>
+        <tbody>
+          {loading && <tr><td colSpan={12} className="cm-empty">{unit} 불러오는 중...</td></tr>}
+          {!loading && !error && filtered.length === 0 && <tr><td colSpan={12} className="cm-empty">{rows.length ? '조건에 맞는 항목이 없습니다.' : `이 캠페인에 ${unit}가 없습니다.`}</td></tr>}
+          {!loading && filtered.map(ag => {
+            const m = ag.metrics;
+            const conv = m ? m.dbCount + m.purchases : 0;
+            const ctr = m && m.impressions ? (m.clicks / m.impressions) * 100 : 0;
+            const sched = scheduleSummary(ag);
+            return <tr key={ag.id}>
+              <td><strong>{ag.name}</strong>{ag.platform === 'google' && ag.cpcBid ? <div className="cm-muted">CPC 입찰 {won(ag.cpcBid)}</div> : null}</td>
+              <td><Badge tone={statusTone[ag.status]}>{statusLabel[ag.status]}</Badge></td>
+              <td className="num metric-emphasis" style={{ minWidth: 150 }}>
+                {editing === ag.id
+                  ? <BudgetEditor initial={ag.budget} budgetType={ag.budgetType} saving={saving} onSave={v => saveBudget(ag, v)} onCancel={() => setEditing(null)} />
+                  : <BudgetText budget={ag.budget} budgetType={ag.budgetType} budgetLevel={ag.budgetLevel} level="adset" />}
+              </td>
+              <td>{ag.startAt ? <>{formatDateTime(ag.startAt)}<br /><span className="cm-muted">{ag.endAt ? formatDateTime(ag.endAt) : '종료일 없음'}</span></> : <span className="cm-muted">캠페인 기간 따름</span>}</td>
+              <td className="num">{m ? m.impressions.toLocaleString() : '-'}</td>
+              <td className="num">{m ? m.clicks.toLocaleString() : '-'}</td>
+              <td className="num">{m ? `${ctr.toFixed(2)}%` : '-'}</td>
+              <td className="num">{m ? won(m.spend) : '-'}</td>
+              <td className="num">{m ? conv.toLocaleString() : '-'}</td>
+              <td className="num">{m && conv ? won(m.spend / conv) : '-'}</td>
+              <td>{sched || '-'}</td>
+              <td><div className="row-actions">
+                <button className="icon-btn" title={ag.status === 'on' ? '끄기' : '켜기'} disabled={!ag.capability.toggle || busy === ag.id} onClick={() => toggle(ag)}><Power size={15} /></button>
+                <button className="icon-btn" title={ag.capability.budgetEdit ? '예산 즉시 수정' : '이 단위에서는 예산을 수정할 수 없습니다'} disabled={!ag.capability.budgetEdit} onClick={() => setEditing(ag.id)}><Pencil size={14} /></button>
+                <button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!ag.capability.schedule} onClick={() => onSchedule(ag)}><CalendarClock size={15} /></button>
+              </div></td>
+            </tr>;
+          })}
+        </tbody>
+      </table></div>
+    </div>
+    <div className="footnote">성과는 위에서 고른 기간에 동기화된 데이터를 {unit} 단위로 합산한 값입니다(오늘 데이터는 다음 자동 동기화 후 반영). 상태·예산은 매체 API에서 바로 읽어 옵니다.{campaign.platform === 'google' ? ' 구글은 예산이 캠페인에만 있어 광고그룹 예산은 수정할 수 없습니다.' : ''}</div>
+  </div>;
+}
