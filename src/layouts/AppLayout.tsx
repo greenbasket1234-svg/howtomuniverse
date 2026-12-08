@@ -1,6 +1,6 @@
 import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
-import { OptionalTopFilterBar } from './OptionalTopFilterBar';
+import { AppTopbar } from './AppTopbar';
 import { RouteContentErrorBoundary } from './RouteContentErrorBoundary';
 import { GlobalActionModal } from '../components/GlobalActionModal';
 import { GlobalAdvertiserFilterScope } from './GlobalAdvertiserFilterScope';
@@ -23,17 +23,17 @@ function MenuSectionTabs({ pathname }: { pathname: string }) {
 //  └─ AppLayout            ← 이 컴포넌트
 //      ├─ Sidebar
 //      └─ MainArea
-//          ├─ OptionalTopFilterBar
+//          ├─ AppTopbar (경로 · 광고주 필터 · 메뉴 검색)
 //          └─ PageContent
 //              └─ RouteContentErrorBoundary
 //                  └─ Outlet
 export function AppLayout() {
   const { pathname } = useLocation();
   return (
-    <div className="app-shell">
+    <div className="app-shell hx-shell">
       <Sidebar />
       <div className="main-area">
-        <OptionalTopFilterBar />
+        <AppTopbar />
         <GlobalAdvertiserFilterScope />
         <div className="page-content">
           <div className="page-content-fade" key={pathname}>

@@ -8,6 +8,7 @@ import App from './App';
 import { runZeroStateMigration } from './utils/zeroStateMigration';
 import './index.css';
 import './control/control.css';
+import './styles/app-shell.css';
 
 runZeroStateMigration();
 
