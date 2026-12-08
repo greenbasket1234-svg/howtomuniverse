@@ -732,11 +732,11 @@ async function googleAdsMutate(customerId, resource, update, updateMask) {
   return data;
 }
 /** 캠페인 목록(캠페인 관리 화면용) - 예산·상태만 가볍게 조회합니다. */
-async function googleAdsListCampaigns(customerId) {
+async function googleAdsListCampaigns(customerId, { activeOnly = false } = {}) {
   const rows = await googleAdsSearch(customerId, `
     SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type,
            campaign_budget.amount_micros, campaign_budget.explicitly_shared
-    FROM campaign WHERE campaign.status != 'REMOVED'`);
+    FROM campaign WHERE ${activeOnly ? "campaign.status = 'ENABLED'" : "campaign.status != 'REMOVED'"}`);
   return rows.map(r => ({
     id: String(r.campaign?.id || ''), name: r.campaign?.name || '', status: r.campaign?.status || '',
     channelType: r.campaign?.advertisingChannelType || '',
@@ -884,15 +884,19 @@ async function metaListAdAccounts() {
  * accountId는 'act_XXXXXXXXX' 형식이어야 합니다.
  */
 /** 광고 계정의 캠페인 목록(이름/상태/예산)을 가져옵니다. */
-async function metaListCampaigns(accountId) {
+async function metaListCampaigns(accountId, { activeOnly = false } = {}) {
   const id = accountId.startsWith('act_') ? accountId : `act_${accountId}`;
   const data = await metaGraphGet(`/${id}/campaigns`, {
     fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,start_time,stop_time',
     limit: '200',
+    // 운영 중만 볼 때는 Meta에서부터 꺼진 캠페인을 빼고 받아옵니다(200개 제한에 꺼진 캠페인이 섞여 잘리지 않도록).
+    ...(activeOnly ? { effective_status: JSON.stringify(META_ACTIVE_STATUSES) } : {}),
   });
   return Array.isArray(data.data) ? data.data : [];
 }
 
+/** "운영 중만 보기"에서 쓰는 Meta effective_status 필터. 캠페인·광고세트 둘 다 받는 값만 넣습니다(없는 값을 넣으면 Meta가 요청을 거부함). */
+const META_ACTIVE_STATUSES = ['ACTIVE', 'IN_PROCESS', 'WITH_ISSUES'];
 function metaCampaignStatus(effectiveStatus) {
   if (effectiveStatus === 'ACTIVE') return 'on';
   if (effectiveStatus === 'PAUSED') return 'off';
@@ -4697,7 +4701,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       // 세트별 합계(GROUP BY)만 받아옵니다 - 세트 수만큼의 행만 오갑니다.
       const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') || '') ? q.get('from') : '';
       const toDate = /^\d{4}-\d{2}-\d{2}$/.test(q.get('to') || '') ? q.get('to') : '';
-      const withAdgroupMetrics = async (list) => {
+      const adgroupActiveOnly = q.get('status') === 'active';
+      const withAdgroupMetrics = async (allRows) => {
+        // status=active면 꺼진 세트는 빼고, 남은 세트의 성과만 DB에서 합산합니다.
+        const list = adgroupActiveOnly ? allRows.filter(item => item.status !== 'off') : allRows;
         if (!fromDate || !toDate || !pgPool || !list.length) return list;
         const sumSql = (table) => `SELECT adgroup_id, SUM(impressions)::float8 AS impressions, SUM(clicks)::float8 AS clicks, SUM(spend)::float8 AS spend,
             SUM(db_count)::float8 AS db_count, SUM(purchases)::float8 AS purchases, SUM(revenue)::float8 AS revenue
@@ -4720,6 +4727,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           const data = await metaGraphGet(`/${campaignId}/adsets`, {
             fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,bid_amount,optimization_goal,start_time,end_time',
             limit: '200',
+            ...(adgroupActiveOnly ? { effective_status: JSON.stringify(META_ACTIVE_STATUSES) } : {}),
           });
           const adsets = (data.data || []).map(s => {
             // 캠페인 예산(CBO)을 쓰면 세트에는 예산이 없습니다 - 이때 세트 예산 수정은 막습니다.
@@ -6455,6 +6463,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         ? await pgPool.query(`SELECT id, name FROM advertisers WHERE tenant_id = $1`, [tenantId])
         : await pgPool.query(`SELECT id, name FROM advertisers WHERE tenant_id = $1 AND id::text = ANY($2::text[])`, [tenantId, requester.advertiserIds]);
       const scopedAdvertiserIds = new Set(advRes.rows.map(a => a.id));
+      // status=active면 꺼진(OFF) 캠페인은 빼고 돌려줍니다. 화면은 기본으로 운영 중만 보고, "꺼진 캠페인 보기"를 누를 때만 status=all로 다시 부릅니다.
+      const activeOnly = new URL(req.url, 'http://x').searchParams.get('status') === 'active';
       const metaAccRes = await pgPool.query(`SELECT advertiser_id, account_id FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND status='connected'`, [tenantId]);
       const naverAccRes = await pgPool.query(`SELECT advertiser_id, account_id, api_key_encrypted, secret_key_encrypted FROM media_accounts WHERE tenant_id=$1 AND channel='naver' AND status='connected'`, [tenantId]);
       const advNameMap = new Map(advRes.rows.map(a => [a.id, a.name]));
@@ -6463,7 +6473,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         for (const acc of metaAccRes.rows) {
           if (!acc.account_id || !scopedAdvertiserIds.has(acc.advertiser_id)) continue;
           try {
-            const campaignRows = await metaListCampaigns(acc.account_id);
+            const campaignRows = await metaListCampaigns(acc.account_id, { activeOnly });
             // 캠페인 행만 반환합니다. 광고세트는 ▶ 펼치기 시 /api/campaigns/adgroups로 별도 로드합니다.
             for (const c of campaignRows) {
               // 캠페인 예산(CBO)이 없으면 예산은 광고세트마다 따로 있습니다(ABO) - 이때는 캠페인 예산 수정을 막고 세트에서 수정합니다.
@@ -6514,7 +6524,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           if (!acc.account_id || !scopedAdvertiserIds.has(acc.advertiser_id)) continue;
           try {
             const customerId = normalizeGoogleCustomerId(acc.account_id);
-            const rows = await googleAdsListCampaigns(customerId);
+            const rows = await googleAdsListCampaigns(customerId, { activeOnly });
             for (const c of rows) {
               if (!c.id) continue;
               campaigns.push({
@@ -6532,7 +6542,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           } catch (error) { console.error('[campaigns] 구글 캠페인 조회 실패:', error?.message || error); }
         }
       }
-      return sendJson(res, 200, campaigns);
+      return sendJson(res, 200, activeOnly ? campaigns.filter(c => c.status !== 'off') : campaigns);
     }
 
     if (req.method === 'PUT' && pathname === '/api/campaigns') {

@@ -82,25 +82,23 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'on' | 'off'>('all');
+  // 기본은 운영 중인 세트만 불러옵니다. 캠페인 자체가 꺼져 있으면 세트도 다 꺼져 있으므로 처음부터 전부 보여줍니다.
+  const [showOff, setShowOff] = useState(campaign.status === 'off');
   const [editing, setEditing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = () => {
     setLoading(true); setError('');
-    const q = new URLSearchParams({ campaignId: campaign.id, channel: campaign.platform, advertiserId: campaign.advertiserId, from: range.from, to: range.to });
+    const q = new URLSearchParams({ campaignId: campaign.id, channel: campaign.platform, advertiserId: campaign.advertiserId, from: range.from, to: range.to, status: showOff ? 'all' : 'active' });
     apiFetch<AdGroupRow[]>(`/campaigns/adgroups?${q.toString()}`)
       .then(r => setRows(r || []))
       .catch(e => { setRows([]); setError(e instanceof Error ? e.message : `${unit} 목록을 불러오지 못했습니다.`); })
       .finally(() => setLoading(false));
   };
-  useEffect(load, [campaign.id, campaign.platform, campaign.advertiserId, range.from, range.to]);
+  useEffect(load, [campaign.id, campaign.platform, campaign.advertiserId, range.from, range.to, showOff]);
 
-  const filtered = useMemo(() => rows.filter(r =>
-    (statusFilter === 'all' || (statusFilter === 'on' ? r.status === 'on' : r.status !== 'on')) &&
-    r.name.toLowerCase().includes(query.toLowerCase())
-  ), [rows, query, statusFilter]);
+  const filtered = useMemo(() => rows.filter(r => r.name.toLowerCase().includes(query.toLowerCase())), [rows, query]);
 
   const totals = useMemo(() => rows.reduce((t, r) => {
     const m = r.metrics; if (!m) return t;
@@ -154,7 +152,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
     <MetricsDateBar />
 
     <div className="summary-grid summary-grid-compact">
-      <div className="summary-card"><div className="summary-card-label">{unit}</div><div className="summary-card-value">{rows.length}</div></div>
+      <div className="summary-card"><div className="summary-card-label">{showOff ? `전체 ${unit}` : `${unit} (운영 중)`}</div><div className="summary-card-value">{rows.length}</div></div>
       <div className="summary-card"><div className="summary-card-label">운영 중</div><div className="summary-card-value text-success">{onCount}</div></div>
       <div className="summary-card"><div className="summary-card-label">기간 광고비</div><div className="summary-card-value">{won(totals.spend)}</div></div>
       <div className="summary-card"><div className="summary-card-label">기간 전환</div><div className="summary-card-value">{totals.conv.toLocaleString()}</div></div>
@@ -162,12 +160,11 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
 
     <div className="card compact-card">
       <div className="filter-row">
-        <select className="select-control" value={statusFilter} onChange={e => setStatusFilter(e.target.value as 'all' | 'on' | 'off')}>
-          <option value="all">전체 상태</option><option value="on">운영 중</option><option value="off">중지·기타</option>
-        </select>
         <div className="campaign-search-box"><Search size={14} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder={`${unit}명 검색`} /></div>
+        <button type="button" className={`btn cm-off-toggle${showOff ? ' is-on' : ''}`} aria-pressed={showOff} disabled={loading} onClick={() => setShowOff(!showOff)}><span className="cm-switch" aria-hidden />꺼진 {unit}도 보기</button>
         <button className="btn" onClick={load} disabled={loading}><RefreshCw size={14} />새로고침</button>
       </div>
+      {!showOff && <div className="footnote" style={{ margin: '8px 0 0' }}>운영 중인 {unit}만 보여주고 있습니다. 꺼진 {unit}는 "꺼진 {unit}도 보기"를 켰을 때만 불러옵니다.</div>}
     </div>
 
     {error && <div className="card" style={{ color: '#b91c1c', borderColor: '#fecaca' }}>{error}</div>}
@@ -181,7 +178,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
         </tr></thead>
         <tbody>
           {loading && <tr><td colSpan={12} className="cm-empty">{unit} 불러오는 중...</td></tr>}
-          {!loading && !error && filtered.length === 0 && <tr><td colSpan={12} className="cm-empty">{rows.length ? '조건에 맞는 항목이 없습니다.' : `이 캠페인에 ${unit}가 없습니다.`}</td></tr>}
+          {!loading && !error && filtered.length === 0 && <tr><td colSpan={12} className="cm-empty">{rows.length ? '조건에 맞는 항목이 없습니다.' : showOff ? `이 캠페인에 ${unit}가 없습니다.` : <>운영 중인 {unit}가 없습니다. <button type="button" className="cm-name-link" style={{ color: '#2563eb' }} onClick={() => setShowOff(true)}>꺼진 {unit} 불러오기</button></>}</td></tr>}
           {!loading && filtered.map(ag => {
             const m = ag.metrics;
             const conv = m ? m.dbCount + m.purchases : 0;

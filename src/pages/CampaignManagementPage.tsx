@@ -19,14 +19,19 @@ import { splitHighLowPerformers } from '../utils/performanceScoring';
 import { ADSET_PLATFORMS, BudgetEditor, BudgetText, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
+const SHOW_OFF_KEY='howtom-campaigns-show-off';
 type ScheduleTarget = { targetType:'campaign'|'adset'; id:string; name:string; channel:string; advertiserId:string; allowBudget:boolean };
 export function CampaignManagementPage() {
   const [rows,setRows] = useState<Campaign[]>([]);
   const [loaded,setLoaded] = useState(false);
   const [campaignError,setCampaignError]=useState('');
   const [advertisers]=useAdvertisers();
-  const reloadCampaigns=()=>{setCampaignError('');apiFetch<Campaign[]>('/campaigns').then(live=>setRows(live||[])).catch(error=>{setRows([]);setCampaignError(error instanceof Error?error.message:String(error))}).finally(()=>setLoaded(true));};
-  useEffect(()=>{reloadCampaigns();},[]);
+  // 기본은 운영 중인 캠페인만 불러옵니다. 꺼진 캠페인이 너무 많아서, "꺼진 캠페인도 보기"를 켰을 때만 서버에서 함께 불러옵니다.
+  const [showOff,setShowOffState] = useState(()=>{try{return sessionStorage.getItem(SHOW_OFF_KEY)==='1';}catch{return false;}});
+  const setShowOff=(v:boolean)=>{setShowOffState(v);try{sessionStorage.setItem(SHOW_OFF_KEY,v?'1':'0');}catch{}};
+  const [campaignsLoading,setCampaignsLoading] = useState(false);
+  const reloadCampaigns=()=>{setCampaignError('');setCampaignsLoading(true);apiFetch<Campaign[]>(`/campaigns?status=${showOff?'all':'active'}`).then(live=>setRows(live||[])).catch(error=>{setRows([]);setCampaignError(error instanceof Error?error.message:String(error))}).finally(()=>{setLoaded(true);setCampaignsLoading(false);});};
+  useEffect(()=>{reloadCampaigns();},[showOff]);
   // 예약 작업(AI 자동화 → 예약 작업)에 저장된 캠페인 ON/OFF 규칙을 함께 불러옵니다 -
   // 예전엔 이 화면의 "일정 설정"이 로컬 상태에만 저장되고 서버에 전혀 반영되지 않았습니다.
   const [autoRules,setAutoRules]=useState<AutomationRule[]>([]);
@@ -61,6 +66,8 @@ export function CampaignManagementPage() {
     const [p,...rest]=drillKey.split('~'); const id=rest.join('~');
     return rows.find(r=>r.platform===p&&r.id===id)||null;
   },[drillKey,rows]);
+  // 주소로 바로 들어온 캠페인이 꺼진 캠페인이라 목록에 없으면, 꺼진 캠페인까지 불러와서 다시 찾습니다.
+  useEffect(()=>{if(drillKey&&loaded&&!campaignsLoading&&!drillCampaign&&!showOff&&!campaignError)setShowOff(true);},[drillKey,loaded,campaignsLoading,drillCampaign,showOff,campaignError]);
   const openCampaign=(c:Campaign)=>{const next=new URLSearchParams(searchParams);next.set('campaign',`${c.platform}~${c.id}`);setSearchParams(next);window.scrollTo({top:0});};
   const closeCampaign=()=>{const next=new URLSearchParams(searchParams);next.delete('campaign');setSearchParams(next);};
 
@@ -152,7 +159,7 @@ export function CampaignManagementPage() {
 
     {campaignError&&<div className="card" style={{color:'#b91c1c',borderColor:'#fecaca'}}>{campaignError}</div>}
     <div className="summary-grid summary-grid-compact">
-      <div className="summary-card"><div className="summary-card-label">전체 캠페인</div><div className="summary-card-value">{stats.total}</div></div>
+      <div className="summary-card"><div className="summary-card-label">{showOff?'전체 캠페인':'불러온 캠페인 (운영 중)'}</div><div className="summary-card-value">{stats.total}</div></div>
       <div className="summary-card"><div className="summary-card-label">운영 중</div><div className="summary-card-value text-success">{stats.on}</div></div>
       <div className="summary-card"><div className="summary-card-label">예약 대기</div><div className="summary-card-value text-accent">{stats.scheduled}</div></div>
       <div className="summary-card"><div className="summary-card-label">확인 필요</div><div className="summary-card-value text-danger">{stats.issue}</div></div>
@@ -163,8 +170,10 @@ export function CampaignManagementPage() {
         {matchedAdvertiser && <span className="footnote" style={{margin:0}}>상단 검색에서 변경 가능</span>}
         <select value={platform} onChange={e=>setPlatform(e.target.value as any)} className="select-control"><option value="all">전체 매체</option>{platforms.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>
         <div className="campaign-search-box"><Search size={14}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="캠페인명 검색"/></div>
-        <button className="btn" onClick={reloadCampaigns}><RefreshCw size={14}/>동기화</button>
+        <button type="button" className={`btn cm-off-toggle${showOff?' is-on':''}`} aria-pressed={showOff} disabled={campaignsLoading} onClick={()=>setShowOff(!showOff)}><span className="cm-switch" aria-hidden/>꺼진 캠페인도 보기</button>
+        <button className="btn" onClick={reloadCampaigns} disabled={campaignsLoading}><RefreshCw size={14}/>{campaignsLoading?'불러오는 중':'동기화'}</button>
       </div>
+      {!showOff&&<div className="footnote" style={{margin:'8px 0 0'}}>운영 중인 캠페인만 보여주고 있습니다. 꺼진 캠페인은 "꺼진 캠페인도 보기"를 켰을 때만 불러옵니다.</div>}
     </div>
 
     <div className="card" style={{padding:0}}>
@@ -180,6 +189,7 @@ export function CampaignManagementPage() {
         <td><Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge></td>
         <td className="cm-muted">{formatSyncTime(r.lastSyncedAt)}</td>
         <td><div className="row-actions"><button className="icon-btn" title={r.status==='on'?'끄기':'켜기'} disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={15}/></button><button className="icon-btn" title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} disabled={!r.capability.budgetEdit} onClick={()=>setEditingBudget(`${r.platform}~${r.id}`)}><Pencil size={14}/></button><button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}><CalendarClock size={15}/></button><button className="icon-btn" title="업로드" disabled={!r.capability.upload}><Upload size={15}/></button>{r.platform==='naver' && <Link className="icon-btn" title="네이버 검색광고 관리" to="/search-ads/naver"><ExternalLink size={15}/></Link>}{r.platform==='meta' && <Link className="icon-btn" title="메타 광고 관리" to="/meta-ads"><ExternalLink size={15}/></Link>}</div></td></tr>;})}
+        {loaded&&!campaignsLoading&&filtered.length===0&&<tr><td colSpan={10} className="cm-empty">{showOff?'캠페인이 없습니다.':<>운영 중인 캠페인이 없습니다. <button type="button" className="cm-name-link" style={{color:'#2563eb'}} onClick={()=>setShowOff(true)}>꺼진 캠페인 불러오기</button></>}</td></tr>}
       </tbody></table></div>
     </div>
 

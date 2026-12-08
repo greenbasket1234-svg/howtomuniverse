@@ -26,3 +26,10 @@
 .cm-campaign-actions{display:flex;align-items:center;gap:10px}
 .cm-campaign-budget{font-weight:700;color:#1e293b}
 .cm-empty{text-align:center;padding:18px 8px !important;color:#94a3b8}
+/* "꺼진 캠페인도 보기" 스위치 버튼 */
+.btn.cm-off-toggle{gap:8px;font-weight:650}
+.cm-switch{position:relative;width:30px;height:17px;border-radius:999px;background:#cbd5e1;transition:background .15s;flex-shrink:0}
+.cm-switch::after{content:'';position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;transition:transform .15s}
+.btn.cm-off-toggle.is-on{border-color:#93c5fd;background:#eff6ff;color:#1d4ed8}
+.btn.cm-off-toggle.is-on .cm-switch{background:#2563eb}
+.btn.cm-off-toggle.is-on .cm-switch::after{transform:translateX(13px)}
