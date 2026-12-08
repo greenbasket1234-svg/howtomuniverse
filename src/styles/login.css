@@ -69,3 +69,10 @@
   .hx-login-features{grid-template-columns:1fr;gap:20px}
   .hx-login-main{padding:40px 24px}
 }
+
+/* 회원가입·비밀번호 찾기 화면 공통 */
+.hx-login-success{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:8px;background:#ecfdf3;border:1px solid #bbf7d0;color:#166534;font-size:14px;line-height:1.55}
+.hx-login-success svg{flex-shrink:0;margin-top:2px}
+.hx-login-switch{margin:4px 0 0;text-align:center;font-size:13.5px;color:#6b7280}
+.hx-login-switch button{border:0;background:none;padding:0;font:inherit;color:#3b5bdb;font-weight:600;cursor:pointer}
+.hx-login-switch button:hover{color:#2b44b0;text-decoration:underline}

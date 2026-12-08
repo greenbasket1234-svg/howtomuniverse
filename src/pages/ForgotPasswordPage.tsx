@@ -1,7 +1,7 @@
 import { FormEvent, useState } from 'react';
-import { Mail, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { HowtomUniverseLogo } from '../components/HowtomUniverseLogo';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { publicAuthApi } from '../control/teamApi';
+import { AuthLayout } from './AuthLayout';
 
 export function ForgotPasswordPage({ onSwitchToLogin }: { onSwitchToLogin: () => void }) {
   const [email, setEmail] = useState('');
@@ -24,46 +24,37 @@ export function ForgotPasswordPage({ onSwitchToLogin }: { onSwitchToLogin: () =>
   };
 
   return (
-    <div className="space-login">
-      <div className="space-login-stars" aria-hidden="true"><i className="layer-far" /><i className="layer-mid" /><i className="layer-near" /></div>
-      <div className="space-login-orbits" aria-hidden="true"><i className="orbit-1" /><i className="orbit-2" /></div>
-      <div className="space-login-earth-wrap" aria-hidden="true">
-        <div className="space-login-earth-atmosphere" />
-        <div className="space-login-earth-body">
-          <div className="space-login-earth-continents" /><div className="space-login-earth-clouds" /><div className="space-login-earth-citylights" /><div className="space-login-earth-sunflare" /><div className="space-login-earth-rim" />
+    <AuthLayout>
+      {done ? (
+        <div className="hx-login-form">
+          <div className="hx-login-head">
+            <h2>요청 접수 완료</h2>
+          </div>
+          <div className="hx-login-success" role="status">
+            <CheckCircle2 size={18} aria-hidden="true" />
+            <span>요청이 접수되었습니다. 관리자가 확인 후 새 비밀번호를 직접 전달해 드립니다.</span>
+          </div>
+          <button type="button" className="hx-login-submit" onClick={onSwitchToLogin}>로그인 화면으로</button>
         </div>
-      </div>
-
-      <div className="space-login-card">
-        <div className="space-login-logo"><HowtomUniverseLogo theme="dark" /></div>
-
-        {done ? (
-          <div className="space-login-form">
-            <div className="space-login-notice" style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-              <CheckCircle2 size={18} />
-              <span>요청이 접수되었습니다. 아직 이메일 발송 연동 전이라, 관리자가 확인 후 새 비밀번호를 직접 전달해드립니다.</span>
-            </div>
-            <button className="space-login-submit" onClick={onSwitchToLogin}>로그인 화면으로</button>
+      ) : (
+        <form className="hx-login-form" onSubmit={submit}>
+          <div className="hx-login-head">
+            <h2>비밀번호 찾기</h2>
+            <p>가입한 이메일을 입력하시면 관리자가 확인 후 새 비밀번호를 직접 전달해 드립니다.</p>
           </div>
-        ) : (
-          <form className="space-login-form" onSubmit={submit}>
-            <div className="space-login-field">
-              <Mail size={18} />
-              <input type="email" required autoFocus autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} placeholder="가입한 이메일" />
-            </div>
 
-            {error && <div className="space-login-error"><AlertTriangle size={15} /><span>{error}</span></div>}
+          <label className="hx-login-field">
+            <span>이메일</span>
+            <input type="email" required autoFocus autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} placeholder="가입한 이메일" />
+          </label>
 
-            <button type="submit" className="space-login-submit" disabled={loading}>{loading ? '요청 중...' : '비밀번호 재설정 요청'}</button>
-          </form>
-        )}
+          {error && <div className="hx-login-error" role="alert"><AlertTriangle size={15} aria-hidden="true" /><span>{error}</span></div>}
 
-        {!done && (
-          <div className="space-login-notice">
-            아직 이메일 발송 연동 전이라, 요청 접수 후 관리자가 직접 새 비밀번호를 전달해드립니다. <button type="button" className="space-login-linkbtn" onClick={onSwitchToLogin}>로그인으로 돌아가기</button>
-          </div>
-        )}
-      </div>
-    </div>
+          <button type="submit" className="hx-login-submit" disabled={loading}>{loading ? '요청 중...' : '비밀번호 재설정 요청'}</button>
+
+          <p className="hx-login-switch"><button type="button" onClick={onSwitchToLogin}>로그인으로 돌아가기</button></p>
+        </form>
+      )}
+    </AuthLayout>
   );
 }
