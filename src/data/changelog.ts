@@ -24,6 +24,15 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-08-auto-sync-twice',
+    date: '2026-12-08', time: '17:40', type: '변경', area: '광고계정 연동',
+    title: '전체 자동 동기화를 하루 5회에서 2회로 변경',
+    details: [
+      '자동 동기화 시각을 한국시간 7·9·14·17·19시에서 9시와 18시로 줄였습니다.',
+      'DB(Neon)를 깨우는 횟수와 전송량을 줄이기 위한 조치입니다. 필요하면 광고계정 화면에서 수동 동기화를 할 수 있습니다.',
+    ],
+  },
+  {
     id: '2026-12-08-db-transfer-cut',
     date: '2026-12-08', time: '17:20', type: '수정', area: '서버·데이터베이스',
     title: 'DB 전송량 과다로 인한 할당량 초과 오류 대응',
