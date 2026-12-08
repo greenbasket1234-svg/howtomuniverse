@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Bot, CheckCircle2, Database, FileText, Megaphone, MousePointerClick, Search, Sparkles, Target, TrendingUp, WalletCards } from 'lucide-react';
+import { Bot, CheckCircle2, Database, FileText, Image as ImageIcon, Megaphone, MousePointerClick, Search, Sparkles, Target, TrendingUp, WalletCards } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { useAuth } from '../context/AuthContext';
@@ -231,7 +231,7 @@ export function UniverseHomePage(){
             <span className={`home-rank-badge r${i+1}`}>{i+1}</span>
             {item.row.thumbnailUrl
               ? <img className="home-scroll-thumb" src={item.row.thumbnailUrl} alt="" onError={e=>{(e.target as HTMLImageElement).style.display='none';}}/>
-              : <span className="home-scroll-thumb-empty">📷</span>}
+              : <span className="home-scroll-thumb-empty"><ImageIcon size={15} aria-hidden="true"/></span>}
             <span className="home-scroll-name">{item.row.adName}<span className="home-scroll-adv">{item.row.advertiserName}</span></span>
             <div className="home-scroll-kpi">
               <span>CTR<em>{item.ctr.toFixed(1)}%</em></span>
@@ -248,7 +248,7 @@ export function UniverseHomePage(){
             <span className="home-rank-badge" style={{background:'#fef2f2',color:'#dc2626'}}>{i+1}</span>
             {item.row.thumbnailUrl
               ? <img className="home-scroll-thumb" src={item.row.thumbnailUrl} alt="" onError={e=>{(e.target as HTMLImageElement).style.display='none';}}/>
-              : <span className="home-scroll-thumb-empty">📷</span>}
+              : <span className="home-scroll-thumb-empty"><ImageIcon size={15} aria-hidden="true"/></span>}
             <span className="home-scroll-name">{item.row.adName}<span className="home-scroll-adv">{item.row.advertiserName}</span></span>
             <div className="home-scroll-kpi">
               <span>CTR<em className="bad">{item.ctr.toFixed(1)}%</em></span>

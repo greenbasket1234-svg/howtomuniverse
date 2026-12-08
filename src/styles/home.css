@@ -1,0 +1,125 @@
+/* =====================================================================
+   본문 고급화 (2026-12): Pretendard 글꼴, 홈 대시보드 카드·지표·기간 선택
+   - 글꼴은 index.html에서 Pretendard 웹폰트를 불러옵니다.
+   - 홈(.home-dashboard-v14)과 공통 기간 선택 바(.metrics-date-bar)를 다듬습니다.
+   ===================================================================== */
+:root{
+  --hx-font:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Segoe UI",Roboto,sans-serif;
+  --hx-num-font:"Pretendard Variable",Pretendard,Inter,-apple-system,"Segoe UI",sans-serif;
+  --hx-ink:#0f172a;
+  --hx-ink-2:#334155;
+  --hx-ink-3:#64748b;
+  --hx-ink-4:#94a3b8;
+  --hx-card-line:#e6e8ec;
+  --hx-card-shadow:0 1px 2px rgba(15,23,42,.04),0 1px 3px rgba(15,23,42,.03);
+}
+body,button,input,select,textarea{font-family:var(--hx-font)}
+.hx-shell .page-content{letter-spacing:-.005em;color:var(--hx-ink)}
+.hx-shell .page-content :is(h1,h2,h3){color:var(--hx-ink);letter-spacing:-.02em}
+.hx-shell :is(.num,table td.num,.home-dashboard-kpi>strong){font-family:var(--hx-num-font);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+
+/* ---------- 기간 선택 바(여러 화면 공통) ---------- */
+.hx-shell .metrics-date-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;margin:0 0 20px!important;
+}
+.hx-shell .metrics-date-presets{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:10px;background:#eef0f3}
+.hx-shell .metrics-date-presets .tiny-filter{
+  height:32px;padding:0 12px;border:0!important;border-radius:8px!important;background:transparent!important;box-shadow:none!important;
+  color:var(--hx-ink-3)!important;font-size:13px!important;font-weight:500!important;cursor:pointer;
+}
+.hx-shell .metrics-date-presets .tiny-filter:hover{color:var(--hx-ink)!important}
+.hx-shell .metrics-date-presets .tiny-filter.active{background:#fff!important;color:var(--hx-ink)!important;font-weight:600!important;box-shadow:0 1px 2px rgba(15,23,42,.08),0 0 0 1px rgba(15,23,42,.04)!important}
+.hx-shell .metrics-date-bar .date-range-trigger,.hx-shell .metrics-date-bar>button,.hx-shell .metrics-date-bar>div:last-child>button{border-radius:10px}
+
+/* ---------- 홈 머리말 ---------- */
+.hx-shell .home-dashboard-header-v14{margin-bottom:20px;padding:0}
+.hx-shell .home-dashboard-header-v14 h1{font-size:24px!important;font-weight:700;letter-spacing:-.025em}
+.hx-shell .home-dashboard-header-v14 p{font-size:14px;color:var(--hx-ink-3);margin-top:6px}
+.hx-shell .home-advertiser-select span{font-size:13px;font-weight:500;color:var(--hx-ink-3)}
+.hx-shell .home-advertiser-select select{min-width:180px;height:38px;border-radius:10px}
+
+/* ---------- 홈 핵심 지표 ----------
+   7개 지표를 카드 7개 대신 한 장의 패널 안에 칸으로 나눠 보여줍니다(여백이 줄고 정돈돼 보입니다). */
+.hx-shell .home-dashboard-kpis-v14{
+  display:grid!important;grid-template-columns:minmax(170px,1.45fr) repeat(6,minmax(0,1fr))!important;gap:0!important;margin-bottom:16px;
+  background:#fff!important;border:1px solid var(--hx-card-line);border-radius:14px;box-shadow:var(--hx-card-shadow);overflow:hidden;
+}
+.hx-shell .home-dashboard-kpis-v14 .home-dashboard-kpi,
+.hx-shell .home-dashboard-kpis-v14 .home-dashboard-kpi.home-kpi-featured{
+  position:relative;min-width:0;min-height:0;padding:18px 18px 16px;gap:8px;border:0!important;border-radius:0!important;
+  background:#fff;box-shadow:1px 0 0 #eef0f3,0 1px 0 #eef0f3!important;transform:none!important;
+  transition:background-color .15s ease;
+}
+.hx-shell .home-dashboard-kpis-v14 .home-dashboard-kpi:hover{background:#f8fafc}
+.hx-shell .home-dashboard-kpis-v14 .home-dashboard-kpi.home-kpi-featured::before{
+  content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--hx-accent);
+}
+.hx-shell .home-dashboard-kpis-v14 .home-dashboard-kpi>.home-kpi-label{font-size:13px;font-weight:500;color:var(--hx-ink-3);gap:6px}
+.hx-shell .home-dashboard-kpis-v14 .home-kpi-label>svg{width:14px;height:14px;color:var(--hx-ink-4)}
+.hx-shell .home-dashboard-kpis-v14 .home-kpi-featured .home-kpi-label>svg{color:var(--hx-accent)}
+.hx-shell .home-dashboard-kpis-v14 .home-dashboard-kpi>strong{font-size:clamp(19px,1.55vw,24px);font-weight:700;line-height:1.2;color:var(--hx-ink);letter-spacing:-.025em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hx-shell .home-dashboard-kpis-v14 .home-dashboard-kpi>em{font-style:normal;font-size:12px;min-width:0}
+/* 기간은 위쪽 기간 선택 바에 이미 보이므로 첫 칸에만 한 번 표시합니다. */
+.hx-shell .home-dashboard-kpis-v14 .home-dashboard-kpi:not(.home-kpi-featured)>em{visibility:hidden}
+.hx-shell .home-dashboard-kpis-v14 .home-dashboard-kpi>em small{display:block;font-size:11.5px;font-weight:500;color:var(--hx-ink-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+@media (max-width:1280px){.hx-shell .home-dashboard-kpis-v14{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
+@media (max-width:760px){.hx-shell .home-dashboard-kpis-v14{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+
+/* ---------- 홈 카드 ---------- */
+.hx-shell .home-dashboard-v14 :is(.home-dashboard-card,.home-channel-perf-card){
+  border-radius:14px!important;border:1px solid var(--hx-card-line)!important;box-shadow:var(--hx-card-shadow)!important;padding:20px 22px!important;
+}
+.hx-shell .home-dashboard-v14 .home-dashboard-main-row-v14,.hx-shell .home-dashboard-v14 .home-bottom-grid-v14{gap:16px}
+.hx-shell .home-dashboard-v14 .home-card-head{margin-bottom:14px!important;padding:0!important;border:0!important;min-height:0!important}
+.hx-shell .home-dashboard-v14 .home-card-head h2{font-size:15px!important;font-weight:600;color:var(--hx-ink);letter-spacing:-.015em}
+.hx-shell .home-dashboard-v14 .home-card-head small{display:block;margin-top:3px;font-size:12.5px;color:var(--hx-ink-3)}
+.hx-shell .home-dashboard-v14 .home-card-more{font-size:13px;font-weight:500;color:var(--hx-ink-3);text-decoration:none}
+.hx-shell .home-dashboard-v14 .home-card-more:hover{color:var(--hx-accent)}
+
+/* 광고 성과 요약: 3열 지표를 구분선이 있는 표 형태로 */
+.hx-shell .home-dashboard-v14 .home-summary-numbers{gap:0!important;padding:0!important;border-top:1px solid #eef0f3}
+.hx-shell .home-dashboard-v14 .home-summary-numbers>div{padding:14px 4px 14px 0;border-bottom:1px solid #eef0f3;display:flex;flex-direction:column;gap:4px;min-width:0}
+.hx-shell .home-dashboard-v14 .home-summary-numbers>div:nth-last-child(-n+3){border-bottom:0;padding-bottom:2px}
+.hx-shell .home-dashboard-v14 .home-summary-numbers small{font-size:12.5px;font-weight:500;color:var(--hx-ink-3)}
+.hx-shell .home-dashboard-v14 .home-summary-numbers>div>div{font-family:var(--hx-num-font);font-size:19px!important;font-weight:650!important;letter-spacing:-.02em;color:var(--hx-ink);font-variant-numeric:tabular-nums}
+
+/* 최근 동기화 */
+.hx-shell .home-dashboard-v14 .home-sync-list{padding:0;gap:0}
+.hx-shell .home-dashboard-v14 .home-sync-row{background:transparent;border-radius:0;padding:11px 0;border-bottom:1px solid #eef0f3}
+.hx-shell .home-dashboard-v14 .home-sync-row:last-child{border-bottom:0}
+.hx-shell .home-dashboard-v14 .home-sync-chip{border-radius:6px;font-size:12px;font-weight:600;padding:2px 8px}
+.hx-shell .home-dashboard-v14 .home-sync-time{font-size:13px;color:var(--hx-ink-3);font-variant-numeric:tabular-nums}
+
+/* 빈 상태 */
+.hx-shell .home-dashboard-v14 .home-empty-data{color:var(--hx-ink-4)}
+.hx-shell .home-dashboard-v14 .home-empty-data b{font-size:14px;font-weight:600;color:var(--hx-ink-2)}
+.hx-shell .home-dashboard-v14 .home-empty-data a{font-size:13px;font-weight:500}
+
+/* 매체별 성과 표 */
+.hx-shell .home-dashboard-v14 .home-channel-table{width:100%;border-collapse:collapse}
+.hx-shell .home-dashboard-v14 .home-channel-table th{padding:10px 12px;text-align:right}
+.hx-shell .home-dashboard-v14 .home-channel-table th:first-child,.hx-shell .home-dashboard-v14 .home-channel-table td:first-child{text-align:left}
+.hx-shell .home-dashboard-v14 .home-channel-table td{padding:13px 12px;font-size:13.5px}
+.hx-shell .home-dashboard-v14 .home-channel-table td.positive{color:#15803d;font-weight:600}
+.hx-shell .home-dashboard-v14 .home-channel-table td.warn{color:#b45309;font-weight:600}
+
+/* 빠른 메뉴 */
+.hx-shell .home-quick-menu-v14{border-radius:14px;border-color:var(--hx-card-line);box-shadow:var(--hx-card-shadow)}
+.hx-shell .home-quick-menu-v14>a{min-height:56px;font-size:13px;font-weight:500;color:var(--hx-ink-2);border-color:#eef0f3}
+.hx-shell .home-quick-menu-v14>a svg{color:var(--hx-ink-4)}
+.hx-shell .home-quick-menu-v14>a:hover{background:#f8fafc;color:var(--hx-ink)}
+.hx-shell .home-quick-menu-v14>a:hover svg{color:var(--hx-accent)}
+
+/* 순위 목록 */
+.hx-shell .home-dashboard-v14 :is(.home-mini-row,.home-scroll-row){border-color:#eef0f3}
+.hx-shell .home-dashboard-v14 .home-rank-badge{border-radius:6px;background:#f1f5f9;color:var(--hx-ink-2);font-weight:600}
+.hx-shell .home-dashboard-v14 .home-rank-badge.r1{background:var(--hx-accent-soft);color:var(--hx-accent-strong)}
+.hx-shell .home-dashboard-v14 .home-scroll-thumb-empty{display:inline-flex;align-items:center;justify-content:center;background:#f1f5f9;color:var(--hx-ink-4);border-radius:6px}
+
+/* 화면 폭이 좁아 AI 추천 카드가 한 줄을 다 차지할 때는 빈 공간이 크게 남지 않도록 높이를 줄입니다. */
+@media (max-width:1500px){
+  .hx-shell .home-dashboard-main-row-v14 .insight-card{min-height:0!important}
+  .hx-shell .home-dashboard-main-row-v14 .insight-card .home-empty-data{min-height:110px}
+}

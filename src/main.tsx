@@ -11,6 +11,7 @@ import './control/control.css';
 import './styles/app-shell.css';
 import './styles/pages.css';
 import './styles/login.css';
+import './styles/home.css';
 
 runZeroStateMigration();
 
