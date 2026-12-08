@@ -52,6 +52,7 @@ body{font-family:var(--hx-font);color:var(--hx-text);-webkit-font-smoothing:anti
 
 .hx-brand-row{display:flex;align-items:center;gap:6px;padding:2px 2px 14px}
 .hx-sidebar.is-collapsed .hx-brand-row{flex-direction:column;gap:10px}
+.hx-brand-link,.hx-brand-link:hover,.hx-brand-link *,.hx-mobilebar-brand *{text-decoration:none!important}
 .hx-brand-link{display:flex;align-items:center;text-decoration:none;color:inherit;min-width:0;flex:1;border-radius:8px;padding:4px}
 .hx-sidebar.is-collapsed .hx-brand-link{flex:none}
 .hx-sidebar :focus-visible{outline-color:var(--hx-sb-accent)!important}

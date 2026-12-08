@@ -26,7 +26,10 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
 
   // 광고주 계정: tier 1(VIEW) → 기본 운영 데이터, tier 2(INSIGHT) → 분석·AI·자동화, tier 3(CONTENT PRO) → 콘텐츠
   const advertiserGroups = useMemo((): UniverseMenuGroup[] => {
-    const tier = user?.tier ?? 0;
+    // 구독이 아직 설정되지 않은 광고주(등급 0·미설정)도 기본 운영 메뉴(VIEW 수준)는 보여줍니다.
+    // 그렇지 않으면 홈에서는 데이터가 보이는데 좌측 메뉴가 통째로 비어 보입니다.
+    // (INSIGHT 이상 기능은 서버에서도 등급을 다시 확인합니다.)
+    const tier = Math.max(user?.tier ?? 0, 1);
     const groups: UniverseMenuGroup[] = [];
     if (tier >= 1) {
       groups.push({
