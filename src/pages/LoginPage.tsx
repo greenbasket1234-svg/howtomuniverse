@@ -90,6 +90,8 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
             ? <a className="hx-login-secondary" href={inquiryHref}>도입 문의하기</a>
             : <button type="button" className="hx-login-secondary" onClick={onSwitchToSignup}>도입 문의하기</button>}
 
+          <p className="hx-login-switch">또는 <button type="button" onClick={onSwitchToSignup}>회원가입 신청</button></p>
+
           <p className="hx-login-foot">© HOWTOM</p>
         </form>
     </AuthLayout>
