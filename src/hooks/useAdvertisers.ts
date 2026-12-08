@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from './useApi';
-import { Advertiser, saveAdvertisers } from '../data/advertisers';
+import { Advertiser, loadAdvertisers, saveAdvertisers } from '../data/advertisers';
 
 type SetAdvertisers = (next: Advertiser[] | ((prev: Advertiser[]) => Advertiser[])) => void;
 
@@ -66,7 +66,10 @@ export function useAdvertisers(): [Advertiser[], SetAdvertisers, () => Promise<v
       saveAdvertisers(mapped);
     } catch {
       // 운영 백엔드가 실패한 경우 샘플 데이터로 대체하지 않습니다.
-      setAdvertisersState([]);
+      // 다만 같은 화면의 다른 곳(상단 광고주 필터 등)이 방금 서버에서 받아온 목록이 있으면 그걸 유지합니다.
+      // 예전엔 여기서 무조건 빈 배열로 덮어써서, 요청 하나만 일시적으로 실패해도 그 화면의 광고주
+      // 드롭다운이 텅 비었습니다(광고 캘린더 일정 추가 창 등).
+      setAdvertisersState(loadAdvertisers());
     }
   }, []);
 

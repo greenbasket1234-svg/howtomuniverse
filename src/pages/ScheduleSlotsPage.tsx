@@ -6,6 +6,7 @@ import { adControlRepository } from '../repositories';
 import { PLATFORM_LABEL, type PlatformKey, type ScheduleSlot, type SlotStatus, type SlotType } from '../types/operations';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
+import { useAuth } from '../context/AuthContext';
 
 const statusLabel:Record<SlotStatus,string>={planned:'계획',confirmed:'확정',approval:'승인 대기',in_progress:'진행 중',completed:'완료',delayed:'지연',cancelled:'취소',conflict:'충돌'};
 const typeLabel:Record<SlotType,string>={campaign:'캠페인',creative:'소재 제작',report:'보고서',promotion:'프로모션',event:'이벤트'};
@@ -15,20 +16,23 @@ const pad=(n:number)=>String(n).padStart(2,'0');
 const localDate=(d=new Date())=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 
 type SlotDraft = Omit<ScheduleSlot,'id'> & { id?: string };
-const createDraft=(date=localDate(),advertiserId=''):SlotDraft=>({
+const createDraft=(date=localDate(),advertiserId='',owner=''):SlotDraft=>({
   advertiserId,
   title:'',
   type:'creative',
   platform:'meta',
   startAt:`${date}T10:00`,
   endAt:`${date}T12:00`,
-  owner:'',
+  owner,
   status:'planned',
   note:'',
 });
 
 export function ScheduleSlotsPage(){
-  const [advertisers]=useAdvertisers();
+  const [advertisers,,reloadAdvertisers]=useAdvertisers();
+  const { user } = useAuth();
+  // 담당자 기본값: 지금 로그인해서 일정을 등록하는 사람의 이름
+  const myName=(user?.name||user?.nickname||user?.email||'').trim();
   const [slots,setSlots]=useState<ScheduleSlot[]>([]);
   const [advertiser,setAdvertiser]=useState('all');
   const [type,setType]=useState<'all'|SlotType>('all');
@@ -51,11 +55,20 @@ export function ScheduleSlotsPage(){
     if(match)setAdvertiser(match.id);
   },[filterValue,advertisers]);
 
+  // 서버가 잠깐 바쁠 때(DB 연결 대기 등) 한 번 실패했다고 바로 포기하지 않고 1번 더 시도합니다.
+  const loadSlots=async(active:()=>boolean=()=>true)=>{
+    setLoadError('');
+    for(let attempt=0;attempt<2;attempt++){
+      try{const rows=await adControlRepository.getScheduleSlots();if(active())setSlots(rows);return}
+      catch(err){
+        if(attempt===1){if(active())setLoadError(`저장소에서 일정을 불러오지 못했습니다.${err instanceof Error&&err.message?` (${err.message})`:''}`);return}
+        await new Promise(r=>setTimeout(r,1500));
+      }
+    }
+  };
   useEffect(()=>{
     let active=true;
-    adControlRepository.getScheduleSlots()
-      .then(rows=>{if(active)setSlots(rows)})
-      .catch(()=>{if(active){setSlots([]);setLoadError('저장소에서 일정을 불러오지 못했습니다.')}});
+    loadSlots(()=>active);
     return()=>{active=false};
   },[]);
 
@@ -92,8 +105,10 @@ export function ScheduleSlotsPage(){
   // 보여주지만 실제 값은 비어 있어서, 저장은 되는데 광고주를 고른 화면(예: 땡큐파머스)에서는
   // 필터에 걸러져 "저장이 안 된 것처럼" 보였습니다. 지금 보고 있는 광고주를 기본값으로 넣습니다.
   const defaultAdvertiserId=()=>advertiser!=='all'?advertiser:(advertisers[0]?.id??'');
-  function openNew(date?:string){setDraft(createDraft(date,defaultAdvertiserId()));setEditorOpen(true)}
-  function openEdit(slot:ScheduleSlot){setDraft({...slot,advertiserId:slot.advertiserId||defaultAdvertiserId()});setEditorOpen(true)}
+  function openNew(date?:string){if(advertisers.length===0)reloadAdvertisers();setDraft(createDraft(date,defaultAdvertiserId(),myName));setEditorOpen(true)}
+  function openEdit(slot:ScheduleSlot){if(advertisers.length===0)reloadAdvertisers();setDraft({...slot,advertiserId:slot.advertiserId||defaultAdvertiserId(),owner:slot.owner||myName});setEditorOpen(true)}
+  // 창을 연 뒤에 광고주 목록이 도착하면, 비어 있던 광고주 칸을 채워 줍니다.
+  useEffect(()=>{if(editorOpen&&!draft.advertiserId&&advertisers.length)setDraft(prev=>prev.advertiserId?prev:{...prev,advertiserId:defaultAdvertiserId()})},[editorOpen,advertisers]);
   function closeEditor(){if(!saving)setEditorOpen(false)}
   function updateDraft<K extends keyof SlotDraft>(key:K,value:SlotDraft[K]){setDraft(prev=>({...prev,[key]:value}))}
 
@@ -102,7 +117,9 @@ export function ScheduleSlotsPage(){
     if(!draft.owner.trim()){alert('담당자를 입력해주세요.');return}
     if(draft.endAt<draft.startAt){alert('종료 일시는 시작 일시보다 빠를 수 없습니다.');return}
     if(!draft.advertiserId){alert('광고주를 선택해주세요.');return}
-    const slot:ScheduleSlot={...draft,id:draft.id??`s${Date.now()}`,title:draft.title.trim(),owner:draft.owner.trim()};
+    const advertiserName=advertisers.find(a=>a.id===draft.advertiserId)?.name;
+    // advertiserName은 DB에서 바로 알아보기 쉽도록 같이 저장합니다(화면은 advertiserId 기준으로 거릅니다).
+    const slot:ScheduleSlot={...draft,...(advertiserName?{advertiserName}:{}),id:draft.id??`s${Date.now()}`,title:draft.title.trim(),owner:draft.owner.trim()} as ScheduleSlot;
     setSaving(true);
     try{
       await adControlRepository.saveScheduleSlot(slot);
@@ -127,7 +144,7 @@ export function ScheduleSlotsPage(){
   }
 
   return <div><PageHeader title="예약 일정 및 이벤트 프로모션" description="캠페인 실행, 소재 제작, 프로모션, 보고서 마감 일정을 한 달력에서 관리합니다." action={<button className="btn btn-primary" onClick={()=>openNew()}><Plus size={15}/>새 일정 추가</button>}/>
-    {loadError&&<div className="inline-notice warning">{loadError}</div>}
+    {loadError&&<div className="inline-notice warning">{loadError} <button className="btn secondary sm" onClick={()=>{loadSlots();reloadAdvertisers()}}>다시 불러오기</button></div>}
     {filterValue&&<div className="footnote" style={{marginBottom:8}}>광고주 필터: <b>{filterValue}</b> (상단 검색에서 변경) · 드롭다운에도 자동 반영됩니다</div>}
     <div className="card compact-card"><div className="filter-row"><select className="select-control" value={advertiser} onChange={e=>setAdvertiser(e.target.value)}><option value="all">전체 광고주</option>{advertisers.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select><select className="select-control" value={type} onChange={e=>setType(e.target.value as 'all'|SlotType)}><option value="all">전체 일정</option><option value="campaign">캠페인</option><option value="creative">소재 제작</option><option value="report">보고서</option><option value="promotion">프로모션</option><option value="event">이벤트</option></select><div className="slot-legend"><span className="slot-type campaign">캠페인</span><span className="slot-type creative">소재</span><span className="slot-type report">보고서</span><span className="slot-type promotion">프로모션</span><span className="slot-type event">이벤트</span></div></div></div>
     <div className="calendar-layout"><div className="card calendar-card">
@@ -148,6 +165,6 @@ export function ScheduleSlotsPage(){
       <div className="calendar-help">날짜의 + 버튼을 누르면 새 일정을 추가하고, 등록된 일정을 누르면 수정·삭제할 수 있습니다.</div>
     </div>
       <div className="card slot-side"><div className="card-title">다가오는 일정</div>{upcoming.length===0&&<div className="empty-mini">조건에 맞는 일정이 없습니다.</div>}{upcoming.map(s=><button className="slot-list-item slot-list-button" key={s.id} onClick={()=>openEdit(s)}><div className={`slot-icon ${s.type}`}>{new Date(s.startAt).getDate()}</div><div className="slot-list-copy"><strong>{s.title}</strong><p>{typeLabel[s.type]} · {s.platform?PLATFORM_LABEL[s.platform]:'공통'} · {s.owner}</p><span className={`slot-status ${s.status}`}>{statusLabel[s.status]}</span></div><Pencil className="slot-edit-icon" size={14}/></button>)}</div></div>
-    {editorOpen&&<div className="modal-backdrop" onClick={closeEditor}><div className="modal-card schedule-editor" onClick={e=>e.stopPropagation()}><div className="modal-title-row"><div><div className="modal-title">{draft.id?'일정 수정':'새 일정 추가'}</div><p>{draft.id?'등록된 일정의 내용과 상태를 변경할 수 있습니다.':'캘린더에 표시할 일정을 등록합니다.'}</p></div><button className="icon-btn" onClick={closeEditor} aria-label="닫기"><X size={17}/></button></div><div className="form-grid"><label className="form-span-2">일정명<input value={draft.title} onChange={e=>updateDraft('title',e.target.value)} placeholder="예: Meta 여름 프로모션 캠페인 ON"/></label><label>유형<select value={draft.type} onChange={e=>updateDraft('type',e.target.value as SlotType)}><option value="creative">소재 제작</option><option value="campaign">캠페인</option><option value="report">보고서</option><option value="promotion">프로모션</option><option value="event">이벤트</option></select></label><label>상태<select value={draft.status} onChange={e=>updateDraft('status',e.target.value as SlotStatus)}>{Object.entries(statusLabel).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><label>광고주<select value={draft.advertiserId} onChange={e=>updateDraft('advertiserId',e.target.value)}>{!draft.advertiserId&&<option value="">광고주 선택</option>}{advertisers.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label><label>매체<select value={draft.platform??''} onChange={e=>updateDraft('platform',(e.target.value||undefined) as PlatformKey|undefined)}><option value="">공통 / 매체 없음</option>{platformOptions.map(p=><option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}</select></label><label>시작<input type="datetime-local" value={draft.startAt} onChange={e=>updateDraft('startAt',e.target.value)}/></label><label>종료<input type="datetime-local" value={draft.endAt} onChange={e=>updateDraft('endAt',e.target.value)}/></label><label className="form-span-2">담당자<input value={draft.owner} onChange={e=>updateDraft('owner',e.target.value)} placeholder="담당자 또는 팀명"/></label><label className="form-span-2">메모<textarea rows={3} value={draft.note??''} onChange={e=>updateDraft('note',e.target.value)} placeholder="승인 일정, 준비물, 충돌 사유 등을 입력하세요."/></label></div><div className="modal-actions split-actions"><div>{draft.id&&<button className="btn btn-danger" onClick={deleteSlot} disabled={saving}><Trash2 size={14}/>삭제</button>}</div><div className="action-group"><button className="btn" onClick={closeEditor} disabled={saving}>취소</button><button className="btn btn-primary" onClick={saveSlot} disabled={saving}>{saving?'저장 중…':draft.id?'수정 저장':'일정 등록'}</button></div></div></div></div>}
+    {editorOpen&&<div className="modal-backdrop" onClick={closeEditor}><div className="modal-card schedule-editor" onClick={e=>e.stopPropagation()}><div className="modal-title-row"><div><div className="modal-title">{draft.id?'일정 수정':'새 일정 추가'}</div><p>{draft.id?'등록된 일정의 내용과 상태를 변경할 수 있습니다.':'캘린더에 표시할 일정을 등록합니다.'}</p></div><button className="icon-btn" onClick={closeEditor} aria-label="닫기"><X size={17}/></button></div><div className="form-grid"><label className="form-span-2">일정명<input value={draft.title} onChange={e=>updateDraft('title',e.target.value)} placeholder="예: Meta 여름 프로모션 캠페인 ON"/></label><label>유형<select value={draft.type} onChange={e=>updateDraft('type',e.target.value as SlotType)}><option value="creative">소재 제작</option><option value="campaign">캠페인</option><option value="report">보고서</option><option value="promotion">프로모션</option><option value="event">이벤트</option></select></label><label>상태<select value={draft.status} onChange={e=>updateDraft('status',e.target.value as SlotStatus)}>{Object.entries(statusLabel).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><label>광고주<select value={draft.advertiserId} onChange={e=>updateDraft('advertiserId',e.target.value)}>{!draft.advertiserId&&<option value="">{advertisers.length?'광고주 선택':'광고주 목록 불러오는 중…'}</option>}{advertisers.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label><label>매체<select value={draft.platform??''} onChange={e=>updateDraft('platform',(e.target.value||undefined) as PlatformKey|undefined)}><option value="">공통 / 매체 없음</option>{platformOptions.map(p=><option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}</select></label><label>시작<input type="datetime-local" value={draft.startAt} onChange={e=>updateDraft('startAt',e.target.value)}/></label><label>종료<input type="datetime-local" value={draft.endAt} onChange={e=>updateDraft('endAt',e.target.value)}/></label><label className="form-span-2">담당자<input value={draft.owner} onChange={e=>updateDraft('owner',e.target.value)} placeholder={myName?`예: ${myName}`:'담당자 또는 팀명'}/></label><label className="form-span-2">메모<textarea rows={3} value={draft.note??''} onChange={e=>updateDraft('note',e.target.value)} placeholder="승인 일정, 준비물, 충돌 사유 등을 입력하세요."/></label></div><div className="modal-actions split-actions"><div>{draft.id&&<button className="btn btn-danger" onClick={deleteSlot} disabled={saving}><Trash2 size={14}/>삭제</button>}</div><div className="action-group"><button className="btn" onClick={closeEditor} disabled={saving}>취소</button><button className="btn btn-primary" onClick={saveSlot} disabled={saving}>{saving?'저장 중…':draft.id?'수정 저장':'일정 등록'}</button></div></div></div></div>}
   </div>
 }

@@ -24,6 +24,17 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-08-calendar-advertiser-owner',
+    date: '2026-12-08', time: '18:05', type: '수정', area: '광고 운영',
+    title: '광고 캘린더 일정 추가 창의 광고주 목록·담당자 자동 입력',
+    details: [
+      '일정 추가 창의 광고주 칸이 비어 보이던 문제를 고쳤습니다. 목록 요청이 잠깐 실패해도 상단 필터가 받아온 광고주 목록을 그대로 쓰고, 창을 열 때 다시 불러옵니다.',
+      '고른 광고주로 일정이 저장되며, DB에 광고주 이름도 함께 남깁니다.',
+      '담당자 칸에는 일정을 등록하는 로그인 사용자 이름이 자동으로 들어갑니다(직접 바꿀 수 있습니다).',
+      '일정을 불러오지 못하면 1번 더 시도하고, 그래도 안 되면 이유와 "다시 불러오기" 버튼을 보여줍니다.',
+    ],
+  },
+  {
     id: '2026-12-08-calendar-advertiser-save',
     date: '2026-12-08', time: '18:10', type: '수정', area: '광고 운영',
     title: '광고 캘린더에 저장한 일정이 안 보이던 문제 수정',
