@@ -436,6 +436,261 @@ function metaConfigured() {
 }
 
 /* ========================================================================
+   Google Ads API 연동 (REST · GAQL searchStream)
+   -----------------------------------------------------------------------
+   Meta와 같은 구조입니다. 대행사 MCC(관리자 계정) 하나의 OAuth 자격증명을
+   서버 환경변수로만 보관하고, 광고주마다 "어느 하위 광고계정(고객 ID)인지"만
+   DB(media_accounts.account_id)에 저장합니다.
+   - GOOGLE_ADS_CLIENT_ID / GOOGLE_ADS_CLIENT_SECRET : Google Cloud OAuth 클라이언트
+   - GOOGLE_ADS_REFRESH_TOKEN : MCC에 접근 권한이 있는 구글 계정으로 발급한 refresh token
+   - GOOGLE_ADS_LOGIN_CUSTOMER_ID : MCC 고객 ID(하이픈 없이 10자리)
+   - GOOGLE_ADS_DEVELOPER_TOKEN : (선택) 예전 방식 개발자 토큰. 2026-09부터 구글이
+     Cloud 프로젝트 기준 접근 등급으로 바꾸면서 무시되지만, 있으면 그대로 보냅니다.
+   - GOOGLE_ADS_API_VERSION : (선택) 비워두면 v26
+   이 값들은 반드시 Railway Variables로만 주입하고, 코드/깃 저장소에는 절대 적지 않습니다.
+   ======================================================================== */
+const GOOGLE_ADS_CLIENT_ID = process.env.GOOGLE_ADS_CLIENT_ID || '';
+const GOOGLE_ADS_CLIENT_SECRET = process.env.GOOGLE_ADS_CLIENT_SECRET || '';
+const GOOGLE_ADS_REFRESH_TOKEN = process.env.GOOGLE_ADS_REFRESH_TOKEN || '';
+const GOOGLE_ADS_LOGIN_CUSTOMER_ID = String(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID || '').replace(/\D/g, '');
+const GOOGLE_ADS_DEVELOPER_TOKEN = process.env.GOOGLE_ADS_DEVELOPER_TOKEN || '';
+const GOOGLE_ADS_API_VERSION = process.env.GOOGLE_ADS_API_VERSION || 'v26';
+const GOOGLE_ADS_BASE = `https://googleads.googleapis.com/${GOOGLE_ADS_API_VERSION}`;
+
+function googleAdsConfigured() {
+  return Boolean(GOOGLE_ADS_CLIENT_ID && GOOGLE_ADS_CLIENT_SECRET && GOOGLE_ADS_REFRESH_TOKEN);
+}
+function googleAdsMissingEnv() {
+  return [
+    ['GOOGLE_ADS_CLIENT_ID', GOOGLE_ADS_CLIENT_ID], ['GOOGLE_ADS_CLIENT_SECRET', GOOGLE_ADS_CLIENT_SECRET],
+    ['GOOGLE_ADS_REFRESH_TOKEN', GOOGLE_ADS_REFRESH_TOKEN], ['GOOGLE_ADS_LOGIN_CUSTOMER_ID', GOOGLE_ADS_LOGIN_CUSTOMER_ID],
+  ].filter(([, v]) => !v).map(([k]) => k);
+}
+/** 화면에서 123-456-7890 형식으로 넣어도 API가 요구하는 숫자 10자리로 맞춥니다. */
+function normalizeGoogleCustomerId(value) {
+  const id = String(value || '').replace(/\D/g, '');
+  if (!/^\d{10}$/.test(id)) throw Object.assign(new Error('구글 광고 고객 ID는 숫자 10자리(예: 123-456-7890)여야 합니다.'), { status: 400 });
+  return id;
+}
+
+// access token은 1시간 유효합니다. 만료 5분 전까지 재사용해서 요청마다 새로 발급하지 않습니다.
+let googleAdsTokenCache = { token: '', expiresAt: 0 };
+async function googleAdsAccessToken() {
+  if (googleAdsTokenCache.token && Date.now() < googleAdsTokenCache.expiresAt) return googleAdsTokenCache.token;
+  if (!googleAdsConfigured()) throw new Error(`구글 광고 API 환경변수가 설정되지 않았습니다: ${googleAdsMissingEnv().join(', ')}`);
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: GOOGLE_ADS_CLIENT_ID, client_secret: GOOGLE_ADS_CLIENT_SECRET,
+      refresh_token: GOOGLE_ADS_REFRESH_TOKEN, grant_type: 'refresh_token',
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    // invalid_grant = refresh token 만료/취소(OAuth 앱이 '테스트' 상태면 7일 뒤 만료됩니다)
+    const hint = data.error === 'invalid_grant' ? ' (refresh token이 만료됐거나 취소됐습니다. OAuth 동의 화면을 "프로덕션"으로 게시한 뒤 refresh token을 다시 발급해 Railway에 넣어주세요.)' : '';
+    throw new Error(`구글 OAuth 토큰 발급 실패: ${data.error_description || data.error || `HTTP ${res.status}`}${hint}`);
+  }
+  googleAdsTokenCache = { token: data.access_token, expiresAt: Date.now() + Math.max(60, Number(data.expires_in || 3600) - 300) * 1000 };
+  return googleAdsTokenCache.token;
+}
+
+async function googleAdsHeaders() {
+  const headers = { Authorization: `Bearer ${await googleAdsAccessToken()}`, 'Content-Type': 'application/json' };
+  if (GOOGLE_ADS_DEVELOPER_TOKEN) headers['developer-token'] = GOOGLE_ADS_DEVELOPER_TOKEN;
+  if (GOOGLE_ADS_LOGIN_CUSTOMER_ID) headers['login-customer-id'] = GOOGLE_ADS_LOGIN_CUSTOMER_ID;
+  return headers;
+}
+
+function googleAdsErrorMessage(data, status) {
+  const first = Array.isArray(data) ? data[0] : data;
+  const err = first?.error || {};
+  const detail = (err.details || []).flatMap(d => d.errors || []).map(e => {
+    const code = e.errorCode ? Object.entries(e.errorCode).map(([k, v]) => `${k}=${v}`).join(',') : '';
+    return `${e.message || ''}${code ? ` [${code}]` : ''}`;
+  }).filter(Boolean).join(' / ');
+  return `${detail || err.message || `Google Ads API HTTP ${status}`} · status ${status}`;
+}
+
+/** GAQL 한 개를 searchStream으로 실행하고 결과 행을 전부 모아 돌려줍니다. 일시적 오류(429/5xx)는 최대 3회 재시도합니다. */
+async function googleAdsSearch(customerId, query, attempt = 1) {
+  const res = await fetch(`${GOOGLE_ADS_BASE}/customers/${customerId}/googleAds:searchStream`, {
+    method: 'POST', headers: await googleAdsHeaders(), body: JSON.stringify({ query }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+      await new Promise(r => setTimeout(r, 1500 * attempt));
+      return googleAdsSearch(customerId, query, attempt + 1);
+    }
+    const msg = googleAdsErrorMessage(data, res.status);
+    console.error('[google-ads-api-error]', { customerId, status: res.status, message: msg, query: query.replace(/\s+/g, ' ').slice(0, 200) });
+    throw Object.assign(new Error(msg), { httpStatus: res.status });
+  }
+  return (Array.isArray(data) ? data : []).flatMap(batch => batch.results || []);
+}
+
+/** MCC 아래 연결된 광고계정 목록(관리자 계정 제외). 광고주 연결 화면의 선택 목록에 씁니다. */
+async function googleAdsListAccounts() {
+  if (!GOOGLE_ADS_LOGIN_CUSTOMER_ID) throw new Error('GOOGLE_ADS_LOGIN_CUSTOMER_ID(MCC 고객 ID)가 설정되지 않았습니다.');
+  const rows = await googleAdsSearch(GOOGLE_ADS_LOGIN_CUSTOMER_ID, `
+    SELECT customer_client.id, customer_client.descriptive_name, customer_client.manager,
+           customer_client.status, customer_client.currency_code, customer_client.time_zone
+    FROM customer_client
+    WHERE customer_client.status = 'ENABLED'`);
+  return rows
+    .map(r => r.customerClient || {})
+    .filter(c => c.id && !c.manager)
+    .map(c => {
+      const id = String(c.id);
+      const pretty = `${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}`;
+      return { id: pretty, account_id: id, name: c.descriptiveName || pretty, currency: c.currencyCode || '', timeZone: c.timeZone || '' };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+}
+
+const GOOGLE_CAMPAIGN_TYPE_KO = {
+  SEARCH: '검색', DISPLAY: '디스플레이', VIDEO: '동영상(YouTube)', PERFORMANCE_MAX: '실적 최대화',
+  SHOPPING: '쇼핑', DEMAND_GEN: '디맨드젠', DISCOVERY: '디맨드젠', MULTI_CHANNEL: '앱', LOCAL: '지역',
+  SMART: '스마트', HOTEL: '호텔', LOCAL_SERVICES: '지역 서비스', TRAVEL: '여행',
+};
+function googleCampaignTypeKo(tp) { return GOOGLE_CAMPAIGN_TYPE_KO[tp] || tp || ''; }
+
+// 구글 전환은 "전환 액션 카테고리"로 구분합니다. 화면의 DB/구매/장바구니/회원가입/결제시작에 맞춰 나눕니다.
+// metrics.conversions는 '기본(primary) 전환'만 세므로 구글 광고 화면의 "전환" 열과 같은 기준입니다.
+const GOOGLE_CONVERSION_CATEGORY_FIELD = {
+  PURCHASE: 'purchases', STORE_SALE: 'purchases',
+  ADD_TO_CART: 'addToCart', BEGIN_CHECKOUT: 'initiateCheckout', SIGNUP: 'completeRegistration',
+  LEAD: 'dbCount', SUBMIT_LEAD_FORM: 'dbCount', PHONE_CALL_LEAD: 'dbCount', IMPORTED_LEAD: 'dbCount',
+  QUALIFIED_LEAD: 'dbCount', CONVERTED_LEAD: 'dbCount', CONTACT: 'dbCount', BOOK_APPOINTMENT: 'dbCount',
+  REQUEST_QUOTE: 'dbCount', GET_DIRECTIONS: 'dbCount', DEFAULT: 'dbCount',
+  // PAGE_VIEW, ENGAGEMENT, OUTBOUND_CLICK, STORE_VISIT, DOWNLOAD 등 참여성 전환은 집계에서 제외합니다.
+};
+const GOOGLE_METRIC_FIELDS = 'metrics.impressions, metrics.clicks, metrics.cost_micros';
+const GOOGLE_CONV_FIELDS = 'segments.conversion_action_category, metrics.conversions, metrics.conversions_value';
+
+function emptyGoogleConversions() {
+  return { dbCount: 0, purchases: 0, revenue: 0, addToCart: 0, completeRegistration: 0, initiateCheckout: 0, unconfirmed: 0 };
+}
+function gaqlDateRange(since, until) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || !/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new Error('잘못된 날짜 형식입니다.');
+  return `segments.date BETWEEN '${since}' AND '${until}'`;
+}
+
+/**
+ * 한 레벨(account/campaign/ad/keyword)의 일별 성과를 가져옵니다.
+ * 노출·클릭·비용과 전환 카테고리 분리는 GAQL에서 같은 쿼리로 묶을 수 없어서(카테고리로
+ * 쪼개면 노출 지표를 쓸 수 없음) 두 번 조회한 뒤 date+ID로 합칩니다.
+ */
+async function googleAdsFetchLevelDaily(customerId, since, until, level) {
+  const LEVELS = {
+    account: { from: 'customer', identity: '', key: () => '' },
+    campaign: {
+      from: 'campaign', identity: 'campaign.id, campaign.name, campaign.advertising_channel_type,',
+      key: r => String(r.campaign?.id || ''),
+    },
+    ad: {
+      from: 'ad_group_ad',
+      identity: 'campaign.id, campaign.name, campaign.advertising_channel_type, ad_group.id, ad_group.name, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ad_group_ad.ad.responsive_display_ad.headlines, ad_group_ad.ad.responsive_display_ad.descriptions,',
+      key: r => String(r.adGroupAd?.ad?.id || ''),
+    },
+    keyword: {
+      from: 'keyword_view',
+      identity: 'campaign.id, campaign.name, campaign.advertising_channel_type, ad_group.id, ad_group.name, ad_group_criterion.criterion_id, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type,',
+      key: r => `${r.adGroup?.id || ''}~${r.adGroupCriterion?.criterionId || ''}`,
+    },
+  };
+  const cfg = LEVELS[level];
+  const out = new Map();
+  // 소재·키워드는 계정이 크면 응답이 커지므로 30일 단위로 나눠 조회합니다(Meta와 같은 방식).
+  const ranges = level === 'ad' || level === 'keyword' ? splitIntoChunks(since, until, 30) : [{ since, until }];
+  for (const range of ranges) {
+    const where = gaqlDateRange(range.since, range.until);
+    const baseRows = await googleAdsSearch(customerId, `SELECT ${cfg.identity} segments.date, ${GOOGLE_METRIC_FIELDS} FROM ${cfg.from} WHERE ${where}`);
+    for (const r of baseRows) {
+      const date = r.segments?.date; if (!date) continue;
+      const id = cfg.key(r);
+      const k = `${date}|${id}`;
+      const row = out.get(k) || { date, ...emptyGoogleConversions() };
+      row.impressions = (row.impressions || 0) + Number(r.metrics?.impressions || 0);
+      row.clicks = (row.clicks || 0) + Number(r.metrics?.clicks || 0);
+      row.spend = (row.spend || 0) + Number(r.metrics?.costMicros || 0) / 1_000_000;
+      if (level !== 'account') {
+        row.campaignId = String(r.campaign?.id || '');
+        row.campaignName = r.campaign?.name || '(이름 없음)';
+        row.campaignType = googleCampaignTypeKo(r.campaign?.advertisingChannelType);
+      }
+      if (level === 'ad' || level === 'keyword') {
+        row.adgroupId = String(r.adGroup?.id || '');
+        row.adgroupName = r.adGroup?.name || '';
+      }
+      if (level === 'ad') {
+        const ad = r.adGroupAd?.ad || {};
+        const rsa = ad.responsiveSearchAd || {}; const rda = ad.responsiveDisplayAd || {};
+        const headlines = (rsa.headlines || rda.headlines || []).map(h => h.text).filter(Boolean);
+        const descriptions = (rsa.descriptions || rda.descriptions || []).map(d => d.text).filter(Boolean);
+        row.adId = String(ad.id || '');
+        row.adName = ad.name || headlines[0] || `${ad.type || '광고'} ${ad.id || ''}`.trim();
+        row.title = headlines.slice(0, 3).join(' | ');
+        row.body = descriptions[0] || '';
+        row.description = descriptions.slice(1).join(' ');
+        row.mediaType = ad.type === 'VIDEO_AD' || ad.type === 'VIDEO_RESPONSIVE_AD' ? 'video' : null;
+      }
+      if (level === 'keyword') {
+        const crit = r.adGroupCriterion || {};
+        // 같은 키워드가 여러 광고그룹에 있어도 구분되도록 광고그룹ID~기준ID를 키워드 ID로 씁니다.
+        row.keywordId = `${r.adGroup?.id || ''}~${crit.criterionId || ''}`;
+        row.keyword = crit.keyword?.text || row.keywordId;
+      }
+      out.set(k, row);
+    }
+    try {
+      const convRows = await googleAdsSearch(customerId, `SELECT ${cfg.identity} segments.date, ${GOOGLE_CONV_FIELDS} FROM ${cfg.from} WHERE ${where} AND metrics.conversions > 0`);
+      for (const r of convRows) {
+        const date = r.segments?.date; if (!date) continue;
+        const row = out.get(`${date}|${cfg.key(r)}`);
+        if (!row) continue; // 노출/비용 없이 전환만 잡힌 행(지연 전환)은 대상 행이 없으면 건너뜁니다.
+        const field = GOOGLE_CONVERSION_CATEGORY_FIELD[r.segments?.conversionActionCategory];
+        if (!field) continue;
+        row[field] += Number(r.metrics?.conversions || 0);
+        if (field === 'purchases') row.revenue += Number(r.metrics?.conversionsValue || 0);
+      }
+    } catch (error) {
+      // 전환 카테고리 분리 조회가 실패해도 노출·클릭·비용은 그대로 저장합니다(전환은 0으로 남음).
+      console.error(`[google-ads] ${level} 전환 카테고리 조회 실패 - 전환 없이 저장합니다:`, error?.message || error);
+    }
+  }
+  // DB 컬럼(bigint)에 맞게 전환 건수는 반올림합니다(구글은 데이터 기반 기여로 소수 전환이 나옵니다).
+  return [...out.values()].map(row => {
+    for (const f of ['dbCount', 'purchases', 'addToCart', 'completeRegistration', 'initiateCheckout']) row[f] = Math.round(row[f] || 0);
+    row.spend = Math.round((row.spend || 0) * 100) / 100;
+    row.revenue = Math.round((row.revenue || 0) * 100) / 100;
+    return row;
+  });
+}
+
+function googleStatusToOnOff(status) {
+  if (status === 'ENABLED') return 'on';
+  if (status === 'PAUSED' || status === 'REMOVED') return 'off';
+  return 'unknown';
+}
+async function googleAdsFetchEntityStatuses(customerId) {
+  const [campaigns, adgroups, ads, keywords] = await Promise.all([
+    googleAdsSearch(customerId, `SELECT campaign.id, campaign.name, campaign.status FROM campaign WHERE campaign.status != 'REMOVED'`),
+    googleAdsSearch(customerId, `SELECT ad_group.id, ad_group.name, ad_group.status FROM ad_group WHERE ad_group.status != 'REMOVED'`),
+    googleAdsSearch(customerId, `SELECT ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.status FROM ad_group_ad WHERE ad_group_ad.status != 'REMOVED'`),
+    googleAdsSearch(customerId, `SELECT ad_group.id, ad_group_criterion.criterion_id, ad_group_criterion.keyword.text, ad_group_criterion.status FROM ad_group_criterion WHERE ad_group_criterion.type = 'KEYWORD' AND ad_group_criterion.status != 'REMOVED'`),
+  ]);
+  return {
+    campaign: campaigns.map(r => ({ id: String(r.campaign?.id || ''), name: r.campaign?.name || '', status: googleStatusToOnOff(r.campaign?.status) })),
+    adset: adgroups.map(r => ({ id: String(r.adGroup?.id || ''), name: r.adGroup?.name || '', status: googleStatusToOnOff(r.adGroup?.status) })),
+    creative: ads.map(r => ({ id: String(r.adGroupAd?.ad?.id || ''), name: r.adGroupAd?.ad?.name || String(r.adGroupAd?.ad?.id || ''), status: googleStatusToOnOff(r.adGroupAd?.status) })),
+    keyword: keywords.map(r => ({ id: `${r.adGroup?.id || ''}~${r.adGroupCriterion?.criterionId || ''}`, name: r.adGroupCriterion?.keyword?.text || '', status: googleStatusToOnOff(r.adGroupCriterion?.status) })),
+  };
+}
+
+/* ========================================================================
    AI 심층 분석 (인사이트 > AI 추천) - Anthropic Claude API 연동
    -----------------------------------------------------------------------
    - HOWTOM 추천 엔진이 이미 규칙 기반으로 계산해 둔 추천 목록을 요약·해석하는
@@ -1544,7 +1799,7 @@ async function naverFetchKeywordDailyMetrics(credentials, since, until) {
 
 /** 구글/카카오 등 미구현 커넥터는 데이터를 0으로 가장하지 않고 명시적으로 미구현 상태를 반환합니다. */
 const KEYWORD_CAPABLE_CHANNELS = ['naver', 'google', 'kakao'];
-const IMPLEMENTED_METRIC_CHANNELS = new Set(['meta', 'naver']);
+const IMPLEMENTED_METRIC_CHANNELS = new Set(['meta', 'naver', 'google']);
 // 쇼핑몰 채널: 광고 성과 집계에서 분리합니다.
 // 같은 구매가 광고 플랫폼과 쇼핑몰에 각각 잡혀 매출이 중복되는 것을 방지합니다.
 const STORE_CHANNELS = new Set(['cafe24', 'naver_store']);
@@ -3426,6 +3681,33 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 200, { configured: metaConfigured() });
     }
 
+    // ---- Google Ads API 연동 ----
+    if (req.method === 'GET' && pathname === '/api/integrations/google/status') {
+      return sendJson(res, 200, { configured: googleAdsConfigured() && Boolean(GOOGLE_ADS_LOGIN_CUSTOMER_ID), missing: googleAdsMissingEnv(), apiVersion: GOOGLE_ADS_API_VERSION });
+    }
+    if (req.method === 'GET' && pathname === '/api/integrations/google/accounts') {
+      if (!googleAdsConfigured()) return sendJson(res, 400, { error: `구글 광고 API 환경변수가 설정되지 않았습니다: ${googleAdsMissingEnv().join(', ')}` });
+      // Meta 계정 목록과 같은 권한 기준: settings.manage 권한 또는 owner만 MCC 하위 계정 목록을 봅니다.
+      if (denyUnlessPermitted(res, req.requester, 'settings.manage')) return true;
+      try {
+        const accounts = await googleAdsListAccounts();
+        const tenantId = await getCurrentTenantId();
+        const requester = req.requester;
+        let allowedAccountIds = null;
+        if (!requester.isOwner && Array.isArray(requester.advertiserIds)) {
+          const rows = await pgPool.query(
+            `SELECT account_id FROM media_accounts WHERE tenant_id=$1 AND channel='google' AND advertiser_id::text = ANY($2::text[])`,
+            [tenantId, requester.advertiserIds]
+          );
+          allowedAccountIds = new Set(rows.rows.map(r => r.account_id));
+        }
+        const filtered = allowedAccountIds ? accounts.filter(a => allowedAccountIds.has(a.account_id)) : accounts;
+        return sendJson(res, 200, { accounts: filtered });
+      } catch (error) {
+        return sendJson(res, 502, { error: error instanceof Error ? error.message : '구글 광고 API 호출에 실패했습니다.' });
+      }
+    }
+
     // ---- 보고서 관리 ---------------------------------------------------------------
     // 보고서도 대시보드/인사이트와 완전히 동일한 중앙 dailyMetrics를 사용합니다.
     // 보고서 요청 시 외부 매체 API를 다시 호출하지 않으므로 같은 광고주·같은 기간의 숫자는 항상 동일합니다.
@@ -3769,7 +4051,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const channel = cleanText(body.channel || '', 40);
       // Meta는 최대 37개월(공식 한도)까지, 네이버는 실제 데이터 보존 한계인 최대 24개월(730일)까지만 지원됩니다.
       // (네이버는 저희 쪽 제한이 아니라 네이버 서버 자체가 그 이상 데이터를 보관하지 않습니다.)
-      const maxDays = channel === 'naver' ? 730 : 1110;
+      const maxDays = channel === 'naver' ? 730 : channel === 'google' ? 1095 : 1110;
       // days=0은 '어제' 전용 특수값입니다(오늘 포함 최근 N일로는 "어제 하루만"을 표현할 수 없어서 별도 처리).
       const isYesterdayOnly = Number(body.days) === 0;
       const days = isYesterdayOnly ? 1 : Math.min(Math.max(Number(body.days || 90), 1), maxDays);
@@ -4158,6 +4440,43 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           return sendJson(res, 200, await doNaverSync());
         } catch (error) {
           return sendJson(res, 502, { error: await onNaverFail(error) });
+        }
+      }
+
+      if (channel === 'google') {
+        if (!googleAdsConfigured()) return sendJson(res, 400, { error: `구글 광고 API 환경변수가 설정되지 않았습니다: ${googleAdsMissingEnv().join(', ')}` });
+        try {
+          const customerId = normalizeGoogleCustomerId(account.account_id);
+          // 날짜 계산은 Meta 동기화와 같은 기준을 씁니다.
+          const until = isYesterdayOnly ? (() => { const d = new Date(); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); })() : new Date().toISOString().slice(0, 10);
+          const sinceDate = isYesterdayOnly ? new Date(`${until}T00:00:00`) : (() => { const d = new Date(); d.setDate(d.getDate() - Math.max(0, days - 1)); return d; })();
+          const since = sinceDate.toISOString().slice(0, 10);
+          // 소재·키워드는 Meta처럼 최근 90일까지만 세부 수집합니다(계정·캠페인은 요청 기간 전체).
+          const detailSinceDate = isYesterdayOnly ? new Date(`${until}T00:00:00`) : (() => { const d = new Date(); d.setDate(d.getDate() - Math.min(89, days - 1)); return d; })();
+          const detailSince = detailSinceDate.toISOString().slice(0, 10);
+          // 동시에 몰리면 429가 나기 쉬워 순서대로 조회합니다.
+          const accountRows = await googleAdsFetchLevelDaily(customerId, since, until, 'account');
+          const campaignRows = await googleAdsFetchLevelDaily(customerId, since, until, 'campaign');
+          const adRows = await googleAdsFetchLevelDaily(customerId, detailSince, until, 'ad');
+          const keywordRows = await googleAdsFetchLevelDaily(customerId, detailSince, until, 'keyword');
+          // 계정 전체 숫자는 Meta처럼 계정(customer) 레벨 원천을 그대로 저장해 구글 광고 화면 합계와 맞춥니다.
+          const dailyRows = accountRows.sort((a, b) => a.date.localeCompare(b.date));
+          await upsertDailyMetrics(tenantId, advertiserId, channel, dailyRows);
+          await upsertCampaignDailyMetrics(tenantId, advertiserId, channel, campaignRows);
+          await upsertCreativeDailyMetrics(tenantId, advertiserId, channel, adRows);
+          await upsertKeywordDailyMetrics(tenantId, advertiserId, channel, keywordRows);
+          try {
+            await upsertEntityStatuses(tenantId, advertiserId, channel, await googleAdsFetchEntityStatuses(customerId));
+          } catch (statusError) {
+            console.error('[google-entity-status] 상태 동기화 실패(성과 동기화는 정상 완료됨):', statusError?.message || statusError);
+          }
+          const validation = await recordValidation(tenantId, advertiserId, channel, since, until, accountRows, campaignRows, 'Google 계정 레벨 원천(저장 기준) vs 캠페인 합산(진단용)', customerId);
+          await recordSyncResult(tenantId, advertiserId, channel, { ok: true, count: dailyRows.length });
+          return sendJson(res, 200, { ok: true, channel, count: dailyRows.length, campaignCount: campaignRows.length, creativeCount: adRows.length, keywordCount: keywordRows.length, since, until, validation });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : '구글 광고 API 호출에 실패했습니다.';
+          await recordSyncResult(tenantId, advertiserId, channel, { ok: false, error: msg });
+          return sendJson(res, error?.status === 400 ? 400 : 502, { error: msg });
         }
       }
 
@@ -6231,10 +6550,10 @@ async function runScheduledSyncForAllAccounts(days = 3) {
   const accounts = await pgPool.query(
     `SELECT m.tenant_id, m.advertiser_id, m.channel, a.name as advertiser_name
      FROM media_accounts m JOIN advertisers a ON a.id = m.advertiser_id
-     WHERE m.status='connected' AND m.channel IN ('meta','naver','cafe24','naver_store')
+     WHERE m.status='connected' AND m.channel IN ('meta','naver','google','cafe24','naver_store')
      ORDER BY m.channel, a.name`
   );
-  console.log(`[자동 동기화] 시작 - 연결된 계정 ${accounts.rows.length}개(meta ${accounts.rows.filter(r => r.channel === 'meta').length}, naver ${accounts.rows.filter(r => r.channel === 'naver').length}), 최근 ${days}일 기준`);
+  console.log(`[자동 동기화] 시작 - 연결된 계정 ${accounts.rows.length}개(meta ${accounts.rows.filter(r => r.channel === 'meta').length}, naver ${accounts.rows.filter(r => r.channel === 'naver').length}, google ${accounts.rows.filter(r => r.channel === 'google').length}), 최근 ${days}일 기준`);
   let success = 0, failed = 0;
   for (const row of accounts.rows) {
     const label = `${row.channel} · ${row.advertiser_name}`;

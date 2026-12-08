@@ -11,7 +11,7 @@ import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 const CHANNEL_META: Record<Channel, { label: string; color: string; abbr: string; implemented: boolean }> = {
   Meta:   { label: 'Meta Marketing API',  color: '#2563eb', abbr: 'M', implemented: true },
   네이버: { label: '네이버 검색광고',     color: '#16a34a', abbr: 'N', implemented: true },
-  구글:   { label: '구글 광고',            color: '#ef4444', abbr: 'G', implemented: false },
+  구글:   { label: '구글 광고 (Google Ads)', color: '#ef4444', abbr: 'G', implemented: true },
   당근:   { label: '당근 광고',            color: '#f97316', abbr: '당', implemented: false },
   틱톡:   { label: 'TikTok Ads',           color: '#111827', abbr: 'T', implemented: false },
   카카오: { label: '카카오 광고',          color: '#eab308', abbr: 'K', implemented: false },
@@ -102,12 +102,16 @@ export function AdAccountsPage() {
     setNaverForm({ customerId: '', apiKey: '', secretKey: '' });
   };
 
+  // Meta와 구글은 둘 다 서버에 보관된 대행사 자격증명으로 하위 광고계정 목록을 불러와 선택합니다.
   const loadMetaAccounts = async () => {
+    const isGoogle = connectTarget?.channel === '구글';
+    const label = isGoogle ? '구글 광고' : 'Meta';
     setMetaLoading(true); setMetaError('');
     try {
-      const result = await apiFetch<{ accounts: { id: string; name: string; account_id: string }[] }>('/integrations/meta/accounts');
+      const result = await apiFetch<{ accounts: { id: string; name: string; account_id: string }[] }>(isGoogle ? '/integrations/google/accounts' : '/integrations/meta/accounts');
       setMetaAccounts(result.accounts || []);
-    } catch (error) { setMetaError(error instanceof Error ? error.message : 'Meta 계정 목록을 불러오지 못했습니다.'); }
+      if (!(result.accounts || []).length) setMetaError(`${label} 관리자 계정 아래에 연결된 광고계정이 없습니다.`);
+    } catch (error) { setMetaError(error instanceof Error ? error.message : `${label} 계정 목록을 불러오지 못했습니다.`); }
     setMetaLoading(false);
   };
 
@@ -423,7 +427,7 @@ export function AdAccountsPage() {
                   <div className="account-empty-connect">
                     {meta.implemented ? (
                       <>
-                        <p>Meta 계정을 선택해 연결하면 즉시 최근 데이터가 동기화됩니다.</p>
+                        <p>{channel === '네이버' ? '광고주의 API 키를 입력해 연결하면' : `${channel === '구글' ? '구글 광고' : 'Meta'} 계정을 선택해 연결하면`} 즉시 최근 데이터가 동기화됩니다.</p>
                         <button className="btn primary" onClick={() => openConnect(channel, selected.id)}>
                           <KeyRound size={15} /> 연결 설정
                         </button>
@@ -607,12 +611,14 @@ export function AdAccountsPage() {
                     광고계정 선택
                     <select value={metaSelected} onChange={e => setMetaSelected(e.target.value)}>
                       <option value="">선택 안 함</option>
-                      {metaAccounts.map(a => <option key={a.id} value={a.account_id}>{a.name} ({a.id})</option>)}
+                      {metaAccounts.map(a => <option key={a.account_id} value={a.account_id}>{a.name} ({a.id})</option>)}
                     </select>
                   </label>
                 )}
                 <div className="api-help">
-                  System User Access Token은 서버 환경변수(META_ACCESS_TOKEN)로만 보관됩니다. 계정을 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.
+                  {connectTarget.channel === '구글'
+                    ? '구글 OAuth 자격증명과 MCC(관리자 계정) ID는 서버 환경변수(GOOGLE_ADS_*)로만 보관됩니다. MCC에 연결된 광고계정만 목록에 나오며, 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.'
+                    : 'System User Access Token은 서버 환경변수(META_ACCESS_TOKEN)로만 보관됩니다. 계정을 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.'}
                 </div>
                 <div className="modal-actions">
                   <button className="btn secondary" onClick={() => setConnectTarget(null)} disabled={metaConnecting}>취소</button>

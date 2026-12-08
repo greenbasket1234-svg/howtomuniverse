@@ -13,7 +13,7 @@ import { apiFetch } from '../hooks/useApi';
 
 type Row = Record<string, any> & { id:number };
 /** 지금 연동 화면에서 실제로 연결할 수 있는 매체입니다(나머지는 커넥터 준비 중). AdAccountsPage의 CHANNEL_META.implemented와 같습니다. */
-const CONNECTABLE_CHANNELS:string[]=['Meta','네이버'];
+const CONNECTABLE_CHANNELS:string[]=['Meta','네이버','구글'];
 const ADVERTISERS:string[]=[];
 function useStoredRows(key:string, initial:Row[]){
   const [rows,setRows]=useState<Row[]>(()=>{try{const raw=localStorage.getItem(key); return raw?JSON.parse(raw):[]}catch{return []}});
@@ -196,6 +196,19 @@ export function AdvertiserManagementPage(){
  const [metaSelected,setMetaSelected]=useState('');
  const [metaLoading,setMetaLoading]=useState(false);
  const [metaError,setMetaError]=useState('');
+ // 구글 광고계정도 Meta처럼 서버의 MCC(관리자 계정) 자격증명으로 하위 계정 목록을 불러와 선택합니다.
+ const [googleAccounts,setGoogleAccounts]=useState<{id:string;name:string;account_id:string}[]>([]);
+ const [googleSelected,setGoogleSelected]=useState('');
+ const [googleLoading,setGoogleLoading]=useState(false);
+ const [googleError,setGoogleError]=useState('');
+ const loadGoogleAccounts=async()=>{
+   setGoogleLoading(true);setGoogleError('');
+   try{
+     const result=await apiFetch<{accounts:{id:string;name:string;account_id:string}[]}>('/integrations/google/accounts');
+     setGoogleAccounts(result.accounts||[]);
+   }catch(error){setGoogleError(error instanceof Error?error.message:'구글 광고계정 목록을 불러오지 못했습니다.');}
+   setGoogleLoading(false);
+ };
  // 광고주 목록은 등록된 광고주를 항상 전부 보여줍니다. 상단 광고주 선택(전역 필터)은
  // 대시보드·보고서용이라 여기서는 쓰지 않고, 이 화면의 검색창으로만 좁힙니다.
  const filtered=advertisers.filter(r=>r.name.includes(query.trim()));
@@ -220,8 +233,9 @@ export function AdvertiserManagementPage(){
    const accounts=editing.links
      .map(link=>{
        const isMeta=link.channel==='Meta';
-       const accountId=isMeta?metaSelected:link.accountId;
-       const connected=isMeta?Boolean(metaSelected):link.status==='연결됨';
+       const isGoogle=link.channel==='구글';
+       const accountId=isMeta?metaSelected:isGoogle?(googleSelected||link.accountId):link.accountId;
+       const connected=isMeta?Boolean(metaSelected):isGoogle?(Boolean(googleSelected)||link.status==='연결됨'):link.status==='연결됨';
        if(!connected||!accountId)return null;
        return {channel:CH_KEY[link.channel],status:'connected',account_id:accountId};
      })
@@ -231,7 +245,7 @@ export function AdvertiserManagementPage(){
      if(editing.id) await apiFetch(`/advertisers/${encodeURIComponent(editing.id)}`,{method:'PATCH',body:JSON.stringify(payload)});
      else await apiFetch('/advertisers',{method:'POST',body:JSON.stringify(payload)});
      await reloadAdvertisers();
-     setEditing(null);setMetaSelected('');setMetaAccounts([]);setToast(`${name} 광고주 정보가 서버에 저장되었습니다.`);setTimeout(()=>setToast(''),2200);
+     setEditing(null);setMetaSelected('');setMetaAccounts([]);setGoogleSelected('');setGoogleAccounts([]);setToast(`${name} 광고주 정보가 서버에 저장되었습니다.`);setTimeout(()=>setToast(''),2200);
    }catch(error){setToast(error instanceof Error?error.message:'광고주 저장에 실패했습니다.');}
  };
  return <>
@@ -294,6 +308,20 @@ export function AdvertiserManagementPage(){
        {(()=>{const current=editing.links.find(l=>l.channel==='Meta');return current?.accountId
          ? <div className="final-form-meta-current">현재 연결됨: {current.accountName||current.accountId} · {current.status}</div>
          : <div className="final-form-meta-current muted">아직 연결된 Meta 계정이 없습니다.</div>;})()}
+     </div>
+     <div className="final-form-meta">
+       <div className="final-form-meta-head">
+         <span>구글 광고계정</span>
+         <button type="button" className="btn secondary sm" onClick={loadGoogleAccounts} disabled={googleLoading}>{googleLoading?'불러오는 중...':'연결된 계정 불러오기'}</button>
+       </div>
+       {googleError&&<div className="final-form-meta-error">{googleError}</div>}
+       {!!googleAccounts.length&&<select value={googleSelected} onChange={e=>setGoogleSelected(e.target.value)}>
+         <option value="">선택 안 함(기존 연결 유지)</option>
+         {googleAccounts.map(a=><option key={a.account_id} value={a.account_id}>{a.name} ({a.id})</option>)}
+       </select>}
+       {(()=>{const current=editing.links.find(l=>l.channel==='구글');return current?.accountId&&current.status==='연결됨'
+         ? <div className="final-form-meta-current">현재 연결됨: {current.accountName||current.accountId} · {current.status}</div>
+         : <div className="final-form-meta-current muted">아직 연결된 구글 광고계정이 없습니다.</div>;})()}
      </div>
      <div className="modal-actions"><button type="button" className="btn secondary" onClick={()=>setEditing(null)}>취소</button><button className="btn primary" type="submit"><Save size={15}/> 저장</button></div>
    </form></Modal>}
