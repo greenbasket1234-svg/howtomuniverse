@@ -11,6 +11,8 @@ export type FeatureEntitlements = {
   adCreationsPerMonth?: number | null;
   aiCreditsPerMonth?: number | null;
   blogIntegrations?: number | null;
+  /** 광고주 계정 좌측 메뉴에 보여줄 메뉴 key 목록(관리자가 계약·구독 화면에서 고름). 없으면 구독 등급 기본 메뉴. */
+  menuKeys?: string[] | null;
 };
 
 export type AdvertiserSubscriptionRow = {
