@@ -6,12 +6,14 @@ import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { CHANNELS, Advertiser } from '../data/advertisers';
 import { filterByAdvertiser } from '../utils/advertiserMatch';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { clearCreativeBrief, loadCreativeBrief } from '../utils/creativeBriefStore';
 import { loadAssets } from '../utils/assetStore';
 import { apiFetch } from '../hooks/useApi';
 
 type Row = Record<string, any> & { id:number };
+/** 지금 연동 화면에서 실제로 연결할 수 있는 매체입니다(나머지는 커넥터 준비 중). AdAccountsPage의 CHANNEL_META.implemented와 같습니다. */
+const CONNECTABLE_CHANNELS:string[]=['Meta','네이버'];
 const ADVERTISERS:string[]=[];
 function useStoredRows(key:string, initial:Row[]){
   const [rows,setRows]=useState<Row[]>(()=>{try{const raw=localStorage.getItem(key); return raw?JSON.parse(raw):[]}catch{return []}});
@@ -187,7 +189,6 @@ export function OperationsHistoryPage(){
 
 export function AdvertiserManagementPage(){
  const [advertisers,setAdvertisers,reloadAdvertisers]=useAdvertisers();
- const { filterValue } = useAdvertiserFilter();
  const [query,setQuery]=useState('');
  const [editing,setEditing]=useState<Advertiser|null>(null);
  const [toast,setToast]=useState('');
@@ -195,7 +196,10 @@ export function AdvertiserManagementPage(){
  const [metaSelected,setMetaSelected]=useState('');
  const [metaLoading,setMetaLoading]=useState(false);
  const [metaError,setMetaError]=useState('');
- const filtered=advertisers.filter(r=>matchesAdvertiserFilter(r.name,filterValue)&&r.name.includes(query.trim()));
+ // 광고주 목록은 등록된 광고주를 항상 전부 보여줍니다. 상단 광고주 선택(전역 필터)은
+ // 대시보드·보고서용이라 여기서는 쓰지 않고, 이 화면의 검색창으로만 좁힙니다.
+ const filtered=advertisers.filter(r=>r.name.includes(query.trim()));
+ const [channelTarget,setChannelTarget]=useState<Advertiser|null>(null);
  const createBlank=():Advertiser=>({id:'',name:'',monthlyBudget:0,color:'#2563eb',initial:'',industry:'',website:'',phone:'',address:'',businessRegNo:'',autopostProIndustry:'',links:CHANNELS.map(channel=>({channel,status:'미연동',keyRegistered:false})),storeLinks:[]});
  const loadMetaAccounts=async()=>{
    setMetaLoading(true);setMetaError('');
@@ -239,13 +243,34 @@ export function AdvertiserManagementPage(){
        {filtered.map(r=><tr key={r.id}>
          <td><div className="advertiser-name-cell"><span style={{background:r.color}}>{r.initial}</span><b>{r.name}</b></div></td>
          <td>{r.industry||'-'}</td><td>{`₩${r.monthlyBudget.toLocaleString()}`}</td>
-         <td>{r.links.filter(link=>link.status==='연결됨').length}개 / {CHANNELS.length}개</td>
+         <td><button type="button" className="btn secondary sm" onClick={()=>setChannelTarget(r)} title="매체별 연동 상태 보기">{r.links.filter(link=>link.status==='연결됨').length}개 / {CHANNELS.length}개</button></td>
          <td><span className="advertiser-color-preview" style={{background:r.color}}/></td>
          <td><div className="action-row compact"><button className="btn secondary" onClick={()=>setEditing(r)}><Edit3 size={14}/> 수정</button><button className="icon-btn danger" onClick={async()=>{if(!confirm(`${r.name} 광고주를 삭제할까요?`))return;try{await apiFetch(`/advertisers/${encodeURIComponent(r.id)}`,{method:'DELETE'});await reloadAdvertisers();}catch(error){setToast(error instanceof Error?error.message:'삭제에 실패했습니다.')}}}><Trash2 size={15}/></button></div></td>
        </tr>)}
        {!filtered.length&&<tr><td colSpan={6}><div className="empty-panel">검색 결과가 없습니다.</div></td></tr>}
      </tbody></table></div>
    </section>
+   {channelTarget&&(()=>{const current=advertisers.find(a=>a.id===channelTarget.id)??channelTarget;return <Modal title={`${current.name} 연동 채널`} onClose={()=>setChannelTarget(null)}>
+     <div className="table-scroll" data-no-universal-filter><table className="ops-table"><thead><tr><th>매체</th><th>상태</th><th>계정</th><th>마지막 수집</th><th></th></tr></thead><tbody>
+       {current.links.map(link=>{
+         const connected=link.status==='연결됨';
+         const ready=CONNECTABLE_CHANNELS.includes(link.channel);
+         const to=`/ad-accounts/connections?advertiser=${encodeURIComponent(current.id)}&channel=${encodeURIComponent(link.channel)}`;
+         return <tr key={link.channel}>
+           <td><b>{link.channel}</b></td>
+           <td><span className={`status-pill ${connected?'success':link.status==='미연동'?'':'danger'}`}>{link.status}</span></td>
+           <td>{link.accountName||link.accountId||'-'}</td>
+           <td>{link.lastSync||'-'}</td>
+           <td>{connected
+             ? <Link className="btn secondary sm" to={to} onClick={()=>setChannelTarget(null)}>관리</Link>
+             : ready
+               ? <Link className="btn primary sm" to={to} onClick={()=>setChannelTarget(null)}>연동하기</Link>
+               : <span className="muted">준비 중</span>}</td>
+         </tr>;
+       })}
+     </tbody></table></div>
+     <div className="modal-actions"><button type="button" className="btn secondary" onClick={()=>setChannelTarget(null)}>닫기</button></div>
+   </Modal>})()}
    {editing&&<Modal title={editing.id?'광고주 수정':'광고주 등록'} onClose={()=>setEditing(null)}><form className="final-form" onSubmit={saveAdvertiser}>
      <label>광고주명<input name="name" defaultValue={editing.name} required placeholder="광고주명"/></label>
      <label>업종<select name="industry" defaultValue={editing.industry||''}><option value="">미설정</option><option>병원·의료기관</option><option>치과</option><option>한의원</option><option>동물병원</option><option>세무사·세무법인</option><option>학원·교육</option><option>자동차·렌트·리스</option><option>이사업체</option><option>식품·쇼핑몰</option><option>부동산</option><option>법률</option><option>일반 서비스업</option></select></label>

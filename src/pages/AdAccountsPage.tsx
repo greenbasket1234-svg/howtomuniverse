@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, KeyRound, Plus, RefreshCw, Search, X, Sparkles } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { CHANNELS, Channel, type StoreLink } from '../data/advertisers';
@@ -24,7 +24,7 @@ const CH_KEY_MAP: Record<Channel, string> = {
 
 export function AdAccountsPage() {
   const [advertisers, , reload] = useAdvertisers();
-  const { filterValue } = useAdvertiserFilter();
+  const { filterValue, setFilter } = useAdvertiserFilter();
   const [query,          setQuery]          = useState('');
   const [selectedId,     setSelectedId]     = useState(() => advertisers[0]?.id ?? '');
   const [connectTarget,  setConnectTarget]  = useState<{ channel: Channel; adId: string } | null>(null);
@@ -72,6 +72,26 @@ export function AdAccountsPage() {
     const match = advertisers.find(a => matchesAdvertiserFilter(a.name, filterValue));
     if (match) setSelectedId(match.id);
   }, [filterValue, advertisers]);
+
+  // 광고주 목록 > 연동 채널 > '연동하기'로 들어오면(?advertiser=...&channel=...) 그 광고주를
+  // 선택하고, 연결 가능한 매체면 연결 창을 바로 엽니다. 한 번 반영한 뒤에는 주소에서 지웁니다.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const appliedLinkRef = useRef(false);
+  useEffect(() => {
+    if (appliedLinkRef.current) return;
+    const adId = searchParams.get('advertiser');
+    if (!adId) return;
+    const target = advertisers.find(a => a.id === adId);
+    if (!target) return; // 광고주 목록을 아직 불러오는 중
+    appliedLinkRef.current = true;
+    // 상단 광고주 선택도 그 광고주로 맞춰야 왼쪽 목록과 오른쪽 상세가 같은 광고주를 가리킵니다.
+    if (filterValue && !matchesAdvertiserFilter(target.name, filterValue)) setFilter(target.name);
+    setSelectedId(target.id);
+    const channel = searchParams.get('channel') as Channel | null;
+    const link = channel ? target.links.find(l => l.channel === channel) : undefined;
+    if (channel && CHANNEL_META[channel]?.implemented && link?.status !== '연결됨') openConnect(channel, target.id);
+    setSearchParams({}, { replace: true });
+  }, [advertisers, searchParams, setSearchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selected = advertisers.find(a => a.id === selectedId) ?? advertisers[0];
 
