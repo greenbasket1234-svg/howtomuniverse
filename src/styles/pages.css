@@ -1,0 +1,119 @@
+/* =====================================================================
+   HOWTOM 유니버스 화면 공통 스타일 (2026-12 리디자인)
+   - 앱 안의 모든 화면(.hx-shell 아래)에 같은 카드·표·버튼·입력·배지 규칙을 씌웁니다.
+   - 로그인·회원가입 화면은 .hx-shell 밖이라 영향을 받지 않습니다.
+   - index.css에 쌓여 있던 예전 규칙들보다 우선하도록 .hx-shell 범위로 한 단계 높여 둡니다.
+   ===================================================================== */
+:root{
+  --border:#e5e7eb;
+  --border-strong:#d1d5db;
+  --card-bg:#ffffff;
+  --text-primary:#111827;
+  --text-secondary:#4b5563;
+  --text-muted:#6b7280;
+  --radius-lg:12px;
+  --radius:10px;
+  --radius-sm:8px;
+  --shadow-card:0 1px 2px rgba(16,24,40,.04);
+  --success:#15803d;--success-bg:#ecfdf3;
+  --warning:#b45309;--warning-bg:#fffbeb;
+  --danger:#dc2626;--danger-bg:#fef2f2;
+  --neutral:#4b5563;--neutral-bg:#f3f4f6;
+}
+
+.hx-shell .page-content{font-size:14px;line-height:1.55;color:var(--hx-text)}
+
+/* ---------- 페이지 머리말 ---------- */
+.hx-shell .page-header{margin-bottom:20px}
+.hx-shell .page-header p,.hx-shell .page-header .page-description,.hx-shell .page-subtitle{font-size:13.5px!important;color:var(--hx-muted)!important;margin-top:4px}
+.hx-shell .section-kicker,.hx-shell .page-kicker,.hx-shell .eyebrow{font-size:12px!important;font-weight:600!important;letter-spacing:.02em!important;text-transform:none!important;color:var(--hx-muted)!important}
+.hx-shell h2{letter-spacing:-.01em}
+.hx-shell .card-title,.hx-shell .card h2,.hx-shell .card h3{font-size:15px;font-weight:600;letter-spacing:-.005em}
+
+/* ---------- 카드·패널 ----------
+   월간 보고서·제안서 미리보기(PDF로 내보내는 화면)는 손대지 않습니다. */
+.hx-shell :is(
+  .card,.ops-card,.summary-card,.creative-analysis-panel,.content-section,.aap-panel,.report-kpi-card,
+  .auto-kpi-card,.map-panel,.intel-panel,.home-dashboard-card,.auto-panel,.ctrl-link-card,.auto28-card,
+  .pro26-section,.compact-table-card,.auto-status-card,.kpi-mini-card,.scenario-card,.media-report-card,
+  .dbx-panel,.data-method-card,.compact-card,.universe-module-card,.report-list-card,.report-insight-card,
+  .kpi-highlight-card,.generated-report-card,.chart-card,.settings-card,.settings-form-card,.rule-card,
+  .ctrl-card,.universe-panel,.universe-kpi-card
+):not(:is(.monthly-pages-preview,.monthly-report-page) *){
+  background:#fff;border:1px solid var(--hx-line)!important;border-radius:12px!important;
+  box-shadow:0 1px 2px rgba(16,24,40,.04)!important;
+}
+.hx-shell .card{padding:20px 22px}
+.hx-shell .modal-card{border-radius:14px!important;border:1px solid var(--hx-line);box-shadow:0 24px 48px rgba(15,23,42,.18)!important}
+
+/* 그라데이션 배경을 쓰던 강조 카드는 단색으로 정리합니다. */
+.hx-shell :is(.home-dashboard-card,.universe-module-card,.report-insight-card,.kpi-highlight-card,.summary-card){background-image:none!important}
+
+/* ---------- 버튼 ---------- */
+.hx-shell .btn{
+  min-height:36px;padding:0 14px;border-radius:8px;font-size:13.5px;font-weight:500;line-height:1;
+  border:1px solid var(--border-strong);background:#fff;color:var(--hx-text-2);box-shadow:0 1px 1px rgba(16,24,40,.04);
+  transition:background-color .12s ease,border-color .12s ease,color .12s ease;
+}
+.hx-shell .btn:hover:not(:disabled){background:#f9fafb;border-color:#c4c9d2;color:var(--hx-text)}
+.hx-shell :is(.btn.primary,.btn-primary,.btn.btn-primary){background:var(--hx-accent);border-color:var(--hx-accent);color:#fff;box-shadow:none}
+.hx-shell :is(.btn.primary,.btn-primary,.btn.btn-primary):hover:not(:disabled){background:var(--hx-accent-strong);border-color:var(--hx-accent-strong);color:#fff}
+.hx-shell :is(.btn.danger,.btn-danger,.btn.btn-danger){background:#fff;border-color:#fecaca;color:#dc2626}
+.hx-shell :is(.btn.danger,.btn-danger,.btn.btn-danger):hover:not(:disabled){background:#fef2f2;border-color:#fca5a5;color:#b91c1c}
+.hx-shell :is(.btn-ghost,.btn.ghost){border-color:transparent;background:transparent;box-shadow:none}
+.hx-shell :is(.btn.sm,.btn-sm,.btn.mini,.btn-compact){min-height:30px;padding:0 10px!important;font-size:12.5px!important;border-radius:7px}
+.hx-shell .btn:focus-visible,.hx-shell .icon-btn:focus-visible{outline:2px solid var(--hx-accent);outline-offset:2px}
+.hx-shell .icon-btn{border-radius:8px;border-color:var(--hx-line);color:var(--hx-muted)}
+
+/* ---------- 입력 ---------- */
+.hx-shell .page-content :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),select,textarea){
+  border:1px solid var(--border-strong);border-radius:8px;background-color:#fff;color:var(--hx-text);font-size:13.5px;
+}
+.hx-shell .page-content :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),select){min-height:36px}
+.hx-shell .page-content :is(input,select,textarea):focus{outline:0;border-color:var(--hx-accent);box-shadow:0 0 0 3px rgba(59,91,219,.12)}
+.hx-shell .page-content :is(.global-advertiser-search,.hx-search) input{border:0;box-shadow:none;min-height:0}
+.hx-shell :is(.field-label,.form-label,label>span:first-child){color:var(--hx-text-2)}
+.hx-shell .page-content input[type=checkbox],.hx-shell .page-content input[type=radio]{accent-color:var(--hx-accent)}
+
+/* ---------- 표 ---------- */
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *){border-collapse:collapse}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) th{
+  background:#f9fafb!important;color:var(--hx-muted)!important;font-size:12.5px!important;font-weight:500!important;
+  letter-spacing:0!important;text-transform:none!important;border-bottom:1px solid var(--hx-line)!important;
+}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) td{font-size:13.5px;border-bottom-color:var(--hx-line-soft)!important;color:var(--hx-text)}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) tbody tr:hover td{background:#f9fafb}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) :is(td,th).num{font-family:Inter,var(--hx-font);font-variant-numeric:tabular-nums}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) tr.total-row td{background:#f3f4f6!important;color:var(--hx-text)!important;font-weight:600}
+
+/* ---------- 배지·상태 ---------- */
+.hx-shell :is(.badge,.status-pill,.settings-status,.ctrl-status){border-radius:6px!important;font-size:12px!important;font-weight:600;padding:2px 8px}
+
+/* ---------- 상단 탭·기간 선택 ---------- */
+.hx-shell :is(.preset-group,.kpi-range-group) button{border-radius:7px}
+.hx-shell :is(.preset-group,.kpi-range-group) button.active{background:var(--hx-accent)!important;border-color:var(--hx-accent)!important;color:#fff!important}
+
+/* ---------- 숫자 ---------- */
+.hx-shell :is(.num,.kpi-value,.metric-value){font-variant-numeric:tabular-nums}
+
+/* ---------- 빈 상태 ---------- */
+.hx-shell :is(.empty-state,.empty-panel){color:var(--hx-muted)}
+
+/* ---------- 광고주 접속 화면 미리보기(관리자 > 광고주 > 포털 계정) ----------
+   실제 광고주 계정이 보는 좌측 메뉴와 같은 모양으로 보여줍니다. */
+.hx-shell .ctrl-portal-preview{display:grid!important;grid-template-columns:240px minmax(0,1fr)!important;padding:0!important;overflow:hidden}
+.hx-shell .ctrl-portal-preview>aside{background:var(--hx-sb-bg)!important;color:var(--hx-sb-text);padding:16px 12px!important;display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--hx-sb-line)}
+.hx-shell .ctrl-portal-preview .hx-brand{padding:2px 4px 12px}
+.hx-shell .ctrl-portal-preview .hx-brand-text strong{color:var(--hx-sb-strong)}
+.hx-shell .ctrl-portal-preview .hx-brand-text span{color:var(--hx-sb-muted)}
+.hx-shell .ctrl-portal-preview .hx-preview-account{padding:10px;margin:0 0 8px;border:1px solid var(--hx-sb-line);border-radius:8px;display:flex;flex-direction:column;gap:2px}
+.hx-shell .ctrl-portal-preview .hx-preview-account strong{color:var(--hx-sb-strong);font-size:13.5px}
+.hx-shell .ctrl-portal-preview .hx-preview-account small{color:var(--hx-sb-muted);font-size:12px}
+.hx-shell .ctrl-portal-preview>aside nav{display:flex;flex-direction:column;gap:2px}
+.hx-shell .ctrl-portal-preview>aside nav button{
+  display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border:0;border-radius:8px;
+  background:transparent;color:var(--hx-sb-text);font:inherit;font-size:13.5px;text-align:left;cursor:default;
+}
+.hx-shell .ctrl-portal-preview>aside nav button:first-child{background:var(--hx-sb-active-bg);color:var(--hx-sb-active-text);font-weight:600}
+.hx-shell .ctrl-portal-preview>main{padding:22px 24px;background:var(--hx-bg)}
+@media (max-width:860px){.hx-shell .ctrl-portal-preview{grid-template-columns:1fr!important}}
