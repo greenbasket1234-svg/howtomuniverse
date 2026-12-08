@@ -7,10 +7,12 @@ import { ForgotPasswordPage } from '../pages/ForgotPasswordPage';
 type AuthScreen = 'login' | 'signup' | 'forgot-password';
 
 export function AuthGate({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, token } = useAuth();
   const [screen, setScreen] = useState<AuthScreen>('login');
 
-  if (loading) {
+  // 저장된 토큰을 확인하는 첫 로딩 때만 전체 화면 로딩을 보여줍니다. 로그인 버튼을 누른 동안에도
+  // 이 화면으로 바뀌면 로그인 화면이 사라졌다 다시 생기면서 실패 메시지가 지워집니다.
+  if (loading && token) {
     return (
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',

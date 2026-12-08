@@ -1,0 +1,71 @@
+/* =====================================================================
+   로그인 화면 (2026-12 리디자인): 왼쪽 기능 소개 + 오른쪽 로그인 폼
+   ===================================================================== */
+.hx-login{min-height:100vh;display:flex;flex-wrap:wrap-reverse;background:#fff;font-family:var(--hx-font);color:#111827}
+
+.hx-login-intro{
+  flex:1 1 560px;box-sizing:border-box;padding:48px clamp(28px,5vw,72px);display:flex;flex-direction:column;gap:40px;
+  background:var(--hx-sb-bg,#0f172a);color:#cbd5e1;
+}
+.hx-login-intro .hx-brand-text strong{color:#f8fafc;font-size:16px}
+.hx-login-intro .hx-brand-text span{color:#94a3b8}
+.hx-login-hero{display:flex;flex-direction:column;gap:16px;max-width:560px}
+.hx-login-eyebrow{font-size:13px;font-weight:600;color:#a5b4fc}
+.hx-login-hero h1{margin:0;font-size:clamp(28px,3vw,38px);line-height:1.3;font-weight:800;letter-spacing:-.02em;color:#f8fafc}
+.hx-login-hero p{margin:0;font-size:16px;line-height:1.7;color:#94a3b8}
+
+.hx-login-features{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 32px;max-width:640px}
+.hx-login-features li{display:flex;flex-direction:column;gap:8px}
+.hx-login-feature-icon{width:36px;height:36px;border-radius:9px;background:rgba(129,140,248,.16);color:#a5b4fc;display:flex;align-items:center;justify-content:center}
+.hx-login-features strong{font-size:15px;color:#f1f5f9}
+.hx-login-features li>span:last-child{font-size:13.5px;line-height:1.6;color:#94a3b8}
+
+.hx-login-media{margin-top:auto;padding-top:24px;border-top:1px solid #1e293b;display:flex;flex-direction:column;gap:12px}
+.hx-login-media>span{font-size:12.5px;color:#94a3b8}
+.hx-login-media>div{display:flex;flex-wrap:wrap;gap:8px}
+.hx-login-media>div span{font-size:12.5px;font-weight:600;color:#cbd5e1;border:1px solid #334155;border-radius:6px;padding:4px 10px}
+
+.hx-login-main{flex:1 1 420px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding:48px 32px}
+.hx-login-form{width:100%;max-width:380px;display:flex;flex-direction:column;gap:18px}
+.hx-login-head{display:flex;flex-direction:column;gap:6px}
+.hx-login-head h2{margin:0;font-size:24px;font-weight:700;letter-spacing:-.01em}
+.hx-login-head p{margin:0;font-size:14px;color:#6b7280}
+
+.hx-login-field{display:flex;flex-direction:column;gap:6px}
+.hx-login-field>span:first-child{font-size:13.5px;font-weight:600;color:#374151}
+.hx-login-field input{
+  width:100%;box-sizing:border-box;height:44px;border:1px solid #d1d5db;border-radius:8px;padding:0 12px;
+  font:inherit;font-size:14px;color:#111827;background:#fff;
+}
+.hx-login-field input:focus{outline:0;border-color:#3b5bdb;box-shadow:0 0 0 3px rgba(59,91,219,.14)}
+.hx-login-password{position:relative;display:block}
+.hx-login-password input{padding-right:44px}
+.hx-login-password button{position:absolute;top:0;right:0;width:44px;height:44px;border:0;background:transparent;color:#6b7280;display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:0 8px 8px 0}
+.hx-login-password button:hover{color:#111827}
+
+.hx-login-forgot{display:flex;justify-content:flex-end;margin-top:-6px}
+.hx-login-forgot button{border:0;background:none;padding:0;font:inherit;font-size:13px;color:#3b5bdb;cursor:pointer}
+.hx-login-forgot button:hover{color:#2b44b0;text-decoration:underline}
+
+.hx-login-error{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;line-height:1.5}
+.hx-login-error svg{flex-shrink:0;margin-top:2px}
+
+.hx-login-submit{height:46px;border:0;border-radius:8px;background:#3b5bdb;color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.hx-login-submit:hover:not(:disabled){background:#2b44b0}
+.hx-login-submit:disabled{opacity:.6;cursor:not-allowed}
+
+.hx-login-divider{display:flex;align-items:center;gap:10px;color:#9ca3af;font-size:12.5px}
+.hx-login-divider::before,.hx-login-divider::after{content:"";flex:1;height:1px;background:#e5e7eb}
+.hx-login-secondary{
+  height:44px;box-sizing:border-box;border:1px solid #d1d5db;border-radius:8px;background:#fff;display:flex;align-items:center;justify-content:center;
+  color:#111827;font:inherit;font-size:14px;font-weight:500;text-decoration:none;cursor:pointer;
+}
+.hx-login-secondary:hover{background:#f9fafb;color:#111827}
+.hx-login-foot{margin:8px 0 0;font-size:12px;color:#6b7280;text-align:center}
+.hx-login :focus-visible{outline:2px solid #3b5bdb;outline-offset:2px}
+
+@media (max-width:760px){
+  .hx-login-intro{padding:36px 24px;gap:28px}
+  .hx-login-features{grid-template-columns:1fr;gap:20px}
+  .hx-login-main{padding:40px 24px}
+}
