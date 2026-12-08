@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-08-save-feedback',
+    date: '2026-12-08', time: '15:20', type: '개선', area: '설정',
+    title: '저장 버튼에 "저장되었습니다" 알림 표시',
+    details: [
+      '설정·관리자 화면의 저장 버튼을 누르면 화면 아래에 "저장되었습니다" 알림이 잠깐 뜹니다.',
+      '회사 정보, 내 정보, 팀원 추가, 화면·알림·콘텐츠·자동화 설정, 보안 정책, AI 지침, 메뉴 노출, 시스템 설정, 공지, 구독 상품, 역할·지표·매체 이름이 대상입니다.',
+      '저장에 실패하거나 필수 값이 비어 있으면 빨간 알림으로 이유를 알려줍니다.',
+    ],
+  },
+  {
     id: '2026-12-08-changelog',
     date: '2026-12-08', time: '15:10', type: '추가', area: '설정',
     title: '업데이트 기록 화면 추가',

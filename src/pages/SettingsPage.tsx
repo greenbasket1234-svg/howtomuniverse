@@ -38,6 +38,7 @@ import { loadCustomRoles, saveCustomRoles, type CustomRole, type MenuAccessLevel
 import { loadProposalSettings, saveProposalSettings, detectPreset, PROPOSAL_SETTINGS_PRESETS, type ProposalCalculationSettings, type ProposalSettingsPreset } from '../utils/proposalSettings';
 import { deleteDbRowsForConnection, loadDbConnections, saveDbConnections, type GoogleSheetDbConnection } from '../utils/dbDataStore';
 import { syncDbConnection } from '../utils/googleSheetDbSync';
+import { toastSaved } from '../utils/saveToast';
 
 type SettingsSectionKey =
   | 'advertisers'
@@ -340,6 +341,7 @@ function MetricSettings() {
     setCustomPlatforms(next);
     saveCustomPlatforms(next);
     setEditingPlatform(null);
+    toastSaved('매체 이름을 저장했습니다.');
   };
   const deletePlatform = (name: string) => {
     if (!window.confirm(`"${name}" 매체를 목록에서 삭제할까요? 이미 보고서에 추가된 데이터는 남아 있습니다.`)) return;
@@ -367,7 +369,7 @@ function MetricSettings() {
     }
     const item={...metricForm,id:metricForm.id||`custom-${Date.now()}`,name,formula};
     const next=metricForm.id ? customMetrics.map(m=>m.id===metricForm.id?item:m) : [...customMetrics,item];
-    setCustomMetrics(next); saveCustomMetrics(next); setMetricModal(false);
+    setCustomMetrics(next); saveCustomMetrics(next); setMetricModal(false); toastSaved('지표가 저장되었습니다.');
   };
   const deleteCustomMetric = (id:string) => { if(!window.confirm('이 지표를 삭제할까요?')) return; const next=customMetrics.filter(m=>m.id!==id);setCustomMetrics(next);saveCustomMetrics(next); };
 
@@ -473,6 +475,7 @@ function PermissionSettings() {
     setCustomRoles(next);
     setEditingRole(null);
     setRoleError('');
+    toastSaved('역할이 저장되었습니다.');
   };
   const deleteRole = (id: string) => {
     if (!window.confirm('이 한정 전용 역할을 삭제할까요? 이 역할을 쓰는 사용자는 "조회 전용"으로 바뀝니다.')) return;
