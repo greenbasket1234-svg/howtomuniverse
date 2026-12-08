@@ -98,13 +98,7 @@ export function Sidebar() {
     const tier = user?.tier ?? 0;
     const groups: UniverseMenuGroup[] = [];
 
-    // 홈 (모든 tier)
-    groups.push({
-      key: 'home', label: '홈', path: '/home', planet: 'earth',
-      items: [
-        { key: 'home-overview', label: '통합 홈', path: '/home', icon: 'dashboard' },
-      ],
-    });
+    // 홈은 대메뉴에 두지 않습니다(좌측 상단 로고가 통합 홈으로 이동).
 
     // 운영센터 (tier 1+)
     if (tier >= 1) {

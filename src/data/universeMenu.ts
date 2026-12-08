@@ -37,20 +37,15 @@ export type UniverseMenuGroup = {
 };
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
-export const UNIVERSE_MAIN_MENU_LABELS = ['홈', '광고 운영', '분석·AI', '보고서', '콘텐츠·자산', '자동화', '광고주', '설정'] as const;
+export const UNIVERSE_MAIN_MENU_LABELS = ['광고 운영', '분석·AI', '보고서', '콘텐츠·자산', '자동화', '광고주', '설정'] as const;
 
 /**
  * 사이드바에서는 한 기능을 한 위치에만 노출합니다.
  * 성격이 같은 화면은 메뉴 하나로 묶고, 화면 상단 탭(tabs)으로 오가게 합니다.
- * (2026-12 메뉴 통합: 대메뉴 9개·하위 89개 → 대메뉴 8개·하위 32개. 화면과 주소는 그대로 둡니다.)
+ * (2026-12 메뉴 통합: 대메뉴 9개·하위 89개 → 대메뉴 7개·하위 31개. 홈은 로고로 이동. 화면과 주소는 그대로 둡니다.)
  */
 export const universeMenuGroups: UniverseMenuGroup[] = [
-  {
-    key: 'home', label: '홈', path: '/home', planet: 'earth',
-    items: [
-      { key: 'home-overview', label: '통합 홈', path: '/home', icon: 'dashboard' },
-    ],
-  },
+  // 홈은 대메뉴에 두지 않습니다. 사이드바 좌측 상단 HOWTOM 로고가 통합 홈(/home)으로 갑니다.
   {
     key: 'operations', label: '광고 운영', path: '/dashboard', planet: 'jupiter',
     items: [
