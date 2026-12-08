@@ -41,3 +41,5 @@
 .cm-roas-good{color:#15803d;background:#dcfce7}
 .cm-roas-mid{color:#334155;background:#f1f5f9}
 .cm-roas-bad{color:#b91c1c;background:#fee2e2}
+.cm-cpa{font-weight:700;color:#334155}
+.cm-kpi-tag{display:inline-block;margin-right:5px;font-size:10.5px;font-weight:650;color:#64748b;background:#f1f5f9;border-radius:4px;padding:0 4px;vertical-align:1px}

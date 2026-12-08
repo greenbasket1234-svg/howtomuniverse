@@ -6,6 +6,7 @@ import { MetricsDateBar } from '../components/MetricsDateBar';
 import { useMetricsQuery } from '../context/MetricsQueryContext';
 import { apiFetch } from '../hooks/useApi';
 import type { AdGroupRow, Campaign, CampaignStatus } from '../types/operations';
+import type { KpiMode } from '../utils/kpiMode';
 import '../styles/campaigns.css';
 
 export const statusLabel: Record<CampaignStatus,string> = {on:'운영 중',off:'중지',scheduled:'예약 대기',review:'심사 중',error:'오류',unsupported:'지원 불가'};
@@ -48,6 +49,16 @@ export function RoasText({ spend, revenue }: { spend: number; revenue: number })
   return <span className={`cm-roas ${cls}`}>{roas.toFixed(0)}%</span>;
 }
 
+/** DB당 단가 표시. 돈은 썼는데 DB가 없으면 빨간 "DB 없음"으로 바로 눈에 띄게 합니다. */
+export function CpaText({ spend, count }: { spend: number; count: number }) {
+  if (!spend) return <span className="cm-muted">-</span>;
+  if (!count) return <span className="cm-roas cm-roas-bad">DB 없음</span>;
+  return <span className="cm-cpa">₩{Math.round(spend / count).toLocaleString()}</span>;
+}
+
+/** 광고주 KPI에 따라 핵심 두 열(성과·효율)의 이름 */
+export function kpiHeaders(mode: KpiMode) { return mode === 'db' ? { result: 'DB 수', eff: 'DB당 단가' } : { result: '매출', eff: 'ROAS' }; }
+
 /** 예산 인라인 편집기 - 캠페인 목록과 세트 목록이 같이 씁니다. */
 export function BudgetEditor({ initial, budgetType, saving, onSave, onCancel }: { initial: number; budgetType: 'daily' | 'total'; saving: boolean; onSave: (v: number) => void; onCancel: () => void }) {
   const [value, setValue] = useState(initial > 0 ? initial.toLocaleString() : '');
@@ -79,11 +90,15 @@ type Props = {
   onBack: () => void;
   onToggleCampaign: (c: Campaign) => void;
   onSchedule: (row: AdGroupRow) => void;
+  /** 이 광고주가 무엇으로 성과를 보는지(매출·ROAS / DB 수·단가) */
+  kpiMode: KpiMode;
   scheduleSummary: (row: AdGroupRow) => string;
 };
 
 /** 캠페인 하나를 눌러 들어오는 세트(광고그룹) 관리 화면 */
-export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary }: Props) {
+export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary, kpiMode }: Props) {
+  const isDb = kpiMode === 'db';
+  const kh = kpiHeaders(kpiMode);
   const { range } = useMetricsQuery();
   const unit = childLevelLabel(campaign.platform);
   const [rows, setRows] = useState<AdGroupRow[]>([]);
@@ -107,24 +122,28 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
   useEffect(load, [campaign.id, campaign.platform, campaign.advertiserId, range.from, range.to, showOff]);
 
   // 기본은 소진 금액이 큰 순서. 소진·매출·ROAS·전환 머리글을 누르면 그 기준으로 바꿉니다.
-  type SortKey = 'spend' | 'revenue' | 'roas' | 'conv';
+  type SortKey = 'spend' | 'result' | 'eff' | 'conv';
   const [sortKey, setSortKey] = useState<SortKey>('spend');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const sortValue = (r: AdGroupRow) => {
     const m = r.metrics; if (!m) return -1;
-    return sortKey === 'spend' ? m.spend : sortKey === 'revenue' ? m.revenue : sortKey === 'roas' ? (m.spend ? m.revenue / m.spend : 0) : m.dbCount + m.purchases;
+    if (sortKey === 'spend') return m.spend;
+    if (sortKey === 'result') return isDb ? m.dbCount : m.revenue;
+    if (sortKey === 'eff') return isDb ? (m.dbCount ? m.spend / m.dbCount : (m.spend ? Number.MAX_SAFE_INTEGER : -1)) : (m.spend ? m.revenue / m.spend : 0);
+    return m.dbCount + m.purchases;
   };
   const filtered = useMemo(() => rows
     .filter(r => r.name.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => { const d = sortValue(a) - sortValue(b) || a.name.localeCompare(b.name, undefined, { numeric: true }); return sortDir === 'asc' ? d : -d; }),
-  [rows, query, sortKey, sortDir]);
+  [rows, query, sortKey, sortDir, kpiMode]);
   const toggleSort = (k: SortKey) => { if (k === sortKey) setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); else { setSortKey(k); setSortDir('desc'); } };
   const arrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '';
 
   const totals = useMemo(() => rows.reduce((t, r) => {
     const m = r.metrics; if (!m) return t;
-    return { spend: t.spend + m.spend, revenue: t.revenue + m.revenue, clicks: t.clicks + m.clicks, impressions: t.impressions + m.impressions, conv: t.conv + m.dbCount + m.purchases };
-  }, { spend: 0, revenue: 0, clicks: 0, impressions: 0, conv: 0 }), [rows]);
+    return { spend: t.spend + m.spend, revenue: t.revenue + m.revenue, db: t.db + m.dbCount, clicks: t.clicks + m.clicks, impressions: t.impressions + m.impressions, conv: t.conv + m.dbCount + m.purchases };
+  }, { spend: 0, revenue: 0, db: 0, clicks: 0, impressions: 0, conv: 0 }), [rows]);
+  const colCount = isDb ? 12 : 14;
 
   const toggle = async (ag: AdGroupRow) => {
     const next = ag.status === 'on' ? 'off' : 'on';
@@ -176,7 +195,9 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
       <div className="summary-card"><div className="summary-card-label">{showOff ? `전체 ${unit}` : `${unit} (운영 중)`}</div><div className="summary-card-value">{rows.length}</div></div>
       <div className="summary-card"><div className="summary-card-label">운영 중</div><div className="summary-card-value text-success">{onCount}</div></div>
       <div className="summary-card"><div className="summary-card-label">기간 소진 금액</div><div className="summary-card-value">{won(totals.spend)}</div></div>
-      <div className="summary-card"><div className="summary-card-label">기간 매출 · ROAS</div><div className="summary-card-value">{won(totals.revenue)} <small style={{ fontSize: 14 }}><RoasText spend={totals.spend} revenue={totals.revenue} /></small></div></div>
+      {isDb
+        ? <div className="summary-card"><div className="summary-card-label">기간 DB 수 · DB당 단가</div><div className="summary-card-value">{totals.db.toLocaleString()}건 <small style={{ fontSize: 14 }}><CpaText spend={totals.spend} count={totals.db} /></small></div></div>
+        : <div className="summary-card"><div className="summary-card-label">기간 매출 · ROAS</div><div className="summary-card-value">{won(totals.revenue)} <small style={{ fontSize: 14 }}><RoasText spend={totals.spend} revenue={totals.revenue} /></small></div></div>}
     </div>
 
     <div className="card compact-card">
@@ -194,14 +215,14 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
       <div className="table-scroll fixed-scroll-box"><table className="data-table campaign-table cm-table">
         <thead><tr>
           <th>{unit}</th><th>상태</th>
-          <th className="num cm-sort-th" onClick={() => toggleSort('spend')}>소진 금액{arrow('spend')}</th><th className="num cm-sort-th" onClick={() => toggleSort('revenue')}>매출{arrow('revenue')}</th><th className="num cm-sort-th" onClick={() => toggleSort('roas')}>ROAS{arrow('roas')}</th>
+          <th className="num cm-sort-th" onClick={() => toggleSort('spend')}>소진 금액{arrow('spend')}</th><th className="num cm-sort-th" onClick={() => toggleSort('result')}>{kh.result}{arrow('result')}</th><th className="num cm-sort-th" onClick={() => toggleSort('eff')}>{kh.eff}{arrow('eff')}</th>
           <th className="num">예산</th><th>운영 기간</th>
-          <th className="num">노출</th><th className="num">클릭</th><th className="num">CTR</th><th className="num cm-sort-th" onClick={() => toggleSort('conv')}>전환{arrow('conv')}</th><th className="num">전환당 비용</th>
+          <th className="num">노출</th><th className="num">클릭</th><th className="num">CTR</th>{!isDb && <><th className="num cm-sort-th" onClick={() => toggleSort('conv')}>전환{arrow('conv')}</th><th className="num">전환당 비용</th></>}
           <th>자동 일정</th><th>작업</th>
         </tr></thead>
         <tbody>
-          {loading && <tr><td colSpan={14} className="cm-empty">{unit} 불러오는 중...</td></tr>}
-          {!loading && !error && filtered.length === 0 && <tr><td colSpan={14} className="cm-empty">{rows.length ? '조건에 맞는 항목이 없습니다.' : showOff ? `이 캠페인에 ${unit}가 없습니다.` : <>운영 중인 {unit}가 없습니다. <button type="button" className="cm-name-link" style={{ color: '#2563eb' }} onClick={() => setShowOff(true)}>꺼진 {unit} 불러오기</button></>}</td></tr>}
+          {loading && <tr><td colSpan={colCount} className="cm-empty">{unit} 불러오는 중...</td></tr>}
+          {!loading && !error && filtered.length === 0 && <tr><td colSpan={colCount} className="cm-empty">{rows.length ? '조건에 맞는 항목이 없습니다.' : showOff ? `이 캠페인에 ${unit}가 없습니다.` : <>운영 중인 {unit}가 없습니다. <button type="button" className="cm-name-link" style={{ color: '#2563eb' }} onClick={() => setShowOff(true)}>꺼진 {unit} 불러오기</button></>}</td></tr>}
           {!loading && filtered.map(ag => {
             const m = ag.metrics;
             const conv = m ? m.dbCount + m.purchases : 0;
@@ -211,8 +232,11 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
               <td><strong>{ag.name}</strong>{ag.platform === 'google' && ag.cpcBid ? <div className="cm-muted">CPC 입찰 {won(ag.cpcBid)}</div> : null}</td>
               <td><Badge tone={statusTone[ag.status]}>{statusLabel[ag.status]}</Badge></td>
               <td className="num cm-metric-strong">{m && m.spend ? won(m.spend) : <span className="cm-muted">-</span>}</td>
-              <td className="num">{m && m.revenue ? won(m.revenue) : <span className="cm-muted">-</span>}</td>
-              <td className="num"><RoasText spend={m?.spend || 0} revenue={m?.revenue || 0} /></td>
+              {isDb
+                ? <><td className="num cm-metric-strong">{m ? `${m.dbCount.toLocaleString()}건` : <span className="cm-muted">-</span>}</td>
+                    <td className="num"><CpaText spend={m?.spend || 0} count={m?.dbCount || 0} /></td></>
+                : <><td className="num">{m && m.revenue ? won(m.revenue) : <span className="cm-muted">-</span>}</td>
+                    <td className="num"><RoasText spend={m?.spend || 0} revenue={m?.revenue || 0} /></td></>}
               <td className="num metric-emphasis" style={{ minWidth: 150 }}>
                 {editing === ag.id
                   ? <BudgetEditor initial={ag.budget} budgetType={ag.budgetType} saving={saving} onSave={v => saveBudget(ag, v)} onCancel={() => setEditing(null)} />
@@ -222,8 +246,8 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
               <td className="num">{m ? m.impressions.toLocaleString() : '-'}</td>
               <td className="num">{m ? m.clicks.toLocaleString() : '-'}</td>
               <td className="num">{m ? `${ctr.toFixed(2)}%` : '-'}</td>
-              <td className="num">{m ? conv.toLocaleString() : '-'}</td>
-              <td className="num">{m && conv ? won(m.spend / conv) : '-'}</td>
+              {!isDb && <><td className="num">{m ? conv.toLocaleString() : '-'}</td>
+              <td className="num">{m && conv ? won(m.spend / conv) : '-'}</td></>}
               <td>{sched || '-'}</td>
               <td><div className="row-actions">
                 <button className="icon-btn" title={ag.status === 'on' ? '끄기' : '켜기'} disabled={!ag.capability.toggle || busy === ag.id} onClick={() => toggle(ag)}><Power size={15} /></button>

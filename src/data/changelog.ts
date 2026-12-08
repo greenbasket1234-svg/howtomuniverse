@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-08-campaign-kpi-columns',
+    date: '2026-12-08', time: '17:55', type: '개선', area: '광고 운영',
+    title: '캠페인·세트 목록의 핵심 지표를 광고주 KPI에 맞춰 표시',
+    details: [
+      '이사·렌트카처럼 DB가 목표인 광고주는 소진 금액 옆에 DB 수·DB당 단가를, 쇼핑몰처럼 매출이 목표인 광고주는 매출·ROAS를 보여줍니다. 돈은 썼는데 DB가 없으면 "DB 없음"으로 빨갛게 표시합니다.',
+      '기준은 KPI·예산 > KPI 관리의 광고주 목표(ROAS → 매출, CPA·CPC → DB) → 광고주 운영 유형(커머스형/상담형) → 매출이 잡히는지 여부 순서로 정합니다. 필터 줄의 "핵심 지표"에서 직접 바꿀 수도 있습니다.',
+      '여러 광고주가 섞여 보일 때는 열 이름을 "성과/효율"로 바꾸고 칸마다 DB·매출 표시를 붙입니다. 세트(광고그룹) 화면도 같은 기준을 따릅니다.',
+    ],
+  },
+  {
     id: '2026-12-08-campaign-spend-roas',
     date: '2026-12-08', time: '17:45', type: '개선', area: '광고 운영',
     title: '캠페인·세트 목록에 소진 금액·매출·ROAS 표시, 소진 큰 순 정렬',

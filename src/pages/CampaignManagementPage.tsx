@@ -16,10 +16,12 @@ import { automationApi, ruleScheduleSummary, type AutomationRule } from '../auto
 import { metricQuery } from '../hooks/useMetrics';
 import type { CampaignMetricRow } from '../types/metrics';
 import { splitHighLowPerformers } from '../utils/performanceScoring';
-import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
+import { configuredKpiMode, guessKpiMode, KPI_MODE_LABEL, KPI_SOURCE_LABEL, type KpiMode, type KpiSource } from '../utils/kpiMode';
+import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CpaText, kpiHeaders, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
 const SHOW_OFF_KEY='howtom-campaigns-show-off';
+const KPI_VIEW_KEY='howtom-campaigns-kpi-view';
 type ScheduleTarget = { targetType:'campaign'|'adset'; id:string; name:string; channel:string; advertiserId:string; allowBudget:boolean };
 export function CampaignManagementPage() {
   const [rows,setRows] = useState<Campaign[]>([]);
@@ -81,7 +83,7 @@ export function CampaignManagementPage() {
     finally{setBudgetSaving(false);}
   };
   // 기본 정렬은 선택 기간 소진 금액이 큰 순서입니다(제일 많이 쓰는 캠페인이 맨 위).
-  type SortKey='spend'|'revenue'|'roas'|'name'|'budget'|'status';
+  type SortKey='spend'|'result'|'eff'|'name'|'budget'|'status';
   const [sortKey,setSortKey] = useState<SortKey>('spend');
   const [sortDir,setSortDir] = useState<'asc'|'desc'>('desc');
 
@@ -97,6 +99,22 @@ export function CampaignManagementPage() {
   const perfOf = (r: Campaign): Perf => perfIndex.byId.get(`${r.platform}|${r.id}`) || perfIndex.byName.get(r.name) || emptyPerf();
   const roasOf = (p: Perf) => p.spend ? p.revenue / p.spend * 100 : 0;
 
+  // 광고주마다 핵심 지표가 다릅니다(쇼핑몰은 매출·ROAS, 이사·렌트카 같은 상담형은 DB 수·DB당 단가).
+  // KPI 관리 목표 → 광고주 운영 유형 → 데이터(매출 유무) 순서로 정하고, 화면에서 직접 바꿀 수도 있습니다.
+  const [kpiView,setKpiViewState]=useState<'auto'|KpiMode>(()=>{try{const v=localStorage.getItem(KPI_VIEW_KEY);return v==='revenue'||v==='db'?v:'auto';}catch{return 'auto';}});
+  const setKpiView=(v:'auto'|KpiMode)=>{setKpiViewState(v);try{localStorage.setItem(KPI_VIEW_KEY,v);}catch{}};
+  const advRevenue = useMemo(()=>{const m=new Map<string,number>();for(const p of perf)m.set(String(p.advertiserId),(m.get(String(p.advertiserId))||0)+(p.revenue||0));return m;},[perf]);
+  const advertiserNameOf=(r:Campaign)=>advertisers.find(a=>a.id===r.advertiserId)?.name||'';
+  // 설정값(브라우저 저장소)은 광고주마다 한 번만 읽어 둡니다(정렬할 때마다 다시 읽지 않도록).
+  const configuredKpi = useMemo(()=>{const m=new Map<string,{mode:KpiMode;source:KpiSource}|null>();for(const a of advertisers)m.set(String(a.id),configuredKpiMode(a.name));return m;},[advertisers]);
+  const kpiOf=(r:Campaign):{mode:KpiMode;source:KpiSource}=>{
+    if(kpiView!=='auto')return{mode:kpiView,source:'manual'};
+    return configuredKpi.get(String(r.advertiserId))||{mode:guessKpiMode(advRevenue.get(String(r.advertiserId))||0),source:'auto'};
+  };
+  const cpaOf=(p:Perf)=>p.dbCount?p.spend/p.dbCount:(p.spend?Number.MAX_SAFE_INTEGER:-1);
+  const resultOf=(r:Campaign,p:Perf)=>kpiOf(r).mode==='db'?p.dbCount:p.revenue;
+  const effOf=(r:Campaign,p:Perf)=>kpiOf(r).mode==='db'?cpaOf(p):roasOf(p);
+
   const filtered = useMemo(()=>{
     const list = rows.filter(r => {
       const advertiserName = advertisers.find(a => a.id === r.advertiserId)?.name;
@@ -106,8 +124,8 @@ export function CampaignManagementPage() {
     });
     return [...list].sort((a,b) => {
       let diff: number;
-      if (sortKey==='spend'||sortKey==='revenue'||sortKey==='roas'||sortKey==='budget') {
-        const num = (r: Campaign) => { const p = perfOf(r); return sortKey==='spend' ? p.spend : sortKey==='revenue' ? p.revenue : sortKey==='roas' ? roasOf(p) : r.budget; };
+      if (sortKey==='spend'||sortKey==='result'||sortKey==='eff'||sortKey==='budget') {
+        const num = (r: Campaign) => { const p = perfOf(r); return sortKey==='spend' ? p.spend : sortKey==='result' ? resultOf(r,p) : sortKey==='eff' ? effOf(r,p) : r.budget; };
         diff = num(a) - num(b);
         if (diff === 0) diff = a.name.localeCompare(b.name, undefined, { numeric: true });
       } else {
@@ -116,7 +134,14 @@ export function CampaignManagementPage() {
       }
       return sortDir==='asc' ? diff : -diff;
     });
-  },[rows,advertisers,filterValue,platform,query,sortKey,sortDir,perfIndex]);
+  },[rows,advertisers,filterValue,platform,query,sortKey,sortDir,perfIndex,kpiView,advRevenue,configuredKpi]);
+  // 보이는 캠페인이 모두 같은 KPI면 열 이름을 그 KPI로, 섞여 있으면 "성과/효율"로 보여주고 칸마다 단위를 붙입니다.
+  const visibleModes = new Set(filtered.map(r=>kpiOf(r).mode));
+  const mixedKpi = visibleModes.size>1;
+  const headerKpi:KpiMode = visibleModes.has('db')&&!mixedKpi?'db':'revenue';
+  const kh = mixedKpi?{result:'성과',eff:'효율'}:kpiHeaders(headerKpi);
+  // 광고주 한 곳만 보고 있을 때 어떤 기준으로 KPI를 정했는지 알려줍니다.
+  const kpiNote = (()=>{const ids=new Set(filtered.map(r=>r.advertiserId));if(ids.size!==1||!filtered[0])return '';const k=kpiOf(filtered[0]);return `${advertiserNameOf(filtered[0])}: ${KPI_MODE_LABEL[k.mode]} 기준 (${KPI_SOURCE_LABEL[k.source]})`;})();
   // 숫자 열은 처음 누르면 큰 순(내림차순), 글자 열은 가나다순으로 정렬합니다.
   const toggleSort = (key: SortKey) => { if (sortKey===key) setSortDir(sortDir==='asc'?'desc':'asc'); else { setSortKey(key); setSortDir(key==='name'||key==='status'?'asc':'desc'); } };
   const sortArrow = (key: SortKey) => sortKey===key ? (sortDir==='asc'?' ▲':' ▼') : '';
@@ -156,7 +181,7 @@ export function CampaignManagementPage() {
     return <div>
       <PageHeader title={drillCampaign?`${childLevelLabel(drillCampaign.platform)} 관리`:'캠페인 관리'} description="캠페인 아래 세트(광고그룹)별 상태·예산·성과를 보고 바로 ON/OFF·예산을 바꿉니다." />
       {drillCampaign
-        ? <CampaignAdSetsView campaign={drillCampaign} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))}/>
+        ? <CampaignAdSetsView campaign={drillCampaign} kpiMode={kpiOf(drillCampaign).mode} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))}/>
         : <div className="card">{loaded?<>캠페인을 찾을 수 없습니다. 목록이 바뀌었거나 접근 권한이 없을 수 있습니다. <button className="btn" onClick={closeCampaign}>캠페인 전체로</button></>:'캠페인 불러오는 중...'}</div>}
       {scheduleModal}
     </div>;
@@ -180,21 +205,25 @@ export function CampaignManagementPage() {
         {matchedAdvertiser && <span className="footnote" style={{margin:0}}>상단 검색에서 변경 가능</span>}
         <select value={platform} onChange={e=>setPlatform(e.target.value as any)} className="select-control"><option value="all">전체 매체</option>{platforms.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>
         <div className="campaign-search-box"><Search size={14}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="캠페인명 검색"/></div>
+        <select value={kpiView} onChange={e=>setKpiView(e.target.value as 'auto'|KpiMode)} className="select-control" title="표의 핵심 지표 기준"><option value="auto">핵심 지표: 광고주 KPI 따름</option><option value="revenue">핵심 지표: 매출·ROAS</option><option value="db">핵심 지표: DB 수·DB당 단가</option></select>
         <button type="button" className={`btn cm-off-toggle${showOff?' is-on':''}`} aria-pressed={showOff} disabled={campaignsLoading} onClick={()=>setShowOff(!showOff)}><span className="cm-switch" aria-hidden/>꺼진 캠페인도 보기</button>
         <button className="btn" onClick={reloadCampaigns} disabled={campaignsLoading}><RefreshCw size={14}/>{campaignsLoading?'불러오는 중':'동기화'}</button>
       </div>
-      <div className="footnote" style={{margin:'8px 0 0'}}>{showOff?'':'운영 중인 캠페인만 보여주고 있습니다. 꺼진 캠페인은 "꺼진 캠페인도 보기"를 켰을 때만 불러옵니다. '}소진 금액·매출·ROAS는 위에서 고른 기간 기준이며, 소진 금액이 큰 순서로 정렬됩니다(머리글을 누르면 정렬 변경).</div>
+      <div className="footnote" style={{margin:'8px 0 0'}}>{showOff?'':'운영 중인 캠페인만 보여주고 있습니다. 꺼진 캠페인은 "꺼진 캠페인도 보기"를 켰을 때만 불러옵니다. '}소진 금액과 성과 지표(매출·ROAS 또는 DB 수·DB당 단가)는 위에서 고른 기간 기준이며, 소진 금액이 큰 순서로 정렬됩니다(머리글을 누르면 정렬 변경). 핵심 지표는 KPI·예산 메뉴의 광고주 목표(ROAS → 매출, CPA → DB)를 따릅니다.{kpiNote&&<> <b>{kpiNote}</b></>}</div>
     </div>
 
     <div className="card" style={{padding:0}}>
-      <div className="table-scroll fixed-scroll-box"><table className="data-table campaign-table cm-table"><thead><tr><th>매체</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('name')}>캠페인{sortArrow('name')}</th><th>세트·광고그룹</th><th className="num cm-sort-th" onClick={()=>toggleSort('spend')}>소진 금액{sortArrow('spend')}</th><th className="num cm-sort-th" onClick={()=>toggleSort('revenue')}>매출{sortArrow('revenue')}</th><th className="num cm-sort-th" onClick={()=>toggleSort('roas')}>ROAS{sortArrow('roas')}</th><th className="num" style={{cursor:'pointer'}} onClick={()=>toggleSort('budget')}>예산{sortArrow('budget')}</th><th>광고계정</th><th>운영 기간</th><th>자동 일정</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('status')}>상태{sortArrow('status')}</th><th>최근 동기화</th><th>작업</th></tr></thead><tbody>
-        {filtered.map(r=>{const myRules=rulesFor(r);const isEditingBudget=editingBudget===`${r.platform}~${r.id}`;const canDrill=ADSET_PLATFORMS.includes(r.platform);const p=perfOf(r);return <tr key={`${r.platform}~${r.id}`}>
+      <div className="table-scroll fixed-scroll-box"><table className="data-table campaign-table cm-table"><thead><tr><th>매체</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('name')}>캠페인{sortArrow('name')}</th><th>세트·광고그룹</th><th className="num cm-sort-th" onClick={()=>toggleSort('spend')}>소진 금액{sortArrow('spend')}</th><th className="num cm-sort-th" onClick={()=>toggleSort('result')}>{kh.result}{sortArrow('result')}</th><th className="num cm-sort-th" onClick={()=>toggleSort('eff')}>{kh.eff}{sortArrow('eff')}</th><th className="num" style={{cursor:'pointer'}} onClick={()=>toggleSort('budget')}>예산{sortArrow('budget')}</th><th>광고계정</th><th>운영 기간</th><th>자동 일정</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('status')}>상태{sortArrow('status')}</th><th>최근 동기화</th><th>작업</th></tr></thead><tbody>
+        {filtered.map(r=>{const myRules=rulesFor(r);const isEditingBudget=editingBudget===`${r.platform}~${r.id}`;const canDrill=ADSET_PLATFORMS.includes(r.platform);const p=perfOf(r);const isDb=kpiOf(r).mode==='db';return <tr key={`${r.platform}~${r.id}`}>
         <td><ChannelTag channel={r.platform}/></td>
         <td><div className="cm-name-cell">{canDrill?<button type="button" className="cm-name-link" title={`${childLevelLabel(r.platform)} 관리로 이동`} onClick={()=>openCampaign(r)}>{r.name}</button>:<strong>{r.name}</strong>}{r.campaignType&&<CampaignTypeTag type={r.campaignType}/>}</div></td>
         <td>{canDrill?<button type="button" className="cm-drill-btn" onClick={()=>openCampaign(r)}>{childLevelLabel(r.platform)} 보기<ChevronRight size={13}/></button>:<span className="cm-muted">—</span>}</td>
         <td className="num cm-metric-strong">{p.spend?`₩${Math.round(p.spend).toLocaleString()}`:<span className="cm-muted">-</span>}</td>
-        <td className="num">{p.revenue?`₩${Math.round(p.revenue).toLocaleString()}`:<span className="cm-muted">-</span>}</td>
-        <td className="num"><RoasText spend={p.spend} revenue={p.revenue}/></td>
+        {isDb
+          ?<><td className="num cm-metric-strong">{mixedKpi&&<small className="cm-kpi-tag">DB</small>}{p.spend||p.dbCount?`${p.dbCount.toLocaleString()}건`:<span className="cm-muted">-</span>}</td>
+            <td className="num">{mixedKpi&&<small className="cm-kpi-tag">단가</small>}<CpaText spend={p.spend} count={p.dbCount}/></td></>
+          :<><td className="num">{mixedKpi&&<small className="cm-kpi-tag">매출</small>}{p.revenue?`₩${Math.round(p.revenue).toLocaleString()}`:<span className="cm-muted">-</span>}</td>
+            <td className="num"><RoasText spend={p.spend} revenue={p.revenue}/></td></>}
         <td className="num metric-emphasis" style={{minWidth:150}}>{isEditingBudget?<BudgetEditor initial={r.budget} budgetType={r.budgetType} saving={budgetSaving} onSave={v=>saveBudget(r,v)} onCancel={()=>setEditingBudget(null)}/>:<BudgetText budget={r.budget} budgetType={r.budgetType} budgetLevel={r.budgetLevel} level="campaign" sharedBudget={r.sharedBudget}/>}</td>
         <td>{r.accountName}</td>
         <td>{r.startAt?<>{formatDateTime(r.startAt)}<br/><span className="cm-muted">{r.endAt?formatDateTime(r.endAt):'종료일 없음'}</span></>:<span className="cm-muted">-</span>}</td>
