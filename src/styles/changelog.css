@@ -1,0 +1,25 @@
+/* 설정 > 시스템 > 업데이트 기록 */
+.clog-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+.clog-filters{display:flex;flex-wrap:wrap;gap:6px}
+.clog-chip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--border,#e5e7eb);border-radius:999px;background:#fff;color:var(--text-secondary,#4b5563);font-size:13px;font-weight:500;cursor:pointer}
+.clog-chip span{font-size:12px;color:var(--text-muted,#6b7280)}
+.clog-chip:hover{border-color:var(--border-strong,#d1d5db)}
+.clog-chip.active{background:#1e293b;border-color:#1e293b;color:#fff}
+.clog-chip.active span{color:#cbd5e1}
+.clog-search{display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;min-width:220px;border:1px solid var(--border,#e5e7eb);border-radius:8px;background:#fff;color:var(--text-muted,#6b7280)}
+.clog-search input{flex:1;border:0!important;outline:0;background:transparent!important;font-size:13px;height:auto!important;padding:0!important;box-shadow:none!important}
+.clog-timeline{display:flex;flex-direction:column;gap:24px}
+.clog-date{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--text-muted,#6b7280)}
+.clog-list{list-style:none;margin:0;padding:0 0 0 14px;border-left:2px solid var(--border,#e5e7eb);display:flex;flex-direction:column;gap:10px}
+.clog-item{position:relative;padding:12px 14px;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:#fff}
+.clog-item::before{content:'';position:absolute;left:-21px;top:18px;width:10px;height:10px;border-radius:50%;background:#fff;border:2px solid #94a3b8}
+.clog-item-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.clog-item-head strong{font-size:14px;color:var(--text-primary,#111827)}
+.clog-meta{margin-left:auto;font-size:12px;color:var(--text-muted,#6b7280)}
+.clog-type{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font-size:12px;font-weight:600}
+.clog-type.add{background:#ecfdf3;color:#15803d}
+.clog-type.change{background:#eff6ff;color:#1d4ed8}
+.clog-type.improve{background:#f5f3ff;color:#6d28d9}
+.clog-type.fix{background:#fef2f2;color:#dc2626}
+.clog-details{margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.6;color:var(--text-secondary,#4b5563)}
+@media (max-width:640px){.clog-search{min-width:0;width:100%}.clog-meta{margin-left:0;width:100%}}

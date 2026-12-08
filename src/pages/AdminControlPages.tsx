@@ -28,11 +28,12 @@ import type { FeatureFlagState } from '../control/controlTypes';
 import { UNIVERSE_MAIN_MENU_LABELS } from '../data/universeMenu';
 import { teamApi, passwordResetApi, type AppRole, type TeamUserRow, type PasswordResetRequest } from '../control/teamApi';
 import { subscriptionApi, type SubscriptionPlanRow } from '../utils/subscriptionApi';
+import { ChangelogPanel } from './ChangelogPanel';
 
 const ADMIN_SECTIONS = [
   ['users','사용자 관리'],['advertisers','광고주 관리'],['roles','권한 묶음 관리'],['feature-permissions','기능별 이용 권한'],['plans','구독 상품 관리'],
   ['payments','결제 내역'],['ai-usage','AI 사용량'],['storage','저장 공간 사용량'],['executions','작업 실행 기록'],['security','접속 보안 기록'],
-  ['notices','공지사항'],['menu','메뉴 관리'],['feature-flags','기능 공개 설정'],['backup','데이터 백업'],['system','시스템 설정'],
+  ['notices','공지사항'],['menu','메뉴 관리'],['feature-flags','기능 공개 설정'],['backup','데이터 백업'],['system','시스템 설정'],['changelog','업데이트 기록'],
 ] as const;
 type AdminSectionKey=typeof ADMIN_SECTIONS[number][0];
 function useRevision(){const [v,setV]=useState(0);useEffect(()=>{const f=()=>setV(x=>x+1);['howtom:control-changed','howtom:audit-changed','howtom:subscriptions-changed','howtom:usage-changed','howtom-automation-updated'].forEach(n=>window.addEventListener(n,f as EventListener));return()=>['howtom:control-changed','howtom:audit-changed','howtom:subscriptions-changed','howtom:usage-changed','howtom-automation-updated'].forEach(n=>window.removeEventListener(n,f as EventListener))},[]);return v}
@@ -48,13 +49,13 @@ export function AdminControlDashboardPage(){
     automationApi.runs.list().then(rows=>setFailedCount(rows.filter(r=>r.status==='failed').length)).catch(()=>setFailedCount(0)); },[]);
   return <div className="ctrl-page"><PageHeader title="관리자 대시보드" description="HOWTOM 서비스의 사용자·광고주·구독·AI·자동화·저장공간·보안 상태를 관리합니다."/><div className="ctrl-toolbar"><DemoBadge/><BackendBadge/><span className="ctrl-muted">현재 수치는 프론트 저장 데이터 기준이며 실제 회원·결제·서버 세션 통계가 아닙니다.</span></div><div className="ctrl-kpi-grid admin"><ControlKpi label="프론트 사용자" value={`${users.length}명`}/><ControlKpi label="광고주" value={`${advertisers.length}곳`}/><ControlKpi label="구독 설정" value={subCount==null?'확인 중':`${subCount}건`} sub="결제 미연동"/><ControlKpi label="AI/콘텐츠 사용 이벤트" value={usageCount==null?'확인 중':`${usageCount}건`}/><ControlKpi label="자동화 규칙" value={jobCount==null?'확인 중':`${jobCount}개`}/><ControlKpi label="자동화 실패 기록" value={failedCount==null?'확인 중':`${failedCount}건`}/><ControlKpi label="자산" value={`${assets.length}개`}/><ControlKpi label="감사 이벤트" value={`${audits.length}건`}/></div><div className="ctrl-admin-grid">{ADMIN_SECTIONS.map(([key,label])=><Link key={key} className="card ctrl-admin-card" to={`/admin/${key}`}><strong>{label}</strong><span>{adminDescription(key)}</span><em>관리 →</em></Link>)}</div></div>
 }
-function adminDescription(key:AdminSectionKey){const map:Record<AdminSectionKey,string>={users:'사용자 프로필과 상태를 관리합니다.',advertisers:'서비스 이용 광고주 현황을 확인합니다.',roles:'역할별 권한 묶음을 편집합니다.','feature-permissions':'기능을 역할 기준으로 비교합니다.',plans:'상품과 entitlement 설계안을 관리합니다.',payments:'PG 연결 후 결제·환불을 조회합니다.','ai-usage':'광고주·기능별 사용량과 원가 기록을 확인합니다.',storage:'자산과 브라우저 저장량을 확인합니다.',executions:'전체 자동화 실행 기록을 조회합니다.',security:'접속·권한·공유 변경 감사 이벤트를 확인합니다.',notices:'내부/광고주 공지사항을 관리합니다.',menu:'메뉴 노출 정책을 관리합니다.','feature-flags':'Internal·Beta·Public 공개 단계를 관리합니다.',backup:'프론트 데이터를 백업·복원합니다.',system:'서비스 공통 운영값을 관리합니다.'};return map[key]}
+function adminDescription(key:AdminSectionKey){const map:Record<AdminSectionKey,string>={users:'사용자 프로필과 상태를 관리합니다.',advertisers:'서비스 이용 광고주 현황을 확인합니다.',roles:'역할별 권한 묶음을 편집합니다.','feature-permissions':'기능을 역할 기준으로 비교합니다.',plans:'상품과 entitlement 설계안을 관리합니다.',payments:'PG 연결 후 결제·환불을 조회합니다.','ai-usage':'광고주·기능별 사용량과 원가 기록을 확인합니다.',storage:'자산과 브라우저 저장량을 확인합니다.',executions:'전체 자동화 실행 기록을 조회합니다.',security:'접속·권한·공유 변경 감사 이벤트를 확인합니다.',notices:'내부/광고주 공지사항을 관리합니다.',menu:'메뉴 노출 정책을 관리합니다.','feature-flags':'Internal·Beta·Public 공개 단계를 관리합니다.',backup:'프론트 데이터를 백업·복원합니다.',system:'서비스 공통 운영값을 관리합니다.',changelog:'기능 추가·변경 내역을 날짜별로 확인합니다.'};return map[key]}
 
 export function AdminControlPage(){
   useRevision();const {sectionKey}=useParams<{sectionKey:AdminSectionKey}>();const meta=ADMIN_SECTIONS.find(x=>x[0]===sectionKey);if(!meta)return <Navigate to="/admin" replace/>;return <div className="ctrl-page"><div className="ctrl-back-row"><Link to="/admin">← 관리자 대시보드</Link></div><PageHeader title={meta[1]} description={adminDescription(meta[0])}/>{renderAdmin(meta[0])}</div>
 }
 function renderAdmin(key:AdminSectionKey){
-  if(key==='users')return <UsersAdmin/>;if(key==='advertisers')return <AdvertisersAdmin/>;if(key==='roles')return <RolesAdmin/>;if(key==='feature-permissions')return <FeaturePermissionAdmin/>;if(key==='plans')return <PlansAdmin/>;if(key==='payments')return <PaymentsAdmin/>;if(key==='ai-usage')return <AiUsageAdmin/>;if(key==='storage')return <StorageAdmin/>;if(key==='executions')return <ExecutionsAdmin/>;if(key==='security')return <SecurityAdmin/>;if(key==='notices')return <NoticesAdmin/>;if(key==='menu')return <MenuAdmin/>;if(key==='feature-flags')return <FlagsAdmin/>;if(key==='backup')return <BackupAdmin/>;return <SystemAdmin/>;
+  if(key==='users')return <UsersAdmin/>;if(key==='advertisers')return <AdvertisersAdmin/>;if(key==='roles')return <RolesAdmin/>;if(key==='feature-permissions')return <FeaturePermissionAdmin/>;if(key==='plans')return <PlansAdmin/>;if(key==='payments')return <PaymentsAdmin/>;if(key==='ai-usage')return <AiUsageAdmin/>;if(key==='storage')return <StorageAdmin/>;if(key==='executions')return <ExecutionsAdmin/>;if(key==='security')return <SecurityAdmin/>;if(key==='notices')return <NoticesAdmin/>;if(key==='menu')return <MenuAdmin/>;if(key==='feature-flags')return <FlagsAdmin/>;if(key==='backup')return <BackupAdmin/>;if(key==='changelog')return <ChangelogPanel/>;return <SystemAdmin/>;
 }
 
 function useTeamData(){

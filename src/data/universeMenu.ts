@@ -207,6 +207,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'admin-flags', label: '기능 공개', path: '/admin/feature-flags' },
         { key: 'admin-notices', label: '공지사항', path: '/admin/notices' },
         { key: 'admin-executions', label: '작업 실행 기록', path: '/admin/executions' },
+        { key: 'admin-changelog', label: '업데이트 기록', path: '/admin/changelog' },
       ] },
     ],
   },
