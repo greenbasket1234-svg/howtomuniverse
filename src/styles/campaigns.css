@@ -33,3 +33,11 @@
 .btn.cm-off-toggle.is-on{border-color:#93c5fd;background:#eff6ff;color:#1d4ed8}
 .btn.cm-off-toggle.is-on .cm-switch{background:#2563eb}
 .btn.cm-off-toggle.is-on .cm-switch::after{transform:translateX(13px)}
+/* 소진·매출·ROAS 강조 */
+.cm-sort-th{cursor:pointer;white-space:nowrap}
+.cm-sort-th:hover{color:#2563eb}
+.cm-table td.cm-metric-strong{font-weight:750;color:#0f172a}
+.cm-roas{display:inline-block;min-width:44px;text-align:right;font-weight:750;border-radius:6px;padding:1px 6px}
+.cm-roas-good{color:#15803d;background:#dcfce7}
+.cm-roas-mid{color:#334155;background:#f1f5f9}
+.cm-roas-bad{color:#b91c1c;background:#fee2e2}

@@ -16,7 +16,7 @@ import { automationApi, ruleScheduleSummary, type AutomationRule } from '../auto
 import { metricQuery } from '../hooks/useMetrics';
 import type { CampaignMetricRow } from '../types/metrics';
 import { splitHighLowPerformers } from '../utils/performanceScoring';
-import { ADSET_PLATFORMS, BudgetEditor, BudgetText, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
+import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
 const SHOW_OFF_KEY='howtom-campaigns-show-off';
@@ -80,9 +80,22 @@ export function CampaignManagementPage() {
     }catch(e){alert(e instanceof Error?e.message:'예산 변경에 실패했습니다.');}
     finally{setBudgetSaving(false);}
   };
-  type SortKey='name'|'budget'|'status';
-  const [sortKey,setSortKey] = useState<SortKey>('name');
-  const [sortDir,setSortDir] = useState<'asc'|'desc'>('asc');
+  // 기본 정렬은 선택 기간 소진 금액이 큰 순서입니다(제일 많이 쓰는 캠페인이 맨 위).
+  type SortKey='spend'|'revenue'|'roas'|'name'|'budget'|'status';
+  const [sortKey,setSortKey] = useState<SortKey>('spend');
+  const [sortDir,setSortDir] = useState<'asc'|'desc'>('desc');
+
+  // 선택 기간 성과를 캠페인에 붙입니다. 매체+캠페인 ID로 먼저 찾고, ID가 없는 경우에만 캠페인명으로 찾습니다.
+  type Perf={spend:number;clicks:number;impressions:number;dbCount:number;purchases:number;revenue:number};
+  const emptyPerf=():Perf=>({spend:0,clicks:0,impressions:0,dbCount:0,purchases:0,revenue:0});
+  const perfIndex = useMemo(()=>{
+    const byId = new Map<string, Perf>(), byName = new Map<string, Perf>();
+    const add=(m:Map<string,Perf>,k:string,p:CampaignMetricRow)=>{const cur=m.get(k)||emptyPerf();cur.spend+=p.spend;cur.clicks+=p.clicks;cur.impressions+=p.impressions;cur.dbCount+=p.dbCount;cur.purchases+=p.purchases||0;cur.revenue+=p.revenue||0;m.set(k,cur);};
+    for (const p of perf) { if (p.campaignId) add(byId, `${p.channel}|${p.campaignId}`, p); add(byName, p.campaignName, p); }
+    return { byId, byName };
+  },[perf]);
+  const perfOf = (r: Campaign): Perf => perfIndex.byId.get(`${r.platform}|${r.id}`) || perfIndex.byName.get(r.name) || emptyPerf();
+  const roasOf = (p: Perf) => p.spend ? p.revenue / p.spend * 100 : 0;
 
   const filtered = useMemo(()=>{
     const list = rows.filter(r => {
@@ -92,32 +105,29 @@ export function CampaignManagementPage() {
         r.name.toLowerCase().includes(query.toLowerCase());
     });
     return [...list].sort((a,b) => {
-      const valueOf = (r: Campaign) => sortKey==='name' ? r.name : sortKey==='budget' ? r.budget : r.status;
-      const av = valueOf(a), bv = valueOf(b);
-      const diff = String(av).localeCompare(String(bv), undefined, { numeric: true });
+      let diff: number;
+      if (sortKey==='spend'||sortKey==='revenue'||sortKey==='roas'||sortKey==='budget') {
+        const num = (r: Campaign) => { const p = perfOf(r); return sortKey==='spend' ? p.spend : sortKey==='revenue' ? p.revenue : sortKey==='roas' ? roasOf(p) : r.budget; };
+        diff = num(a) - num(b);
+        if (diff === 0) diff = a.name.localeCompare(b.name, undefined, { numeric: true });
+      } else {
+        const text = (r: Campaign) => sortKey==='name' ? r.name : r.status;
+        diff = text(a).localeCompare(text(b), undefined, { numeric: true });
+      }
       return sortDir==='asc' ? diff : -diff;
     });
-  },[rows,advertisers,filterValue,platform,query,sortKey,sortDir]);
-  const toggleSort = (key: SortKey) => { if (sortKey===key) setSortDir(sortDir==='asc'?'desc':'asc'); else { setSortKey(key); setSortDir('asc'); } };
+  },[rows,advertisers,filterValue,platform,query,sortKey,sortDir,perfIndex]);
+  // 숫자 열은 처음 누르면 큰 순(내림차순), 글자 열은 가나다순으로 정렬합니다.
+  const toggleSort = (key: SortKey) => { if (sortKey===key) setSortDir(sortDir==='asc'?'desc':'asc'); else { setSortKey(key); setSortDir(key==='name'||key==='status'?'asc':'desc'); } };
   const sortArrow = (key: SortKey) => sortKey===key ? (sortDir==='asc'?' ▲':' ▼') : '';
 
-  // 캠페인명 기준으로 선택한 기간의 실제 성과를 매칭합니다(관리용 캠페인 목록과 성과 API의 ID 체계가 달라 이름으로 연결).
-  const perfByName = useMemo(()=>{
-    const m = new Map<string, {spend:number;clicks:number;impressions:number;dbCount:number;purchases:number;revenue:number}>();
-    for (const p of perf) {
-      const cur = m.get(p.campaignName) || {spend:0,clicks:0,impressions:0,dbCount:0,purchases:0,revenue:0};
-      cur.spend += p.spend; cur.clicks += p.clicks; cur.impressions += p.impressions; cur.dbCount += p.dbCount; cur.purchases += p.purchases||0; cur.revenue += p.revenue||0;
-      m.set(p.campaignName, cur);
-    }
-    return m;
-  },[perf]);
   const withPerf = useMemo(()=>filtered.map(r=>{
     const advertiserName = advertisers.find(a => a.id === r.advertiserId)?.name || '';
-    const p = perfByName.get(r.name) || {spend:0,clicks:0,impressions:0,dbCount:0,purchases:0,revenue:0};
+    const p = perfOf(r);
     const totalConversions = p.dbCount + p.purchases;
     return { id:r.id, name:r.name, advertiserName, spend:p.spend, clicks:p.clicks, impressions:p.impressions, dbCount:p.dbCount, purchases:p.purchases, revenue:p.revenue,
-      ctr: p.impressions?p.clicks/p.impressions*100:0, roas: p.spend?p.revenue/p.spend*100:0, cvr: p.clicks?totalConversions/p.clicks*100:0 };
-  }),[filtered,perfByName,advertisers]);
+      ctr: p.impressions?p.clicks/p.impressions*100:0, roas: roasOf(p), cvr: p.clicks?totalConversions/p.clicks*100:0 };
+  }),[filtered,perfIndex,advertisers]);
   // ROAS·전환수·CVR·클릭수를 종합해서 판단합니다(ROAS 하나만 보지 않습니다).
   const { high: highPerf, low: lowPerf } = useMemo(()=>splitHighLowPerformers(withPerf, 8), [withPerf]);
 
@@ -173,23 +183,26 @@ export function CampaignManagementPage() {
         <button type="button" className={`btn cm-off-toggle${showOff?' is-on':''}`} aria-pressed={showOff} disabled={campaignsLoading} onClick={()=>setShowOff(!showOff)}><span className="cm-switch" aria-hidden/>꺼진 캠페인도 보기</button>
         <button className="btn" onClick={reloadCampaigns} disabled={campaignsLoading}><RefreshCw size={14}/>{campaignsLoading?'불러오는 중':'동기화'}</button>
       </div>
-      {!showOff&&<div className="footnote" style={{margin:'8px 0 0'}}>운영 중인 캠페인만 보여주고 있습니다. 꺼진 캠페인은 "꺼진 캠페인도 보기"를 켰을 때만 불러옵니다.</div>}
+      <div className="footnote" style={{margin:'8px 0 0'}}>{showOff?'':'운영 중인 캠페인만 보여주고 있습니다. 꺼진 캠페인은 "꺼진 캠페인도 보기"를 켰을 때만 불러옵니다. '}소진 금액·매출·ROAS는 위에서 고른 기간 기준이며, 소진 금액이 큰 순서로 정렬됩니다(머리글을 누르면 정렬 변경).</div>
     </div>
 
     <div className="card" style={{padding:0}}>
-      <div className="table-scroll fixed-scroll-box"><table className="data-table campaign-table cm-table"><thead><tr><th>매체</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('name')}>캠페인{sortArrow('name')}</th><th>세트·광고그룹</th><th>광고계정</th><th className="num" style={{cursor:'pointer'}} onClick={()=>toggleSort('budget')}>예산{sortArrow('budget')}</th><th>운영 기간</th><th>자동 일정</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('status')}>상태{sortArrow('status')}</th><th>최근 동기화</th><th>작업</th></tr></thead><tbody>
-        {filtered.map(r=>{const myRules=rulesFor(r);const isEditingBudget=editingBudget===`${r.platform}~${r.id}`;const canDrill=ADSET_PLATFORMS.includes(r.platform);return <tr key={`${r.platform}~${r.id}`}>
+      <div className="table-scroll fixed-scroll-box"><table className="data-table campaign-table cm-table"><thead><tr><th>매체</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('name')}>캠페인{sortArrow('name')}</th><th>세트·광고그룹</th><th className="num cm-sort-th" onClick={()=>toggleSort('spend')}>소진 금액{sortArrow('spend')}</th><th className="num cm-sort-th" onClick={()=>toggleSort('revenue')}>매출{sortArrow('revenue')}</th><th className="num cm-sort-th" onClick={()=>toggleSort('roas')}>ROAS{sortArrow('roas')}</th><th className="num" style={{cursor:'pointer'}} onClick={()=>toggleSort('budget')}>예산{sortArrow('budget')}</th><th>광고계정</th><th>운영 기간</th><th>자동 일정</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('status')}>상태{sortArrow('status')}</th><th>최근 동기화</th><th>작업</th></tr></thead><tbody>
+        {filtered.map(r=>{const myRules=rulesFor(r);const isEditingBudget=editingBudget===`${r.platform}~${r.id}`;const canDrill=ADSET_PLATFORMS.includes(r.platform);const p=perfOf(r);return <tr key={`${r.platform}~${r.id}`}>
         <td><ChannelTag channel={r.platform}/></td>
         <td><div className="cm-name-cell">{canDrill?<button type="button" className="cm-name-link" title={`${childLevelLabel(r.platform)} 관리로 이동`} onClick={()=>openCampaign(r)}>{r.name}</button>:<strong>{r.name}</strong>}{r.campaignType&&<CampaignTypeTag type={r.campaignType}/>}</div></td>
         <td>{canDrill?<button type="button" className="cm-drill-btn" onClick={()=>openCampaign(r)}>{childLevelLabel(r.platform)} 보기<ChevronRight size={13}/></button>:<span className="cm-muted">—</span>}</td>
-        <td>{r.accountName}</td>
+        <td className="num cm-metric-strong">{p.spend?`₩${Math.round(p.spend).toLocaleString()}`:<span className="cm-muted">-</span>}</td>
+        <td className="num">{p.revenue?`₩${Math.round(p.revenue).toLocaleString()}`:<span className="cm-muted">-</span>}</td>
+        <td className="num"><RoasText spend={p.spend} revenue={p.revenue}/></td>
         <td className="num metric-emphasis" style={{minWidth:150}}>{isEditingBudget?<BudgetEditor initial={r.budget} budgetType={r.budgetType} saving={budgetSaving} onSave={v=>saveBudget(r,v)} onCancel={()=>setEditingBudget(null)}/>:<BudgetText budget={r.budget} budgetType={r.budgetType} budgetLevel={r.budgetLevel} level="campaign" sharedBudget={r.sharedBudget}/>}</td>
+        <td>{r.accountName}</td>
         <td>{r.startAt?<>{formatDateTime(r.startAt)}<br/><span className="cm-muted">{r.endAt?formatDateTime(r.endAt):'종료일 없음'}</span></>:<span className="cm-muted">-</span>}</td>
         <td>{myRules.length===0?'-':<span title={myRules.map(x=>`${x.name}(${x.enabled?'ON':'중지'})`).join('\n')}>{ruleText(myRules)}</span>}</td>
         <td><Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge></td>
         <td className="cm-muted">{formatSyncTime(r.lastSyncedAt)}</td>
         <td><div className="row-actions"><button className="icon-btn" title={r.status==='on'?'끄기':'켜기'} disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={15}/></button><button className="icon-btn" title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} disabled={!r.capability.budgetEdit} onClick={()=>setEditingBudget(`${r.platform}~${r.id}`)}><Pencil size={14}/></button><button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}><CalendarClock size={15}/></button><button className="icon-btn" title="업로드" disabled={!r.capability.upload}><Upload size={15}/></button>{r.platform==='naver' && <Link className="icon-btn" title="네이버 검색광고 관리" to="/search-ads/naver"><ExternalLink size={15}/></Link>}{r.platform==='meta' && <Link className="icon-btn" title="메타 광고 관리" to="/meta-ads"><ExternalLink size={15}/></Link>}</div></td></tr>;})}
-        {loaded&&!campaignsLoading&&filtered.length===0&&<tr><td colSpan={10} className="cm-empty">{showOff?'캠페인이 없습니다.':<>운영 중인 캠페인이 없습니다. <button type="button" className="cm-name-link" style={{color:'#2563eb'}} onClick={()=>setShowOff(true)}>꺼진 캠페인 불러오기</button></>}</td></tr>}
+        {loaded&&!campaignsLoading&&filtered.length===0&&<tr><td colSpan={13} className="cm-empty">{showOff?'캠페인이 없습니다.':<>운영 중인 캠페인이 없습니다. <button type="button" className="cm-name-link" style={{color:'#2563eb'}} onClick={()=>setShowOff(true)}>꺼진 캠페인 불러오기</button></>}</td></tr>}
       </tbody></table></div>
     </div>
 

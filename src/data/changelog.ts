@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-08-campaign-spend-roas',
+    date: '2026-12-08', time: '17:45', type: '개선', area: '광고 운영',
+    title: '캠페인·세트 목록에 소진 금액·매출·ROAS 표시, 소진 큰 순 정렬',
+    details: [
+      '캠페인 전체와 세트(광고그룹) 관리 표에 선택 기간의 소진 금액·매출·ROAS 열을 앞쪽에 넣었습니다. ROAS는 300% 이상 초록, 100% 미만 빨강으로 표시합니다.',
+      '두 표 모두 소진 금액이 큰 순서로 기본 정렬되고, 소진 금액·매출·ROAS 머리글을 누르면 그 기준으로 바꿀 수 있습니다.',
+      '캠페인 성과를 캠페인명이 아니라 매체+캠페인 ID로 연결해, 이름이 같은 캠페인끼리 숫자가 섞이지 않게 했습니다.',
+    ],
+  },
+  {
     id: '2026-12-08-campaign-active-only',
     date: '2026-12-08', time: '17:35', type: '개선', area: '광고 운영',
     title: '캠페인·세트 목록은 운영 중만 기본 표시, 꺼진 항목은 필요할 때만 불러오기',
