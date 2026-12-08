@@ -109,15 +109,20 @@ export function Sidebar() {
     // 운영센터 (tier 1+)
     if (tier >= 1) {
       const opItems: UniverseMenuGroup['items'] = [
-        { key: 'dashboard',   label: '전체 대시보드', path: '/dashboard',   icon: 'dashboard' },
-        { key: 'ad-data',     label: '광고 데이터',   path: '/reports',     icon: 'reports' },
+        { key: 'dashboard',   label: '대시보드',      path: '/dashboard',   icon: 'dashboard' },
         { key: 'kpi-goals',   label: 'KPI 관리',      path: '/kpi-goals',   icon: 'target' },
         { key: 'campaigns',   label: '캠페인 관리',   path: '/campaigns',   icon: 'campaigns' },
         { key: 'keywords',    label: '키워드 관리',   path: '/keywords',    icon: 'keyword-analysis' },
         { key: 'creatives',   label: '소재 관리',     path: '/creatives',   icon: 'creative-library' },
-        { key: 'report-center', label: '보고서 관리', path: '/report-center', prefixPath: '/report-center', icon: 'reports' },
       ];
-      groups.push({ key: 'operations', label: '운영센터', path: '/dashboard', planet: 'jupiter', items: opItems });
+      groups.push({ key: 'operations', label: '광고 운영', path: '/dashboard', planet: 'jupiter', items: opItems });
+      groups.push({
+        key: 'reports', label: '보고서', path: '/report-center', planet: 'pluto',
+        items: [
+          { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center', icon: 'reports' },
+          { key: 'ad-data',       label: '일간 광고 데이터', path: '/reports', icon: 'reports' },
+        ],
+      });
     }
 
     // 인사이트 (tier 2+)
@@ -130,7 +135,7 @@ export function Sidebar() {
         { key: 'budget-recommendations',   label: '예산 추천',      path: '/budget-recommendations',          icon: 'trend' },
         { key: 'ai-recommendations',       label: 'AI 추천',        path: '/insights/ai-recommendations',    icon: 'automation-rules' },
       ];
-      groups.push({ key: 'insights', label: '인사이트', path: '/insights', planet: 'neptune', items: insightItems });
+      groups.push({ key: 'insights', label: '분석·AI', path: '/insights', planet: 'neptune', items: insightItems });
     }
 
     // 콘텐츠 (tier 3+)
@@ -146,9 +151,9 @@ export function Sidebar() {
     // AI 자동화 (tier 2+)
     if (tier >= 2) {
       groups.push({
-        key: 'automation', label: 'AI 자동화', path: '/automation', planet: 'mars',
+        key: 'automation', label: '자동화', path: '/automation/overview', planet: 'mars',
         items: [
-          { key: 'automation-overview', label: '자동화 개요', path: '/automation/overview', icon: 'automation-rules' },
+          { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview', icon: 'automation-rules' },
         ],
       });
     }

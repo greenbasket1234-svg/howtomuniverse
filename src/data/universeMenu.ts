@@ -8,7 +8,15 @@ export type UniverseMenuItem = {
   planned?: boolean;
   /** true면 내부 라우팅(Link)이 아니라 완전히 다른 배포 서비스로 이동하는 외부 링크로 취급합니다. */
   external?: boolean;
+  /**
+   * 하나의 메뉴로 합쳐진 화면들입니다. 사이드바에는 이 메뉴 하나만 보이고,
+   * 각 화면 상단에 탭으로 나란히 보여줍니다(AppLayout의 MenuSectionTabs).
+   * 첫 번째 탭의 path가 이 메뉴의 path와 같아야 합니다.
+   */
+  tabs?: UniverseMenuTab[];
 };
+
+export type UniverseMenuTab = { key: string; label: string; path: string; prefixPath?: string };
 
 /** 콘텐츠 제작소(별도 배포 서비스)의 실제 주소입니다. 빌드 시점에 VITE_CONTENT_STUDIO_URL로
  * 재지정할 수 있습니다. 끝에 슬래시가 있든 없든 항상 슬래시 없는 형태로 정규화합니다 - 안
@@ -20,7 +28,7 @@ export function contentStudioPath(path: string) {
 }
 
 export type UniverseMenuGroup = {
-  key: 'home' | 'operations' | 'insights' | 'content' | 'automation' | 'assets' | 'advertisers' | 'settings' | 'admin';
+  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'assets' | 'advertisers' | 'settings' | 'admin';
   label: string;
   path: string;
   planet: 'earth' | 'jupiter' | 'neptune' | 'saturn' | 'mars' | 'uranus' | 'venus' | 'mercury' | 'pluto';
@@ -28,9 +36,13 @@ export type UniverseMenuGroup = {
   adminOnly?: boolean;
 };
 
+/** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
+export const UNIVERSE_MAIN_MENU_LABELS = ['홈', '광고 운영', '분석·AI', '보고서', '콘텐츠·자산', '자동화', '광고주', '설정'] as const;
+
 /**
  * 사이드바에서는 한 기능을 한 위치에만 노출합니다.
- * 다른 메뉴에서 같은 기능이 필요하면 해당 화면의 바로가기 카드로 연결합니다.
+ * 성격이 같은 화면은 메뉴 하나로 묶고, 화면 상단 탭(tabs)으로 오가게 합니다.
+ * (2026-12 메뉴 통합: 대메뉴 9개·하위 89개 → 대메뉴 8개·하위 32개. 화면과 주소는 그대로 둡니다.)
  */
 export const universeMenuGroups: UniverseMenuGroup[] = [
   {
@@ -40,168 +52,243 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
     ],
   },
   {
-    key: 'operations', label: '운영센터', path: '/dashboard', planet: 'jupiter',
+    key: 'operations', label: '광고 운영', path: '/dashboard', planet: 'jupiter',
     items: [
-      { key: 'dashboard', label: '전체 대시보드', path: '/dashboard', icon: 'dashboard' },
-      { key: 'ad-data', label: '광고 데이터', path: '/reports', icon: 'reports' },
-      { key: 'db-data', label: 'DB 데이터', path: '/db-management', icon: 'activity' },
-      { key: 'kpi-goals', label: 'KPI 관리', path: '/kpi-goals', icon: 'target' },
-      { key: 'campaigns', label: '캠페인 관리', path: '/campaigns', icon: 'campaigns' },
-      { key: 'search-ads', label: '네이버 검색광고', path: '/search-ads/naver', prefixPath: '/search-ads', icon: 'keyword-analysis' },
-      { key: 'meta-ads', label: '메타 광고 관리', path: '/meta-ads', prefixPath: '/meta-ads', icon: 'campaigns' },
-      { key: 'keywords', label: '키워드 관리', path: '/keywords', icon: 'keyword-analysis' },
-      { key: 'creative-library', label: '소재 관리', path: '/creatives/library', icon: 'creative-library' },
+      { key: 'dashboard', label: '대시보드', path: '/dashboard', icon: 'dashboard', tabs: [
+        { key: 'dashboard', label: '전체', path: '/dashboard', prefixPath: '/dashboard' },
+        { key: 'media-analysis', label: '매체별', path: '/insights/media' },
+        { key: 'advertiser-analysis', label: '광고주별', path: '/insights/advertisers' },
+      ] },
+      { key: 'campaigns', label: '매체별 광고 관리', path: '/campaigns', icon: 'campaigns', tabs: [
+        { key: 'campaigns', label: '캠페인 전체', path: '/campaigns' },
+        { key: 'meta-ads', label: '메타', path: '/meta-ads', prefixPath: '/meta-ads' },
+        { key: 'search-ads', label: '네이버 검색광고', path: '/search-ads/naver', prefixPath: '/search-ads' },
+        { key: 'keywords', label: '키워드', path: '/keywords', prefixPath: '/keywords' },
+      ] },
+      // 소재 관리는 화면 자체에 라이브러리/성과/피로도/재등록 탭이 있습니다(CreativeHubLayout).
+      { key: 'creative-library', label: '소재 관리', path: '/creatives/library', prefixPath: '/creatives', icon: 'creative-library' },
+      { key: 'kpi-goals', label: 'KPI·예산', path: '/kpi-goals', icon: 'target', tabs: [
+        { key: 'kpi-goals', label: 'KPI 관리', path: '/kpi-goals' },
+        { key: 'brands-budget', label: '브랜드 예산', path: '/brands-budget' },
+        { key: 'budget-recommendations', label: '예산 추천', path: '/budget-recommendations' },
+      ] },
       { key: 'operations-calendar', label: '광고 캘린더', path: '/operations-calendar/schedule', prefixPath: '/operations-calendar', icon: 'schedule-slots' },
-      { key: 'brands-budget', label: '브랜드 예산', path: '/brands-budget', icon: 'brands-budget' },
-      { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center', icon: 'reports' },
-      { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports', icon: 'reports' },
-      { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal', icon: 'reports' },
+      { key: 'db-data', label: 'DB 데이터', path: '/db-management', icon: 'activity' },
     ],
   },
   {
-    key: 'insights', label: '인사이트', path: '/insights', planet: 'neptune',
+    key: 'insights', label: '분석·AI', path: '/insights/performance', planet: 'neptune',
     items: [
-      { key: 'integrated-performance', label: '통합 성과 분석', path: '/insights/performance', icon: 'trend' },
-      { key: 'media-analysis', label: '매체별 분석', path: '/insights/media', icon: 'trend' },
-      { key: 'advertiser-analysis', label: '광고주별 분석', path: '/insights/advertisers', icon: 'advertisers' },
-      { key: 'campaign-analysis', label: '캠페인 분석', path: '/insights/campaigns', icon: 'campaigns' },
-      { key: 'creative-analysis', label: '소재 분석', path: '/insights/creatives', icon: 'creative-library' },
-      { key: 'budget-recommendations', label: '예산 추천', path: '/budget-recommendations', icon: 'trend' },
-      { key: 'competitor-analysis', label: '경쟁사 분석', path: '/insights/competitors', icon: 'trend' },
-      { key: 'ad-trends', label: '광고 트렌드', path: '/insights/trends', icon: 'trend' },
-      { key: 'hook-cta', label: '후킹 CTA 분석', path: '/insights/hook-cta', icon: 'trend' },
-      { key: 'ai-recommendations', label: 'AI 추천', path: '/insights/ai-recommendations', icon: 'automation-rules' },
+      { key: 'integrated-performance', label: '통합 성과 분석', path: '/insights/performance', icon: 'trend', tabs: [
+        { key: 'integrated-performance', label: '통합', path: '/insights/performance' },
+        { key: 'campaign-analysis', label: '캠페인 분석', path: '/insights/campaigns' },
+        { key: 'creative-analysis', label: '소재 분석', path: '/insights/creatives' },
+      ] },
+      { key: 'ai-recommendations', label: 'AI 추천', path: '/insights/ai-recommendations', prefixPath: '/insights/ai-recommendations', icon: 'automation-rules' },
+      { key: 'market-insights', label: '시장 인사이트', path: '/insights/competitors', icon: 'trend', tabs: [
+        { key: 'competitor-analysis', label: '경쟁사 분석', path: '/insights/competitors' },
+        { key: 'ad-trends', label: '광고 트렌드', path: '/insights/trends' },
+        { key: 'hook-cta', label: '후킹 CTA 분석', path: '/insights/hook-cta' },
+      ] },
     ],
   },
   {
-    key: 'content', label: '콘텐츠', path: '/content', planet: 'saturn',
+    key: 'reports', label: '보고서', path: '/report-center', planet: 'pluto',
     items: [
-      { key: 'content-ad-creation', label: '광고 제작 ↗', path: contentStudioPath('production/ad'), icon: 'creative-library', external: true },
+      { key: 'report-center', label: '보고서 센터', path: '/report-center', prefixPath: '/report-center', icon: 'reports', tabs: [
+        { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center' },
+        { key: 'ad-data', label: '일간 광고 데이터', path: '/reports' },
+        { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
+        { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
+      ] },
+      { key: 'report-automation', label: '보고서 자동화', path: '/automation/report-generation', icon: 'reports' },
+    ],
+  },
+  {
+    key: 'content', label: '콘텐츠·자산', path: '/content', planet: 'saturn',
+    items: [
+      // 광고 제작·영상 대본·문서 작성·블로그·제작물 보관함은 모두 콘텐츠 제작소(별도 서비스) 안에 있습니다.
+      { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: CONTENT_STUDIO_URL, icon: 'palette', external: true },
       { key: 'content-image-creation', label: '이미지 제작', path: '/content/image-creation', icon: 'palette' },
-      { key: 'content-video-scripts', label: '영상 대본 ↗', path: contentStudioPath('production/video-script'), icon: 'creative-library', external: true },
-      { key: 'content-documents', label: '문서 작성 ↗', path: contentStudioPath('production/document'), icon: 'reports', external: true },
-      { key: 'content-references', label: '레퍼런스', path: '/content/references', icon: 'link' },
-      { key: 'content-productions', label: '제작물 보관함 ↗', path: contentStudioPath('library'), icon: 'folder', external: true },
-      { key: 'content-templates', label: '템플릿', path: '/content/templates', icon: 'settings' },
-      { key: 'content-studio', label: '블로그 제작 ↗', path: contentStudioPath('production/blog'), icon: 'palette', external: true },
+      { key: 'assets-home', label: '자산 보관함', path: '/assets', icon: 'folder', tabs: [
+        { key: 'assets-home', label: '전체', path: '/assets' },
+        { key: 'asset-images', label: '이미지', path: '/assets/images' },
+        { key: 'asset-videos', label: '영상', path: '/assets/videos' },
+        { key: 'asset-documents', label: '문서', path: '/assets/documents' },
+        { key: 'asset-creatives', label: '광고 소재', path: '/assets/creatives' },
+        { key: 'advertiser-folders', label: '광고주별', path: '/assets/advertisers' },
+        { key: 'asset-trash', label: '휴지통', path: '/assets/trash' },
+      ] },
+      { key: 'content-references', label: '레퍼런스·템플릿', path: '/content/references', icon: 'link', tabs: [
+        { key: 'content-references', label: '레퍼런스', path: '/content/references' },
+        { key: 'content-templates', label: '템플릿', path: '/content/templates' },
+      ] },
     ],
   },
   {
-    key: 'automation', label: 'AI 자동화', path: '/automation/overview', planet: 'mars',
+    key: 'automation', label: '자동화', path: '/automation/overview', planet: 'mars',
     items: [
-      { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview', icon: 'automation-rules' },
-      { key: 'scheduled-jobs', label: '예약 작업', path: '/automation/scheduled-jobs', icon: 'schedule-slots' },
-      { key: 'data-auto-collection', label: '데이터 자동 수집', path: '/automation/data-collection', icon: 'activity' },
-      { key: 'report-automation', label: '보고서 자동 생성', path: '/automation/report-generation', icon: 'reports' },
-      { key: 'copy-automation', label: '광고 문구 자동 생성', path: '/automation/ad-copy', icon: 'automation-rules' },
-      { key: 'notification-automation', label: '알림 자동화', path: '/automation/notifications', icon: 'send' },
-      { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows', icon: 'folder' },
+      { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview', icon: 'automation-rules', tabs: [
+        { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview' },
+        { key: 'scheduled-jobs', label: '예약 작업', path: '/automation/scheduled-jobs' },
+      ] },
+      { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows', icon: 'folder', tabs: [
+        { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows' },
+        { key: 'notification-automation', label: '알림 자동화', path: '/automation/notifications' },
+        { key: 'copy-automation', label: '광고 문구 자동 생성', path: '/automation/ad-copy' },
+      ] },
       { key: 'automation-history', label: '실행 기록', path: '/automation/execution-logs', icon: 'history' },
-    ],
-  },
-  {
-    key: 'assets', label: '자산관리', path: '/assets', planet: 'uranus',
-    items: [
-      { key: 'assets-home', label: '전체 자산', path: '/assets', icon: 'folder' },
-      { key: 'asset-images', label: '이미지', path: '/assets/images', icon: 'creative-library' },
-      { key: 'asset-videos', label: '영상', path: '/assets/videos', icon: 'creative-library' },
-      { key: 'asset-documents', label: '문서', path: '/assets/documents', icon: 'folder' },
-      { key: 'asset-creatives', label: '광고 소재', path: '/assets/creatives', icon: 'creative-library' },
-      { key: 'advertiser-folders', label: '광고주별 폴더', path: '/assets/advertisers', icon: 'folder' },
-      { key: 'asset-trash', label: '휴지통', path: '/assets/trash', icon: 'history' },
     ],
   },
   {
     key: 'advertisers', label: '광고주', path: '/advertisers', planet: 'venus', adminOnly: true,
     items: [
-      { key: 'advertiser-management', label: '광고주 목록 등록', path: '/advertisers', icon: 'advertisers' },
-      { key: 'advertiser-dashboard', label: '광고주 대시보드', path: '/advertisers/dashboard', icon: 'dashboard' },
-      { key: 'advertiser-owner', label: '담당자', path: '/advertisers/contacts', icon: 'advertisers' },
-      { key: 'advertiser-subscription', label: '계약 구독', path: '/advertisers/subscription', icon: 'settlement' },
-      { key: 'advertiser-permission', label: '기능 권한', path: '/advertisers/permissions', icon: 'approval' },
-      { key: 'advertiser-approval', label: '승인 요청', path: '/advertisers/approvals', icon: 'approval' },
-      { key: 'advertiser-share', label: '공유 자료', path: '/advertisers/shared-materials', icon: 'link' },
+      { key: 'advertiser-management', label: '광고주 목록', path: '/advertisers', icon: 'advertisers', tabs: [
+        { key: 'advertiser-management', label: '목록 등록', path: '/advertisers' },
+        { key: 'advertiser-dashboard', label: '광고주 대시보드', path: '/advertisers/dashboard' },
+        { key: 'advertiser-owner', label: '담당자', path: '/advertisers/contacts' },
+        { key: 'admin-advertisers', label: '광고주 계정 관리', path: '/admin/advertisers' },
+      ] },
+      { key: 'advertiser-subscription', label: '계약·구독', path: '/advertisers/subscription', icon: 'settlement' },
+      { key: 'advertiser-approval', label: '승인·공유 자료', path: '/advertisers/approvals', icon: 'approval', tabs: [
+        { key: 'advertiser-approval', label: '승인 요청', path: '/advertisers/approvals' },
+        { key: 'advertiser-share', label: '공유 자료', path: '/advertisers/shared-materials' },
+      ] },
+      { key: 'advertiser-portal-accounts', label: '포털 계정', path: '/advertisers/portal-accounts', icon: 'dashboard', tabs: [
+        { key: 'advertiser-portal-accounts', label: '포털 계정', path: '/advertisers/portal-accounts' },
+        { key: 'advertiser-portal', label: '접속 화면 미리보기', path: '/advertisers/portal-preview' },
+      ] },
       { key: 'advertiser-activity', label: '활동 기록', path: '/advertisers/activity', icon: 'history' },
-      { key: 'advertiser-portal', label: '광고주 접속 화면', path: '/advertisers/portal-preview', icon: 'dashboard' },
-      { key: 'advertiser-portal-accounts', label: '광고주 포털 계정', path: '/advertisers/portal-accounts', icon: 'dashboard' },
     ],
   },
   {
-    key: 'admin', label: '관리자', path: '/admin', planet: 'pluto', adminOnly: true,
-    items: [
-      { key: 'admin-home', label: '관리자 대시보드', path: '/admin', icon: 'approval' },
-      { key: 'commission-settlement', label: '수당 수수료', path: '/commission-settlement', icon: 'settlement' },
-      { key: 'admin-users', label: '사용자 관리', path: '/admin/users', icon: 'advertisers' },
-      { key: 'admin-advertisers', label: '광고주 관리', path: '/admin/advertisers', icon: 'advertisers' },
-      { key: 'admin-roles', label: '권한 묶음 관리', path: '/admin/roles', icon: 'approval' },
-      { key: 'admin-feature-permissions', label: '기능별 이용 권한', path: '/admin/feature-permissions', icon: 'approval' },
-      { key: 'admin-plans', label: '구독 상품 관리', path: '/admin/plans', icon: 'settlement' },
-      { key: 'admin-payments', label: '결제 내역', path: '/admin/payments', icon: 'settlement' },
-      { key: 'admin-ai-usage', label: 'AI 사용량', path: '/admin/ai-usage', icon: 'automation-rules' },
-      { key: 'admin-storage', label: '저장 공간 사용량', path: '/admin/storage', icon: 'folder' },
-      { key: 'admin-executions', label: '작업 실행 기록', path: '/admin/executions', icon: 'history' },
-      { key: 'admin-security', label: '접속 보안 기록', path: '/admin/security', icon: 'approval' },
-      { key: 'admin-notices', label: '공지사항', path: '/admin/notices', icon: 'alerts-logs' },
-      { key: 'admin-menu', label: '메뉴 관리', path: '/admin/menu', icon: 'settings' },
-      { key: 'admin-flags', label: '기능 공개 설정', path: '/admin/feature-flags', icon: 'settings' },
-      { key: 'admin-backup', label: '데이터 백업', path: '/admin/backup', icon: 'activity' },
-      { key: 'admin-system', label: '시스템 설정', path: '/admin/system', icon: 'settings' },
-    ],
-  },
-  {
+    // 예전 '관리자' 대메뉴는 성격이 같은 설정 메뉴 안의 탭으로 합쳤습니다.
     key: 'settings', label: '설정', path: '/settings', planet: 'mercury', adminOnly: true,
     items: [
-      { key: 'settings-account', label: '내 정보', path: '/settings/control/account', icon: 'advertisers' },
-      { key: 'settings-company', label: '회사 정보', path: '/settings/control/company', icon: 'settings' },
-      { key: 'settings-team', label: '팀원 관리', path: '/settings/control/team', icon: 'advertisers' },
-      { key: 'settings-display', label: '화면 설정', path: '/settings/control/display', icon: 'settings' },
-      { key: 'settings-notifications', label: '알림 설정', path: '/settings/control/notifications', icon: 'alerts-logs' },
-      { key: 'settings-integrations', label: '매체 계정 연동', path: '/settings/control/integrations', icon: 'ad-accounts' },
-      { key: 'settings-metrics', label: '지표 설정', path: '/settings/control/metrics', icon: 'target' },
-      { key: 'settings-report', label: '보고서 설정', path: '/settings/control/reports', icon: 'reports' },
-      { key: 'settings-content', label: '콘텐츠 설정', path: '/settings/control/content', icon: 'creative-library' },
-      { key: 'settings-ai', label: 'AI 설정', path: '/settings/control/ai', icon: 'automation-rules' },
-      { key: 'settings-automation', label: '자동화 설정', path: '/settings/control/automation', icon: 'automation-rules' },
-      { key: 'settings-storage', label: '저장 공간', path: '/settings/control/storage', icon: 'folder' },
-      { key: 'settings-subscription', label: '구독 결제', path: '/settings/control/subscription', icon: 'settlement' },
-      { key: 'settings-security', label: '보안', path: '/settings/control/security', icon: 'approval' },
+      { key: 'settings-account', label: '내 정보·보안', path: '/settings/control/account', icon: 'advertisers', tabs: [
+        { key: 'settings-account', label: '내 정보', path: '/settings/control/account' },
+        { key: 'settings-security', label: '보안', path: '/settings/control/security' },
+        { key: 'admin-security', label: '접속 보안 기록', path: '/admin/security' },
+      ] },
+      { key: 'settings-team', label: '회사·팀원·권한', path: '/settings/control/company', icon: 'advertisers', tabs: [
+        { key: 'settings-company', label: '회사 정보', path: '/settings/control/company' },
+        { key: 'settings-team', label: '팀원 관리', path: '/settings/control/team' },
+        { key: 'admin-users', label: '사용자 관리', path: '/admin/users' },
+        { key: 'admin-roles', label: '권한 묶음', path: '/admin/roles' },
+        { key: 'admin-feature-permissions', label: '기능별 이용 권한', path: '/admin/feature-permissions' },
+        { key: 'advertiser-permission', label: '광고주 기능 권한', path: '/advertisers/permissions' },
+      ] },
+      { key: 'settings-integrations', label: '매체 계정 연동', path: '/settings/control/integrations', icon: 'ad-accounts', tabs: [
+        { key: 'settings-integrations', label: '매체 계정 연동', path: '/settings/control/integrations' },
+        { key: 'data-auto-collection', label: '데이터 자동 수집', path: '/automation/data-collection' },
+      ] },
+      { key: 'settings-metrics', label: '지표·보고서·알림', path: '/settings/control/metrics', icon: 'target', tabs: [
+        { key: 'settings-metrics', label: '지표', path: '/settings/control/metrics' },
+        { key: 'settings-report', label: '보고서', path: '/settings/control/reports' },
+        { key: 'settings-notifications', label: '알림', path: '/settings/control/notifications' },
+        { key: 'settings-display', label: '화면', path: '/settings/control/display' },
+      ] },
+      { key: 'settings-ai', label: 'AI·콘텐츠·자동화', path: '/settings/control/ai', icon: 'automation-rules', tabs: [
+        { key: 'settings-ai', label: 'AI 설정', path: '/settings/control/ai' },
+        { key: 'admin-ai-usage', label: 'AI 사용량', path: '/admin/ai-usage' },
+        { key: 'settings-content', label: '콘텐츠 설정', path: '/settings/control/content' },
+        { key: 'settings-automation', label: '자동화 설정', path: '/settings/control/automation' },
+      ] },
+      { key: 'settings-subscription', label: '구독·결제·수수료', path: '/settings/control/subscription', icon: 'settlement', tabs: [
+        { key: 'settings-subscription', label: '구독 결제', path: '/settings/control/subscription' },
+        { key: 'admin-plans', label: '구독 상품', path: '/admin/plans' },
+        { key: 'admin-payments', label: '결제 내역', path: '/admin/payments' },
+        { key: 'commission-settlement', label: '수당 수수료', path: '/commission-settlement' },
+      ] },
+      { key: 'settings-storage', label: '저장 공간·백업', path: '/settings/control/storage', icon: 'folder', tabs: [
+        { key: 'settings-storage', label: '저장 공간', path: '/settings/control/storage' },
+        { key: 'admin-storage', label: '사용량', path: '/admin/storage' },
+        { key: 'admin-backup', label: '데이터 백업', path: '/admin/backup' },
+      ] },
+      { key: 'admin-home', label: '시스템', path: '/admin', icon: 'settings', tabs: [
+        { key: 'admin-home', label: '관리자 현황', path: '/admin' },
+        { key: 'admin-system', label: '시스템 설정', path: '/admin/system' },
+        { key: 'admin-menu', label: '메뉴 관리', path: '/admin/menu' },
+        { key: 'admin-flags', label: '기능 공개', path: '/admin/feature-flags' },
+        { key: 'admin-notices', label: '공지사항', path: '/admin/notices' },
+        { key: 'admin-executions', label: '작업 실행 기록', path: '/admin/executions' },
+      ] },
     ],
   },
 ];
 
+/** 역할별 메뉴 권한 목록입니다. 탭으로 합쳐진 화면도 예전 key 그대로 따로 권한을 줄 수 있게 남겨둡니다. */
 export const universePermissionItems = universeMenuGroups.flatMap(group =>
-  group.items.map(item => ({ key: item.key, label: `${group.label} ${item.label}` })),
-);
+  group.items.flatMap(item => {
+    const entries = item.tabs?.length ? item.tabs : [item];
+    return entries.map(entry => ({
+      key: entry.key,
+      label: item.tabs?.length && entry.label !== item.label ? `${group.label} ${item.label} · ${entry.label}` : `${group.label} ${item.label}`,
+    }));
+  }),
+).filter((entry, index, list) => list.findIndex(other => other.key === entry.key) === index);
+
+function pathMatches(pathname: string, path: string, prefixPath?: string) {
+  if (pathname === path) return true;
+  const base = prefixPath ?? path;
+  return base !== '/home' && pathname.startsWith(`${base}/`);
+}
+
+/** 이 메뉴(또는 그 안의 탭)가 지금 주소와 정확히 같은지 봅니다. */
+function exactlyMatches(pathname: string, item: UniverseMenuItem) {
+  return pathname === item.path || Boolean(item.tabs?.some(tab => tab.path === pathname));
+}
 
 export function isUniverseItemActive(pathname: string, item: UniverseMenuItem, siblingItems: UniverseMenuItem[] = []): boolean {
-  const matchPath = item.prefixPath ?? item.path;
-  if (matchPath === '/home') return pathname === '/home';
-  if (pathname === item.path) return true;
-  // '콘텐츠 홈'(/content)처럼 상위 경로 자체가 하나의 메뉴 항목인 경우, '레퍼런스'(/content/references)
-  // 같은 형제 메뉴가 정확히 그 하위 경로와 일치하면 그 형제만 활성화하고, 이 항목은 활성화하지 않습니다.
-  // 이게 없으면 하위 메뉴 화면에서 상위 메뉴까지 같이 눌린 것처럼 보이는 버그가 생깁니다.
-  const exactlyMatchedBySibling = siblingItems.some(other => other !== item && pathname === other.path);
-  if (exactlyMatchedBySibling) return false;
-  return pathname.startsWith(`${matchPath}/`);
+  if (item.external) return false;
+  if ((item.prefixPath ?? item.path) === '/home') return pathname === '/home';
+  if (exactlyMatches(pathname, item)) return true;
+  // 형제 메뉴(또는 형제의 탭)가 정확히 이 주소를 갖고 있으면 그 형제만 활성화합니다.
+  // 이게 없으면 '광고주 목록'(/advertisers)처럼 상위 경로인 메뉴까지 같이 눌린 것처럼 보입니다.
+  if (siblingItems.some(other => other !== item && exactlyMatches(pathname, other))) return false;
+  if (pathMatches(pathname, item.path, item.prefixPath)) return true;
+  return Boolean(item.tabs?.some(tab => pathMatches(pathname, tab.path, tab.prefixPath)));
+}
+
+type MenuLocation = { group: UniverseMenuGroup; item: UniverseMenuItem };
+
+/** 지금 주소가 속한 메뉴를 찾습니다. 정확히 같은 주소를 먼저, 없으면 가장 긴 상위 경로를 씁니다. */
+export function findUniverseMenuLocation(pathname: string): MenuLocation | null {
+  const all = universeMenuGroups.flatMap(group => group.items.filter(item => !item.external).map(item => ({ group, item })));
+  const exact = all.find(({ item }) => exactlyMatches(pathname, item));
+  if (exact) return exact;
+  let best: MenuLocation | null = null;
+  let bestLength = 0;
+  for (const location of all) {
+    const candidates = [{ path: location.item.path, prefixPath: location.item.prefixPath }, ...(location.item.tabs ?? [])];
+    for (const candidate of candidates) {
+      const base = candidate.prefixPath ?? candidate.path;
+      if (base === '/home' || !pathMatches(pathname, candidate.path, candidate.prefixPath)) continue;
+      if (base.length > bestLength) { best = location; bestLength = base.length; }
+    }
+  }
+  return best;
+}
+
+/** 지금 화면 상단에 보여줄 탭입니다(합쳐진 메뉴의 화면일 때만). */
+export function universeMenuTabsFor(pathname: string): UniverseMenuTab[] | null {
+  const location = findUniverseMenuLocation(pathname);
+  return location?.item.tabs?.length ? location.item.tabs : null;
 }
 
 export function activeUniverseGroup(pathname: string): UniverseMenuGroup['key'] {
   if (pathname === '/home' || pathname.startsWith('/today-operations')) return 'home';
-  if (pathname.startsWith('/insights') || pathname.startsWith('/customer-analytics') || pathname.startsWith('/budget-recommendations')) return 'insights';
+  const location = findUniverseMenuLocation(pathname);
+  if (location) return location.group.key;
+  // 메뉴에 직접 걸려 있지 않은 화면(바로가기 카드나 버튼으로만 들어가는 화면)의 소속입니다.
+  if (pathname.startsWith('/insights') || pathname.startsWith('/customer-analytics')) return 'insights';
   if (pathname === '/content' || pathname.startsWith('/content/') || pathname.startsWith('/creative-requests') || pathname.startsWith('/support/sales')) return 'content';
-  if (pathname === '/assets' || pathname.startsWith('/assets/')) return 'assets';
-  if (pathname === '/admin' || pathname.startsWith('/admin/')) return 'admin';
-  if (pathname.startsWith('/planned/')) {
-    const item = universeMenuGroups.flatMap(group => group.items.map(item => ({ group, item }))).find(({ item }) => item.path === pathname);
-    return item?.group.key ?? 'content';
-  }
+  if (pathname === '/assets' || pathname.startsWith('/assets/')) return 'content';
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) return 'settings';
   if (pathname.startsWith('/automation') || pathname.startsWith('/ad-schedule') || pathname.startsWith('/notification-send') || pathname.startsWith('/operations-history')) return 'automation';
-  // /ad-accounts/connections, /ad-accounts/data-sync는 같은 화면(AdAccountsHubLayout) 안의 탭
-  // 2개일 뿐이라, 유니버스 메인 메뉴 어디에도 자기 자리가 없습니다. 설정 > 매체 계정 연동
-  // 화면의 "열기" 버튼이 유일한 진입점이라, 두 탭 모두 같은 '설정' 그룹으로 통일합니다.
-  // (예전엔 data-sync만 'automation'으로 잘못 분류되어 있어, 이 탭을 열면 AI 자동화 메뉴가
-  // 대신 활성화되는 버그가 있었습니다.)
-  if (pathname.startsWith('/ad-accounts/connections') || pathname.startsWith('/ad-accounts/data-sync')) return 'settings';
+  // /ad-accounts/connections, /ad-accounts/data-sync는 설정 > 매체 계정 연동 화면의 "열기" 버튼이
+  // 유일한 진입점이라 '설정' 그룹으로 둡니다.
+  if (pathname.startsWith('/ad-accounts')) return 'settings';
   if (pathname.startsWith('/advertisers') || pathname.startsWith('/approval-queue') || pathname.startsWith('/shared-links') || pathname.startsWith('/settings/advertisers')) return 'advertisers';
   if (pathname.startsWith('/settings')) return 'settings';
   return 'operations';
