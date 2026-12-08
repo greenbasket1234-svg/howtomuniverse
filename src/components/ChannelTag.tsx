@@ -1,17 +1,18 @@
 import { channelColor, channelLabel } from '../utils/channelColors';
+import { MediaLogo } from './MediaLogo';
 
-/** 매체(Meta/네이버 등)를 항상 같은 색상의 작은 배지로 표시합니다. 앱 전체에서 재사용합니다. */
+/** 매체(Meta/네이버 등)를 로고가 붙은 작은 배지로 표시합니다. 앱 전체에서 재사용합니다. 색은 로고가 맡고 글자는 읽기 쉬운 회색으로 둡니다. */
 export function ChannelTag({ channel }: { channel: string }) {
   const color = channelColor(channel);
   return (
     <span
       style={{
-        display: 'inline-flex', alignItems: 'center', gap: 4,
-        fontSize: 11.5, fontWeight: 750, padding: '2px 8px', borderRadius: 999,
-        background: `${color}18`, color, whiteSpace: 'nowrap',
+        display: 'inline-flex', alignItems: 'center', gap: 5,
+        fontSize: 11.5, fontWeight: 750, padding: '2px 8px 2px 3px', borderRadius: 999,
+        background: '#f1f5f9', color: '#334155', border: '1px solid #e2e8f0', whiteSpace: 'nowrap',
       }}
     >
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: color, flexShrink: 0 }} />
+      <MediaLogo name={channel} size={14} fallbackColor={color} />
       {channelLabel(channel)}
     </span>
   );

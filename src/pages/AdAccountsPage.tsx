@@ -7,6 +7,7 @@ import { useAdvertisers } from '../hooks/useAdvertisers';
 import { apiFetch } from '../hooks/useApi';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
+import { MediaLogo, resolveMediaKey } from '../components/MediaLogo';
 
 const CHANNEL_META: Record<Channel, { label: string; color: string; abbr: string; implemented: boolean }> = {
   Meta:   { label: 'Meta Marketing API',  color: '#2563eb', abbr: 'M', implemented: true },
@@ -342,7 +343,7 @@ export function AdAccountsPage() {
               <section key="naver-gfa" className="card account-channel-card" style={{marginTop:0}}>
                 <div className="account-channel-head">
                   <div className="account-channel-title">
-                    <span className="account-channel-icon" style={{background:'#16a34a',fontSize:10,fontWeight:800}}>GFA</span>
+                    <span style={{position:'relative',display:'inline-flex'}}><MediaLogo name="naver" size={36} style={{ borderRadius: 10 }} /><b style={{position:'absolute',right:-6,bottom:-4,fontSize:9,fontWeight:800,background:'#0f172a',color:'#fff',borderRadius:5,padding:'1px 4px'}}>GFA</b></span>
                     <div>
                       <h3>네이버 GFA(DA) 연동</h3>
                       <p>네이버 성과형 디스플레이 광고 · 배너·네이티브·동영상</p>
@@ -367,7 +368,7 @@ export function AdAccountsPage() {
               >
                 <div className="account-channel-head">
                   <div className="account-channel-title">
-                    <span className="account-channel-icon" style={{ background: meta.color }}>{meta.abbr}</span>
+                    {resolveMediaKey(channel) ? <MediaLogo name={channel} size={36} style={{ borderRadius: 10 }} /> : <span className="account-channel-icon" style={{ background: meta.color }}>{meta.abbr}</span>}
                     <div>
                       <h3>{meta.label} 연동</h3>
                       <p>{link.status === '연결됨'

@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-08-media-logos',
+    date: '2026-12-08', time: '16:51', type: '개선', area: '전체 화면',
+    title: '매체 이름 옆에 매체 로고 표시',
+    details: [
+      '메타·구글·네이버·카카오·당근·틱톡(유튜브·인스타그램·블로그 포함) 이름 앞의 색 점을 각 매체의 파비콘 모양 로고로 바꿨습니다.',
+      '대시보드 광고 성과 지표 표와 필터, 매체 TOP/WORST 5, 예산 소진율, 매체별 성과, 소재·키워드·DB 데이터 표, 일일·월간 보고서, 매체 계정 연동 카드에 적용했습니다.',
+      '매체 배지는 로고가 색을 맡고 글자는 읽기 쉬운 회색으로 통일했습니다.',
+    ],
+  },
+  {
     id: '2026-12-08-google-ads',
     date: '2026-12-08', time: '16:00', type: '추가', area: '광고계정 연동',
     title: '구글 광고(Google Ads) 계정 연동',

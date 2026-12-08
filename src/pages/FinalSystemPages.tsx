@@ -10,6 +10,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { clearCreativeBrief, loadCreativeBrief } from '../utils/creativeBriefStore';
 import { loadAssets } from '../utils/assetStore';
 import { apiFetch } from '../hooks/useApi';
+import { MediaLogo } from '../components/MediaLogo';
 
 type Row = Record<string, any> & { id:number };
 /** 지금 연동 화면에서 실제로 연결할 수 있는 매체입니다(나머지는 커넥터 준비 중). AdAccountsPage의 CHANNEL_META.implemented와 같습니다. */
@@ -271,7 +272,7 @@ export function AdvertiserManagementPage(){
          const ready=CONNECTABLE_CHANNELS.includes(link.channel);
          const to=`/ad-accounts/connections?advertiser=${encodeURIComponent(current.id)}&channel=${encodeURIComponent(link.channel)}`;
          return <tr key={link.channel}>
-           <td><b>{link.channel}</b></td>
+           <td><span style={{display:'inline-flex',alignItems:'center',gap:7}}><MediaLogo name={link.channel} size={18}/><b>{link.channel}</b></span></td>
            <td><span className={`status-pill ${connected?'success':link.status==='미연동'?'':'danger'}`}>{link.status}</span></td>
            <td>{link.accountName||link.accountId||'-'}</td>
            <td>{link.lastSync||'-'}</td>

@@ -12,10 +12,11 @@ import { CampaignTypeTag } from '../components/ChannelTag';
 import { CONTENT_STUDIO_URL } from '../data/universeMenu';
 import { loadNotices } from '../control/controlStore';
 import type { Notice } from '../control/controlTypes';
+import { MediaLogo } from '../components/MediaLogo';
 
 const CH_COLOR: Record<string,string> = { meta:'#4776ff', naver:'#03c75a', google:'#6b7280', daangn:'#ff6f0f', kakao:'#f5c400', tiktok:'#111827' };
 const CH_LABEL: Record<string,string> = { meta:'Meta', naver:'네이버', google:'구글', daangn:'당근', kakao:'카카오', tiktok:'틱톡' };
-const ChannelTag = ({ channel }: { channel: string }) => <span className="home-ch-tag" style={{ background: `${CH_COLOR[channel] || '#94a3b8'}18`, color: CH_COLOR[channel] || '#64748b' }}>{CH_LABEL[channel] || channel}</span>;
+const ChannelTag = ({ channel }: { channel: string }) => <span className="home-ch-tag" style={{ background: '#f1f5f9', color: '#334155', display: 'inline-flex', alignItems: 'center', gap: 4 }}><MediaLogo name={channel} size={13} fallbackColor={CH_COLOR[channel]} />{CH_LABEL[channel] || channel}</span>;
 
 const NAVER_CAMPAIGN_TYPE: Record<string, string> = {
   WEB_SITE: '파워링크', SHOPPING: '쇼핑검색', POWER_CONTENTS: '파워컨텐츠',

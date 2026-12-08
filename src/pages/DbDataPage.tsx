@@ -9,6 +9,7 @@ import type { DailyMetricRow } from '../types/metrics';
 import { useDbDataRevision } from '../hooks/useDbDataRevision';
 import { loadDbConnections, loadDbRows, summarizeDbRows, type DbDataRow } from '../utils/dbDataStore';
 import { syncAllDbConnections } from '../utils/googleSheetDbSync';
+import { MediaLogo } from '../components/MediaLogo';
 
 const MEDIA_ORDER=['메타','네이버','구글 검색','유튜브','당근','카카오','틱톡'] as const;
 const MEDIA_COLOR:Record<string,string>={'메타':'#4776ff','네이버':'#03c75a','구글 검색':'#6b7280','유튜브':'#ef4444','당근':'#ff6f0f','카카오':'#f5c400','틱톡':'#111827'};
@@ -89,7 +90,7 @@ export function DbDataPage(){
 
     <section className="card dbx-panel dbx-table-panel">
       <div className="dbx-panel-head"><div><h2>DB 상세 데이터</h2><p>개인 이름·전화번호·이메일은 저장하지 않고 집계 데이터만 표시합니다.</p></div><label className="dbx-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="광고주·매체·캠페인·소재·연동원본 검색"/></label></div>
-      <div className="table-scroll"><table className="ops-table"><thead><tr><th>날짜</th><th>광고주</th><th>매체</th><th>캠페인</th><th>소재</th><th>DB</th><th>유효 DB</th><th>계약</th><th>광고비</th><th>DB 단가</th><th>유효율</th><th>계약률</th><th>연동 원본</th></tr></thead><tbody>{enriched.map(row=><tr key={row.id}><td>{row.date}</td><td><b>{row.advertiser}</b></td><td><span className="dbx-media-dot"><i style={{background:MEDIA_COLOR[row.media]??'#94a3b8'}}/>{row.media}</span></td><td>{row.campaignName||row.campaignId||'-'}</td><td>{row.creativeName||row.creativeId||'-'}</td><td><b>{row.db.toLocaleString()}</b></td><td>{row.validDb.toLocaleString()}</td><td>{row.contracts.toLocaleString()}</td><td>{money(row.resolvedSpend)}</td><td>{row.db?money(row.resolvedSpend/row.db):'-'}</td><td>{pct(row.validDb,row.db)}</td><td>{pct(row.contracts,row.db)}</td><td><small>{row.sourceName}</small></td></tr>)}{!enriched.length&&<tr><td colSpan={13}><div className="dbx-table-empty"><AlertTriangle size={17}/>현재 필터에 해당하는 DB 데이터가 없습니다.</div></td></tr>}</tbody></table></div>
+      <div className="table-scroll"><table className="ops-table"><thead><tr><th>날짜</th><th>광고주</th><th>매체</th><th>캠페인</th><th>소재</th><th>DB</th><th>유효 DB</th><th>계약</th><th>광고비</th><th>DB 단가</th><th>유효율</th><th>계약률</th><th>연동 원본</th></tr></thead><tbody>{enriched.map(row=><tr key={row.id}><td>{row.date}</td><td><b>{row.advertiser}</b></td><td><span className="dbx-media-dot"><MediaLogo name={row.media} size={16} fallbackColor={MEDIA_COLOR[row.media]??'#94a3b8'}/>{row.media}</span></td><td>{row.campaignName||row.campaignId||'-'}</td><td>{row.creativeName||row.creativeId||'-'}</td><td><b>{row.db.toLocaleString()}</b></td><td>{row.validDb.toLocaleString()}</td><td>{row.contracts.toLocaleString()}</td><td>{money(row.resolvedSpend)}</td><td>{row.db?money(row.resolvedSpend/row.db):'-'}</td><td>{pct(row.validDb,row.db)}</td><td>{pct(row.contracts,row.db)}</td><td><small>{row.sourceName}</small></td></tr>)}{!enriched.length&&<tr><td colSpan={13}><div className="dbx-table-empty"><AlertTriangle size={17}/>현재 필터에 해당하는 DB 데이터가 없습니다.</div></td></tr>}</tbody></table></div>
     </section>
   </div>
 }

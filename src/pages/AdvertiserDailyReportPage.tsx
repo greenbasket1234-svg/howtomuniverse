@@ -12,6 +12,7 @@ import { apiFetch } from '../hooks/useApi';
 import { MediaPerformancePage } from './MediaPerformancePage';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { getPlatformColor } from '../utils/platformColors';
+import { MediaLogo } from '../components/MediaLogo';
 import { TrendComboChart } from '../components/charts/TrendComboChart';
 import { buildDailyTrendData } from '../utils/chartDataTransform';
 import { MonthlyReportBuilder } from '../components/monthlyReport/MonthlyReportBuilder';
@@ -1470,7 +1471,7 @@ export function AdvertiserDailyReportPage() {
                             const value = chart.getValue(c);
                             return (
                               <div className="channel-bar-row" key={c.platform}>
-                                <span className="channel-bar-label">{c.platform}</span>
+                                <span className="channel-bar-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><MediaLogo name={c.platform} size={14} fallbackColor={getPlatformColor(c.platform)} />{c.platform}</span>
                                 <div className="channel-bar-track"><div className="channel-bar-fill" style={{ width: `${Math.max(2, (Math.abs(value) / maxVal) * 100)}%`, background: getPlatformColor(c.platform) }} /></div>
                                 <span className="channel-bar-value">{chart.format(value)}</span>
                               </div>
@@ -1487,7 +1488,7 @@ export function AdvertiserDailyReportPage() {
                     <tbody>
                       {channelBreakdown.map((c) => (
                         <tr key={c.platform}>
-                          <td><span className="channel-dot" style={{ background: getPlatformColor(c.platform) }} />{c.platform}</td>
+                          <td><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}><MediaLogo name={c.platform} size={16} fallbackColor={getPlatformColor(c.platform)} />{c.platform}</span></td>
                           <td className="num">{formatCell(c.spend, 'currency')}</td>
                           <td className="num">{totalSpend > 0 ? `${((c.spend / totalSpend) * 100).toFixed(1)}%` : '-'}</td>
                           <td className="num">{fmtPrimary(c.primary)}</td>

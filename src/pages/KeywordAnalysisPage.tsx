@@ -14,6 +14,7 @@ import { useSortableRows } from '../hooks/useSortableRows';
 import type { KeywordMetricRow } from '../types/metrics';
 import { automationApi, ruleScheduleSummary, type AutomationRule } from '../automation/automationApi';
 import { TargetAutomationModal } from './CampaignManagementPage';
+import { MediaLogo } from '../components/MediaLogo';
 
 type KeywordPlatformFilter = '전체' | KeywordPlatform;
 const CHANNEL_TO_PLATFORM: Record<string, KeywordPlatform> = { naver: '네이버', google: '구글', kakao: '카카오', daangn: '당근' };
@@ -147,7 +148,7 @@ export function KeywordAnalysisPage(){
       <th className="num sortable-th" onClick={()=>toggleSort('roas')}>ROAS{arrow('roas')}</th>
       <th>분석</th>
     </tr></thead><tbody>
-      {filteredRows.map(row=>{const st=statusOverride[row.id]||row.onOffStatus;return <tr key={row.id}><td><Badge tone="accent" style={{background:`${getPlatformColor(row.platform)}1a`,color:getPlatformColor(row.platform),border:`1px solid ${getPlatformColor(row.platform)}55`}}>{row.platform}</Badge></td>
+      {filteredRows.map(row=>{const st=statusOverride[row.id]||row.onOffStatus;return <tr key={row.id}><td><Badge tone="accent" style={{background:`${getPlatformColor(row.platform)}1a`,color:getPlatformColor(row.platform),border:`1px solid ${getPlatformColor(row.platform)}55`,display:'inline-flex',alignItems:'center',gap:5}}><MediaLogo name={row.platform} size={13}/>{row.platform}</Badge></td>
       <td><Badge tone={st==='on'?'success':st==='off'?'neutral':'warning'}>{st==='on'?'ON':st==='off'?'OFF':'확인 필요'}</Badge></td>
       <td>{row.keywordId&&row.channel==='naver'?<div style={{display:'flex',gap:4}}><button className="icon-btn" title="ON/OFF" disabled={togglingId===row.id} onClick={()=>toggleKeywordStatus(row)}><Power size={15}/></button><button className="icon-btn" title="ON/OFF 일정 설정" onClick={()=>setScheduleTarget(row)}><CalendarClock size={15}/></button></div>:<span title="Meta는 키워드 단위 ON/OFF를 지원하지 않습니다">-</span>}</td>
       <td>{(()=>{const myRules=rulesForKeyword(row);return myRules.length===0?'-':<span title={myRules.map(x=>`${x.name}(${x.enabled?'ON':'중지'})`).join('\n')}>{ruleScheduleSummary(myRules[0])} · {myRules[0].config?.action==='on'?'켜기':'끄기'}{myRules.length>1?` 외 ${myRules.length-1}개`:''}</span>;})()}</td>

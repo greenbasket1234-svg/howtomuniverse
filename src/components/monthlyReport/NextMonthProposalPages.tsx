@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import type { NextMonthProposalData, ProposalMediaRow } from '../../utils/nextMonthProposal';
 import { getPlatformColor } from '../../utils/platformColors';
+import { MediaLogo } from '../MediaLogo';
 
 const NAVY = '#111a2f';
 const BLUE = '#2563eb';
@@ -167,7 +168,7 @@ export function ProposalMediaPages({ data }: { data: NextMonthProposalData }) {
     {chunks.map((rows, page) => <div key={page} className="monthly-report-page" style={PAGE}><PageBand title={`${monthLabel(data.targetMonth)} 매체별 운영 제안${chunks.length > 1 ? ` (${page + 1}/${chunks.length})` : ''}`} subtitle={hasCustomBasis ? '커스텀 지표 기준 예산 조정 방향과 기대 성과' : '예산 조정 방향과 기대 성과'} />
       <table style={{ ...PANEL, width: '100%', borderCollapse: 'separate', borderSpacing: 0, overflow: 'hidden', fontSize: 12 }}><thead><tr style={{ background: '#eaf2fb', color: NAVY }}>{headers.map((label, index) => <th key={label} style={{ padding: '9px 10px', textAlign: index === 0 ? 'left' : 'right' }}>{label}</th>)}</tr></thead><tbody>{rows.map(row => {
         const changeAmount = row.proposedSpend - row.spend;
-        return <tr key={row.platform}><td style={{ padding: '9px 10px', textAlign: 'left' }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 999, background: getPlatformColor(row.platform) }} /><b>{row.platform}</b></span><small style={{ display: 'block', color: '#64748b', marginTop: 3, marginLeft: 14 }}>{row.reason}</small></td><td style={{ padding: '9px 10px', textAlign: 'right' }}><span style={{ padding: '4px 8px', borderRadius: 999, background: row.action === '증액' ? '#dcfce7' : row.action === '감액' ? '#ffedd5' : row.action === '광고 중지' ? '#fee2e2' : '#e2e8f0', color: row.action === '증액' ? '#15803d' : row.action === '감액' ? '#c2410c' : row.action === '광고 중지' ? '#b91c1c' : '#475569', fontWeight: 800 }}>{row.action}{row.budgetChangePercent ? ` ${row.budgetChangePercent > 0 ? '+' : ''}${row.budgetChangePercent}%` : ''}</span></td><td style={{ padding: '9px 10px', textAlign: 'right' }}>{money(row.spend)}</td><td style={{ padding: '9px 10px', textAlign: 'right' }}><b>{money(row.proposedSpend)}</b>{changeAmount !== 0 && <small style={{ display: 'block', color: changeAmount > 0 ? '#15803d' : '#c2410c' }}>{changeAmount > 0 ? '+' : ''}{money(changeAmount)}</small>}</td>{metricColumns.map(col => <td key={col.label} style={{ padding: '9px 10px', textAlign: 'right' }}>{col.render(row)}</td>)}</tr>;
+        return <tr key={row.platform}><td style={{ padding: '9px 10px', textAlign: 'left' }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><MediaLogo name={row.platform} size={16} fallbackColor={getPlatformColor(row.platform)} /><b>{row.platform}</b></span><small style={{ display: 'block', color: '#64748b', marginTop: 3, marginLeft: 14 }}>{row.reason}</small></td><td style={{ padding: '9px 10px', textAlign: 'right' }}><span style={{ padding: '4px 8px', borderRadius: 999, background: row.action === '증액' ? '#dcfce7' : row.action === '감액' ? '#ffedd5' : row.action === '광고 중지' ? '#fee2e2' : '#e2e8f0', color: row.action === '증액' ? '#15803d' : row.action === '감액' ? '#c2410c' : row.action === '광고 중지' ? '#b91c1c' : '#475569', fontWeight: 800 }}>{row.action}{row.budgetChangePercent ? ` ${row.budgetChangePercent > 0 ? '+' : ''}${row.budgetChangePercent}%` : ''}</span></td><td style={{ padding: '9px 10px', textAlign: 'right' }}>{money(row.spend)}</td><td style={{ padding: '9px 10px', textAlign: 'right' }}><b>{money(row.proposedSpend)}</b>{changeAmount !== 0 && <small style={{ display: 'block', color: changeAmount > 0 ? '#15803d' : '#c2410c' }}>{changeAmount > 0 ? '+' : ''}{money(changeAmount)}</small>}</td>{metricColumns.map(col => <td key={col.label} style={{ padding: '9px 10px', textAlign: 'right' }}>{col.render(row)}</td>)}</tr>;
       })}</tbody></table>
     </div>)}
     {customMetricChunks.map((metrics, page) => <div key={`proposal-custom-${page}`} className="monthly-report-page" style={PAGE}><PageBand title={`${monthLabel(data.targetMonth)} 커스텀 지표 기대값${customMetricChunks.length > 1 ? ` (${page + 1}/${customMetricChunks.length})` : ''}`} subtitle="광고주 전체 기준 · 12개 단위 자동 분할" />
@@ -294,7 +295,7 @@ export function ProposalMediaRolesPage({ data }: { data: NextMonthProposalData }
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 14 }}>
       {rows.map(row => { const role = assigned.get(row.platform)!; return (
         <div key={row.platform} style={{ ...PANEL, padding: 18, textAlign: 'center' }}>
-          <div style={{ width: 12, height: 12, borderRadius: 999, background: getPlatformColor(row.platform), margin: '0 auto 10px' }} />
+          <div style={{ display: 'flex', justifyContent: 'center', margin: '0 auto 10px' }}><MediaLogo name={row.platform} size={22} fallbackColor={getPlatformColor(row.platform)} /></div>
           <b style={{ fontSize: 15 }}>{row.platform}</b>
           <div style={{ marginTop: 8 }}><span style={{ padding: '3px 10px', borderRadius: 999, background: `${role.color}18`, color: role.color, fontWeight: 800, fontSize: 11.5 }}>{role.label}</span></div>
         </div>
@@ -317,7 +318,7 @@ export function ProposalNewPlatformPage({ data }: { data: NextMonthProposalData 
   return <div className="monthly-report-page" style={PAGE}>
     <PageBand title={`${suggestion.platform} 신규 도입 제안`} subtitle={`${monthLabel(data.targetMonth)} 시범 운영 가이드`} />
     <div style={{ ...PANEL, padding: 18, marginBottom: 16, borderLeft: `5px solid ${BLUE}` }}>
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 8 }}><i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 999, background: getPlatformColor(suggestion.platform) }} /><b style={{ fontSize: 14 }}>{suggestion.platform}</b></span>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 8 }}><MediaLogo name={suggestion.platform} size={18} fallbackColor={getPlatformColor(suggestion.platform)} /><b style={{ fontSize: 14 }}>{suggestion.platform}</b></span>
       <p style={{ margin: 0, color: '#475569', lineHeight: 1.7, fontSize: 13 }}>{suggestion.reason}</p>
     </div>
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
