@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HOWTOM 하우투엠 | AI 자동화 퍼포먼스 마케팅</title>
+<meta name="description" content="하우투엠은 광고 데이터 수집, 리포트, 레퍼런스 분석, 원고 작성까지 자동화하는 AI 플랫폼 Universe와 Studio로 일하는 퍼포먼스 마케팅 회사입니다.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="HOWTOM 하우투엠 | 마케팅의 반복 업무, 이제 AI가 합니다">
+<meta property="og:description" content="AI 광고 성과 플랫폼 Universe와 AI 콘텐츠 제작소 Studio로 일하는 퍼포먼스 마케팅 회사">
+<meta property="og:url" content="https://howtom.co.kr/">
+<meta name="theme-color" content="#0A0B10">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@700;800&family=Noto+Sans+KR:wght@400;500;700;900&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0A0B10; --panel:#12141C; --chip:#1A1C27; --line:#1F2130; --line2:#262938; --bar:#2E3142;
+  --text:#ECEDF3; --sub:#A3A6B8; --sub2:#C9CBDB; --mute:#8A8DA6;
+  --accent:#4F45E4; --accent-text:#9A94FF; --accent-soft:#1E2140; --link:#B3AEFF;
+  --mint:#3DDC97; --mint-soft:#13302A; --mint-text:#8FE8BF;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font-family:'Noto Sans KR',system-ui,-apple-system,sans-serif;line-height:1.6;-webkit-font-smoothing:antialiased}
+a{color:var(--link);text-decoration:none}a:hover{color:#fff}
+img{max-width:100%;display:block}
+.wrap{max-width:1200px;margin:0 auto;padding:0 32px}
+.en{font-family:'Space Grotesk',sans-serif}
+.logo{font-family:'Sora',sans-serif;font-weight:800;letter-spacing:.02em;color:#fff}
+.btn{display:inline-block;padding:17px 30px;border-radius:999px;font-size:16px;font-weight:700;border:0;cursor:pointer;font-family:inherit}
+.btn-primary{background:var(--accent);color:#fff}.btn-primary:hover{background:#5D54F0;color:#fff}
+.btn-ghost{background:var(--chip);color:#fff}
+.chip{padding:6px 12px;border-radius:999px;background:var(--chip);font-size:14px}
+.h2{margin:0;font-size:48px;line-height:1.25;font-weight:900;letter-spacing:-.03em}
+.card{background:var(--panel);border:1px solid var(--line2);border-radius:24px}
+
+/* header */
+header{position:sticky;top:0;z-index:10;background:rgba(10,11,16,.85);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.nav{display:flex;align-items:center;justify-content:space-between;gap:24px;height:76px}
+.nav .logo{font-size:23px}
+.nav nav{display:flex;gap:32px;font-size:15px}
+.nav nav a{color:var(--sub2)}.nav nav a:hover{color:#fff}
+.nav-actions{display:flex;gap:10px;align-items:center}
+.nav-actions a{padding:10px 16px;border-radius:999px;font-size:14px;color:var(--sub2)}
+.nav-actions a.cta{background:#fff;color:var(--bg);font-weight:700;padding:10px 18px}
+
+/* hero */
+.hero{padding:104px 0 72px;text-align:center}
+.badge{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:var(--accent-soft);color:var(--link);font-size:14px;font-weight:700}
+.hero h1{margin:28px auto 24px;max-width:960px;font-size:76px;line-height:1.1;font-weight:900;letter-spacing:-.035em}
+.hero h1 span{color:var(--accent-text)}
+.hero p{margin:0 auto 40px;max-width:620px;font-size:20px;color:var(--sub)}
+.btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.log{margin:72px auto 0;max-width:880px;text-align:left;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.log-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.live{font-size:13px;color:var(--sub);display:flex;align-items:center;gap:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--mint);animation:pulse 2s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.log-row{display:flex;gap:16px;align-items:center;padding:16px 24px;border-bottom:1px solid var(--chip);flex-wrap:wrap}
+.log-row:last-child{border-bottom:0}
+.log-row time{font-family:'Space Grotesk',sans-serif;font-size:14px;color:var(--mute);width:48px}
+.tag{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
+.tag-u{background:var(--accent-soft);color:var(--link)}.tag-s{background:var(--mint-soft);color:var(--mint-text)}
+.log-row .txt{flex:1 1 300px;min-width:0;font-size:15px}
+.log-row .done{font-size:13px;font-weight:700;color:var(--mint)}
+
+/* stats */
+.stats{padding:56px 0;background:var(--panel);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.stats .wrap{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;text-align:center}
+.stats b{display:block;font-family:'Space Grotesk',sans-serif;font-size:52px;font-weight:700;line-height:1.3;color:#fff}
+.stats b.hl{color:#A9A4FF}
+.stats span{color:#B4B6C4}
+
+/* platforms */
+.platforms{padding:120px 0 60px}
+.platforms .h2{text-align:center;margin-bottom:72px}
+.row{display:flex;flex-wrap:wrap;gap:56px;align-items:center;margin-bottom:96px}
+.row.rev{flex-wrap:wrap-reverse;margin-bottom:0}
+.row .copy{flex:1 1 420px;min-width:0}
+.row .visual{flex:1 1 480px;min-width:0;border-radius:24px;padding:28px}
+.eyebrow{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:15px;margin-bottom:8px}
+.row h3{margin:0 0 16px;font-size:34px;line-height:1.3;font-weight:900;letter-spacing:-.02em}
+.row p{margin:0 0 24px;font-size:17px;color:var(--sub)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:28px}
+.go{font-weight:700;font-size:16px}
+.mock{background:var(--panel);border-radius:16px;padding:20px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.mock-head{display:flex;justify-content:space-between;margin-bottom:16px;font-size:13px;color:var(--sub)}
+.mock-head b{color:#fff}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.kpi{background:var(--chip);border-radius:10px;padding:12px;font-size:12px;color:var(--sub)}
+.kpi i{display:block;height:8px;background:var(--bar);border-radius:4px;margin-top:8px}
+.kpi.on{background:var(--accent-soft);color:var(--link)}.kpi.on i{background:var(--accent)}
+.bars{display:flex;align-items:flex-end;gap:6px;height:120px}
+.bars i{flex:1;border-radius:4px 4px 0 0;background:var(--bar)}
+.bars i:nth-child(even){background:var(--accent)}
+.refs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.ref{background:var(--panel);border-radius:12px;padding:10px;box-shadow:0 6px 18px rgba(0,0,0,.3)}
+/* 이미지가 준비되면 .ref-img 안에 <img src="/images/studio-1.jpg" alt="..."> 를 넣으면 됩니다 */
+.ref-img{aspect-ratio:4/5;border-radius:8px;overflow:hidden}
+.ref-img img{width:100%;height:100%;object-fit:cover}
+.ref b{display:block;font-size:12px;margin-top:8px}
+.ref small{font-size:11px;color:var(--sub)}
+
+/* ai vs people */
+.split{padding:100px 0}
+.split .h2{font-size:44px;text-align:center;margin-bottom:16px}
+.split .lead{margin:0 auto 56px;max-width:600px;text-align:center;font-size:17px;color:var(--sub)}
+.split-cards{display:flex;flex-wrap:wrap;gap:20px}
+.split-cards>div{flex:1 1 380px;min-width:0;padding:36px;border-radius:24px}
+.split-cards h3{margin:0 0 20px;font-size:22px;font-weight:900}
+.split-cards ul{margin:0;padding:0 0 0 20px;display:flex;flex-direction:column;gap:12px;font-size:16px}
+.people{background:#1A1840;color:#fff}.people h3{color:#A9A4FF}.people ul{color:#DCDBF5}
+
+/* brands */
+.brands{padding:40px 0 100px;text-align:center}
+.brands .label{font-size:15px;color:var(--sub);margin-bottom:24px}
+.brand-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.brand-grid div{padding:22px 12px;border-radius:14px;background:var(--panel);font-weight:700;font-size:16px;color:var(--sub2)}
+
+/* contact */
+.contact{padding:100px 0;background:var(--panel)}
+.contact .wrap{display:flex;flex-wrap:wrap;gap:56px}
+.contact .info{flex:1 1 380px;min-width:0}
+.contact .h2{font-size:42px;line-height:1.3;margin-bottom:16px}
+.contact .info p{margin:0 0 32px;font-size:17px;color:var(--sub)}
+.contact .info a.tel{color:#fff;font-weight:700;font-size:20px}
+.contact .info div{display:flex;flex-direction:column;gap:6px;font-size:15px;color:var(--sub2)}
+form{flex:1 1 480px;min-width:0;background:var(--bg);border:1px solid var(--line2);border-radius:24px;padding:36px;display:flex;flex-direction:column;gap:18px}
+form label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700}
+form input,form select,form textarea{font:inherit;font-weight:400;padding:14px 16px;border:1px solid var(--bar);border-radius:12px;background:var(--bg);color:var(--text)}
+form textarea{min-height:96px;resize:vertical}
+form input:focus,form select:focus,form textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+form .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+form .btn{margin-top:6px;padding:17px}
+form .btn:disabled{opacity:.6;cursor:wait}
+.form-msg{min-height:24px;font-size:14px;margin:0}
+.form-msg.ok{color:var(--mint)}.form-msg.err{color:#FF8A8A}
+
+footer{padding:48px 0 56px;font-size:14px;color:var(--sub)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:32px;justify-content:space-between}
+footer .logo{font-size:19px;margin-bottom:12px}
+footer .links{display:flex;gap:24px;flex-wrap:wrap}
+
+@media (max-width:860px){
+  .wrap{padding:0 20px}
+  .nav nav{display:none}
+  .nav-actions a.login{display:none}
+  .hero{padding:72px 0 56px}
+  .hero h1{font-size:44px}
+  .hero p{font-size:17px}
+  .h2,.split .h2,.contact .h2{font-size:30px}
+  .row h3{font-size:26px}
+  .row{gap:32px;margin-bottom:64px}
+  .row .visual{padding:16px}
+  .platforms{padding:80px 0 40px}.platforms .h2{margin-bottom:48px}
+  .split{padding:72px 0}.contact{padding:72px 0}
+  .stats .wrap{grid-template-columns:1fr}
+  .stats b{font-size:40px}
+  form{padding:24px}
+  .log-row{padding:14px 16px;gap:10px}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.dot{animation:none}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a href="#top" class="logo">HOWTOM</a>
+    <nav aria-label="주요 메뉴">
+      <a href="#platforms">플랫폼</a><a href="#ai">AI 자동화</a><a href="#brands">고객사</a><a href="#contact">문의</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="login" href="https://app.howtom.co.kr">로그인</a>
+      <a class="cta" href="#contact">상담 신청</a>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="top" class="hero">
+  <div class="wrap">
+    <div class="badge en">AI Marketing Automation</div>
+    <h1>마케팅의 반복 업무,<br><span>이제 AI가 합니다</span></h1>
+    <p>데이터 수집, 리포트, 레퍼런스 분석, 원고 작성까지. 하우투엠은 자체 개발한 AI 플랫폼으로 광고 성과를 더 빠르게 만듭니다.</p>
+    <div class="btns">
+      <a href="#contact" class="btn btn-primary">무료 광고 진단 받기</a>
+      <a href="#platforms" class="btn btn-ghost">플랫폼 보기</a>
+    </div>
+
+    <div class="card log" aria-label="AI 자동화 작업 예시">
+      <div class="log-head">
+        <b>오늘 AI가 처리한 일</b>
+        <span class="live"><span class="dot" aria-hidden="true"></span>자동 실행 중 · 화면 예시</span>
+      </div>
+      <div class="log-row"><time>06:00</time><span class="tag tag-u">Universe</span><span class="txt">Meta·네이버 광고 성과 수집 및 중앙 데이터 반영</span><span class="done">완료</span></div>
+      <div class="log-row"><time>06:05</time><span class="tag tag-u">Universe</span><span class="txt">광고주별 일간 KPI·ROAS 리포트 생성 후 공유</span><span class="done">완료</span></div>
+      <div class="log-row"><time>08:30</time><span class="tag tag-u">Universe</span><span class="txt">성과 하락 소재 감지, 교체 후보와 예산 조정안 제안</span><span class="done">완료</span></div>
+      <div class="log-row"><time>09:10</time><span class="tag tag-s">Studio</span><span class="txt">경쟁 브랜드 신규 광고 레퍼런스 수집 및 소구점 분석</span><span class="done">완료</span></div>
+      <div class="log-row"><time>10:00</time><span class="tag tag-s">Studio</span><span class="txt">업종 맞춤 블로그 원고 초안 작성</span><span class="done">완료</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="stats" aria-label="하우투엠 성과">
+  <div class="wrap">
+    <div><b>300+</b><span>함께한 광고주</span></div>
+    <div><b>200억+</b><span>누적 운영 광고비</span></div>
+    <div><b class="hl">85%</b><span>리포트 작성 시간 절감</span></div>
+  </div>
+</section>
+
+<section id="platforms" class="platforms">
+  <div class="wrap">
+    <h2 class="h2">두 개의 플랫폼,<br>하나로 이어진 마케팅</h2>
+
+    <div class="row">
+      <div class="copy">
+        <div class="eyebrow" style="color:var(--accent-text)">01 · HOWTOM Universe</div>
+        <h3>모든 광고 성과를<br>한 화면에서, 자동으로</h3>
+        <p>Meta, 네이버, 구글 광고 계정을 연결하면 캠페인·소재·키워드 성과가 매일 모이고, KPI와 ROAS 리포트가 자동으로 만들어집니다.</p>
+        <div class="chips"><span class="chip">통합 대시보드</span><span class="chip">일간·월간 리포트</span><span class="chip">소재·키워드 분석</span><span class="chip">광고 캘린더</span><span class="chip">AI 운영 추천</span></div>
+        <a class="go" href="https://app.howtom.co.kr">app.howtom.co.kr 바로가기 →</a>
+      </div>
+      <div class="visual" style="background:var(--panel)" aria-hidden="true">
+        <div class="mock" style="background:var(--bg)">
+          <div class="mock-head"><b>광고주 성과 요약</b><span>화면 예시</span></div>
+          <div class="kpis">
+            <div class="kpi">광고비<i style="width:70%"></i></div>
+            <div class="kpi">전환<i style="width:55%"></i></div>
+            <div class="kpi on">ROAS<i style="width:62%"></i></div>
+          </div>
+          <div class="bars"><i style="height:30%"></i><i style="height:42%"></i><i style="height:36%"></i><i style="height:50%"></i><i style="height:46%"></i><i style="height:58%"></i><i style="height:52%"></i><i style="height:64%"></i><i style="height:60%"></i><i style="height:72%"></i><i style="height:68%"></i><i style="height:80%"></i><i style="height:76%"></i><i style="height:90%"></i></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row rev">
+      <div class="visual" style="background:#0F1F1A">
+        <!-- Studio 예시 카드 6개: 이미지가 준비되면 각 .ref-img 안에 <img> 를 넣고 style 의 배경색을 지우세요 -->
+        <div class="refs">
+          <div class="ref"><div class="ref-img" style="background:#2A2760"></div><b>Meta 광고</b><small>후기형 · 숏폼</small></div>
+          <div class="ref"><div class="ref-img" style="background:#17382C"></div><b>인스타그램</b><small>비포·애프터</small></div>
+          <div class="ref"><div class="ref-img" style="background:#232636"></div><b>유튜브</b><small>정보형 · 롱폼</small></div>
+          <div class="ref"><div class="ref-img" style="background:#17382C"></div><b>Meta 광고</b><small>할인 소구</small></div>
+          <div class="ref"><div class="ref-img" style="background:#232636"></div><b>인스타그램</b><small>릴스 · UGC</small></div>
+          <div class="ref"><div class="ref-img" style="background:#2A2760"></div><b>유튜브</b><small>리뷰형</small></div>
+        </div>
+      </div>
+      <div class="copy">
+        <div class="eyebrow" style="color:var(--mint)">02 · HOWTOM Studio</div>
+        <h3>잘 되는 광고를 찾고,<br>AI로 바로 만듭니다</h3>
+        <p>Meta 광고 라이브러리, 인스타그램, 유튜브에서 레퍼런스를 모으고 AI가 소구점과 포맷을 분석합니다. 업종에 맞는 블로그 원고도 AI가 초안을 씁니다.</p>
+        <div class="chips"><span class="chip">레퍼런스 수집</span><span class="chip">AI 레퍼런스 분석</span><span class="chip">블로그 AI 원고</span><span class="chip">소재 기획</span></div>
+        <a class="go" href="https://studio.howtom.co.kr" style="color:#6FE3B0">studio.howtom.co.kr 바로가기 →</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="ai" class="split">
+  <div class="wrap">
+    <h2 class="h2">AI는 속도를, 마케터는 판단을</h2>
+    <p class="lead">자동화로 아낀 시간은 전부 광고주의 성과를 고민하는 데 씁니다.</p>
+    <div class="split-cards">
+      <div class="card">
+        <h3 style="color:var(--accent-text)">AI가 하는 일</h3>
+        <ul><li>매체별 광고 데이터 매일 수집·정리</li><li>KPI·ROAS 리포트 자동 생성</li><li>성과 이상 징후와 교체할 소재 감지</li><li>경쟁사 레퍼런스 수집과 분석</li><li>블로그·광고 문구 초안 작성</li></ul>
+      </div>
+      <div class="people">
+        <h3>하우투엠 마케터가 하는 일</h3>
+        <ul><li>Meta·구글·네이버·카카오모먼트 캠페인 설계와 운영</li><li>예산 배분과 입찰 전략 결정</li><li>크리에이티브·영상 소재 제작</li><li>전환 중심 랜딩·홈페이지 제작</li><li>광고주와 매주 성과 리뷰</li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="brands" class="brands">
+  <div class="wrap">
+    <div class="label">하우투엠과 함께한 브랜드</div>
+    <div class="brand-grid">
+      <div>땡큐파머스</div><div>타임즈코어</div><div>돌쇠네 농산물</div><div>다방이사</div><div>서울우리아이치과</div><div>아트뮤</div><div>리빙웰코리아</div>
+    </div>
+  </div>
+</section>
+
+<section id="contact" class="contact">
+  <div class="wrap">
+    <div class="info">
+      <h2 class="h2">무료 광고 진단,<br>지금 신청하세요</h2>
+      <p>현재 운영 중인 광고를 분석해 개선 포인트를 정리해 드립니다.</p>
+      <div>
+        <a class="tel" href="tel:031-755-8905">031-755-8905</a>
+        <a href="mailto:p.team@howtom.co.kr">p.team@howtom.co.kr</a>
+        <span>평일 09:00–18:00 (주말·공휴일 휴무)</span>
+      </div>
+    </div>
+    <form id="inquiry" novalidate>
+      <label>회사·브랜드명<input name="company" type="text" placeholder="예: 하우투엠" maxlength="100" required autocomplete="organization"></label>
+      <label>연락처<input name="phone" type="tel" placeholder="010-0000-0000" maxlength="20" required autocomplete="tel"></label>
+      <label>월 광고 예산<select name="budget"><option value="">선택해 주세요</option><option>500만원 미만</option><option>500만원 ~ 2,000만원</option><option>2,000만원 이상</option></select></label>
+      <label>문의 내용 (선택)<textarea name="message" maxlength="2000" placeholder="운영 중인 매체, 고민 중인 부분을 적어 주세요"></textarea></label>
+      <label class="hp" aria-hidden="true">웹사이트<input name="website" type="text" tabindex="-1" autocomplete="off"></label>
+      <button type="submit" class="btn btn-primary">무료 진단 신청하기</button>
+      <p class="form-msg" role="status" aria-live="polite"></p>
+    </form>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <div class="logo">HOWTOM</div>
+      <div>경기도 성남시 수정구 위례광장로 322 아이플렉스 502호</div>
+      <div>p.team@howtom.co.kr · 031-755-8905</div>
+      <div>© HOWTOM. All rights reserved.</div>
+    </div>
+    <div class="links">
+      <a href="https://app.howtom.co.kr">Universe</a><a href="https://studio.howtom.co.kr">Studio</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  var form = document.getElementById('inquiry');
+  var msg = form.querySelector('.form-msg');
+  var btn = form.querySelector('button');
+  function show(text, ok){ msg.textContent = text; msg.className = 'form-msg ' + (ok ? 'ok' : 'err'); }
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var data = Object.fromEntries(new FormData(form).entries());
+    if (!data.company.trim()) { show('회사·브랜드명을 입력해 주세요.'); form.company.focus(); return; }
+    if (!/^[0-9+\-\s()]{8,20}$/.test(data.phone.trim())) { show('연락처를 확인해 주세요.'); form.phone.focus(); return; }
+    btn.disabled = true; btn.textContent = '보내는 중…';
+    fetch('/api/inquiry', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(data) })
+      .then(function(r){ return r.json().then(function(j){ return { ok: r.ok && j.ok, j: j }; }); })
+      .then(function(res){
+        if (res.ok) { form.reset(); show('신청이 접수됐어요. 확인 후 빠르게 연락드리겠습니다.', true); }
+        else { show(res.j.error || '접수 중 문제가 생겼어요. 031-755-8905로 연락 부탁드립니다.'); }
+      })
+      .catch(function(){ show('접수 중 문제가 생겼어요. 031-755-8905 또는 p.team@howtom.co.kr로 연락 부탁드립니다.'); })
+      .finally(function(){ btn.disabled = false; btn.textContent = '무료 진단 신청하기'; });
+  });
+})();
+</script>
+</body>
+</html>

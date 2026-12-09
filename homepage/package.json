@@ -1,0 +1,17 @@
+{
+  "name": "howtom-homepage",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "HOWTOM 회사 홈페이지 (howtom.co.kr)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.23.0"
+  }
+}
