@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { findUniverseMenuLocation } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { OptionalTopFilterBar } from './OptionalTopFilterBar';
+import { AppSwitcher } from './AppSwitcher';
 
 type SearchEntry = { key: string; label: string; context: string; path: string; external?: boolean };
 
@@ -135,10 +136,11 @@ function Breadcrumb() {
   );
 }
 
-/** 모든 화면 위에 붙는 상단 바: 현재 위치 · 광고주 필터 · 메뉴 검색 */
+/** 모든 화면 위에 붙는 상단 바: 앱 전환 · 현재 위치 · 광고주 필터 · 메뉴 검색 */
 export function AppTopbar() {
   return (
     <header className="hx-topbar">
+      <AppSwitcher />
       <Breadcrumb />
       <div className="hx-topbar-actions">
         <OptionalTopFilterBar />

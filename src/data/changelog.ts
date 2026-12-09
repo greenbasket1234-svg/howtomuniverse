@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-09-app-switcher',
+    date: '2026-12-09', time: '15:50', type: '추가', area: '전체 화면',
+    title: '상단 바에 "HOWTOM ▾" 앱 전환 메뉴 추가',
+    details: [
+      '콘텐츠 제작소처럼 상단 바 왼쪽에 "HOWTOM ▾" 버튼이 생겼습니다. 누르면 유니버스(현재 선택)와 콘텐츠 제작소 목록이 열립니다.',
+      '"콘텐츠 제작소"를 고르면 사이드바 링크와 같은 주소(VITE_CONTENT_STUDIO_URL)로 바로 이동합니다.',
+      '바깥을 누르거나 Esc를 누르면 목록이 닫힙니다.',
+    ],
+  },
+  {
     id: '2026-12-08-calendar-advertiser-owner',
     date: '2026-12-08', time: '18:05', type: '수정', area: '광고 운영',
     title: '광고 캘린더 일정 추가 창의 광고주 목록·담당자 자동 입력',
