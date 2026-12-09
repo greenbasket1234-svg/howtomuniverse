@@ -96,6 +96,9 @@ type Props = {
 };
 
 /** 캠페인 하나를 눌러 들어오는 세트(광고그룹) 관리 화면 */
+// 광고세트 화면 '오늘 동기화' 마지막 실행 시각(캠페인별) - 화면을 들락날락할 때 매번 매체를 부르지 않도록.
+const lastTodaySync = new Map<string, number>();
+
 export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary, kpiMode }: Props) {
   const isDb = kpiMode === 'db';
   const kh = kpiHeaders(kpiMode);
@@ -120,6 +123,34 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
       .finally(() => setLoading(false));
   };
   useEffect(load, [campaign.id, campaign.platform, campaign.advertiserId, range.from, range.to, showOff]);
+
+  // 세트 성과는 DB(자동 동기화 9시·18시) 값이라, 오늘이 포함된 기간이면 이 캠페인의 오늘 세트 성과만
+  // 매체에서 바로 가져와 덮어쓴 뒤 다시 그립니다. 새로고침 버튼도 같은 동작이고, 들어올 때는 2분에 한 번만 자동 실행합니다.
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState('');
+  const todayKst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const includesToday = range.to >= todayKst;
+  const syncToday = async () => {
+    if (syncing) return;
+    setSyncing(true); setSyncNote('');
+    try {
+      const r = await apiFetch<{ failed: { label: string; error: string }[]; synced: { ads?: number }[]; syncedAt: string }>('/campaigns/sync-today', { method: 'POST', body: JSON.stringify({ advertiserIds: [campaign.advertiserId], channel: campaign.platform, campaignId: campaign.id }) });
+      lastTodaySync.set(`${campaign.platform}~${campaign.id}`, Date.now());
+      const time = new Date(r.syncedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+      setSyncNote(r.failed.length ? `오늘 데이터 불러오기 실패: ${r.failed.map(f => f.error).join(', ')}` : `${time} 기준 오늘 ${unit} 성과를 매체에서 새로 불러왔습니다.`);
+    } catch (e) {
+      setSyncNote(`오늘 데이터 불러오기 실패: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSyncing(false);
+      load();
+    }
+  };
+  useEffect(() => {
+    if (!includesToday) return;
+    const last = lastTodaySync.get(`${campaign.platform}~${campaign.id}`) || 0;
+    if (Date.now() - last < 120_000) return;
+    void syncToday();
+  }, [campaign.id, campaign.platform, includesToday]);
 
   // 기본은 소진 금액이 큰 순서. 소진·매출·ROAS·전환 머리글을 누르면 그 기준으로 바꿉니다.
   type SortKey = 'spend' | 'result' | 'eff' | 'conv';
@@ -204,8 +235,9 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
       <div className="filter-row">
         <div className="campaign-search-box"><Search size={14} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder={`${unit}명 검색`} /></div>
         <button type="button" className={`btn cm-off-toggle${showOff ? ' is-on' : ''}`} aria-pressed={showOff} disabled={loading} onClick={() => setShowOff(!showOff)}><span className="cm-switch" aria-hidden />꺼진 {unit}도 보기</button>
-        <button className="btn" onClick={load} disabled={loading}><RefreshCw size={14} />새로고침</button>
+        <button className="btn" onClick={() => { if (includesToday) void syncToday(); else load(); }} disabled={loading || syncing} title="오늘이 포함된 기간이면 이 캠페인의 오늘 성과를 매체에서 바로 가져옵니다"><RefreshCw size={14} />{syncing ? '오늘 데이터 불러오는 중' : '새로고침'}</button>
       </div>
+      {syncNote && <div className="footnote" style={{ margin: '8px 0 0', color: syncNote.includes('실패') ? '#b91c1c' : undefined }}>{syncNote}</div>}
       {!showOff && <div className="footnote" style={{ margin: '8px 0 0' }}>운영 중인 {unit}만 보여주고 있습니다. 꺼진 {unit}는 "꺼진 {unit}도 보기"를 켰을 때만 불러옵니다.</div>}
     </div>
 
