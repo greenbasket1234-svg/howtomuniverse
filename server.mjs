@@ -3320,6 +3320,63 @@ async function updateCampaignBudget({ campaignId, targetType = 'campaign', chann
   throw Object.assign(new Error(`${channel} 매체는 예산 변경을 지원하지 않습니다.`), { status: 400 });
 }
 
+/**
+ * 오늘 동기화(캠페인 관리 '동기화' / 광고세트 '새로고침') 전용: 소재 성과 숫자만 덮어씁니다.
+ * 정식 동기화의 upsertCreativeDailyMetrics는 썸네일·문구까지 같이 덮어써서, 썸네일 조회를 생략한
+ * 가벼운 오늘 동기화에서 쓰면 기존 썸네일이 지워집니다. 그래서 이미 있는 행은 성과 숫자만 바꿉니다.
+ */
+async function upsertCreativeMetricsOnly(tenantId, advertiserId, channel, rows) {
+  const valid = (rows || []).filter(r => r.date && r.adId);
+  if (!valid.length) return;
+  const metricNumber = (value) => Number(value || 0) || 0;
+  await pgQueryWithRetry(
+    `INSERT INTO creative_daily_metrics (tenant_id, advertiser_id, channel, campaign_id, campaign_name, campaign_type, adgroup_id, adgroup_name, ad_id, ad_name, date, impressions, clicks, spend, db_count, purchases, revenue, title, body, media_type, add_to_cart, complete_registration, initiate_checkout, unconfirmed_count)
+     SELECT $1, $2, $3, cid, cname, ctype, agid, agname, aid, aname, d, imp, clk, sp, dbc, pur, rev, ttl, bdy, mtype, atc, creg, ichk, unc
+     FROM UNNEST($4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::date[], $12::bigint[], $13::bigint[], $14::numeric[], $15::bigint[], $16::bigint[], $17::numeric[], $18::text[], $19::text[], $20::text[], $21::bigint[], $22::bigint[], $23::bigint[], $24::bigint[])
+       AS t(cid, cname, ctype, agid, agname, aid, aname, d, imp, clk, sp, dbc, pur, rev, ttl, bdy, mtype, atc, creg, ichk, unc)
+     ON CONFLICT (advertiser_id, channel, ad_id, date) DO UPDATE SET
+       campaign_id=EXCLUDED.campaign_id, adgroup_id=EXCLUDED.adgroup_id, adgroup_name=EXCLUDED.adgroup_name, ad_name=EXCLUDED.ad_name,
+       impressions=EXCLUDED.impressions, clicks=EXCLUDED.clicks, spend=EXCLUDED.spend,
+       db_count=EXCLUDED.db_count, purchases=EXCLUDED.purchases, revenue=EXCLUDED.revenue,
+       add_to_cart=EXCLUDED.add_to_cart, complete_registration=EXCLUDED.complete_registration, initiate_checkout=EXCLUDED.initiate_checkout,
+       unconfirmed_count=EXCLUDED.unconfirmed_count, updated_at=now()`,
+    [tenantId, advertiserId, channel,
+     valid.map(r => r.campaignId || ''), valid.map(r => r.campaignName || ''), valid.map(r => r.campaignType || ''), valid.map(r => r.adgroupId || ''), valid.map(r => r.adgroupName || ''),
+     valid.map(r => String(r.adId)), valid.map(r => r.adName || String(r.adId)), valid.map(r => r.date),
+     valid.map(r => metricNumber(r.impressions)), valid.map(r => metricNumber(r.clicks)), valid.map(r => metricNumber(r.spend)),
+     valid.map(r => metricNumber(r.dbCount)), valid.map(r => metricNumber(r.purchases)), valid.map(r => metricNumber(r.revenue)),
+     valid.map(r => r.title || ''), valid.map(r => r.body || ''), valid.map(r => r.mediaType || null),
+     valid.map(r => metricNumber(r.addToCart)), valid.map(r => metricNumber(r.completeRegistration)), valid.map(r => metricNumber(r.initiateCheckout)),
+     valid.map(r => metricNumber(r.unconfirmed))]
+  );
+}
+
+/** 네이버: 캠페인 하나의 광고그룹 → 소재만 골라 일별 성과를 가져옵니다(계정 전체 소재를 도는 naverFetchCreativeDailyMetrics의 가벼운 버전). */
+async function naverFetchCampaignAdDailyMetrics(credentials, campaignId, since, until) {
+  const adgroups = await naverApiRequest('GET', '/ncc/adgroups', { nccCampaignId: campaignId }, credentials).catch(() => []);
+  const ads = [];
+  await mapWithConcurrency(Array.isArray(adgroups) ? adgroups : [], 4, async ag => {
+    const rows = await naverApiRequest('GET', '/ncc/ads', { nccAdgroupId: ag.nccAdgroupId }, credentials).catch(() => []);
+    if (Array.isArray(rows)) for (const a of rows.slice(0, 300)) ads.push({ ...a, adgroupId: ag.nccAdgroupId, adgroupName: ag.name || '' });
+  });
+  const out = [];
+  await mapWithConcurrency(ads, 6, async ad => {
+    const stats = await naverStatsForIdsDaily(credentials, [ad.nccAdId], since, until);
+    for (const row of stats) {
+      const conversions = splitNaverConversions(row);
+      out.push({
+        date: row.date, campaignId, adgroupId: ad.adgroupId, adgroupName: ad.adgroupName,
+        adId: ad.nccAdId, adName: ad.ad?.headline || ad.ad?.description || ad.nccAdId,
+        impressions: Number(row.impCnt || 0), clicks: Number(row.clkCnt || 0), spend: Number(row.salesAmt || 0),
+        dbCount: conversions.dbCount, purchases: conversions.purchases, revenue: conversions.revenue,
+        addToCart: conversions.addToCart, completeRegistration: conversions.completeRegistration, initiateCheckout: conversions.initiateCheckout,
+        unconfirmed: conversions.unconfirmed, mediaType: 'text', title: ad.ad?.headline || '', body: ad.ad?.description || '',
+      });
+    }
+  });
+  return out;
+}
+
 // 캠페인 관리 '동기화'(오늘 데이터) 중복 실행 방지용 - 같은 사용자가 연달아 눌러도 한 번만 돕니다.
 const activeTodaySyncs = new Set();
 async function handleApi(req, res, pathname) {
@@ -4169,6 +4226,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const requestedIds = Array.isArray(body.advertiserIds) ? [...new Set(body.advertiserIds.map(id => cleanText(String(id || ''), 120)).filter(Boolean))].slice(0, 60) : [];
       const allowedIds = requestedIds.filter(id => canAccessAdvertiser(requester, id));
       const channelFilter = ['meta', 'naver', 'google'].includes(body.channel) ? [body.channel] : ['meta', 'naver', 'google'];
+      // campaignId가 오면(광고세트 화면의 새로고침) 그 캠페인 하나의 세트(광고그룹) 성과까지 오늘치로 가져옵니다.
+      // 세트 화면은 소재 테이블(creative_daily_metrics)을 세트별로 합산해 보여주므로 소재 레벨을 그 캠페인만 받아 덮어씁니다.
+      const scopeCampaignId = cleanText(String(body.campaignId || ''), 120);
+      if (scopeCampaignId && (requestedIds.length !== 1 || channelFilter.length !== 1)) return sendJson(res, 400, { error: 'campaignId를 줄 때는 advertiserIds 1개와 channel이 필요합니다.' });
       const accRes = await pgPool.query(
         `SELECT m.advertiser_id, m.channel, m.account_id, m.api_key_encrypted, m.secret_key_encrypted, a.name AS advertiser_name
            FROM media_accounts m JOIN advertisers a ON a.id = m.advertiser_id
@@ -4195,7 +4256,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
                 ]);
                 await upsertDailyMetrics(tenantId, advertiserId, channel, accountRows);
                 await upsertCampaignDailyMetrics(tenantId, advertiserId, channel, campaignRows);
-                synced.push({ label, campaigns: campaignRows.length });
+                let ads = 0, adSpend = 0;
+                if (scopeCampaignId) {
+                  const adRows = (await metaFetchAdInsights(acc.account_id, today, today)).filter(r => String(r.campaignId) === scopeCampaignId);
+                  await upsertCreativeMetricsOnly(tenantId, advertiserId, channel, adRows); ads = adRows.length; adSpend = Math.round(adRows.reduce((t, r) => t + (Number(r.spend) || 0), 0));
+                }
+                const sumSpend = (list) => Math.round(list.reduce((t, r) => t + (Number(r.spend) || 0), 0));
+                const scopedCampaignSpend = scopeCampaignId ? sumSpend(campaignRows.filter(r => String(r.campaignId) === scopeCampaignId)) : undefined;
+                if (scopeCampaignId) console.log(`[오늘 동기화·세트] ${label} campaign=${scopeCampaignId} date=${today} 캠페인 오늘 소진=${scopedCampaignSpend} 소재행=${ads} 소재 소진합=${adSpend}`);
+                synced.push({ label, campaigns: campaignRows.length, ads, adSpend, campaignSpend: scopedCampaignSpend });
               } else if (channel === 'google') {
                 if (!googleAdsConfigured()) { skipped.push(label); return; }
                 const customerId = normalizeGoogleCustomerId(acc.account_id);
@@ -4203,7 +4272,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
                 const campaignRows = await googleAdsFetchLevelDaily(customerId, today, today, 'campaign');
                 await upsertDailyMetrics(tenantId, advertiserId, channel, accountRows);
                 await upsertCampaignDailyMetrics(tenantId, advertiserId, channel, campaignRows);
-                synced.push({ label, campaigns: campaignRows.length });
+                let ads = 0, adSpend = 0;
+                if (scopeCampaignId) {
+                  const adRows = (await googleAdsFetchLevelDaily(customerId, today, today, 'ad')).filter(r => String(r.campaignId) === scopeCampaignId);
+                  await upsertCreativeMetricsOnly(tenantId, advertiserId, channel, adRows); ads = adRows.length; adSpend = Math.round(adRows.reduce((t, r) => t + (Number(r.spend) || 0), 0));
+                }
+                const sumSpend = (list) => Math.round(list.reduce((t, r) => t + (Number(r.spend) || 0), 0));
+                const scopedCampaignSpend = scopeCampaignId ? sumSpend(campaignRows.filter(r => String(r.campaignId) === scopeCampaignId)) : undefined;
+                if (scopeCampaignId) console.log(`[오늘 동기화·세트] ${label} campaign=${scopeCampaignId} date=${today} 캠페인 오늘 소진=${scopedCampaignSpend} 소재행=${ads} 소재 소진합=${adSpend}`);
+                synced.push({ label, campaigns: campaignRows.length, ads, adSpend, campaignSpend: scopedCampaignSpend });
               } else if (channel === 'naver') {
                 const apiKey = decryptSecret(acc.api_key_encrypted), secretKey = decryptSecret(acc.secret_key_encrypted);
                 if (!apiKey || !secretKey) { skipped.push(label); return; }
@@ -4213,7 +4290,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
                 const campaignRows = await naverFetchCampaignDailyMetrics(credentials, today, today);
                 await upsertCampaignDailyMetrics(tenantId, advertiserId, channel, campaignRows);
                 await upsertDailyMetrics(tenantId, advertiserId, channel, aggregateDailyFromDetailed(campaignRows));
-                synced.push({ label, campaigns: campaignRows.length });
+                let ads = 0, adSpend = 0;
+                if (scopeCampaignId) {
+                  const adRows = await naverFetchCampaignAdDailyMetrics(credentials, scopeCampaignId, today, today);
+                  await upsertCreativeMetricsOnly(tenantId, advertiserId, channel, adRows); ads = adRows.length; adSpend = Math.round(adRows.reduce((t, r) => t + (Number(r.spend) || 0), 0));
+                }
+                const sumSpend = (list) => Math.round(list.reduce((t, r) => t + (Number(r.spend) || 0), 0));
+                const scopedCampaignSpend = scopeCampaignId ? sumSpend(campaignRows.filter(r => String(r.campaignId) === scopeCampaignId)) : undefined;
+                if (scopeCampaignId) console.log(`[오늘 동기화·세트] ${label} campaign=${scopeCampaignId} date=${today} 캠페인 오늘 소진=${scopedCampaignSpend} 소재행=${ads} 소재 소진합=${adSpend}`);
+                synced.push({ label, campaigns: campaignRows.length, ads, adSpend, campaignSpend: scopedCampaignSpend });
               }
             })(), 60_000, label);
           } catch (error) {

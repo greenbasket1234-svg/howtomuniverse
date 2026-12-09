@@ -134,10 +134,15 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
     if (syncing) return;
     setSyncing(true); setSyncNote('');
     try {
-      const r = await apiFetch<{ failed: { label: string; error: string }[]; synced: { ads?: number }[]; syncedAt: string }>('/campaigns/sync-today', { method: 'POST', body: JSON.stringify({ advertiserIds: [campaign.advertiserId], channel: campaign.platform, campaignId: campaign.id }) });
+      const r = await apiFetch<{ total: number; failed: { label: string; error: string }[]; synced: { ads?: number; adSpend?: number; campaignSpend?: number }[]; syncedAt: string }>('/campaigns/sync-today', { method: 'POST', body: JSON.stringify({ advertiserIds: [campaign.advertiserId], channel: campaign.platform, campaignId: campaign.id }) });
       lastTodaySync.set(`${campaign.platform}~${campaign.id}`, Date.now());
       const time = new Date(r.syncedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
-      setSyncNote(r.failed.length ? `오늘 데이터 불러오기 실패: ${r.failed.map(f => f.error).join(', ')}` : `${time} 기준 오늘 ${unit} 성과를 매체에서 새로 불러왔습니다.`);
+      const s0 = r.synced[0];
+      // 매체가 실제로 돌려준 오늘 숫자를 함께 보여줍니다 - 표가 안 바뀌면 매체 값 자체가 그대로인지, 저장/조회 문제인지 바로 구분됩니다.
+      setSyncNote(r.failed.length ? `오늘 데이터 불러오기 실패: ${r.failed.map(f => f.error).join(', ')}`
+        : !s0 ? `${time} 오늘 데이터 불러오기 실패: 이 캠페인의 연결된 광고계정을 찾지 못했습니다(대상 ${r.total}개).`
+        : s0.ads === undefined ? `${time} 서버가 아직 이전 버전이라 ${unit} 성과는 갱신되지 않았습니다. 배포가 끝난 뒤 다시 눌러 주세요.`
+        : `${time} 기준 오늘 ${unit} 성과를 매체에서 새로 불러왔습니다 (매체 기준 캠페인 오늘 소진 ₩${(s0.campaignSpend ?? 0).toLocaleString()} · 소재 ${s0.ads}건 합계 ₩${(s0.adSpend ?? 0).toLocaleString()}).`);
     } catch (e) {
       setSyncNote(`오늘 데이터 불러오기 실패: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
