@@ -3320,6 +3320,8 @@ async function updateCampaignBudget({ campaignId, targetType = 'campaign', chann
   throw Object.assign(new Error(`${channel} 매체는 예산 변경을 지원하지 않습니다.`), { status: 400 });
 }
 
+// 캠페인 관리 '동기화'(오늘 데이터) 중복 실행 방지용 - 같은 사용자가 연달아 눌러도 한 번만 돕니다.
+const activeTodaySyncs = new Set();
 async function handleApi(req, res, pathname) {
   try {
     if (req.method === 'GET' && pathname === '/api/health') {
@@ -4149,6 +4151,81 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         lastRunAt,
         lastResult,
       });
+    }
+
+    // ── 캠페인 관리 "동기화" 버튼: 오늘(한국시간) 캠페인 성과만 매체에서 바로 가져오기 ──────────
+    // 자동 동기화가 하루 2번(9시·18시)으로 줄어서, 그 사이에는 캠페인 관리 화면 숫자가 아침 9시 값에
+    // 멈춰 있었습니다(예전 "동기화" 버튼은 캠페인 목록·상태만 다시 불러오고 성과는 DB를 그대로 읽었음).
+    // Neon 전송량을 아끼기 위해 전체 동기화(최근 3일 · 계정/캠페인/소재/키워드 · 검증 재조회)가 아니라
+    // "오늘 하루 · 계정+캠페인 레벨"만 요청한 광고주에 한해 가져와 덮어씁니다. DB는 쓰기만 하고 다시 읽지 않습니다.
+    if (req.method === 'POST' && pathname === '/api/campaigns/sync-today') {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const body = await readJson(req);
+      const tenantId = await getCurrentTenantId();
+      const lockKey = `${tenantId}|${requester.id || requester.email || ''}`;
+      if (activeTodaySyncs.has(lockKey)) return sendJson(res, 409, { error: '이미 오늘 데이터를 불러오는 중입니다. 잠시 후 다시 눌러 주세요.' });
+      const requestedIds = Array.isArray(body.advertiserIds) ? [...new Set(body.advertiserIds.map(id => cleanText(String(id || ''), 120)).filter(Boolean))].slice(0, 60) : [];
+      const allowedIds = requestedIds.filter(id => canAccessAdvertiser(requester, id));
+      const channelFilter = ['meta', 'naver', 'google'].includes(body.channel) ? [body.channel] : ['meta', 'naver', 'google'];
+      const accRes = await pgPool.query(
+        `SELECT m.advertiser_id, m.channel, m.account_id, m.api_key_encrypted, m.secret_key_encrypted, a.name AS advertiser_name
+           FROM media_accounts m JOIN advertisers a ON a.id = m.advertiser_id
+          WHERE m.tenant_id=$1 AND m.status='connected' AND m.channel = ANY($2::text[])
+            AND ($3::text[] IS NULL OR m.advertiser_id::text = ANY($3::text[]))`,
+        [tenantId, channelFilter, requestedIds.length ? allowedIds : null]
+      );
+      const accounts = accRes.rows.filter(r => r.account_id && canAccessAdvertiser(requester, String(r.advertiser_id)));
+      // 화면의 "오늘"은 한국 날짜 기준입니다(서버는 UTC라 새벽 0~9시에는 날짜가 하루 어긋나므로 직접 계산).
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      const synced = []; const failed = []; const skipped = [];
+      activeTodaySyncs.add(lockKey);
+      try {
+        await mapWithConcurrency(accounts, 3, async acc => {
+          const advertiserId = acc.advertiser_id; const channel = acc.channel;
+          const label = `${acc.advertiser_name} ${channel === 'meta' ? 'Meta' : channel === 'naver' ? '네이버' : 'Google'}`;
+          try {
+            await withTimeout((async () => {
+              if (channel === 'meta') {
+                if (!metaConfigured()) { skipped.push(label); return; }
+                const [accountRows, campaignRows] = await Promise.all([
+                  metaFetchInsights(acc.account_id, today, today),
+                  metaFetchCampaignInsights(acc.account_id, today, today),
+                ]);
+                await upsertDailyMetrics(tenantId, advertiserId, channel, accountRows);
+                await upsertCampaignDailyMetrics(tenantId, advertiserId, channel, campaignRows);
+                synced.push({ label, campaigns: campaignRows.length });
+              } else if (channel === 'google') {
+                if (!googleAdsConfigured()) { skipped.push(label); return; }
+                const customerId = normalizeGoogleCustomerId(acc.account_id);
+                const accountRows = await googleAdsFetchLevelDaily(customerId, today, today, 'account');
+                const campaignRows = await googleAdsFetchLevelDaily(customerId, today, today, 'campaign');
+                await upsertDailyMetrics(tenantId, advertiserId, channel, accountRows);
+                await upsertCampaignDailyMetrics(tenantId, advertiserId, channel, campaignRows);
+                synced.push({ label, campaigns: campaignRows.length });
+              } else if (channel === 'naver') {
+                const apiKey = decryptSecret(acc.api_key_encrypted), secretKey = decryptSecret(acc.secret_key_encrypted);
+                if (!apiKey || !secretKey) { skipped.push(label); return; }
+                // 90일 초과 대형 백그라운드 수집이 돌고 있으면 메모리 보호를 위해 네이버는 건너뜁니다(기존 동기화와 같은 규칙).
+                if (activeBackgroundSyncs.size > 0) { skipped.push(`${label}(대형 수집 진행 중)`); return; }
+                const credentials = { customerId: acc.account_id, apiKey, secretKey };
+                const campaignRows = await naverFetchCampaignDailyMetrics(credentials, today, today);
+                await upsertCampaignDailyMetrics(tenantId, advertiserId, channel, campaignRows);
+                await upsertDailyMetrics(tenantId, advertiserId, channel, aggregateDailyFromDetailed(campaignRows));
+                synced.push({ label, campaigns: campaignRows.length });
+              }
+            })(), 60_000, label);
+          } catch (error) {
+            failed.push({ label, error: error instanceof Error ? error.message : String(error) });
+            console.error(`[오늘 동기화 실패] ${label}:`, error?.message || error);
+          }
+        });
+      } finally {
+        activeTodaySyncs.delete(lockKey);
+      }
+      console.log(`[오늘 동기화] ${today} 계정 ${accounts.length}개 - 성공 ${synced.length}, 실패 ${failed.length}, 건너뜀 ${skipped.length}`);
+      return sendJson(res, 200, { ok: failed.length === 0, date: today, total: accounts.length, synced, failed, skipped, syncedAt: new Date().toISOString() });
     }
 
     if (req.method === 'POST' && pathname === '/api/integrations/sync') {

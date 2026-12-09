@@ -45,12 +45,31 @@ export function CampaignManagementPage() {
   // 다른 인사이트 화면들과 같은 상단 기간 선택기(오늘/7일/30일 등)를 그대로 씁니다.
   const {range}=useMetricsQuery();
   const [perf,setPerf] = useState<CampaignMetricRow[]>([]);
-  useEffect(()=>{
-    apiFetch<{rows:CampaignMetricRow[]}>(`/metrics/campaigns?${metricQuery(range)}`).then(r=>setPerf(r.rows||[])).catch(()=>setPerf([]));
-  },[range.from,range.to]);
+  const reloadPerf=()=>apiFetch<{rows:CampaignMetricRow[]}>(`/metrics/campaigns?${metricQuery(range)}`).then(r=>setPerf(r.rows||[])).catch(()=>setPerf([]));
+  useEffect(()=>{reloadPerf();},[range.from,range.to]);
   // 상단 전역 광고주 검색과 연결합니다 (화면마다 따로 있던 광고주 선택 드롭다운을 없애고 하나로 통일).
   const { filterValue } = useAdvertiserFilter();
   const matchedAdvertiser = advertisers.find(a => matchesAdvertiserFilter(a.name, filterValue));
+  // "동기화" 버튼: 예전엔 캠페인 목록(상태·예산)만 다시 불러오고 소진·매출은 DB(아침 9시 자동 동기화 값)를
+  // 그대로 보여줬습니다. 이제 지금 화면에 보이는 광고주의 "오늘" 캠페인 성과를 매체에서 바로 가져온 뒤 다시 그립니다.
+  const [syncingToday,setSyncingToday]=useState(false);
+  const [syncNote,setSyncNote]=useState('');
+  const syncNow=async()=>{
+    if(syncingToday) return;
+    setSyncingToday(true);setSyncNote('');
+    try{
+      const ids=matchedAdvertiser?[String(matchedAdvertiser.id)]:[...new Set(rows.map(r=>String(r.advertiserId||'')).filter(Boolean))];
+      const r=await apiFetch<{date:string;total:number;synced:{label:string}[];failed:{label:string;error:string}[];skipped:string[];syncedAt:string}>('/campaigns/sync-today',{method:'POST',body:JSON.stringify({advertiserIds:ids})});
+      const time=new Date(r.syncedAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
+      setSyncNote(r.failed.length?`${time} 오늘 데이터 반영 (${r.synced.length}개 계정 성공, 실패: ${r.failed.map(f=>f.label).join(', ')})`:`${time} 기준 오늘 데이터를 매체에서 새로 불러왔습니다 (${r.synced.length}개 계정).`);
+    }catch(error){
+      setSyncNote(`오늘 데이터 불러오기 실패: ${error instanceof Error?error.message:String(error)}`);
+    }finally{
+      await reloadPerf();
+      reloadCampaigns();
+      setSyncingToday(false);
+    }
+  };
   const [platform,setPlatform] = useState<'all'|PlatformKey>('all');
   const [query,setQuery] = useState('');
   const [showUpload,setShowUpload] = useState(false);
@@ -207,8 +226,9 @@ export function CampaignManagementPage() {
         <div className="campaign-search-box"><Search size={14}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="캠페인명 검색"/></div>
         <select value={kpiView} onChange={e=>setKpiView(e.target.value as 'auto'|KpiMode)} className="select-control" title="표의 핵심 지표 기준"><option value="auto">핵심 지표: 광고주 KPI 따름</option><option value="revenue">핵심 지표: 매출·ROAS</option><option value="db">핵심 지표: DB 수·DB당 단가</option></select>
         <button type="button" className={`btn cm-off-toggle${showOff?' is-on':''}`} aria-pressed={showOff} disabled={campaignsLoading} onClick={()=>setShowOff(!showOff)}><span className="cm-switch" aria-hidden/>꺼진 캠페인도 보기</button>
-        <button className="btn" onClick={reloadCampaigns} disabled={campaignsLoading}><RefreshCw size={14}/>{campaignsLoading?'불러오는 중':'동기화'}</button>
+        <button className="btn" onClick={syncNow} disabled={campaignsLoading||syncingToday} title="지금 보이는 광고주의 오늘 소진·성과를 매체에서 바로 가져옵니다"><RefreshCw size={14}/>{syncingToday?'오늘 데이터 불러오는 중':campaignsLoading?'불러오는 중':'동기화'}</button>
       </div>
+      {syncNote&&<div className="footnote" style={{margin:'8px 0 0',color:syncNote.includes('실패')?'#b91c1c':undefined}}>{syncNote}</div>}
       <div className="footnote" style={{margin:'8px 0 0'}}>{showOff?'':'운영 중인 캠페인만 보여주고 있습니다. 꺼진 캠페인은 "꺼진 캠페인도 보기"를 켰을 때만 불러옵니다. '}소진 금액과 성과 지표(매출·ROAS 또는 DB 수·DB당 단가)는 위에서 고른 기간 기준이며, 소진 금액이 큰 순서로 정렬됩니다(머리글을 누르면 정렬 변경). 핵심 지표는 KPI·예산 메뉴의 광고주 목표(ROAS → 매출, CPA → DB)를 따릅니다.{kpiNote&&<> <b>{kpiNote}</b></>}</div>
     </div>
 
