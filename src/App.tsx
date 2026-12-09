@@ -61,6 +61,7 @@ import { AdvertiserWorkspaceDashboardPage, AdvertiserContactsPage, AdvertiserPer
 import { PlatformSettingsHubPage, PlatformSettingsSectionPage } from './pages/SettingsControlPages';
 import { AdminControlDashboardPage, AdminControlPage } from './pages/AdminControlPages';
 import { AdminOnlyGate } from './gates/AdminOnlyGate';
+import { HomepageInquiriesPage } from './pages/HomepageInquiriesPage';
 
 function LegacyKeywordRedirect(){const {brandId}=useParams();return <Navigate to={brandId?`/keywords/${brandId}/analysis`:'/keywords'} replace/>}
 function LegacyCreativeDetail(){const {creativeId}=useParams();return <Navigate to={`/creatives/library/${creativeId??''}`} replace/>}
@@ -129,7 +130,7 @@ export default function App(){
     <Route path="brands-budget" element={<BrandsBudgetPage/>}/>
     <Route path="automation" element={<AutomationHubLayout/>}><Route index element={<Navigate to="overview" replace/>}/><Route path="overview" element={<AutomationOverviewPage/>}/><Route path="scheduled-jobs" element={<ScheduledJobsPage/>}/><Route path="data-collection" element={<DataAutoCollectionPage/>}/><Route path="report-generation" element={<ReportAutomationPage/>}/><Route path="ad-copy" element={<AdCopyAutomationPage/>}/><Route path="notifications" element={<NotificationAutomationPage/>}/><Route path="workflows" element={<WorkflowsPage/>}/><Route path="execution-logs" element={<ExecutionLogsPage/>}/><Route path="rules" element={<AutomationRulesPage/>}/><Route path="alerts" element={<Navigate to="/automation/execution-logs" replace/>}/></Route>
     <Route path="ad-accounts" element={<AdAccountsHubLayout/>}><Route index element={<Navigate to="connections" replace/>}/><Route path="connections" element={<AdAccountsPage/>}/><Route path="data-sync" element={<DataSyncPage/>}/></Route>
-    <Route path="settings" element={<PlatformSettingsHubPage/>}/><Route path="settings/control/:sectionKey" element={<PlatformSettingsSectionPage/>}/><Route path="settings/advanced/:sectionKey" element={<SettingsDetailPage/>}/><Route path="settings/:sectionKey" element={<LegacySettingsRedirect/>}/>
+    <Route path="settings" element={<PlatformSettingsHubPage/>}/><Route path="settings/control/:sectionKey" element={<PlatformSettingsSectionPage/>}/><Route path="settings/inquiries" element={<AdminOnlyGate><HomepageInquiriesPage/></AdminOnlyGate>}/><Route path="settings/advanced/:sectionKey" element={<SettingsDetailPage/>}/><Route path="settings/:sectionKey" element={<LegacySettingsRedirect/>}/>
 
     <Route path="keyword-analysis" element={<LegacyKeywordRedirect/>}/><Route path="keyword-analysis/:brandId" element={<LegacyKeywordRedirect/>}/>
     <Route path="creative-library" element={<Navigate to="/creatives/library" replace/>}/><Route path="creative-library/:creativeId" element={<LegacyCreativeDetail/>}/>

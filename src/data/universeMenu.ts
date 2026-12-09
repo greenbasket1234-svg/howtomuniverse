@@ -195,6 +195,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'admin-payments', label: '결제 내역', path: '/admin/payments' },
         { key: 'commission-settlement', label: '수당 수수료', path: '/commission-settlement' },
       ] },
+      { key: 'settings-inquiries', label: '홈페이지 문의', path: '/settings/inquiries', icon: 'alerts-logs' },
       { key: 'settings-storage', label: '저장 공간·백업', path: '/settings/control/storage', icon: 'folder', tabs: [
         { key: 'settings-storage', label: '저장 공간', path: '/settings/control/storage' },
         { key: 'admin-storage', label: '사용량', path: '/admin/storage' },

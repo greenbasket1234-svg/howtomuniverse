@@ -5155,6 +5155,54 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         return sendJson(res, 200, { ok: true });
       }
     }
+    // ── 홈페이지(howtom.co.kr) 상담 신청함 ─────────────────────────────
+    // 홈페이지 서비스(homepage/server.mjs)가 같은 DB의 homepage_inquiries 테이블에 저장한
+    // 무료 광고 진단 신청을 설정 > 홈페이지 문의 화면에서 보고 처리 상태를 바꿉니다.
+    if (pathname.startsWith('/api/homepage-inquiries')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (denyUnlessPermitted(res, requester, 'settings.manage')) return true;
+      // 홈페이지에 아직 신청이 한 건도 없으면 테이블이 없을 수 있어 여기서도 만들어 둡니다.
+      await pgPool.query(`CREATE TABLE IF NOT EXISTS homepage_inquiries (
+        id BIGSERIAL PRIMARY KEY, company TEXT NOT NULL, phone TEXT NOT NULL, budget TEXT, message TEXT,
+        ip TEXT, user_agent TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+      await pgPool.query(`ALTER TABLE homepage_inquiries
+        ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'new',
+        ADD COLUMN IF NOT EXISTS memo TEXT,
+        ADD COLUMN IF NOT EXISTS handled_by TEXT,
+        ADD COLUMN IF NOT EXISTS handled_at TIMESTAMPTZ`);
+      if (req.method === 'GET' && pathname === '/api/homepage-inquiries') {
+        const rows = await pgPool.query(
+          `SELECT id::text AS id, company, phone, budget, message, status, memo, handled_by, handled_at, created_at
+             FROM homepage_inquiries ORDER BY created_at DESC LIMIT 500`);
+        return sendJson(res, 200, { items: rows.rows });
+      }
+      const inquiryMatch = pathname.match(/^\/api\/homepage-inquiries\/(\d+)$/);
+      if (inquiryMatch && req.method === 'PATCH') {
+        const body = await readJson(req);
+        const allowed = ['new', 'contacted', 'done', 'spam'];
+        const status = body.status === undefined ? null : String(body.status);
+        if (status !== null && !allowed.includes(status)) return sendJson(res, 400, { error: '알 수 없는 처리 상태입니다.' });
+        const memo = body.memo === undefined ? null : String(body.memo).slice(0, 2000);
+        const by = String(requester.name || requester.email || '').slice(0, 100);
+        const result = await pgPool.query(
+          `UPDATE homepage_inquiries SET
+             status = COALESCE($2, status),
+             memo = CASE WHEN $3::boolean THEN $4 ELSE memo END,
+             handled_by = $5, handled_at = now()
+           WHERE id = $1
+           RETURNING id::text AS id, company, phone, budget, message, status, memo, handled_by, handled_at, created_at`,
+          [inquiryMatch[1], status, body.memo !== undefined, memo, by]);
+        if (!result.rows.length) return sendJson(res, 404, { error: '문의를 찾을 수 없습니다.' });
+        return sendJson(res, 200, result.rows[0]);
+      }
+      if (inquiryMatch && req.method === 'DELETE') {
+        await pgPool.query('DELETE FROM homepage_inquiries WHERE id = $1', [inquiryMatch[1]]);
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
     // ── 광고주 포털 계정 관리 (내부 직원이 광고주에게 발급) ──────────────
     // ── 광고주 회사 담당자(연락처) - 서버 저장, 팀 전체 공유 ──────────────
     if (pathname.startsWith('/api/advertiser-contacts')) {

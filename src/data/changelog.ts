@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-09-homepage-inquiries',
+    date: '2026-12-09', time: '18:30', type: '추가', area: '설정',
+    title: '설정 > 홈페이지 문의 화면 추가',
+    details: [
+      '회사 홈페이지(howtom.co.kr)의 무료 광고 진단 신청을 유니버스에서 바로 볼 수 있습니다.',
+      '신청마다 처리 상태(신규 · 연락 중 · 처리 완료 · 스팸)를 바꾸고 팀원과 공유되는 메모를 남길 수 있습니다.',
+      '회사명·연락처·내용으로 검색하고 상태별로 걸러 볼 수 있습니다.',
+    ],
+  },
+  {
     id: '2026-12-09-home-revenue-kpi',
     date: '2026-12-09', time: '18:00', type: '변경', area: '홈',
     title: '홈 상단 KPI의 "미확인 전환" 칸을 "매출"로 교체',
