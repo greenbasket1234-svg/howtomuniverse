@@ -24,6 +24,15 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-09-home-revenue-kpi',
+    date: '2026-12-09', time: '18:00', type: '변경', area: '홈',
+    title: '홈 상단 KPI의 "미확인 전환" 칸을 "매출"로 교체',
+    details: [
+      '홈 상단 KPI 줄에서 미확인 전환 대신 선택 기간의 매출(전환매출 합계)을 보여줍니다. 광고 성과 요약의 전환매출과 같은 값입니다.',
+      '미확인 전환은 아래 광고 성과 요약 카드에서 계속 볼 수 있습니다.',
+    ],
+  },
+  {
     id: '2026-12-09-studio-design',
     date: '2026-12-09', time: '17:00', type: '개선', area: '전체 화면',
     title: '유니버스 디자인을 콘텐츠 제작소(Studio)와 같은 모양으로 통일',

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Bot, CheckCircle2, Database, FileText, Image as ImageIcon, Megaphone, MousePointerClick, Search, Sparkles, Target, TrendingUp, WalletCards } from 'lucide-react';
+import { Bot, CheckCircle2, Coins, Database, FileText, Image as ImageIcon, Megaphone, MousePointerClick, Search, Sparkles, Target, TrendingUp, WalletCards } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { useAuth } from '../context/AuthContext';
@@ -178,7 +178,7 @@ export function UniverseHomePage(){
       <Link to="/dashboard" className="home-dashboard-kpi home-kpi-featured"><span className="home-kpi-label"><WalletCards size={15}/><span>광고비</span></span><strong>{money(overview.spend)}</strong><em><small>{hasPerformance?periodLabel:'데이터 없음'}</small></em></Link>
       <Link to="/reports" className="home-dashboard-kpi"><span className="home-kpi-label"><MousePointerClick size={15}/><span>클릭</span></span><strong>{overview.clicks.toLocaleString()}</strong><em><small>{hasPerformance?periodLabel:'데이터 없음'}</small></em></Link>
       <Link to="/db-management" className="home-dashboard-kpi"><span className="home-kpi-label"><Database size={15}/><span>DB 전환</span></span><strong>{overview.dbCount.toLocaleString()}</strong><em><small>{hasPerformance?periodLabel:'데이터 없음'}</small></em></Link>
-      <Link to="/db-management" className="home-dashboard-kpi" title="네이버 상세 리포트가 아직 없는 시점(주로 오늘)이라 확정 분류하지 못한 전환입니다. 다음날 자동 갱신됩니다."><span className="home-kpi-label"><Database size={15}/><span>미확인 전환 ⓘ</span></span><strong>{overview.unconfirmed.toLocaleString()}</strong><em><small>{hasPerformance?periodLabel:'데이터 없음'}</small></em></Link>
+      <Link to="/report-center" className="home-dashboard-kpi" title="선택한 기간의 전환매출 합계입니다(광고 성과 요약의 전환매출과 같은 값)."><span className="home-kpi-label"><Coins size={15}/><span>매출</span></span><strong>{money(overview.revenue)}</strong><em><small>{hasPerformance?periodLabel:'데이터 없음'}</small></em></Link>
       <Link to="/conversion-funnel" className="home-dashboard-kpi"><span className="home-kpi-label"><Target size={15}/><span>구매 전환</span></span><strong>{overview.purchases.toLocaleString()}</strong><em><small>{hasPerformance?periodLabel:'데이터 없음'}</small></em></Link>
       <Link to="/conversion-funnel" className="home-dashboard-kpi"><span className="home-kpi-label"><Target size={15}/><span>CPA</span></span><strong>{(overview.dbCount+overview.purchases)?money(overview.spend/(overview.dbCount+overview.purchases)):'-'}</strong><em><small>{hasPerformance?periodLabel:'데이터 없음'}</small></em></Link>
       <Link to="/report-center" className="home-dashboard-kpi"><span className="home-kpi-label"><TrendingUp size={15}/><span>ROAS</span></span><strong>{pct(roas)}</strong><em><small>{hasPerformance?periodLabel:'데이터 없음'}</small></em></Link>
