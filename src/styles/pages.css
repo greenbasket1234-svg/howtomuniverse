@@ -70,7 +70,7 @@
   border:1px solid var(--border-strong);border-radius:8px;background-color:#fff;color:var(--hx-text);font-size:13.5px;
 }
 .hx-shell .page-content :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),select){min-height:36px}
-.hx-shell .page-content :is(input,select,textarea):focus{outline:0;border-color:var(--hx-accent);box-shadow:0 0 0 3px rgba(59,91,219,.12)}
+.hx-shell .page-content :is(input,select,textarea):focus{outline:0;border-color:var(--hx-accent);box-shadow:0 0 0 3px rgba(79,69,228,.12)}
 .hx-shell .page-content :is(.global-advertiser-search,.hx-search) input{border:0;box-shadow:none;min-height:0}
 .hx-shell :is(.field-label,.form-label,label>span:first-child){color:var(--hx-text-2)}
 .hx-shell .page-content input[type=checkbox],.hx-shell .page-content input[type=radio]{accent-color:var(--hx-accent)}

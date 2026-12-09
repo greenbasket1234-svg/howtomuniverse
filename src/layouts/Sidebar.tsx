@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown, ExternalLink, FileText, Image as ImageIcon, LineChart, LogOut, Megaphone, Menu,
-  PanelLeftClose, PanelLeftOpen, Settings, Users, X, Zap, type LucideIcon,
+  CalendarDays, ChevronDown, Database, ExternalLink, FileText, FolderOpen, History, Image as ImageIcon, Images,
+  LayoutDashboard, LineChart, Link2, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
+  Receipt, Settings, ShieldCheck, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -24,25 +25,43 @@ const GROUP_ICONS: Record<UniverseMenuGroup['key'], LucideIcon> = {
   admin: Settings,
 };
 
+/** 하위 메뉴 아이콘: universeMenu의 icon 값 → 아이콘. (스튜디오 사이드바처럼 메뉴마다 아이콘을 붙입니다) */
+const ITEM_ICONS: Record<string, LucideIcon> = {
+  dashboard: LayoutDashboard,
+  campaigns: Megaphone,
+  'creative-library': Images,
+  target: Target,
+  'schedule-slots': CalendarDays,
+  activity: Database,
+  trend: TrendingUp,
+  'automation-rules': Sparkles,
+  reports: FileText,
+  palette: Palette,
+  folder: FolderOpen,
+  link: Link2,
+  history: History,
+  advertisers: Users,
+  settlement: Receipt,
+  approval: ShieldCheck,
+  'ad-accounts': Plug,
+  settings: Settings,
+};
+const itemIcon = (key?: string): LucideIcon => (key && ITEM_ICONS[key]) || FileText;
+
 /** '광고주'·'설정'은 운영 메뉴와 성격이 달라 사이드바 아래쪽 "관리" 묶음으로 나눠 보여줍니다. */
 const MANAGE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['advertisers', 'settings', 'admin']);
 
 const cleanLabel = (label: string) => label.replace(/\s*↗\s*$/, '');
 
-/** HOWTOM 유니버스 브랜드 마크(사이드바용). 이미지 없이 SVG로만 그립니다. */
+/** HOWTOM 유니버스 브랜드 마크(사이드바용). 콘텐츠 제작소(Studio)와 같은 모양: 그라디언트 글자 마크 + Sora 글꼴 워드마크 */
 export function HowtomBrandMark({ compact = false }: { compact?: boolean }) {
   return (
     <span className={`hx-brand ${compact ? 'is-compact' : ''}`}>
-      <span className="hx-brand-mark" aria-hidden="true">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-          <circle cx="12" cy="12" r="5" />
-          <ellipse cx="12" cy="12" rx="10.5" ry="3.6" transform="rotate(-20 12 12)" />
-        </svg>
-      </span>
+      <span className="hx-brand-mark" aria-hidden="true">U</span>
       {!compact && (
         <span className="hx-brand-text">
           <strong>HOWTOM</strong>
-          <span>Universe</span>
+          <span>Universe · 광고 성과 플랫폼</span>
         </span>
       )}
     </span>
@@ -83,10 +102,15 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }) {
         {!collapsed && (
           <span className="hx-account-copy">
             <strong>{name}</strong>
-            <span>{role}</span>
+            <span>{user?.email && user.email !== name ? user.email : role}</span>
           </span>
         )}
       </button>
+      {!collapsed && (
+        <button type="button" className="hx-icon-button hx-logout" onClick={logout} aria-label="로그아웃" title="로그아웃">
+          <LogOut size={16} />
+        </button>
+      )}
       {menuOpen && (
         <div
           className="sidebar-footer-menu"
@@ -191,10 +215,12 @@ export function Sidebar() {
           <ul className="hx-sub" id={subId}>
             {group.items.map(item => {
               const label = `${cleanLabel(item.label)}${item.planned ? ' (준비 중)' : ''}`;
+              const ItemIcon = itemIcon(item.icon);
               if (item.external) {
                 return (
                   <li key={item.key}>
                     <a href={item.path} target="_blank" rel="noreferrer" className="hx-sub-item">
+                      <ItemIcon size={16} strokeWidth={1.9} aria-hidden="true" className="hx-sub-icon" />
                       <span>{label}</span>
                       <ExternalLink size={13} aria-hidden="true" className="hx-sub-ext" />
                     </a>
@@ -209,6 +235,7 @@ export function Sidebar() {
                     className={`hx-sub-item ${active ? 'is-active' : ''} ${item.planned ? 'is-planned' : ''}`}
                     aria-current={active ? 'page' : undefined}
                   >
+                    <ItemIcon size={16} strokeWidth={1.9} aria-hidden="true" className="hx-sub-icon" />
                     <span>{label}</span>
                   </Link>
                 </li>

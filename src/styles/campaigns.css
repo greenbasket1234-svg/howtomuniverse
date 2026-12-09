@@ -5,20 +5,20 @@
 /* 전역 .icon-btn 재정의(테두리·배경 없음) 때문에 아이콘이 흐리고 작게 보이던 문제를 이 표에서만 바로잡습니다. */
 .campaign-table.cm-table .row-actions{gap:4px}
 .campaign-table.cm-table .row-actions .icon-btn{width:30px;height:30px;padding:0;border:1px solid #e2e8f0;border-radius:7px;background:#fff;color:#475569;display:inline-flex;align-items:center;justify-content:center}
-.campaign-table.cm-table .row-actions .icon-btn:hover:not(:disabled){border-color:#2563eb;color:#2563eb;background:#eff6ff}
+.campaign-table.cm-table .row-actions .icon-btn:hover:not(:disabled){border-color:#4f45e4;color:#4f45e4;background:#f3f2ff}
 .campaign-table.cm-table .row-actions .icon-btn:disabled{opacity:.35;cursor:not-allowed}
 .cm-name-cell{display:flex;align-items:center;gap:6px}
 .cm-name-link{border:0;background:none;padding:0;font:inherit;font-weight:700;color:#1e293b;cursor:pointer;text-align:left}
-.cm-name-link:hover{color:#2563eb;text-decoration:underline}
-.cm-drill-btn{display:inline-flex;align-items:center;gap:2px;border:1px solid #dbeafe;background:#eff6ff;color:#1d4ed8;border-radius:999px;padding:3px 8px 3px 10px;font-size:12px;font-weight:650;cursor:pointer;white-space:nowrap}
-.cm-drill-btn:hover{background:#dbeafe}
+.cm-name-link:hover{color:#4f45e4;text-decoration:underline}
+.cm-drill-btn{display:inline-flex;align-items:center;gap:2px;border:1px solid #e3e1ff;background:#f3f2ff;color:#4338ca;border-radius:999px;padding:3px 8px 3px 10px;font-size:12px;font-weight:650;cursor:pointer;white-space:nowrap}
+.cm-drill-btn:hover{background:#e3e1ff}
 .cm-budget-editor{display:inline-flex;align-items:center;gap:4px;justify-content:flex-end}
 .cm-budget-editor input{width:100px;text-align:right;font-size:13px;border:1px solid #3b82f6;border-radius:6px;padding:4px 7px;outline:none}
 .cm-budget-type{font-size:11px;color:#64748b}
 .btn.cm-mini-btn{padding:4px 8px;font-size:12px;border-radius:6px;line-height:1.2}
 .cm-breadcrumb{display:flex;align-items:center;gap:6px;margin:0 0 12px;font-size:13.5px;flex-wrap:wrap}
-.cm-crumb-link{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:4px 6px;margin-left:-6px;border-radius:6px;color:#2563eb;font:inherit;font-weight:650;cursor:pointer}
-.cm-crumb-link:hover{background:#eff6ff}
+.cm-crumb-link{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:4px 6px;margin-left:-6px;border-radius:6px;color:#4f45e4;font:inherit;font-weight:650;cursor:pointer}
+.cm-crumb-link:hover{background:#f3f2ff}
 .cm-crumb-current{display:inline-flex;align-items:center;gap:6px;font-weight:700;color:#1e293b}
 .cm-campaign-head{padding:16px 18px}
 .cm-campaign-title{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
@@ -30,12 +30,12 @@
 .btn.cm-off-toggle{gap:8px;font-weight:650}
 .cm-switch{position:relative;width:30px;height:17px;border-radius:999px;background:#cbd5e1;transition:background .15s;flex-shrink:0}
 .cm-switch::after{content:'';position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;transition:transform .15s}
-.btn.cm-off-toggle.is-on{border-color:#93c5fd;background:#eff6ff;color:#1d4ed8}
-.btn.cm-off-toggle.is-on .cm-switch{background:#2563eb}
+.btn.cm-off-toggle.is-on{border-color:#c7cafe;background:#f3f2ff;color:#4338ca}
+.btn.cm-off-toggle.is-on .cm-switch{background:#4f45e4}
 .btn.cm-off-toggle.is-on .cm-switch::after{transform:translateX(13px)}
 /* 소진·매출·ROAS 강조 */
 .cm-sort-th{cursor:pointer;white-space:nowrap}
-.cm-sort-th:hover{color:#2563eb}
+.cm-sort-th:hover{color:#4f45e4}
 .cm-table td.cm-metric-strong{font-weight:750;color:#0f172a}
 .cm-roas{display:inline-block;min-width:44px;text-align:right;font-weight:750;border-radius:6px;padding:1px 6px}
 .cm-roas-good{color:#15803d;background:#dcfce7}
