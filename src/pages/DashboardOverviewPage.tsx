@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, CalendarDays, Check, ChevronDown, RefreshCw, Search, ShieldCheck, X, ArrowUpRight, AlertTriangle, Sparkles } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Bot, CalendarDays, Check, ChevronDown, ChevronRight, RefreshCw, Search, ShieldCheck, X, ArrowUpRight, AlertTriangle, Sparkles } from 'lucide-react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { DashboardPerformanceDrilldown, type PerfDrillTarget } from './DashboardPerformanceDrilldown';
 import { MetricsDateBar } from '../components/MetricsDateBar';
 import { useMetricRows } from '../hooks/useMetrics';
 import { useAuth } from '../context/AuthContext';
@@ -107,7 +108,14 @@ export function DashboardOverviewPage(){
   const allDates=useMemo(()=>Array.from(new Set(selectedReports.flatMap(r=>datesOf(r.data)))).sort(),[selectedReports]);
 
   const [modal,setModal]=useState<{title:string;body:React.ReactNode}|null>(null);
-  const [mode,setMode]=useState<'media'|'account'|'period'>('media');
+  const [mode,setModeState]=useState<'media'|'account'|'period'>('media');
+  // 광고 성과 지표 표 드릴다운: 매체(또는 계정) 행을 누르면 그 아래 캠페인 → 세트로 들어갑니다.
+  // 주소(?pd=media:네이버 / ?pd=account:광고주ID, 캠페인은 ?pc=)에 남겨서 뒤로가기로 한 단계씩 나올 수 있습니다.
+  const [drillParams,setDrillParams]=useSearchParams();
+  const pd=drillParams.get('pd')||'';
+  const openPerfDrill=(value:string)=>{const next=new URLSearchParams(drillParams);next.set('pd',value);next.delete('pc');setDrillParams(next);};
+  const closePerfDrill=()=>{if(!drillParams.has('pd')&&!drillParams.has('pc'))return;const next=new URLSearchParams(drillParams);next.delete('pd');next.delete('pc');setDrillParams(next);};
+  const setMode=(m:'media'|'account'|'period')=>{setModeState(m);closePerfDrill();};
   type PerfSortKey='name'|'spend'|'impressions'|'clicks'|'cpm'|'ctr'|'cpc'|'conversions'|'cvr'|'revenue'|'cpa'|'roas';
   const [perfSortKey,setPerfSortKey]=useState<PerfSortKey>('spend');
   const [perfSortDir,setPerfSortDir]=useState<'asc'|'desc'>('desc');
@@ -327,6 +335,14 @@ export function DashboardOverviewPage(){
     return {name:report.config.brandName,spend,budget,pct,status:getBudgetStatus({monthlyBudget:budget,currentSpend:spend}),channels};
   });
 
+  const drillAdvertiserIds=useMemo(()=>selectedReports.map(r=>String(r.config.brandId)),[selectedReports]);
+  const perfDrill:PerfDrillTarget|null=useMemo(()=>{
+    if(pd.startsWith('media:'))return {kind:'media',name:pd.slice(6)};
+    if(pd.startsWith('account:')){const id=pd.slice(8);const rep=liveReports.find(r=>String(r.config.brandId)===id);return rep?{kind:'account',advertiserId:id,name:rep.config.brandName}:null;}
+    return null;
+  },[pd,liveReports]);
+  // 주소로 바로 들어온 경우에도 탭이 드릴다운 종류와 맞게 보이도록 맞춥니다.
+  useEffect(()=>{if(perfDrill)setModeState(perfDrill.kind==='media'?'media':'account');},[perfDrill?.kind]);
   const open=(title:string,body:React.ReactNode)=>setModal({title,body});
   const aiText=`선택 기간 광고비는 ${money(periodSpend)}, 전환은 ${conversions.toLocaleString()}건입니다. ${roas!=null?`통합 ROAS는 ${roas.toFixed(0)}%입니다.`:'매출 추적 데이터가 부족합니다.'}`;
 
@@ -383,7 +399,8 @@ export function DashboardOverviewPage(){
     </section>
 
     <section className="card performance-v2">
-      <div className="card-title-row performance-head-v2"><div><span className="section-kicker">PERFORMANCE</span><h2>광고 성과 지표</h2></div><div className="view-mode-tabs"><button className={mode==='media'?'active':''} onClick={()=>setMode('media')}>매체별</button><button className={mode==='account'?'active':''} onClick={()=>setMode('account')}>계정별</button><button className={mode==='period'?'active':''} onClick={()=>setMode('period')}>기간별</button></div></div>
+      <div className="card-title-row performance-head-v2"><div><span className="section-kicker">PERFORMANCE</span><h2>광고 성과 지표{!perfDrill&&mode!=='period'&&<span className="perf-drill-hint">행을 누르면 캠페인 → 세트로 들어갑니다</span>}</h2></div><div className="view-mode-tabs"><button className={mode==='media'?'active':''} onClick={()=>setMode('media')}>매체별</button><button className={mode==='account'?'active':''} onClick={()=>setMode('account')}>계정별</button><button className={mode==='period'?'active':''} onClick={()=>setMode('period')}>기간별</button></div></div>
+      {perfDrill?<DashboardPerformanceDrilldown target={perfDrill} advertiserIds={drillAdvertiserIds} platformOf={platformName} onBackToTop={closePerfDrill}/>:<>
       <div className="perf-filter-row" style={{display:'flex',flexWrap:'wrap',gap:6,padding:'0 20px 10px',fontSize:12}}>
         <span style={{color:'#94a3b8',alignSelf:'center'}}>필터:</span>
         {(mode==='media'?platformMap.map(p=>p.name):mode==='account'?brandSummaries.map(b=>b.report.config.brandName):periodBuckets.map(b=>b.label)).map(name=>(
@@ -401,11 +418,12 @@ export function DashboardOverviewPage(){
         )}
       </div>
       <div className="capture-table-wrap"><table><thead><tr><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('name')}>{mode==='media'?'매체':mode==='account'?'계정(광고주)':'기간'}{perfSortArrow('name')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('spend')}>광고비{perfSortArrow('spend')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('impressions')}>노출{perfSortArrow('impressions')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('cpm')}>CPM{perfSortArrow('cpm')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('clicks')}>클릭{perfSortArrow('clicks')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('ctr')}>CTR{perfSortArrow('ctr')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('cpc')}>CPC{perfSortArrow('cpc')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('conversions')}>전환{perfSortArrow('conversions')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('cvr')}>전환율{perfSortArrow('cvr')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('revenue')}>전환매출{perfSortArrow('revenue')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('cpa')}>CPA{perfSortArrow('cpa')}</th><th style={{cursor:'pointer'}} onClick={()=>togglePerfSort('roas')}>ROAS{perfSortArrow('roas')}</th></tr></thead><tbody>
-        {mode==='media'&&perfSort(applyPerfRangeFilter(applyPerfNameFilter(platformMap,p=>p.name),p=>p.name,p=>p.raw),p=>p.name,p=>p.raw).map(p=>{const r=p.raw;return <tr key={p.name}><td><span className="media-name-cell"><MediaLogo name={p.name} size={16} fallbackColor={p.color}/>{p.name}</span></td><td>{money(r.spend??0)}</td><td>{(r.impressions??0).toLocaleString()}</td><td>{money(r.impressions?(r.spend??0)/r.impressions*1000:0)}</td><td>{(r.clicks??0).toLocaleString()}</td><td>{(computeMetric('ctr',r)??0).toFixed(2)}%</td><td>{money(computeMetric('cpc',r)??0)}</td><td>{conversionCell(r)}</td><td>{totalCvrOf(r).toFixed(2)}%</td><td>{r.revenue!=null?money(r.revenue):'-'}</td><td>{totalConversionsOf(r)?money(totalCpaOf(r)):'-'}</td><td>{computeMetric('roas',r)!=null?`${computeMetric('roas',r)!.toFixed(0)}%`:'-'}</td></tr>})}
-        {mode==='account'&&perfSort(applyPerfRangeFilter(applyPerfNameFilter(brandSummaries,b=>b.report.config.brandName),b=>b.report.config.brandName,b=>b.total),b=>b.report.config.brandName,b=>b.total).map(({report,total:r})=><tr key={report.config.brandId}><td><span className="media-name-cell">{report.config.brandName}</span></td><td>{money(r.spend??0)}</td><td>{(r.impressions??0).toLocaleString()}</td><td>{money(r.impressions?(r.spend??0)/r.impressions*1000:0)}</td><td>{(r.clicks??0).toLocaleString()}</td><td>{(computeMetric('ctr',r)??0).toFixed(2)}%</td><td>{money(computeMetric('cpc',r)??0)}</td><td>{conversionCell(r)}</td><td>{totalCvrOf(r).toFixed(2)}%</td><td>{r.revenue!=null?money(r.revenue):'-'}</td><td>{totalConversionsOf(r)?money(totalCpaOf(r)):'-'}</td><td>{computeMetric('roas',r)!=null?`${computeMetric('roas',r)!.toFixed(0)}%`:'-'}</td></tr>)}
+        {mode==='media'&&perfSort(applyPerfRangeFilter(applyPerfNameFilter(platformMap,p=>p.name),p=>p.name,p=>p.raw),p=>p.name,p=>p.raw).map(p=>{const r=p.raw;return <tr key={p.name} className="perf-drill-row" title={`${p.name} 캠페인 보기`} onClick={()=>openPerfDrill(`media:${p.name}`)}><td><span className="media-name-cell"><MediaLogo name={p.name} size={16} fallbackColor={p.color}/>{p.name}<ChevronRight size={14} className="perf-drill-chevron"/></span></td><td>{money(r.spend??0)}</td><td>{(r.impressions??0).toLocaleString()}</td><td>{money(r.impressions?(r.spend??0)/r.impressions*1000:0)}</td><td>{(r.clicks??0).toLocaleString()}</td><td>{(computeMetric('ctr',r)??0).toFixed(2)}%</td><td>{money(computeMetric('cpc',r)??0)}</td><td>{conversionCell(r)}</td><td>{totalCvrOf(r).toFixed(2)}%</td><td>{r.revenue!=null?money(r.revenue):'-'}</td><td>{totalConversionsOf(r)?money(totalCpaOf(r)):'-'}</td><td>{computeMetric('roas',r)!=null?`${computeMetric('roas',r)!.toFixed(0)}%`:'-'}</td></tr>})}
+        {mode==='account'&&perfSort(applyPerfRangeFilter(applyPerfNameFilter(brandSummaries,b=>b.report.config.brandName),b=>b.report.config.brandName,b=>b.total),b=>b.report.config.brandName,b=>b.total).map(({report,total:r})=><tr key={report.config.brandId} className="perf-drill-row" title={`${report.config.brandName} 캠페인 보기`} onClick={()=>openPerfDrill(`account:${report.config.brandId}`)}><td><span className="media-name-cell">{report.config.brandName}<ChevronRight size={14} className="perf-drill-chevron"/></span></td><td>{money(r.spend??0)}</td><td>{(r.impressions??0).toLocaleString()}</td><td>{money(r.impressions?(r.spend??0)/r.impressions*1000:0)}</td><td>{(r.clicks??0).toLocaleString()}</td><td>{(computeMetric('ctr',r)??0).toFixed(2)}%</td><td>{money(computeMetric('cpc',r)??0)}</td><td>{conversionCell(r)}</td><td>{totalCvrOf(r).toFixed(2)}%</td><td>{r.revenue!=null?money(r.revenue):'-'}</td><td>{totalConversionsOf(r)?money(totalCpaOf(r)):'-'}</td><td>{computeMetric('roas',r)!=null?`${computeMetric('roas',r)!.toFixed(0)}%`:'-'}</td></tr>)}
         {mode==='period'&&perfSort(applyPerfRangeFilter(applyPerfNameFilter(periodBuckets,b=>b.label),b=>b.label,b=>b.raw),b=>b.label,b=>b.raw).map(({label,raw:r})=><tr key={label}><td><span className="media-name-cell">{label}</span></td><td>{money(r.spend??0)}</td><td>{(r.impressions??0).toLocaleString()}</td><td>{money(r.impressions?(r.spend??0)/r.impressions*1000:0)}</td><td>{(r.clicks??0).toLocaleString()}</td><td>{(computeMetric('ctr',r)??0).toFixed(2)}%</td><td>{money(computeMetric('cpc',r)??0)}</td><td>{conversionCell(r)}</td><td>{totalCvrOf(r).toFixed(2)}%</td><td>{r.revenue!=null?money(r.revenue):'-'}</td><td>{totalConversionsOf(r)?money(totalCpaOf(r)):'-'}</td><td>{computeMetric('roas',r)!=null?`${computeMetric('roas',r)!.toFixed(0)}%`:'-'}</td></tr>)}
         <tr className="sum"><td>전체 합산</td><td>{money(total.spend??0)}</td><td>{(total.impressions??0).toLocaleString()}</td><td>{money(total.impressions?(total.spend??0)/total.impressions*1000:0)}</td><td>{(total.clicks??0).toLocaleString()}</td><td>{(computeMetric('ctr',total)??0).toFixed(2)}%</td><td>{money(computeMetric('cpc',total)??0)}</td><td>{conversionCell(total)}</td><td>{totalCvrOf(total).toFixed(2)}%</td><td>{revenue?money(revenue):'-'}</td><td>{totalConversionsOf(total)?money(totalCpaOf(total)):'-'}</td><td>{roas!=null?`${roas.toFixed(0)}%`:'-'}</td></tr>
       </tbody></table></div>
+      </>}
     </section>
 
     <div className="dashboard-bottom-grid">

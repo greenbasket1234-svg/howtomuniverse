@@ -24,6 +24,17 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-09-dashboard-perf-drilldown',
+    date: '2026-12-09', time: '19:00', type: '추가', area: '광고 운영',
+    title: '대시보드 광고 성과 지표 표에서 캠페인 → 세트로 들어가기',
+    details: [
+      '매체별 탭에서 네이버·구글·메타 같은 매체 행을 누르면 그 매체의 캠페인별 성과가 나옵니다.',
+      '계정별 탭에서 광고주 행을 누르면 그 광고주의 캠페인별 성과가 나옵니다.',
+      '캠페인을 한 번 더 누르면 세트(광고그룹)별 성과와 ON/OFF 상태를 볼 수 있습니다. 기간·광고주는 대시보드에서 고른 그대로 유지됩니다.',
+      '위쪽 경로를 누르거나 브라우저 뒤로가기로 한 단계씩 나올 수 있고, "매체별 광고 관리에서 열기"로 바로 ON/OFF·예산 수정 화면으로 넘어갈 수 있습니다.',
+    ],
+  },
+  {
     id: '2026-12-09-homepage-inquiries',
     date: '2026-12-09', time: '18:30', type: '추가', area: '설정',
     title: '설정 > 홈페이지 문의 화면 추가',
