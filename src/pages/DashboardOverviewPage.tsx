@@ -13,10 +13,27 @@ import { getBudgetStatus } from '../types/common';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { useAdvertisers } from '../hooks/useAdvertisers';
+import { salesChannelOf, salesChannelRuleFor, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
 
 // 매체 계정 연동에서 실제로 동기화된 dailyMetrics를, 이 화면이 원래 쓰던 liveReports와
 // 같은 모양({config, data})으로 변환합니다. 아래 로직은 전부 그대로 재사용합니다.
 type DailyMetricRow = CentralDailyMetricRow;
+const SALES_CHANNEL_KEY='howtom-dashboard-sales-channel';
+// 캠페인별 일별 성과를 판매처로 걸러서 일별 성과(광고주·매체·날짜 합계) 모양으로 다시 합칩니다.
+// 판매처 규칙이 없는 광고주의 캠페인은 "자사몰/스마트스토어" 어느 쪽에도 넣지 않습니다.
+function campaignRowsToDaily(rows: any[], names: Map<string,string>, target: SalesChannel): DailyMetricRow[] {
+  const map = new Map<string, any>();
+  const fields = ['impressions','clicks','spend','dbCount','purchases','revenue','addToCart','completeRegistration','initiateCheckout','unconfirmed'];
+  for (const r of rows) {
+    const advName = names.get(String(r.advertiserId)) || r.advertiserName || '';
+    if (salesChannelOf(r.campaignName || '', advName, r.channel) !== target) continue;
+    const key = `${r.advertiserId}|${r.channel}|${r.date}`;
+    let cur = map.get(key);
+    if (!cur) { cur = { advertiserId: r.advertiserId, advertiserName: advName, channel: r.channel, date: r.date }; for (const f of fields) cur[f] = 0; map.set(key, cur); }
+    for (const f of fields) cur[f] += Number(r[f]) || 0;
+  }
+  return Array.from(map.values()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
 const CHANNEL_LABELS: Record<string, string> = { meta: '메타', naver: '네이버', google: '구글', daangn: '당근', tiktok: '틱톡', kakao: '카카오' };
 function buildLiveBrandReports(advertisers: { id: string; name: string; monthlyBudget: number }[], rows: DailyMetricRow[]): { config: BrandReportConfig; data: BrandDailyData }[] {
   return advertisers.map(adv => {
@@ -81,17 +98,38 @@ export function DashboardOverviewPage(){
   const dailyMetrics=useMetricRows<DailyMetricRow>('/metrics/daily');
   const creativeMetrics=useMetricRows<CreativeMetricRow>('/metrics/creatives');
   const keywordMetrics=useMetricRows<KeywordMetricRow>('/metrics/keywords');
-  const metricRows=dailyMetrics.rows;
   const creativeRows=creativeMetrics.rows;
   const keywordRows=keywordMetrics.rows;
   const range=dailyMetrics.range;
-  const liveReports=useMemo(()=>buildLiveBrandReports(advertisers,metricRows),[advertisers,metricRows]);
   // '이번 달 광고비'는 선택 기간과 무관하게 항상 이번 달 1일 ~ 오늘(KST) 누적으로 따로 불러옵니다.
   // 이전에는 선택 기간 데이터 안에서만 합산해서, 기간이 '오늘'이면 선택 기간 광고비와 같은 값이 나왔습니다.
   const kstToday=new Date(Date.now()+9*3600*1000).toISOString().slice(0,10);
   const monthRange=useMemo(()=>({from:`${kstToday.slice(0,7)}-01`,to:kstToday}),[kstToday]);
-  const [monthRows,setMonthRows]=useState<DailyMetricRow[]>([]);
+  const [allMonthRows,setMonthRows]=useState<DailyMetricRow[]>([]);
   useEffect(()=>{let alive=true;apiFetch<MetricsResponse<DailyMetricRow>>(`/metrics/daily?${metricQuery(monthRange)}`).then(r=>{if(alive)setMonthRows(r.rows||[])}).catch(()=>{if(alive)setMonthRows([])});return()=>{alive=false}},[monthRange.from,monthRange.to]);
+  // 판매처(자사몰/스마트스토어) 선택 - 판매처 규칙이 있는 광고주(땡큐파머스 등)가 있을 때만 보입니다.
+  // 판매처를 고르면 캠페인별 성과에서 그 판매처 캠페인만 골라 합산한 값으로 화면 전체(상단 지표·성과 표·차트·이번 달 광고비)를 다시 계산합니다.
+  const [salesFilter,setSalesFilterState]=useState<'all'|SalesChannel>(()=>{try{const v=localStorage.getItem(SALES_CHANNEL_KEY);return v==='own'||v==='smartstore'?v:'all';}catch{return 'all';}});
+  const setSalesFilter=(v:'all'|SalesChannel)=>{setSalesFilterState(v);try{localStorage.setItem(SALES_CHANNEL_KEY,v);}catch{}};
+  const ruleAdvertisers=advertisers.filter(a=>salesChannelRuleFor(a.name));
+  const ruleAdvKey=ruleAdvertisers.map(a=>`${a.id}:${a.name}`).join(',');
+  const hasSalesRule=ruleAdvertisers.length>0;
+  const salesActive=hasSalesRule&&salesFilter!=='all';
+  const [salesRows,setSalesRows]=useState<{period:DailyMetricRow[];month:DailyMetricRow[]}|null>(null);
+  const [salesState,setSalesState]=useState<'idle'|'loading'|'error'>('idle');
+  useEffect(()=>{
+    if(!salesActive){setSalesRows(null);setSalesState('idle');return;}
+    let alive=true;setSalesRows(null);setSalesState('loading');
+    const names=new Map(ruleAdvertisers.map(a=>[String(a.id),a.name]));
+    // 판매처 규칙이 있는 광고주가 하나뿐이면 그 광고주 캠페인만 불러옵니다.
+    const extra=ruleAdvertisers.length===1?{advertiserId:String(ruleAdvertisers[0].id)}:{};
+    const load=(q:{from:string;to:string})=>apiFetch<{dailyRows?:any[]}>(`/metrics/campaigns?${metricQuery(q,extra)}`).then(r=>campaignRowsToDaily(r.dailyRows||[],names,salesFilter as SalesChannel));
+    Promise.all([load(range),load(monthRange)]).then(([period,month])=>{if(alive){setSalesRows({period,month});setSalesState('idle');}}).catch(()=>{if(alive){setSalesRows(null);setSalesState('error');}});
+    return()=>{alive=false};
+  },[salesActive,salesFilter,range.from,range.to,monthRange.from,monthRange.to,ruleAdvKey]);
+  const metricRows=salesRows?.period??dailyMetrics.rows;
+  const monthRows=salesRows?.month??allMonthRows;
+  const liveReports=useMemo(()=>buildLiveBrandReports(advertisers,metricRows),[advertisers,metricRows]);
   const topItemForChannel=(channelName:string,advertiserName:string):{itemType:'소재'|'키워드';itemName:string}|null=>{
     const channelKey=CHANNEL_KEY_MAP[channelName];
     const advertiserId=advertisers.find(a=>a.name===advertiserName)?.id;
@@ -109,10 +147,12 @@ export function DashboardOverviewPage(){
   // 그렇지 않으면(전체 대시보드) 상단 전역 검색 필터를 브랜드명 기준 부분 검색으로 적용합니다.
   // 이전에는 이 페이지가 URL 파라미터만 보고 상단 검색창 입력을 완전히 무시했습니다.
   const selectedReports=useMemo(()=>{
-    if(selectedId!=='all')return liveReports.filter(r=>r.config.brandId===selectedId);
-    if(filterValue.trim())return liveReports.filter(r=>matchesAdvertiserFilter(r.config.brandName,filterValue));
-    return liveReports;
-  },[selectedId,filterValue,liveReports]);
+    // 판매처를 고르면 판매처 규칙이 있는 광고주만 남깁니다(다른 광고주가 0원으로 섞이지 않도록).
+    const base=salesActive?liveReports.filter(r=>salesChannelRuleFor(r.config.brandName)):liveReports;
+    if(selectedId!=='all')return base.filter(r=>r.config.brandId===selectedId);
+    if(filterValue.trim())return base.filter(r=>matchesAdvertiserFilter(r.config.brandName,filterValue));
+    return base;
+  },[selectedId,filterValue,liveReports,salesActive]);
   const allDates=useMemo(()=>Array.from(new Set(selectedReports.flatMap(r=>datesOf(r.data)))).sort(),[selectedReports]);
 
   const [modal,setModal]=useState<{title:string;body:React.ReactNode}|null>(null);
@@ -372,15 +412,17 @@ export function DashboardOverviewPage(){
     <section className="dashboard-toolbar card">
       {filterValue&&<div className="footnote" style={{marginBottom:8,width:'100%'}}>광고주 필터: <b>{filterValue}</b> (상단 검색에서 변경) · {selectedReports.length}개 브랜드 표시 중</div>}
       <MetricsDateBar compact/>
+      {hasSalesRule&&<select value={salesFilter} onChange={e=>setSalesFilter(e.target.value as 'all'|SalesChannel)} className="select-control" title="판매처: 구글은 전부 자사몰, 메타는 캠페인명에 TYF가 있으면 자사몰"><option value="all">전체 판매처</option>{SALES_CHANNELS.map(k=><option key={k} value={k}>{SALES_CHANNEL_LABEL[k]}만</option>)}</select>}
       <div className="toolbar-summary"><span>{range.from}</span><b>~</b><span>{range.to}</span></div>
+      {salesActive&&<div className="footnote" style={{width:'100%',marginTop:6,color:salesState==='error'?'#b91c1c':undefined}}>{salesState==='loading'?`${SALES_CHANNEL_LABEL[salesFilter as SalesChannel]} 캠페인 성과를 불러오는 중입니다...`:salesState==='error'?'판매처별 캠페인 성과를 불러오지 못해 전체 판매처 기준으로 보여주고 있습니다.':<><b>{SALES_CHANNEL_LABEL[salesFilter as SalesChannel]}</b> 캠페인만 합산 중 (구글은 전부 자사몰, 메타는 캠페인명에 TYF가 있으면 자사몰). 상단 지표·성과 표·추이 차트·이번 달 광고비·예산 소진율에 반영됩니다.</>}</div>}
       {range.to === new Date().toISOString().slice(0,10) && <div className="footnote" style={{width:'100%',marginTop:6}}>ℹ️ 오늘 날짜는 네이버 쪽 전환 유형(구매/장바구니/DB 등) 확정 리포트가 아직 생성되지 않아, 일부 계정은 전환 유형이 잠정치로 표시될 수 있습니다. 익일 자동 동기화 시 정확한 값으로 자동 갱신됩니다.</div>}
     </section>
 
     <section className="metric-grid-v2">
-      <button className="metric-card-v2" onClick={()=>open('선택 기간 광고비',<p>선택한 광고주와 기간의 모든 매체 광고비 합계입니다.</p>)}><div className="metric-icon spend">₩</div><div><span>선택 기간 광고비</span><strong>{money(periodSpend)}</strong><small>매체 통합 지출</small></div><ArrowUpRight size={16}/></button>
+      <button className="metric-card-v2" onClick={()=>open('선택 기간 광고비',<p>선택한 광고주와 기간의 모든 매체 광고비 합계입니다.</p>)}><div className="metric-icon spend">₩</div><div><span>{salesActive?`${SALES_CHANNEL_LABEL[salesFilter as SalesChannel]} `:''}선택 기간 광고비</span><strong>{money(periodSpend)}</strong><small>매체 통합 지출</small></div><ArrowUpRight size={16}/></button>
       <button className="metric-card-v2" onClick={()=>open('이번 달 광고비',<p>{filterValue.trim()||selectedId!=='all'?'현재 선택된 광고주 범위의 이번 달 누적 광고비입니다.':'등록된 전체 광고주의 이번 달 누적 광고비입니다.'}</p>)}><div className="metric-icon month">M</div><div><span>이번 달 광고비</span><strong>{money(monthSpend)}</strong><small>월 예산 대비 자동 집계</small></div><ArrowUpRight size={16}/></button>
       <button className="metric-card-v2" onClick={()=>open('전환 성과',<p>DB, 예약, 구매 등 연결된 전환 이벤트를 합산합니다.</p>)}><div className="metric-icon conversion">✓</div><div><span>전환</span><strong>{conversions.toLocaleString()}건</strong><small>{cpa!=null?`평균 CPA ${money(cpa)}`:'CPA 계산 대기'}</small></div><ArrowUpRight size={16}/></button>
-      <button className="metric-card-v2" onClick={()=>open('ROAS 성과',<p>전환매출 ÷ 광고비 × 100으로 계산됩니다.</p>)}><div className="metric-icon roas">%</div><div><span>ROAS</span><strong>{roas!=null?`${roas.toFixed(0)}%`:'-'}</strong><small>{revenue?`전환매출 ${money(revenue)}`:'매출 데이터 대기'}</small></div><ArrowUpRight size={16}/></button>
+      <button className="metric-card-v2" onClick={()=>open('ROAS 성과',<p>전환매출 ÷ 광고비 × 100으로 계산됩니다.</p>)}><div className="metric-icon roas">%</div><div><span>{salesActive?`${SALES_CHANNEL_LABEL[salesFilter as SalesChannel]} `:''}ROAS</span><strong>{roas!=null?`${roas.toFixed(0)}%`:'-'}</strong><small>{revenue?`전환매출 ${money(revenue)}`:'매출 데이터 대기'}</small></div><ArrowUpRight size={16}/></button>
     </section>
 
     <div className="dashboard-primary-grid">

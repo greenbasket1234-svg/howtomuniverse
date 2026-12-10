@@ -140,13 +140,13 @@ export function CampaignManagementPage() {
   const effOf=(r:Campaign,p:Perf)=>kpiOf(r).mode==='db'?cpaOf(p):roasOf(p);
 
   const advertiserNameById = useMemo(()=>{const m=new Map<string,string>();for(const a of advertisers)m.set(String(a.id),a.name);return m;},[advertisers]);
-  const channelOf=(name:string,advertiserId:unknown)=>salesChannelOf(name,advertiserNameById.get(String(advertiserId))||'');
+  const channelOf=(name:string,advertiserId:unknown,channel:string)=>salesChannelOf(name,advertiserNameById.get(String(advertiserId))||'',channel);
   const filtered = useMemo(()=>{
     const list = rows.filter(r => {
       const advertiserName = advertisers.find(a => a.id === r.advertiserId)?.name;
       return matchesAdvertiserFilter(advertiserName, filterValue) &&
         (platform==='all'||r.platform===platform) &&
-        (salesFilter==='all'||channelOf(r.name,r.advertiserId)===salesFilter) &&
+        (salesFilter==='all'||channelOf(r.name,r.advertiserId,r.platform)===salesFilter) &&
         r.name.toLowerCase().includes(query.toLowerCase());
     });
     return [...list].sort((a,b) => {
@@ -175,13 +175,13 @@ export function CampaignManagementPage() {
       if(!matchesAdvertiserFilter(advName,filterValue))continue;
       if(platform!=='all'&&p.channel!==platform)continue;
       if(q&&!String(p.campaignName||'').toLowerCase().includes(q))continue;
-      const t=by[salesChannelOf(p.campaignName||'',advName)||'none'];
+      const t=by[salesChannelOf(p.campaignName||'',advName,p.channel)||'none'];
       t.spend+=p.spend||0;t.revenue+=p.revenue||0;t.purchases+=p.purchases||0;t.campaigns.add(`${p.channel}|${p.campaignId||p.campaignName}`);
     }
     return by;
   },[perf,advertiserNameById,filterValue,platform,query]);
   // 판매처 규칙이 있는 광고주의 캠페인이 화면에 있을 때만 판매처 열·합계를 보여줍니다.
-  const hasSalesRules = salesTotals.own.campaigns.size+salesTotals.smartstore.campaigns.size>0 || rows.some(r=>matchesAdvertiserFilter(advertiserNameById.get(String(r.advertiserId)),filterValue)&&channelOf(r.name,r.advertiserId)!==null);
+  const hasSalesRules = salesTotals.own.campaigns.size+salesTotals.smartstore.campaigns.size>0 || rows.some(r=>matchesAdvertiserFilter(advertiserNameById.get(String(r.advertiserId)),filterValue)&&channelOf(r.name,r.advertiserId,r.platform)!==null);
   const totalOf=(keys:(SalesChannel|'none')[])=>keys.reduce((a,k)=>({spend:a.spend+salesTotals[k].spend,revenue:a.revenue+salesTotals[k].revenue,purchases:a.purchases+salesTotals[k].purchases}),{spend:0,revenue:0,purchases:0});
   // 상단 통합 매출: 판매처를 고르면 그 판매처 캠페인만 합칩니다.
   const topTotal = totalOf(salesFilter==='all'?['own','smartstore','none']:[salesFilter]);
@@ -260,7 +260,7 @@ export function CampaignManagementPage() {
     </div>
 
     {hasSalesRules&&<div className="card compact-card sc-card">
-      <div className="card-title">판매처별 성과 <span className="cm-muted">선택 기간 · 캠페인명 기준 자동 분류 (TYF 포함 → 자사몰, 그 외 → 스마트스토어)</span></div>
+      <div className="card-title">판매처별 성과 <span className="cm-muted">선택 기간 · 구글은 전부 자사몰 · 메타는 캠페인명에 TYF가 있으면 자사몰, 없으면 스마트스토어</span></div>
       <div className="sc-grid">
         {([...SALES_CHANNELS,'all'] as ('all'|SalesChannel)[]).map(k=>{const t=k==='all'?totalOf(['own','smartstore']):salesTotals[k];const all=totalOf(['own','smartstore']);const share=all.revenue?t.revenue/all.revenue*100:0;const count=k==='all'?salesTotals.own.campaigns.size+salesTotals.smartstore.campaigns.size:salesTotals[k].campaigns.size;return <button type="button" key={k} className={`sc-item sc-${k}${salesFilter===k?' is-active':''}`} onClick={()=>setSalesFilter(k)} title={k==='all'?'판매처 필터 해제':`${SALES_CHANNEL_LABEL[k]} 캠페인만 보기`}>
           <div className="sc-head"><b>{k==='all'?'합계':SALES_CHANNEL_LABEL[k]}</b><span className="cm-muted">캠페인 {count}개{k!=='all'&&all.revenue?` · 매출 비중 ${share.toFixed(0)}%`:''}</span></div>
@@ -288,7 +288,7 @@ export function CampaignManagementPage() {
         {filtered.map(r=>{const myRules=rulesFor(r);const isEditingBudget=editingBudget===`${r.platform}~${r.id}`;const canDrill=ADSET_PLATFORMS.includes(r.platform);const p=perfOf(r);const isDb=kpiOf(r).mode==='db';return <tr key={`${r.platform}~${r.id}`}>
         <td><ChannelTag channel={r.platform}/></td>
         <td><div className="cm-name-cell">{canDrill?<button type="button" className="cm-name-link" title={`${childLevelLabel(r.platform)} 관리로 이동`} onClick={()=>openCampaign(r)}>{r.name}</button>:<strong>{r.name}</strong>}{r.campaignType&&<CampaignTypeTag type={r.campaignType}/>}</div></td>
-        {hasSalesRules&&<td>{(()=>{const sc=channelOf(r.name,r.advertiserId);return sc?<span className={`sc-tag sc-tag-${sc}`}>{SALES_CHANNEL_LABEL[sc]}</span>:<span className="cm-muted">—</span>;})()}</td>}
+        {hasSalesRules&&<td>{(()=>{const sc=channelOf(r.name,r.advertiserId,r.platform);return sc?<span className={`sc-tag sc-tag-${sc}`}>{SALES_CHANNEL_LABEL[sc]}</span>:<span className="cm-muted">—</span>;})()}</td>}
         <td>{canDrill?<button type="button" className="cm-drill-btn" onClick={()=>openCampaign(r)}>{childLevelLabel(r.platform)} 보기<ChevronRight size={13}/></button>:<span className="cm-muted">—</span>}</td>
         <td className="num cm-metric-strong">{p.spend?`₩${Math.round(p.spend).toLocaleString()}`:<span className="cm-muted">-</span>}</td>
         {isDb
