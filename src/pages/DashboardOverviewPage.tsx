@@ -340,11 +340,15 @@ export function DashboardOverviewPage(){
     }
     return best;
   };
-  const budgetRows=brandSummaries.map(({report,total,raws})=>{
-    const spend=total.spend??0,budget=report.config.monthlyBudget??0,pct=budget?spend/budget*100:0;
-    const channels=report.config.lineItems.map((i,idx)=>({key:i.key,label:i.label,color:CHANNEL_COLORS[i.key]??'#9ca3af',spend:raws[idx]?.spend??0}));
+  // 브랜드 예산 소진율도 월 예산 대비이므로, 선택 기간이 아니라 이번 달 1일 ~ 오늘(KST) 누적 광고비로 계산합니다.
+  const budgetRows=useMemo(()=>selectedReports.map(report=>{
+    const id=String(report.config.brandId);
+    const advRows=monthRows.filter(r=>String(r.advertiserId)===id&&r.date>=monthRange.from&&r.date<=monthRange.to);
+    const keys=Array.from(new Set([...report.config.lineItems.map(i=>i.key),...advRows.map(r=>r.channel)]));
+    const channels=keys.map(key=>({key,label:report.config.lineItems.find(i=>i.key===key)?.label??CHANNEL_LABELS[key]??key,color:CHANNEL_COLORS[key]??'#9ca3af',spend:advRows.filter(r=>r.channel===key).reduce((s,r)=>s+(Number(r.spend)||0),0)}));
+    const spend=channels.reduce((s,c)=>s+c.spend,0),budget=report.config.monthlyBudget??0,pct=budget?spend/budget*100:0;
     return {name:report.config.brandName,spend,budget,pct,status:getBudgetStatus({monthlyBudget:budget,currentSpend:spend}),channels};
-  });
+  }),[selectedReports,monthRows,monthRange.from,monthRange.to]);
 
   const drillAdvertiserIds=useMemo(()=>selectedReports.map(r=>String(r.config.brandId)),[selectedReports]);
   const perfDrill:PerfDrillTarget|null=useMemo(()=>{
