@@ -1,4 +1,63 @@
+# 검색엔진과 AI 검색 서비스 모두 홈페이지를 읽을 수 있게 허용합니다.
 User-agent: *
+Allow: /
+
+# 네이버·다음
+User-agent: Yeti
+Allow: /
+
+User-agent: Daum
+Allow: /
+
+# 구글 (검색, AI 개요, Gemini)
+User-agent: Googlebot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+# 마이크로소프트 Bing·Copilot
+User-agent: Bingbot
+Allow: /
+
+# OpenAI ChatGPT
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+# Anthropic Claude
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+# Perplexity
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+# Apple, Meta, 기타 AI
+User-agent: Applebot
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: meta-externalagent
+Allow: /
+
+User-agent: CCBot
 Allow: /
 
 Sitemap: https://www.howtom.co.kr/sitemap.xml
