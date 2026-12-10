@@ -24,6 +24,15 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-10-dashboard-month-spend',
+    date: '2026-12-10', time: '10:30', type: '수정', area: '광고 운영',
+    title: '대시보드 "이번 달 광고비"가 선택 기간과 같게 나오던 문제 수정',
+    details: [
+      '이번 달 광고비는 이제 선택한 기간과 상관없이 항상 이번 달 1일부터 오늘(한국 시간)까지의 누적 광고비를 보여줍니다.',
+      '상단 광고주 검색·선택 범위는 그대로 반영됩니다.',
+    ],
+  },
+  {
     id: '2026-12-09-dashboard-perf-drilldown',
     date: '2026-12-09', time: '19:00', type: '추가', area: '광고 운영',
     title: '대시보드 광고 성과 지표 표에서 캠페인 → 세트로 들어가기',

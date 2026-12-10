@@ -3,7 +3,9 @@ import { Bot, CalendarDays, Check, ChevronDown, ChevronRight, RefreshCw, Search,
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { DashboardPerformanceDrilldown, type PerfDrillTarget } from './DashboardPerformanceDrilldown';
 import { MetricsDateBar } from '../components/MetricsDateBar';
-import { useMetricRows } from '../hooks/useMetrics';
+import { useMetricRows, metricQuery } from '../hooks/useMetrics';
+import { apiFetch } from '../hooks/useApi';
+import type { MetricsResponse } from '../types/metrics';
 import { useAuth } from '../context/AuthContext';
 import type { DailyMetricRow as CentralDailyMetricRow, CreativeMetricRow, KeywordMetricRow } from '../types/metrics';
 import { computeMetric, enumerateDates, sumFields, type RawFields, type BrandReportConfig, type BrandDailyData } from '../types/brandReport';
@@ -84,6 +86,12 @@ export function DashboardOverviewPage(){
   const keywordRows=keywordMetrics.rows;
   const range=dailyMetrics.range;
   const liveReports=useMemo(()=>buildLiveBrandReports(advertisers,metricRows),[advertisers,metricRows]);
+  // '이번 달 광고비'는 선택 기간과 무관하게 항상 이번 달 1일 ~ 오늘(KST) 누적으로 따로 불러옵니다.
+  // 이전에는 선택 기간 데이터 안에서만 합산해서, 기간이 '오늘'이면 선택 기간 광고비와 같은 값이 나왔습니다.
+  const kstToday=new Date(Date.now()+9*3600*1000).toISOString().slice(0,10);
+  const monthRange=useMemo(()=>({from:`${kstToday.slice(0,7)}-01`,to:kstToday}),[kstToday]);
+  const [monthRows,setMonthRows]=useState<DailyMetricRow[]>([]);
+  useEffect(()=>{let alive=true;apiFetch<MetricsResponse<DailyMetricRow>>(`/metrics/daily?${metricQuery(monthRange)}`).then(r=>{if(alive)setMonthRows(r.rows||[])}).catch(()=>{if(alive)setMonthRows([])});return()=>{alive=false}},[monthRange.from,monthRange.to]);
   const topItemForChannel=(channelName:string,advertiserName:string):{itemType:'소재'|'키워드';itemName:string}|null=>{
     const channelKey=CHANNEL_KEY_MAP[channelName];
     const advertiserId=advertisers.find(a=>a.name===advertiserName)?.id;
@@ -180,7 +188,10 @@ export function DashboardOverviewPage(){
   }),[selectedReports,range.from,range.to]);
   const total=sumFields(brandSummaries.map(b=>b.total));
   const periodSpend=total.spend??0; const revenue=total.revenue??0; const conversions=totalConversionsOf(total);
-  const monthSpend=selectedReports.reduce((s,r)=>s+(sumFields(r.config.lineItems.map(i=>aggregate(r.data,i.key,allDates))).spend??0),0)||periodSpend;
+  const monthSpend=useMemo(()=>{
+    const ids=new Set(selectedReports.map(r=>String(r.config.brandId)));
+    return monthRows.filter(r=>ids.has(String(r.advertiserId))&&r.date>=monthRange.from&&r.date<=monthRange.to).reduce((s,r)=>s+(Number(r.spend)||0),0);
+  },[monthRows,selectedReports,monthRange.from,monthRange.to]);
   const platformMap=useMemo(()=>{
     const map=new Map<string,RawFields>();
     selectedReports.forEach(r=>r.config.lineItems.forEach(i=>{
