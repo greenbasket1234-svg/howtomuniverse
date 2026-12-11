@@ -2909,7 +2909,7 @@ async function resolveCampaignAdvertiserId(requester, advertiserId, channel) {
   if (alt) console.warn(`[campaign-access] 광고주 ${advertiserId} 대신 같은 ${channel} 계정이 연결된 ${alt}로 처리합니다(요청자 ${requester?.id}).`);
   return alt || null;
 }
-const CAMPAIGN_ACCESS_DENIED = '이 광고주에 접근할 권한이 없습니다. 다른 탭에서 다른 계정으로 로그인했다면 이 화면을 새로고침해 주세요.';
+const CAMPAIGN_ACCESS_DENIED = '이 광고주에 접근할 권한이 없습니다. 내 계정의 담당 광고주 범위(설정 > 회사·팀원·권한)를 확인하거나, 다른 탭에서 계정을 바꿨다면 새로고침해 주세요.';
 function denyUnlessPermitted(res, user, key) {
   if (hasPermission(user, key)) return false;
   sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다.' });

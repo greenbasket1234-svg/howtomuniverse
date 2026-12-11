@@ -24,6 +24,15 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-11-all-advertiser-staff-access',
+    date: '2026-12-11', time: '12:10', type: '수정', area: '권한',
+    title: '"전체 광고주" 담당 팀원이 세트 관리·ON/OFF에서 막히던 문제 수정',
+    details: [
+      '담당 광고주를 따로 지정하지 않은(전체 광고주) 팀원 계정은 캠페인 목록에는 모든 광고주가 보이지만, 세트 열기·오늘 데이터 불러오기·ON/OFF·예산 변경에서는 "접근 권한 없음"으로 막혔습니다.',
+      '권한 검사 기준을 목록과 같게 맞춰, 전체 광고주 담당 팀원은 모든 광고주를 다룰 수 있게 했습니다. 광고주 계정(포털 로그인)은 지금처럼 자기 광고주만 다룰 수 있습니다.',
+    ],
+  },
+  {
     id: '2026-12-11-campaign-access-denied-fix',
     date: '2026-12-11', time: '11:55', type: '수정', area: '광고 운영',
     title: '세트 관리 화면에서 간헐적으로 "접근 권한 없음"이 뜨던 문제 수정',
