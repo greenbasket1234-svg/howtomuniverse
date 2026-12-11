@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, AlertTriangle, CalendarClock, Database, RefreshCw, XCircle } from 'lucide-react';
+import { Activity, AlertTriangle, CalendarClock, Database, FileText, RefreshCw, XCircle } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { apiFetch } from '../hooks/useApi';
-import { automationApi, ruleScheduleSummary, nextRunAt, type AutomationRule, type AutomationRun } from '../automation/automationApi';
+import { automationApi, ruleScheduleSummary, nextRunAt, type AutomationRule, type AutomationRun, type BlogPublication } from '../automation/automationApi';
+import { contentStudioPath } from '../data/universeMenu';
 
 function dayKey(value: string | Date) {
   const d = value instanceof Date ? value : new Date(value); if (Number.isNaN(+d)) return '';
@@ -12,23 +13,27 @@ function dayKey(value: string | Date) {
 const typeLabel: Record<string, string> = { report: '보고서 자동 생성', 'ad-copy': '광고 문구 자동 생성', notification: '알림 자동화', workflow: '작업 흐름', campaign: '캠페인·소재 ON/OFF' };
 const statusLabel: Record<string, string> = { success: '성공', failed: '실패', running: '실행 중' };
 const routeFor: Record<string, string> = { report: '/automation/report-generation', 'ad-copy': '/automation/ad-copy', notification: '/automation/notifications', workflow: '/automation/workflows', campaign: '/automation/scheduled-jobs' };
+/** 스튜디오 블로그 제작 화면에서 해당 글을 바로 엽니다(?project=글ID). */
+function studioBlogUrl(id: string) { return contentStudioPath(`/production/blog?project=${encodeURIComponent(id)}`); }
 function fmtTime(d: Date) { return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
 function fmtDateTime(d: Date) { return `${d.getMonth() + 1}/${d.getDate()} ${fmtTime(d)}`; }
 
 export function AutomationOverviewPage() {
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const [runs, setRuns] = useState<AutomationRun[]>([]);
+  const [blogs, setBlogs] = useState<BlogPublication[]>([]);
   const [autoSync, setAutoSync] = useState<{ enabled: boolean; hoursKst: number[]; lastRunAt: string | null; lastResult: any } | null>(null);
   const [loading, setLoading] = useState(true);
   const reload = async () => {
     setLoading(true);
     try {
-      const [r, ru, sync] = await Promise.all([
+      const [r, ru, sync, bl] = await Promise.all([
         automationApi.rules.list().catch(() => []),
         automationApi.runs.list().catch(() => []),
         apiFetch<{ enabled: boolean; hoursKst: number[]; lastRunAt: string | null; lastResult: any }>('/integrations/auto-sync-status').catch(() => null),
+        automationApi.blogPublications.list(30).catch(() => [] as BlogPublication[]),
       ]);
-      setRules(r); setRuns(ru); setAutoSync(sync);
+      setRules(r); setRuns(ru); setAutoSync(sync); setBlogs(bl);
     } finally { setLoading(false); }
   };
   useEffect(() => { void reload(); }, []);
@@ -50,7 +55,9 @@ export function AutomationOverviewPage() {
 
   const upcomingToday = withNext.filter(x => dayKey(x.at!) === today).map(x => ({ kind: 'planned' as const, at: x.at!, rule: x.rule }));
   const runItems = todayRuns.map(r => ({ kind: 'run' as const, at: new Date(r.started_at), run: r }));
-  const timeline = [...runItems, ...upcomingToday].sort((a, b) => +a.at - +b.at).slice(0, 20);
+  const todayBlogs = blogs.filter(b => dayKey(b.publishedAt) === today);
+  const blogItems = todayBlogs.map(b => ({ kind: 'blog' as const, at: new Date(b.publishedAt), blog: b }));
+  const timeline = [...runItems, ...upcomingToday, ...blogItems].sort((a, b) => +a.at - +b.at).slice(0, 20);
   const issues = failures.map(r => ({ title: r.rule_name || r.rule_type, detail: r.error || '실행 실패 기록을 확인해 주세요.', link: '/automation/execution-logs' })).slice(0, 5);
 
   return <div className="automation-engine-page">
@@ -70,12 +77,15 @@ export function AutomationOverviewPage() {
       <Link to="/automation/scheduled-jobs" className="auto-status-card"><div><CalendarClock size={18} /><b>캠페인·소재 ON/OFF</b></div><strong>{campaignRules.length ? `${campaignRules.filter(r => r.enabled).length}개 예약` : '예약 없음'}</strong><small>캠페인·광고세트·소재·키워드</small></Link>
       <Link to="/automation/report-generation" className="auto-status-card"><div><Activity size={18} /><b>보고서 자동 생성</b></div><strong>{reportRules.length ? `${reportRules.filter(r => r.enabled).length}개 설정` : '설정 없음'}</strong><small>월간 보고서·다음달 제안서 초안</small></Link>
       <Link to="/automation/ad-copy" className="auto-status-card"><div><Activity size={18} /><b>광고 문구 자동 생성</b></div><strong>{adCopyRules.length ? `${adCopyRules.filter(r => r.enabled).length}개 설정` : '설정 없음'}</strong><small>실제 AI 생성 연동됨</small></Link>
+      <a href={contentStudioPath('/production/blog')} target="_blank" rel="noopener noreferrer" className="auto-status-card"><div><FileText size={18} /><b>블로그 발행</b></div><strong>{todayBlogs.length ? `오늘 ${todayBlogs.length}건` : '오늘 발행 없음'}</strong><small>최근 30일 {blogs.length}건 · 콘텐츠 제작소</small></a>
       <Link to="/automation/notifications" className="auto-status-card"><div><AlertTriangle size={18} /><b>알림 자동화</b></div><strong>{notificationRules.length ? `${notificationRules.length}개 규칙` : '설정 없음'}</strong><small>예산 소진 감시(우선 지원)</small></Link>
     </section>
 
     <div className="auto-two-column">
-      <section className="card auto-panel"><div className="auto-panel-head"><div><h3>오늘의 실행 타임라인</h3><p>실행 기록과 오늘 예정된 예약을 시간 순서로 표시합니다.</p></div></div>
-        {timeline.length === 0 ? <div className="auto-empty">오늘 실행 기록 또는 예정된 예약이 없습니다.</div> : <div className="auto-timeline">{timeline.map((item, i) => item.kind === 'run'
+      <section className="card auto-panel"><div className="auto-panel-head"><div><h3>오늘의 실행 타임라인</h3><p>실행 기록, 오늘 예정된 예약, 오늘 발행된 블로그를 시간 순서로 표시합니다.</p></div></div>
+        {timeline.length === 0 ? <div className="auto-empty">오늘 실행 기록 또는 예정된 예약이 없습니다.</div> : <div className="auto-timeline">{timeline.map((item, i) => item.kind === 'blog'
+          ? <a className="auto-timeline-row" style={{ color: 'inherit', textDecoration: 'none' }} title="콘텐츠 제작소에서 이 블로그 열기" key={`b-${item.blog.id}-${i}`} href={studioBlogUrl(item.blog.id)} target="_blank" rel="noopener noreferrer"><time>{fmtTime(item.at)}</time><span className="auto-dot success" /><div><b>블로그 작성 · {item.blog.title}</b><small>발행 완료{item.blog.advertiserName ? ` · ${item.blog.advertiserName}` : ''}</small></div></a>
+          : item.kind === 'run'
           ? <div className="auto-timeline-row" key={`r-${item.run.id}-${i}`}><time>{fmtTime(item.at)}</time><span className={`auto-dot ${item.run.status}`} /><div><b>{item.run.rule_name || item.run.rule_type}</b><small>{statusLabel[item.run.status] || item.run.status}</small></div></div>
           : <div className="auto-timeline-row" key={`p-${item.rule.id}-${i}`}><time>{fmtTime(item.at)}</time><span className="auto-dot queued" /><div><b>{item.rule.name}</b><small>예정 · {typeLabel[item.rule.type] || item.rule.type}</small></div></div>
         )}</div>}
@@ -87,9 +97,11 @@ export function AutomationOverviewPage() {
 
     {issues.length > 0 && <section className="card auto-panel auto-issue-panel"><div className="auto-panel-head"><div><h3>자동화 확인 필요 {issues.length}건</h3><p>오늘 실패한 실행 기록입니다.</p></div></div>{issues.map((issue, i) => <div className="auto-issue-row" key={`${issue.title}-${i}`}><XCircle size={17} /><div><b>{issue.title}</b><small>{issue.detail}</small></div><Link to={issue.link}>확인</Link></div>)}</section>}
 
-    <section className="card auto-panel"><div className="auto-panel-head"><div><h3>자동화 전체</h3><p>자동화 현황에서는 설정을 중복 편집하지 않고 각 관리 화면으로 이동합니다.</p></div><span>{rules.length}개</span></div>
+    <section className="card auto-panel"><div className="auto-panel-head"><div><h3>자동화 전체</h3><p>자동화 현황에서는 설정을 중복 편집하지 않고 각 관리 화면으로 이동합니다.</p></div><span>{rules.length + blogs.length}개</span></div>
       <div className="table-scroll"><table className="data-table auto-table"><thead><tr><th>자동화</th><th>유형</th><th>광고주</th><th>주기</th><th>다음 실행</th><th>상태</th><th></th></tr></thead><tbody>
-        {rules.length === 0 ? <tr><td colSpan={7} className="auto-table-empty">등록된 자동화가 없습니다.</td></tr> : rules.map(r => { const n = nextRunAt(r); return (
+        {rules.length === 0 && blogs.length === 0 ? <tr><td colSpan={7} className="auto-table-empty">등록된 자동화가 없습니다.</td></tr> : null}
+        {blogs.map(b => <tr key={`blog-${b.id}`}><td><b>{b.title}</b></td><td>블로그 발행</td><td>{b.advertiserName || '전체'}</td><td>콘텐츠 제작소{b.platform ? ` · ${b.platform}` : ''}</td><td>{fmtDateTime(new Date(b.publishedAt))} 발행</td><td><span className="auto-state active">발행</span></td><td><a href={studioBlogUrl(b.id)} target="_blank" rel="noopener noreferrer">관리</a></td></tr>)}
+        {rules.map(r => { const n = nextRunAt(r); return (
           <tr key={r.id}><td><b>{r.name}</b></td><td>{typeLabel[r.type] || r.type}</td><td>{r.config?.advertiserName || '전체'}</td><td>{ruleScheduleSummary(r)}</td><td>{n ? fmtDateTime(n) : '-'}</td><td><span className={`auto-state ${r.enabled ? 'active' : 'paused'}`}>{r.enabled ? 'ON' : '일시중지'}</span></td><td><Link to={routeFor[r.type]}>관리</Link></td></tr>
         ); })}
       </tbody></table></div>

@@ -39,7 +39,22 @@ export type AutomationNotification = {
   created_at: string;
 };
 
+/** 콘텐츠 제작소(스튜디오)에서 발행된 블로그 글 - 자동화 현황 타임라인·목록에 함께 표시합니다. */
+export type BlogPublication = {
+  id: string;
+  advertiserId: string | null;
+  advertiserName: string;
+  title: string;
+  platform: string;
+  status: string;
+  publishedUrl: string;
+  publishedAt: string;
+};
+
 export const automationApi = {
+  blogPublications: {
+    list: (days = 30) => apiFetch<{ items: BlogPublication[] }>(`/automation/blog-publications?days=${days}`).then(r => r.items),
+  },
   rules: {
     list: (type?: AutomationRuleType) => apiFetch<{ items: AutomationRule[] }>(`/automation/rules${type ? `?type=${type}` : ''}`).then(r => r.items),
     create: (input: { type: AutomationRuleType; advertiserId?: string; name: string; config: Record<string, any>; enabled?: boolean }) =>

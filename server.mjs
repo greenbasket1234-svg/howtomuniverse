@@ -5849,6 +5849,45 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const rows = await pgPool.query(`SELECT * FROM automation_runs WHERE ${clauses.join(' AND ')} ORDER BY started_at DESC LIMIT 200`, params);
         return sendJson(res, 200, { items: rows.rows });
       }
+      // 콘텐츠 제작소(스튜디오)에서 발행된 블로그 글을 자동화 현황에 보여줍니다.
+      // 스튜디오와 같은 Neon DB·같은 테넌트의 blog_projects를 읽기만 합니다.
+      // 발행 기준: 상태가 '발행(published)'이거나 발행 URL이 입력된 글.
+      // 발행 시각: 스튜디오가 기록한 publishedAt, 없으면 마지막 수정 시각(updated_at).
+      if (req.method === 'GET' && pathname === '/api/automation/blog-publications') {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const days = Math.min(90, Math.max(1, Number(q.get('days')) || 30));
+        const clauses = ['b.tenant_id=$1', `(b.data->>'status' = 'published' OR COALESCE(b.data->>'publishedUrl', '') <> '')`];
+        const params = [tenantId];
+        if (!requester.isOwner && requester.advertiserIds) { params.push(requester.advertiserIds); clauses.push(`b.advertiser_id = ANY($${params.length}::uuid[])`); }
+        params.push(days);
+        try {
+          const rows = await pgPool.query(
+            `SELECT b.id, b.advertiser_id::text AS advertiser_id, b.data, b.updated_at,
+                    COALESCE(NULLIF(b.data->>'publishedAt', '')::timestamptz, b.updated_at) AS published_at,
+                    a.name AS advertiser_name
+               FROM blog_projects b LEFT JOIN advertisers a ON a.id = b.advertiser_id
+              WHERE ${clauses.join(' AND ')}
+                AND COALESCE(NULLIF(b.data->>'publishedAt', '')::timestamptz, b.updated_at) >= now() - ($${params.length}::int * interval '1 day')
+              ORDER BY published_at DESC LIMIT 100`, params);
+          return sendJson(res, 200, { items: rows.rows.map(r => {
+            const d = r.data || {};
+            return {
+              id: r.id,
+              advertiserId: r.advertiser_id,
+              advertiserName: r.advertiser_name || d.advertiserName || '',
+              title: d.selectedTitle || d.primaryKeyword || '제목 미정',
+              platform: d.platform || '',
+              status: d.status || '',
+              publishedUrl: d.publishedUrl || '',
+              publishedAt: r.published_at,
+            };
+          }) });
+        } catch (error) {
+          // blog_projects 테이블이 아직 없는 환경(스튜디오 미배포)이면 빈 목록을 돌려줍니다.
+          if (error?.code === '42P01') return sendJson(res, 200, { items: [] });
+          throw error;
+        }
+      }
       if (req.method === 'GET' && pathname === '/api/automation/notifications') {
         const clauses = ['tenant_id=$1']; const params = [tenantId];
         if (!requester.isOwner && requester.advertiserIds) { params.push([...requester.advertiserIds, null]); clauses.push(`(advertiser_id = ANY($${params.length}::uuid[]) OR advertiser_id IS NULL)`); }
