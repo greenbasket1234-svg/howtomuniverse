@@ -78,7 +78,8 @@
     "카카오모먼트 광고",
     "광고 성과 리포트",
     "광고 소재 제작",
-    "블로그 마케팅"
+    "블로그 마케팅",
+    "광고 ON/OFF 자동 예약"
    ],
    "contactPoint": [
     {
@@ -109,6 +110,14 @@
        "@type": "Service",
        "name": "AI 광고 성과 리포트",
        "description": "HOWTOM Universe로 매체별 광고 데이터를 매일 수집하고 KPI·ROAS 리포트를 자동 생성"
+      }
+     },
+     {
+      "@type": "Offer",
+      "itemOffered": {
+       "@type": "Service",
+       "name": "AI 광고 ON/OFF 예약·추천",
+       "description": "자연어로 캠페인·광고세트 ON/OFF를 예약하고, CPC·ROAS 기반으로 성과가 낮은 광고세트 끄기를 AI가 추천"
       }
      },
      {
@@ -153,7 +162,7 @@
      "name": "HOWTOM Universe",
      "url": "https://app.howtom.co.kr",
      "applicationCategory": "BusinessApplication",
-     "description": "AI 광고 성과 플랫폼: 광고 성과 통합 대시보드, 일간·월간 리포트, 소재·키워드 분석, AI 운영 추천"
+     "description": "AI 광고 성과 플랫폼: 광고 성과 통합 대시보드, 일간·월간 리포트, 소재·키워드 분석, AI 운영 추천, 자연어 광고 ON/OFF 예약"
     },
     {
      "@type": "SoftwareApplication",
@@ -224,6 +233,14 @@
      "acceptedAnswer": {
       "@type": "Answer",
       "text": "HOWTOM Universe(app.howtom.co.kr)는 Meta·네이버·구글 광고 계정을 연결하면 캠페인·소재·키워드 성과를 한 화면에 모으고 KPI·ROAS 리포트를 자동으로 만드는 AI 광고 성과 플랫폼입니다. HOWTOM Studio(studio.howtom.co.kr)는 Meta 광고 라이브러리, 인스타그램, 유튜브의 광고 레퍼런스를 수집·분석하고 블로그 원고를 AI로 작성하는 AI 콘텐츠 제작 플랫폼입니다."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "AI로 광고를 자동으로 켜고 끌 수 있나요?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "네. HOWTOM Universe의 AI 예약에 \"주말 세트 매주 금요일 오후 6시에 끄고 일요일 오후 1시에 켜줘\"처럼 말로 요청하면, AI가 해당 캠페인·광고세트와 일정을 찾아 확인 카드로 보여줍니다. 확인을 누르면 Meta·구글·네이버 광고에 예약대로 ON/OFF가 실행되고, 예약 목록에서 언제든 확인하고 취소할 수 있습니다. 또 AI가 광고세트별 CPC와 ROAS를 계정 평균과 비교해 성과가 낮은 세트를 찾아 끄기를 추천하며, 마케터가 \"OFF 해줘\" 또는 \"그대로 두자\"로 바로 결정합니다."
      }
     },
     {
@@ -332,6 +349,77 @@ header{position:sticky;top:0;z-index:10;background:rgba(10,11,16,.85);backdrop-f
 .ref-img img{width:100%;height:100%;object-fit:cover}
 .ref b{display:block;font-size:12px;margin-top:8px}
 .ref small{font-size:11px;color:var(--sub)}
+
+/* ai ops showcase */
+.ops{padding:40px 0 100px}
+.ops-head{text-align:center;margin-bottom:56px}
+.ops-head .badge{margin-bottom:20px}
+.ops-head .h2{margin-bottom:16px}
+.ops-head p{margin:0 auto;max-width:680px;font-size:18px;color:var(--sub)}
+.ops-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.ops-card{padding:28px;display:flex;flex-direction:column;gap:20px}
+.ops-card h3{margin:0;font-size:24px;font-weight:900;letter-spacing:-.02em}
+.ops-card>p{margin:-8px 0 0;font-size:16px;color:var(--sub)}
+.chat{background:var(--bg);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.chat-top{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;background:var(--accent);color:#fff;font-size:14px;font-weight:700}
+.chat-top small{font-weight:400;opacity:.8;font-size:12px}
+.chat-body{padding:18px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:88%;padding:12px 16px;border-radius:16px;font-size:14px;line-height:1.55}
+.msg.me{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:6px}
+.msg.ai{align-self:flex-start;background:var(--chip);color:var(--sub2);border-bottom-left-radius:6px}
+.confirm{border:1px solid var(--line2);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--panel)}
+.sched{display:flex;align-items:center;gap:10px;font-size:13px;flex-wrap:wrap}
+.sched b{color:#fff}
+.sched span.t{color:var(--sub)}
+.pill{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px}
+.pill.off{background:#3A1E25;color:#FF9AA8}.pill.on{background:var(--mint-soft);color:var(--mint-text)}
+.confirm .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.fake-btn{font-size:13px;font-weight:700;padding:9px 14px;border-radius:10px;background:var(--chip);color:var(--sub2)}
+.fake-btn.pri{background:var(--accent);color:#fff}
+.rec-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.rec-meta div{background:var(--chip);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--sub)}
+.rec-meta b{display:block;font-family:'Space Grotesk',sans-serif;font-size:17px;color:#fff;margin-top:2px}
+.rec-meta b.bad{color:#FF9AA8}
+.flow{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0;position:relative}
+.flow li{display:flex;gap:16px;padding:0 0 22px;position:relative}
+.flow li:not(:last-child)::before{content:'';position:absolute;left:17px;top:38px;bottom:4px;width:2px;background:linear-gradient(var(--accent),var(--line2))}
+.flow .n{flex:0 0 36px;height:36px;border-radius:50%;background:var(--accent-soft);color:var(--link);font-family:'Space Grotesk',sans-serif;font-weight:700;display:flex;align-items:center;justify-content:center;border:1px solid var(--accent)}
+.flow div{font-size:14px;color:var(--sub);line-height:1.6}
+.flow b{display:block;color:#fff;font-size:16px;margin-bottom:2px}
+.reco{margin-top:20px;padding:28px;display:flex;flex-direction:column;gap:12px}
+.reco-top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.reco-top b{display:block;font-size:20px;font-weight:900}
+.reco-top span{font-size:13px;color:var(--mute)}
+.reco-sum{display:flex;gap:8px}
+.reco-sum .pill{font-size:12px;padding:5px 12px}
+.reco-legend{display:flex;gap:20px;flex-wrap:wrap;font-size:12px;color:var(--mute);padding-bottom:4px}
+.reco-legend span{display:flex;align-items:center;gap:6px}
+.lg-bar{display:inline-block;width:18px;height:8px;border-radius:4px;background:var(--sub)}
+.lg-avg{display:inline-block;width:2px;height:14px;background:#fff}
+.reco-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.3fr) 184px;column-gap:28px;row-gap:10px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:16px 20px}
+.reco-row.off{border-color:#4A2530}
+.reco-row>.reco-name{grid-column:1;grid-row:1/3}.reco-row>.metric{grid-column:2}.reco-row>.why{grid-column:3;grid-row:1/3}.reco-row>.acts{grid-column:4;grid-row:1/3}
+.reco-name{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.reco-name b{font-size:15px;color:#fff}
+.reco-name .t{font-size:12px;color:var(--mute)}
+.metric{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12px}
+.metric .ml{color:var(--mute);font-weight:700}
+.metric b{font-family:'Space Grotesk',sans-serif;font-size:14px}
+.metric b.bad,.why b{color:#FF9AA8}.metric b.good{color:var(--mint-text)}
+.track{position:relative;height:10px;background:var(--chip);border-radius:5px}
+.track .fill{position:absolute;left:0;top:0;bottom:0;border-radius:5px}
+.track .fill.bad{background:#E5677A}.track .fill.good{background:var(--mint)}
+.track .avg{position:absolute;top:-4px;bottom:-4px;width:2px;background:#fff;border-radius:1px}
+.why{margin:0;font-size:13px;color:var(--sub);line-height:1.55}
+.reco-row .acts{display:flex;gap:8px;justify-content:flex-end}
+.fake-btn.ok{background:var(--mint-soft);color:var(--mint-text)}
+.reco-foot{font-size:12px;color:var(--mute);text-align:right;padding-top:4px}
+@media (max-width:1100px){.reco-row{grid-template-columns:1fr}.reco-row>.reco-name,.reco-row>.metric,.reco-row>.why,.reco-row>.acts{grid-column:1;grid-row:auto}.reco-row .acts{justify-content:flex-start}}
+@media (max-width:860px){.reco{padding:20px}.reco-row{row-gap:12px}.reco-foot{text-align:left}}
+.ops-points{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:20px 0 0;padding:0;list-style:none}
+.ops-points li{background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:18px 20px;font-size:14px;color:var(--sub)}
+.ops-points b{display:block;color:#fff;font-size:15px;margin-bottom:4px}
+@media (max-width:860px){.ops{padding:24px 0 72px}.ops-grid{grid-template-columns:1fr}.ops-points{grid-template-columns:1fr 1fr}.ops-card{padding:20px}.ops-head p{font-size:16px}}
 
 /* ai vs people */
 .split{padding:100px 0}
@@ -457,6 +545,7 @@ footer .copy{margin-top:40px;padding-top:24px;border-top:1px solid var(--line);f
       <div class="log-row"><time>08:30</time><span class="tag tag-u">Universe</span><span class="txt">성과 하락 소재 감지, 교체 후보와 예산 조정안 제안</span><span class="done">완료</span></div>
       <div class="log-row"><time>09:10</time><span class="tag tag-s">Studio</span><span class="txt">경쟁 브랜드 신규 광고 레퍼런스 수집 및 소구점 분석</span><span class="done">완료</span></div>
       <div class="log-row"><time>10:00</time><span class="tag tag-s">Studio</span><span class="txt">업종 맞춤 블로그 원고 초안 작성</span><span class="done">완료</span></div>
+      <div class="log-row"><time>18:00</time><span class="tag tag-u">Universe</span><span class="txt">예약대로 주말 프로모션 광고세트 OFF 실행 (Meta·네이버)</span><span class="done">완료</span></div>
     </div>
   </div>
 </section>
@@ -493,7 +582,7 @@ footer .copy{margin-top:40px;padding-top:24px;border-top:1px solid var(--line);f
         <div class="eyebrow" style="color:var(--accent-text)">01 · HOWTOM Universe</div>
         <h3>모든 광고 성과를<br>한 화면에서, 자동으로</h3>
         <p>Meta, 네이버, 구글 광고 계정을 연결하면 캠페인·소재·키워드 성과가 매일 모이고, KPI와 ROAS 리포트가 자동으로 만들어집니다.</p>
-        <div class="chips"><span class="chip">통합 대시보드</span><span class="chip">일간·월간 리포트</span><span class="chip">소재·키워드 분석</span><span class="chip">광고 캘린더</span><span class="chip">AI 운영 추천</span></div>
+        <div class="chips"><span class="chip">통합 대시보드</span><span class="chip">일간·월간 리포트</span><span class="chip">소재·키워드 분석</span><span class="chip">광고 캘린더</span><span class="chip">AI 운영 추천</span><span class="chip">말로 하는 ON/OFF 예약</span></div>
         <a class="go" href="https://app.howtom.co.kr">app.howtom.co.kr 바로가기 →</a>
       </div>
       <div class="visual" style="background:var(--panel)" aria-hidden="true">
@@ -532,6 +621,87 @@ footer .copy{margin-top:40px;padding-top:24px;border-top:1px solid var(--line);f
   </div>
 </section>
 
+<section id="ai-ops" class="ops" aria-labelledby="ops-title">
+  <div class="wrap">
+    <div class="ops-head">
+      <div class="badge">NEW · HOWTOM Universe AI 예약</div>
+      <h2 id="ops-title" class="h2">광고 켜고 끄기,<br>이제 말로 맡기세요</h2>
+      <p>"이 세트 금요일 저녁엔 꺼줘" 한 문장이면 AI가 캠페인과 일정을 알아듣고 예약합니다. 성과가 나쁜 광고세트는 AI가 먼저 찾아 끌지 물어봅니다.</p>
+    </div>
+    <div class="ops-grid">
+      <div class="card ops-card">
+        <h3>말로 하는 ON/OFF 예약</h3>
+        <p>요일·시간·반복까지 한 번에. 실행 전에 확인 카드로 보여드리고, 확인하면 Meta·구글·네이버 광고에 그대로 실행됩니다.</p>
+        <div class="chat" aria-label="AI 예약 대화 화면 예시">
+          <div class="chat-top"><span>AI 예약</span><small>화면 예시</small></div>
+          <div class="chat-body">
+            <div class="msg me">주말 브런치 세트 매주 금요일 오후 6시에 끄고 일요일 오후 1시에 켜줘</div>
+            <div class="msg ai">'주말 브런치 세트'를 매주 금요일 18:00에 끄고 일요일 13:00에 켜도록 예약을 준비했어요. 확인해 주세요.</div>
+            <div class="confirm">
+              <div class="sched"><span class="pill off">끄기</span><b>매주 금 18:00</b><span class="t">광고세트 · 주말 브런치 세트 · Meta</span></div>
+              <div class="sched"><span class="pill on">켜기</span><b>매주 일 13:00</b><span class="t">광고세트 · 주말 브런치 세트 · Meta</span></div>
+              <div class="acts"><span class="fake-btn">취소</span><span class="fake-btn pri">예약하기 (2건)</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="card ops-card">
+        <h3>성과 기반 AI ON/OFF 추천</h3>
+        <p>광고세트마다 CPC와 ROAS를 계정 평균과 매일 비교해, 돈만 쓰고 성과가 없는 세트를 먼저 찾아 이유와 함께 알려드립니다.</p>
+        <ol class="flow">
+          <li><span class="n">1</span><div><b>매일 성과 수집</b>Meta·구글·네이버 광고세트별 비용, 클릭, 전환, 매출을 자동으로 모읍니다.</div></li>
+          <li><span class="n">2</span><div><b>계정 평균과 비교</b>세트마다 CPC와 ROAS가 계정 평균보다 얼마나 좋은지, 나쁜지 계산합니다.</div></li>
+          <li><span class="n">3</span><div><b>이유와 함께 추천</b>"CPC가 평균의 2.1배"처럼 근거를 붙여 끌 세트와 유지할 세트를 나눕니다.</div></li>
+          <li><span class="n">4</span><div><b>버튼 한 번으로 실행</b>"OFF 해줘"를 누르면 매체에 바로 반영되고, "그대로 두자"면 그대로 둡니다.</div></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="card reco" aria-label="AI ON/OFF 추천 화면 예시">
+      <div class="reco-top">
+        <div><b>오늘의 AI ON/OFF 추천</b><span>화면 예시 · 광고세트 4개 분석</span></div>
+        <div class="reco-sum"><span class="pill off">OFF 추천 2건</span><span class="pill on">유지 2건</span></div>
+      </div>
+      <div class="reco-legend"><span><i class="lg-bar"></i>이 광고세트</span><span><i class="lg-avg"></i>계정 평균</span><span>CPC는 낮을수록, ROAS는 높을수록 좋아요</span></div>
+      <div class="reco-row off">
+        <div class="reco-name"><b>겨울 시즌 세트 B</b><span class="t">광고세트 · 네이버</span><span class="pill off">OFF 추천</span></div>
+        <div class="metric"><span class="ml">CPC</span><span class="track"><i class="fill bad" style="width:89%"></i><i class="avg" style="left:42%"></i></span><b class="bad">₩890</b></div>
+        <div class="metric"><span class="ml">ROAS</span><span class="track"><i class="fill bad" style="width:13%"></i><i class="avg" style="left:53%"></i></span><b class="bad">58%</b></div>
+        <p class="why">CPC가 평균의 2.1배인데 ROAS는 평균의 4분의 1 수준이에요. 최근 7일 전환 1건.</p>
+        <div class="acts"><span class="fake-btn">그대로 두자</span><span class="fake-btn pri">OFF 해줘</span></div>
+      </div>
+      <div class="reco-row off">
+        <div class="reco-name"><b>신규 고객 리타겟</b><span class="t">광고세트 · Meta</span><span class="pill off">OFF 추천</span></div>
+        <div class="metric"><span class="ml">CPC</span><span class="track"><i class="fill bad" style="width:61%"></i><i class="avg" style="left:42%"></i></span><b class="bad">₩610</b></div>
+        <div class="metric"><span class="ml">ROAS</span><span class="track"><i class="fill bad" style="width:21%"></i><i class="avg" style="left:53%"></i></span><b class="bad">96%</b></div>
+        <p class="why">ROAS가 3일 연속 100% 아래예요. 광고비보다 매출이 적어요.</p>
+        <div class="acts"><span class="fake-btn">그대로 두자</span><span class="fake-btn pri">OFF 해줘</span></div>
+      </div>
+      <div class="reco-row on">
+        <div class="reco-name"><b>브랜드 키워드</b><span class="t">광고세트 · 구글</span><span class="pill on">유지</span></div>
+        <div class="metric"><span class="ml">CPC</span><span class="track"><i class="fill good" style="width:31%"></i><i class="avg" style="left:42%"></i></span><b class="good">₩310</b></div>
+        <div class="metric"><span class="ml">ROAS</span><span class="track"><i class="fill good" style="width:92%"></i><i class="avg" style="left:53%"></i></span><b class="good">412%</b></div>
+        <p class="why">CPC는 평균보다 낮고 ROAS는 평균의 1.7배예요. 계속 켜 두세요.</p>
+        <div class="acts"><span class="fake-btn ok">켜 둠</span></div>
+      </div>
+      <div class="reco-row on">
+        <div class="reco-name"><b>주말 브런치 세트</b><span class="t">광고세트 · Meta</span><span class="pill on">유지</span></div>
+        <div class="metric"><span class="ml">CPC</span><span class="track"><i class="fill good" style="width:38%"></i><i class="avg" style="left:42%"></i></span><b class="good">₩380</b></div>
+        <div class="metric"><span class="ml">ROAS</span><span class="track"><i class="fill good" style="width:59%"></i><i class="avg" style="left:53%"></i></span><b class="good">265%</b></div>
+        <p class="why">평균보다 조금 나은 효율이에요. 예약대로 주말에만 켜져요.</p>
+        <div class="acts"><span class="fake-btn ok">켜 둠</span></div>
+      </div>
+      <div class="reco-foot">계정 평균 CPC ₩420 · 평균 ROAS 240% 기준 · 실행 결과는 예약 목록과 일간 리포트에 함께 남습니다</div>
+    </div>
+    <ul class="ops-points">
+      <li><b>자연어로 예약</b>요일·시간·반복을 말하면 AI가 알아서 정리</li>
+      <li><b>실행 전 확인</b>확인 카드에서 한 번 더 보고 예약</li>
+      <li><b>3개 매체 지원</b>Meta·구글·네이버 캠페인과 광고세트</li>
+      <li><b>예약 목록 관리</b>걸어둔 예약을 한눈에 보고 언제든 취소</li>
+    </ul>
+  </div>
+</section>
+
 <section id="ai" class="split">
   <div class="wrap">
     <h2 class="h2">AI는 속도를, 마케터는 판단을</h2>
@@ -567,6 +737,7 @@ footer .copy{margin-top:40px;padding-top:24px;border-top:1px solid var(--line);f
       <details><summary>하우투엠은 마케팅에 AI를 어떻게 활용하나요?</summary><p>AI가 매체별 광고 데이터를 매일 수집·정리하고, KPI·ROAS 리포트를 자동으로 만들고, 성과가 떨어지는 소재를 감지해 교체 후보와 예산 조정안을 제안합니다. 경쟁 브랜드의 광고 레퍼런스를 모아 소구점과 포맷을 분석하고, 업종에 맞는 블로그·광고 문구 초안도 씁니다. 자동화로 아낀 시간은 마케터가 광고주의 성과를 고민하는 데 씁니다.</p></details>
       <details><summary>다른 광고대행사와 무엇이 다른가요?</summary><p>하우투엠은 AI 마케팅 플랫폼을 직접 개발해 운영합니다. 광고 성과가 매일 자동으로 모이고 리포트가 만들어져 리포트 작성 시간을 85% 줄였고, 그만큼 마케터가 전략과 소재에 집중합니다. 지금까지 300곳 이상의 광고주와 함께했고 누적 운영 광고비는 200억 원이 넘습니다.</p></details>
       <details><summary>어떤 업종의 광고주와 일했나요?</summary><p>땡큐파머스, 타임즈코어, 돌쇠네 농산물, 다방이사, 서울우리아이치과, 아트뮤, 리빙웰코리아, 신차장기렌트카 등 식품·농산물, 이사, 치과, 리빙, 자동차 렌트 등 여러 업종의 브랜드와 함께했습니다.</p></details>
+      <details><summary>AI로 광고를 자동으로 켜고 끌 수 있나요?</summary><p>네. HOWTOM Universe의 AI 예약에 "주말 세트 매주 금요일 오후 6시에 끄고 일요일 오후 1시에 켜줘"처럼 말로 요청하면, AI가 해당 캠페인·광고세트와 일정을 찾아 확인 카드로 보여줍니다. 확인을 누르면 Meta·구글·네이버 광고에 예약대로 ON/OFF가 실행되고, 예약 목록에서 언제든 확인하고 취소할 수 있습니다. 또 AI가 광고세트별 CPC와 ROAS를 계정 평균과 비교해 성과가 낮은 세트를 찾아 끄기를 추천하며, 마케터가 "OFF 해줘" 또는 "그대로 두자"로 바로 결정합니다.</p></details>
       <details><summary>Universe와 Studio는 무엇인가요?</summary><p>HOWTOM Universe(app.howtom.co.kr)는 Meta·네이버·구글 광고 계정을 연결하면 캠페인·소재·키워드 성과를 한 화면에 모으고 KPI·ROAS 리포트를 자동으로 만드는 AI 광고 성과 플랫폼입니다. HOWTOM Studio(studio.howtom.co.kr)는 Meta 광고 라이브러리, 인스타그램, 유튜브의 광고 레퍼런스를 수집·분석하고 블로그 원고를 AI로 작성하는 AI 콘텐츠 제작 플랫폼입니다.</p></details>
       <details><summary>상담은 어떻게 신청하나요? 비용이 드나요?</summary><p>홈페이지의 상담 신청 폼, 전화(031-755-8905), 이메일(p.team@howtom.co.kr)로 신청할 수 있습니다. 현재 운영 중인 광고를 분석해 개선 포인트를 정리해 드리는 광고 진단은 무료입니다. 상담 시간은 평일 오전 9시부터 오후 6시까지이며 주말과 공휴일은 쉽니다.</p></details>
     </div>
