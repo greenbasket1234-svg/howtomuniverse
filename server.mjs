@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { buildReferenceConnectors } from './lib/referenceConnectors.mjs';
 import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
 import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser } from './lib/authHelpers.mjs';
+import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
 // 안전장치를 둡니다. 개별 요청 핸들러에서 이미 잡히지 않은 예외만 여기서 잡습니다.
@@ -7358,7 +7359,7 @@ async function runScheduledSyncForAllAccounts(days = 3) {
  * trigger는 'scheduled'(서버 스케줄러가 예약 시각에 자동 실행) 또는 'manual'(사용자가
  * 화면에서 "지금 실행" 버튼을 눌러 즉시 실행)입니다.
  */
-async function runAutomationRule(rule, trigger) {
+async function runAutomationRule(rule, trigger, meta = null) {
   const tenantId = rule.tenant_id;
   const runInsert = await pgPool.query(
     `INSERT INTO automation_runs (tenant_id, rule_id, rule_type, rule_name, advertiser_id, trigger, status) VALUES ($1,$2,$3,$4,$5,$6,'running') RETURNING id`,
@@ -7382,7 +7383,9 @@ async function runAutomationRule(rule, trigger) {
     } else {
       throw new Error(`알 수 없는 자동화 유형: ${rule.type}`);
     }
-    await pgPool.query(`UPDATE automation_runs SET status='success', result=$2, finished_at=now() WHERE id=$1`, [runId, JSON.stringify(result || {})]);
+    // meta: 예약 시각(scheduledFor)과 늦게 실행된 분(lateMinutes)을 실행 기록에 함께 남깁니다.
+    const stored = meta ? { ...(result && typeof result === 'object' ? result : { value: result }), ...meta } : (result || {});
+    await pgPool.query(`UPDATE automation_runs SET status='success', result=$2, finished_at=now() WHERE id=$1`, [runId, JSON.stringify(stored)]);
     await pgPool.query(`UPDATE automation_rules SET last_run_at=now() WHERE id=$1`, [rule.id]);
     // 1회성(once) 예약은 정해진 시각에 실제로 실행되고 나면 목적을 다한 것이므로, 자동으로
     // 중지 처리해서 "이미 실행 완료됨"이 명확히 보이게 합니다(수동 "지금 실행" 테스트는 제외).
@@ -7482,6 +7485,21 @@ async function runCampaignAutomationRule(rule) {
  * 지원합니다. 같은 분에 중복 실행되지 않도록 규칙별 lastAutomationRunKey로 막습니다.
  */
 const lastAutomationRunKeys = new Map();
+
+/** 1회 예약이 너무 늦어 실행하지 않은 경우: 실패로 기록해 화면(실패·실행 기록)에 보이게 하고, 규칙을 끕니다. */
+async function recordMissedCampaignRule(rule, at) {
+  const cfg = rule.config || {};
+  const what = cfg.action === 'on' ? '켜기' : cfg.action === 'off' ? '끄기' : '예약';
+  const message = `예약 시각(${cfg.date} ${cfg.time}, 한국 시간)을 놓쳐 ${what}를 실행하지 않았습니다. 지금 상태를 확인하고 필요하면 직접 켜거나 꺼 주세요.`;
+  await pgPool.query(
+    `INSERT INTO automation_runs (tenant_id, rule_id, rule_type, rule_name, advertiser_id, trigger, status, error, result, finished_at)
+     VALUES ($1,$2,$3,$4,$5,'scheduled','failed',$6,$7,now())`,
+    [rule.tenant_id, rule.id, rule.type, rule.name, rule.advertiser_id, message, JSON.stringify({ missed: true, scheduledFor: at.toISOString() })]
+  );
+  await pgPool.query(`UPDATE automation_rules SET enabled=false, last_run_at=now() WHERE id=$1 AND enabled=true`, [rule.id]);
+  console.warn(`[AI 자동화] 놓친 1회 예약을 실패로 기록하고 껐습니다(${rule.id}, 예약 ${at.toISOString()}).`);
+}
+
 function scheduleAutomationRules() {
   setInterval(async () => {
     if (!pgPool) return;
@@ -7493,7 +7511,7 @@ function scheduleAutomationRules() {
       const weekday = weekdayMap[get('weekday')];
       const dateKey = `${get('year')}-${get('month')}-${get('day')}-${hour}-${minute}`;
       const timeNow = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-      const todayDateStr = `${get('year')}-${get('month')}-${get('day')}`;
+      const nowDate = new Date();
 
       // 정기 실행: enabled=true인 규칙만 조회하되, 해당 테넌트가 활성 상태인지도 확인합니다.
       // 직원 권한 회수·계정 정지 후에도 정기 실행이 계속되지 않도록, 규칙별 소유 광고주의
@@ -7503,6 +7521,7 @@ function scheduleAutomationRules() {
         if (lastAutomationRunKeys.get(rule.id) === dateKey) continue; // 이 분에 이미 처리함
         const cfg = rule.config || {};
         let due = false;
+        let campaignMeta = null;
         if (rule.type === 'ad-copy') {
           if (cfg.cadence === 'monthly' && cfg.dayOfMonth === dayOfMonth && cfg.time === timeNow) due = true;
           if (cfg.cadence === 'weekly' && cfg.weekday === weekday && cfg.time === timeNow) due = true;
@@ -7510,15 +7529,27 @@ function scheduleAutomationRules() {
           // 알림 조건은 예약 시각이 아니라 "주기적으로 계속 감시"하는 성격이라, 정각(0분)마다 재확인합니다.
           if (minute === 0) due = true;
         } else if (rule.type === 'campaign') {
-          // 캠페인/소재 ON/OFF는 once(1회, 특정 날짜)/daily(매일)/weekly(매주, 여러 요일 지정 가능)/monthly(매월) 중 하나로 지정합니다.
-          const weekdays = Array.isArray(cfg.weekdays) ? cfg.weekdays : (cfg.weekday !== undefined ? [cfg.weekday] : []);
-          if (cfg.cadence === 'once' && cfg.date === todayDateStr && cfg.time === timeNow) due = true;
-          if (cfg.cadence === 'daily' && cfg.time === timeNow) due = true;
-          if (cfg.cadence === 'weekly' && weekdays.includes(weekday) && cfg.time === timeNow) due = true;
-          if (cfg.cadence === 'monthly' && cfg.dayOfMonth === dayOfMonth && cfg.time === timeNow) due = true;
+          // 캠페인/소재 ON/OFF는 once/daily/weekly/monthly 중 하나입니다. 정확히 그 1분에만 실행하면
+          // 서버 재시작·DB 대기 등으로 그 1분을 놓쳤을 때 영영 실행되지 않으므로(2026-12-11 실제 발생),
+          // "가장 최근 예약 시각 이후 아직 실행 안 됨"이면 늦게라도 실행합니다(3시간까지).
+          const decision = campaignRuleDecision(rule, nowDate);
+          if (decision.action === 'skip') continue;
+          const occurrenceKey = `campaign@${decision.at.toISOString()}`;
+          if (lastAutomationRunKeys.get(rule.id) === occurrenceKey) continue; // 이 예약 시각은 이미 처리 중/처리함
+          lastAutomationRunKeys.set(rule.id, occurrenceKey);
+          if (decision.action === 'missed') {
+            await recordMissedCampaignRule(rule, decision.at).catch(error => {
+              lastAutomationRunKeys.delete(rule.id); // 기록에 실패하면 다음 확인 때 다시 시도합니다.
+              console.error(`[AI 자동화] 놓친 예약 기록 실패(${rule.id}):`, error?.message || error);
+            });
+            continue;
+          }
+          campaignMeta = { scheduledFor: decision.at.toISOString(), lateMinutes: decision.lateMinutes };
+          if (decision.lateMinutes > 0) console.log(`[AI 자동화] 예약 시각을 ${decision.lateMinutes}분 놓친 규칙을 지금 실행합니다(${rule.id}).`);
+          due = true;
         }
         if (!due) continue;
-        lastAutomationRunKeys.set(rule.id, dateKey);
+        if (rule.type !== 'campaign') lastAutomationRunKeys.set(rule.id, dateKey);
         // 광고주 계정이 정지됐으면 정기 실행을 건너뜁니다(권한 회수 후 잔존 실행 방지).
         if (rule.advertiser_id) {
           const advCheck = await pgPool.query(`SELECT status FROM advertisers WHERE id=$1 AND tenant_id=$2`, [rule.advertiser_id, rule.tenant_id]).catch(() => ({ rows: [] }));
@@ -7527,7 +7558,12 @@ function scheduleAutomationRules() {
             continue;
           }
         }
-        runAutomationRule(rule, 'scheduled').catch(error => console.error(`[AI 자동화] 규칙 실행 실패(${rule.id}):`, error?.message || error));
+        runAutomationRule(rule, 'scheduled', campaignMeta).catch(error => {
+          // 캠페인 예약은 실행 기록조차 못 남긴 실패(예: DB 연결 대기 시간 초과)면 다음 확인 때 다시 시도합니다.
+          // 매체 API 실패처럼 실행 기록이 남은 경우엔 last_run_at이 갱신돼 다시 실행하지 않습니다.
+          if (rule.type === 'campaign') lastAutomationRunKeys.delete(rule.id);
+          console.error(`[AI 자동화] 규칙 실행 실패(${rule.id}):`, error?.message || error);
+        });
       }
     } catch (error) {
       console.error('[AI 자동화] 스케줄러 오류:', error?.message || error);
