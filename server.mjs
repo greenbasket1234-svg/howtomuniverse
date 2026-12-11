@@ -4301,6 +4301,12 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
                 synced.push({ label, campaigns: campaignRows.length, ads, adSpend, campaignSpend: scopedCampaignSpend });
               }
             })(), 60_000, label);
+            // 오늘치 동기화에 성공한 계정은 '마지막 동기화' 시각도 지금으로 갱신합니다(대시보드 배지가 이 값을 읽음).
+            // 행 개수(last_row_count)는 전체 기간 동기화 결과라 건드리지 않습니다.
+            if (synced.some(s => s.label === label)) {
+              await pgPool.query(`UPDATE media_accounts SET last_synced_at = now() WHERE tenant_id=$1 AND advertiser_id=$2 AND channel=$3`, [tenantId, advertiserId, channel])
+                .catch(err => console.error(`[오늘 동기화] ${label} 동기화 시각 기록 실패:`, err?.message || err));
+            }
           } catch (error) {
             failed.push({ label, error: error instanceof Error ? error.message : String(error) });
             console.error(`[오늘 동기화 실패] ${label}:`, error?.message || error);

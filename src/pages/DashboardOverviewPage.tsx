@@ -154,6 +154,18 @@ export function DashboardOverviewPage(){
     return base;
   },[selectedId,filterValue,liveReports,salesActive]);
   const allDates=useMemo(()=>Array.from(new Set(selectedReports.flatMap(r=>datesOf(r.data)))).sort(),[selectedReports]);
+  // '마지막 동기화' 배지: 예전엔 02:47로 고정된 문구였습니다. 지금 화면에 보이는 광고주의 매체 계정 중
+  // 가장 최근에 실제로 동기화된 시각(자동 동기화·캠페인 관리 동기화 버튼·매체 계정 연동 수동 동기화 모두 반영)을 한국 시간으로 보여줍니다.
+  const lastSync=useMemo(()=>{
+    const ids=new Set(selectedReports.map(r=>String(r.config.brandId)));
+    const conns=(dailyMetrics.meta?.connections||[]).filter(c=>c.lastSyncedAt&&ids.has(String(c.advertiserId)));
+    const latest=conns.reduce<number>((m,c)=>Math.max(m,Date.parse(c.lastSyncedAt as string)||0),0);
+    if(!latest)return {label:dailyMetrics.loading||advertisers.length===0?'확인 중':'기록 없음',title:'아직 동기화된 매체 계정이 없습니다.'};
+    const kst=(t:number)=>new Date(t+9*3600*1000).toISOString();
+    const iso=kst(latest);const sameDay=iso.slice(0,10)===kst(Date.now()).slice(0,10);
+    const label=sameDay?iso.slice(11,16):`${iso.slice(5,10).replace('-','/')} ${iso.slice(11,16)}`;
+    return {label,title:`${iso.slice(0,10)} ${iso.slice(11,16)} (한국 시간) · 표시 중인 광고주 매체 계정 ${conns.length}개 중 가장 최근 동기화 시각`};
+  },[selectedReports,dailyMetrics.meta,dailyMetrics.loading,advertisers.length]);
 
   const [modal,setModal]=useState<{title:string;body:React.ReactNode}|null>(null);
   const [mode,setModeState]=useState<'media'|'account'|'period'>('media');
@@ -405,7 +417,7 @@ export function DashboardOverviewPage(){
     <header className="dashboard-v2-header">
       <div><span className="eyebrow">OVERVIEW</span><h1>전체 대시보드</h1><p>광고주와 매체의 핵심 성과, 예산, 위험 신호를 한 화면에서 관리합니다.</p></div>
       <div className="dashboard-header-actions">
-        <div className="sync-status"><i/> 마지막 동기화 02:47</div>
+        <div className="sync-status" title={lastSync.title}><i/> 마지막 동기화 {lastSync.label}</div>
       </div>
     </header>
 
