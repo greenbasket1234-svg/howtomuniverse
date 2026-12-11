@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-11-studio-access-by-menu-check',
+    date: '2026-12-11', time: '15:20', type: '수정', area: '광고주 · 계약·구독 / 콘텐츠 스튜디오',
+    title: "'콘텐츠 제작소' 메뉴를 체크한 광고주는 Studio에 로그인할 수 있음",
+    details: [
+      "예전엔 Studio 로그인이 구독 상품명(CONTENT PRO)만 보고 판정해서, 계약·구독에서 '콘텐츠 제작소' 메뉴를 체크해도 상품이 '미설정'이면 \"CONTENT PRO 구독에서 이용할 수 있습니다\"로 막혔습니다.",
+      "이제 상품이 CONTENT PRO이거나, '광고주에게 보여줄 메뉴'에서 콘텐츠 제작소를 체크해 저장한 광고주는 Studio 로그인·브랜드 목록이 열립니다.",
+      "'적용할 상품' 목록이 비어 있으면 관리자 > 구독 상품 관리에 상품이 하나도 없다는 뜻이므로, 그 안내 문구를 목록 아래에 보여줍니다.",
+    ],
+  },
+  {
     id: '2026-12-11-blog-autopost-verified-banner',
     date: '2026-12-11', time: '14:35', type: '개선', area: '콘텐츠 스튜디오 · 블로그 제작',
     title: '초안 생성이 성공하면 "연결 미확인" 배너가 자동으로 "연결 정상"으로 바뀜',
