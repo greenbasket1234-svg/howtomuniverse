@@ -2886,6 +2886,30 @@ function hasPermission(user, key) {
   return Boolean(user && (user.isOwner || (user.permissionKeys && user.permissionKeys.includes(key))));
 }
 // canAccessAdvertiser → lib/authHelpers.mjs 에서 import됩니다.
+
+/**
+ * 캠페인·세트 관리 화면에서 넘어온 광고주 ID로 접근 권한을 확인합니다.
+ * 같은 광고계정(매체 계정 ID)이 광고주 두 곳에 연결돼 있으면(예: 같은 이름 광고주가 중복 등록),
+ * 목록 화면은 다른 쪽 광고주 ID를 넘길 수 있습니다. 그때는 요청한 사람이 접근 가능한 광고주 중
+ * 같은 매체 계정이 연결된 곳으로 바꿔서 처리합니다(같은 광고계정을 다룰 권한이 이미 있다는 뜻이므로 안전).
+ * 접근 가능한 곳이 없으면 null.
+ */
+async function resolveCampaignAdvertiserId(requester, advertiserId, channel) {
+  if (canAccessAdvertiser(requester, advertiserId)) return advertiserId;
+  if (!pgPool || !advertiserId || !channel) return null;
+  const tenantId = await getCurrentTenantId();
+  const r = await pgPool.query(
+    `SELECT DISTINCT m2.advertiser_id::text AS id
+       FROM media_accounts m1
+       JOIN media_accounts m2 ON m2.tenant_id = m1.tenant_id AND m2.channel = m1.channel AND m2.account_id = m1.account_id AND m2.status = 'connected'
+      WHERE m1.tenant_id = $1 AND m1.advertiser_id::text = $2 AND m1.channel = $3 AND m1.account_id IS NOT NULL AND m1.account_id <> ''`,
+    [tenantId, advertiserId, channel]
+  ).catch(() => ({ rows: [] }));
+  const alt = r.rows.map(x => x.id).find(id => id !== advertiserId && canAccessAdvertiser(requester, id));
+  if (alt) console.warn(`[campaign-access] 광고주 ${advertiserId} 대신 같은 ${channel} 계정이 연결된 ${alt}로 처리합니다(요청자 ${requester?.id}).`);
+  return alt || null;
+}
+const CAMPAIGN_ACCESS_DENIED = '이 광고주에 접근할 권한이 없습니다. 다른 탭에서 다른 계정으로 로그인했다면 이 화면을 새로고침해 주세요.';
 function denyUnlessPermitted(res, user, key) {
   if (hasPermission(user, key)) return false;
   sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다.' });
@@ -4993,9 +5017,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const q = new URL(req.url, 'http://x').searchParams;
       const campaignId = cleanText(q.get('campaignId') || '', 120);
       const channel = cleanText(q.get('channel') || '', 20);
-      const advertiserId = cleanText(q.get('advertiserId') || '', 120);
-      if (!campaignId || !channel || !advertiserId) return sendJson(res, 400, { error: 'campaignId, channel, advertiserId가 필요합니다.' });
-      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+      const requestedAdvertiserId = cleanText(q.get('advertiserId') || '', 120);
+      if (!campaignId || !channel || !requestedAdvertiserId) return sendJson(res, 400, { error: 'campaignId, channel, advertiserId가 필요합니다.' });
+      const advertiserId = await resolveCampaignAdvertiserId(requester, requestedAdvertiserId, channel);
+      if (!advertiserId) return sendJson(res, 403, { error: CAMPAIGN_ACCESS_DENIED });
       // 선택 기간(from~to)의 세트별 성과를 붙입니다. DB 전송량을 줄이려고 원본 행이 아니라
       // 세트별 합계(GROUP BY)만 받아옵니다 - 세트 수만큼의 행만 오갑니다.
       const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') || '') ? q.get('from') : '';
@@ -6889,7 +6914,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           } catch (error) { console.error('[campaigns] 구글 캠페인 조회 실패:', error?.message || error); }
         }
       }
-      return sendJson(res, 200, activeOnly ? campaigns.filter(c => c.status !== 'off') : campaigns);
+      // 같은 광고계정이 광고주 두 곳에 연결돼 있으면 같은 캠페인이 두 번 나옵니다 - 한 번만 남깁니다.
+      const seenCampaigns = new Set();
+      const uniqueCampaigns = campaigns.filter(c => { const k = `${c.platform}~${c.id}`; if (seenCampaigns.has(k)) return false; seenCampaigns.add(k); return true; });
+      return sendJson(res, 200, activeOnly ? uniqueCampaigns.filter(c => c.status !== 'off') : uniqueCampaigns);
     }
 
     // ── AI 채팅 예약: 말로 쓴 요청을 예약 후보로 해석만 합니다(저장·실행은 하지 않음) ──────
@@ -6932,10 +6960,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const targetId = cleanText(body.id || '', 120);
       const targetType = ['adset', 'creative', 'keyword'].includes(body.targetType) ? body.targetType : 'campaign';
       const channel = cleanText(body.channel || '', 20);
-      const advertiserId = cleanText(body.advertiserId || '', 120);
+      let advertiserId = cleanText(body.advertiserId || '', 120);
       const targetStatus = body.status === 'on' ? 'on' : body.status === 'off' ? 'off' : '';
       if (!targetId || !channel || !advertiserId || !targetStatus) return sendJson(res, 400, { error: 'id, channel, advertiserId, status(on|off)가 필요합니다.' });
-      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+      advertiserId = await resolveCampaignAdvertiserId(requester, advertiserId, channel);
+      if (!advertiserId) return sendJson(res, 403, { error: CAMPAIGN_ACCESS_DENIED });
       if (denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
       try {
         const result = await toggleAdTargetStatus({ targetType, targetId, channel, advertiserId, targetStatus });
@@ -6954,12 +6983,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const targetId = cleanText(body.id || '', 120);
       const targetType = ['adset'].includes(body.targetType) ? body.targetType : 'campaign'; // adset = 네이버 광고그룹·Meta 광고세트
       const channel = cleanText(body.channel || '', 20);
-      const advertiserId = cleanText(body.advertiserId || '', 120);
+      let advertiserId = cleanText(body.advertiserId || '', 120);
       const budget = Number(body.budget);
       const budgetType = body.budgetType === 'total' ? 'total' : 'daily';
       if (!targetId || !channel || !advertiserId || !budget) return sendJson(res, 400, { error: 'id, channel, advertiserId, budget이 필요합니다.' });
       if (!['meta', 'naver', 'google'].includes(channel)) return sendJson(res, 400, { error: `${channel} 매체는 예산 변경을 지원하지 않습니다.` });
-      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+      advertiserId = await resolveCampaignAdvertiserId(requester, advertiserId, channel);
+      if (!advertiserId) return sendJson(res, 403, { error: CAMPAIGN_ACCESS_DENIED });
       if (denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
       try {
         const result = await updateCampaignBudget({ campaignId: targetId, targetType, channel, advertiserId, budget, budgetType });

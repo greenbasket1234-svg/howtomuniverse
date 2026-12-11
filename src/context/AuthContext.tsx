@@ -86,6 +86,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
   }, []);
 
+  // 같은 브라우저의 다른 탭에서 로그아웃하거나 다른 계정으로 로그인하면 저장된 토큰이 바뀝니다.
+  // 이 탭은 이전 계정으로 불러온 화면(캠페인 목록 등)을 그대로 둔 채 새 계정 토큰으로 요청하게 되어
+  // "이 광고주에 접근할 권한이 없습니다"가 간헐적으로 뜹니다. 토큰이 바뀌면 이 탭도 새로 불러옵니다.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== null && e.key !== TOKEN_KEY) return;
+      if ((e.key === null ? storedToken() : e.newValue) === state.token) return;
+      window.location.reload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [state.token]);
+
   const login = useCallback(async (email: string, password: string) => {
     setState(s => ({ ...s, loading: true }));
     try {
