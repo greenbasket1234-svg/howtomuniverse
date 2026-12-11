@@ -215,7 +215,7 @@
      "name": "어떤 업종의 광고주와 일했나요?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "땡큐파머스, 타임즈코어, 돌쇠네 농산물, 다방이사, 서울우리아이치과, 아트뮤, 리빙웰코리아 등 식품·농산물, 이사, 치과, 리빙 등 여러 업종의 브랜드와 함께했습니다."
+      "text": "땡큐파머스, 타임즈코어, 돌쇠네 농산물, 다방이사, 서울우리아이치과, 아트뮤, 리빙웰코리아, 신차장기렌트카 등 식품·농산물, 이사, 치과, 리빙, 자동차 렌트 등 여러 업종의 브랜드와 함께했습니다."
      }
     },
     {
@@ -346,7 +346,8 @@ header{position:sticky;top:0;z-index:10;background:rgba(10,11,16,.85);backdrop-f
 /* brands */
 .brands{padding:40px 0 100px;text-align:center}
 .brands .label{font-size:15px;color:var(--sub);margin-bottom:24px}
-.brand-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.brand-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:860px){.brand-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .brand-grid div{padding:22px 12px;border-radius:14px;background:var(--panel);font-weight:700;font-size:16px;color:var(--sub2)}
 
 /* contact */
@@ -552,7 +553,7 @@ footer .copy{margin-top:40px;padding-top:24px;border-top:1px solid var(--line);f
   <div class="wrap">
     <div class="label">하우투엠과 함께한 브랜드</div>
     <div class="brand-grid">
-      <div>땡큐파머스</div><div>타임즈코어</div><div>돌쇠네 농산물</div><div>다방이사</div><div>서울우리아이치과</div><div>아트뮤</div><div>리빙웰코리아</div>
+      <div>땡큐파머스</div><div>타임즈코어</div><div>돌쇠네 농산물</div><div>다방이사</div><div>서울우리아이치과</div><div>아트뮤</div><div>리빙웰코리아</div><div>신차장기렌트카</div>
     </div>
   </div>
 </section>
@@ -565,7 +566,7 @@ footer .copy{margin-top:40px;padding-top:24px;border-top:1px solid var(--line);f
       <details><summary>하우투엠은 어떤 마케팅 서비스를 제공하나요?</summary><p>Meta(페이스북·인스타그램), 구글, 네이버, 카카오모먼트 광고 캠페인 설계와 운영 대행, 예산 배분과 입찰 전략, 크리에이티브·영상 광고 소재 제작, 전환 중심 랜딩페이지·홈페이지 제작, 블로그 원고 작성, 일간·월간 광고 성과 리포트를 제공합니다.</p></details>
       <details><summary>하우투엠은 마케팅에 AI를 어떻게 활용하나요?</summary><p>AI가 매체별 광고 데이터를 매일 수집·정리하고, KPI·ROAS 리포트를 자동으로 만들고, 성과가 떨어지는 소재를 감지해 교체 후보와 예산 조정안을 제안합니다. 경쟁 브랜드의 광고 레퍼런스를 모아 소구점과 포맷을 분석하고, 업종에 맞는 블로그·광고 문구 초안도 씁니다. 자동화로 아낀 시간은 마케터가 광고주의 성과를 고민하는 데 씁니다.</p></details>
       <details><summary>다른 광고대행사와 무엇이 다른가요?</summary><p>하우투엠은 AI 마케팅 플랫폼을 직접 개발해 운영합니다. 광고 성과가 매일 자동으로 모이고 리포트가 만들어져 리포트 작성 시간을 85% 줄였고, 그만큼 마케터가 전략과 소재에 집중합니다. 지금까지 300곳 이상의 광고주와 함께했고 누적 운영 광고비는 200억 원이 넘습니다.</p></details>
-      <details><summary>어떤 업종의 광고주와 일했나요?</summary><p>땡큐파머스, 타임즈코어, 돌쇠네 농산물, 다방이사, 서울우리아이치과, 아트뮤, 리빙웰코리아 등 식품·농산물, 이사, 치과, 리빙 등 여러 업종의 브랜드와 함께했습니다.</p></details>
+      <details><summary>어떤 업종의 광고주와 일했나요?</summary><p>땡큐파머스, 타임즈코어, 돌쇠네 농산물, 다방이사, 서울우리아이치과, 아트뮤, 리빙웰코리아, 신차장기렌트카 등 식품·농산물, 이사, 치과, 리빙, 자동차 렌트 등 여러 업종의 브랜드와 함께했습니다.</p></details>
       <details><summary>Universe와 Studio는 무엇인가요?</summary><p>HOWTOM Universe(app.howtom.co.kr)는 Meta·네이버·구글 광고 계정을 연결하면 캠페인·소재·키워드 성과를 한 화면에 모으고 KPI·ROAS 리포트를 자동으로 만드는 AI 광고 성과 플랫폼입니다. HOWTOM Studio(studio.howtom.co.kr)는 Meta 광고 라이브러리, 인스타그램, 유튜브의 광고 레퍼런스를 수집·분석하고 블로그 원고를 AI로 작성하는 AI 콘텐츠 제작 플랫폼입니다.</p></details>
       <details><summary>상담은 어떻게 신청하나요? 비용이 드나요?</summary><p>홈페이지의 상담 신청 폼, 전화(031-755-8905), 이메일(p.team@howtom.co.kr)로 신청할 수 있습니다. 현재 운영 중인 광고를 분석해 개선 포인트를 정리해 드리는 광고 진단은 무료입니다. 상담 시간은 평일 오전 9시부터 오후 6시까지이며 주말과 공휴일은 쉽니다.</p></details>
     </div>
