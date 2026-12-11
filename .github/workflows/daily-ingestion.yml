@@ -19,7 +19,8 @@ jobs:
       - run: npm ci
       # GATE: 실제 광고 API 연동 후 run.js 수집 작업을 활성화하세요.
       # 아래 스크립트는 실제 연동 완료 후 활성화하세요.
-      - run: echo "TODO: node dist/integrations/run.js --job=ingest"
+      - run: |
+          echo "TODO: node dist/integrations/run.js --job=ingest"
         env:
           META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
           NAVER_API_KEY: ${{ secrets.NAVER_API_KEY }}
