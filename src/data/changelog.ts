@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-11-campaign-ai-schedule-chat',
+    date: '2026-12-11', time: '11:00', type: '추가', area: '광고 운영',
+    title: '캠페인 관리에 "AI 예약" 채팅창 추가 (말로 캠페인 ON/OFF 예약)',
+    details: [
+      '캠페인 관리 화면 오른쪽 아래 "AI 예약" 창에 "캠페인명 금요일 6시 off 하고 일요일 오후 12시에 on 해줘"처럼 쓰면 Claude가 캠페인과 날짜·시각(한국 시간)을 찾아 확인 카드로 보여줍니다.',
+      '확인 카드의 "예약하기"를 눌러야만 저장되며, 기존 예약 작업과 같은 곳에 저장돼 정한 시각에 서버가 메타·네이버·구글 API로 실제로 끄고 켭니다.',
+      '"매주"라고 쓰면 매주 반복 예약, 아니면 1회 예약으로 만듭니다. 이름이 여러 캠페인에 걸리면 어떤 캠페인인지 다시 물어봅니다.',
+      '"예약 목록" 탭에서 AI로 만든 대기 중인 예약을 실행 시각 순으로 보고 취소할 수 있습니다.',
+      '서버에 ANTHROPIC_API_KEY가 있어야 작동합니다(모델 기본값 claude-opus-5-5, AI_SCHEDULE_MODEL로 변경 가능).',
+    ],
+  },
+  {
     id: '2026-12-11-dashboard-last-sync-time',
     date: '2026-12-11', time: '10:30', type: '수정', area: '광고 운영',
     title: '대시보드 "마지막 동기화" 시각이 실제 동기화 시각으로 바뀌도록 수정',

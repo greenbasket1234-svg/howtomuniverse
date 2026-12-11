@@ -820,6 +820,137 @@ async function callAiInsights(systemPrompt, userPrompt) {
   return callAnthropic(systemPrompt, userPrompt);
 }
 
+/* ========================================================================
+   AI 채팅 예약 (캠페인 관리 하단 채팅창)
+   - "캠페인명 금요일 6시 off 하고 일요일 오후 12시에 on 해줘" 같은 말을 Claude가
+     캠페인 + 날짜·시각으로 바꿔 줍니다. 여기서는 "해석"만 하고 아무것도 실행하지 않습니다.
+   - 사용자가 화면의 확인 카드에서 "예약하기"를 누르면, 기존 예약 작업(automation_rules,
+     type='campaign')으로 저장되고 scheduleAutomationRules()가 정한 시각에 실제로 켜고 끕니다.
+   - 모델은 AI_SCHEDULE_MODEL로 바꿀 수 있습니다(기본: claude-opus-5-5). 키는 ANTHROPIC_API_KEY.
+   ======================================================================== */
+const AI_SCHEDULE_MODEL = process.env.AI_SCHEDULE_MODEL || 'claude-opus-5-5';
+const KST_WEEKDAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
+
+/** 지금 한국 시간을 { date:'YYYY-MM-DD', time:'HH:MM', weekday:0~6 }로 돌려줍니다. */
+function kstNowParts(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short' }).formatToParts(now);
+  const get = (t) => parts.find(p => p.type === t)?.value;
+  const hour = get('hour') === '24' ? '00' : get('hour');
+  return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${hour}:${get('minute')}`, weekday: { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[get('weekday')] };
+}
+
+const AI_SCHEDULE_SYSTEM = `당신은 광고 운영 도구 "HOWTOM 유니버스"의 캠페인 예약 도우미입니다.
+사용자가 한국어로 캠페인을 언제 켜고(on) 끌지(off) 말하면, 아래 캠페인 목록에서 대상을 찾아 예약 항목으로 바꿉니다.
+당신은 예약을 직접 실행하지 않습니다. 사용자가 화면에서 확인 버튼을 눌러야 저장됩니다.
+
+규칙:
+- 시간대는 항상 한국 시간(Asia/Seoul)입니다. time은 24시간제 "HH:MM"입니다.
+- "6시"처럼 오전/오후가 없으면 광고 운영 맥락에 맞게 판단합니다. 끄는 시각의 "6시"는 보통 오후 6시(18:00)입니다. 애매하면 reply에서 어떻게 해석했는지 밝힙니다.
+- "오후 12시", "낮 12시", "정오"는 12:00, "밤 12시", "자정"은 00:00입니다.
+- "매주", "매번", "주마다"가 있으면 cadence="weekly"로 하고 weekdays에 요일 번호(일=0, 월=1 … 토=6)를 넣습니다. date는 빈 문자열로 둡니다.
+- 그 외에는 cadence="once"로 하고, date에 지금 이후 가장 가까운 그 요일·날짜(YYYY-MM-DD)를 넣습니다. weekdays는 빈 배열입니다. 오늘이 그 요일이어도 시각이 이미 지났으면 다음 주입니다.
+- "금요일 off 하고 일요일 on"처럼 이어지는 요청에서 켜는 시각은 끄는 시각보다 뒤여야 합니다(그 금요일 다음에 오는 일요일).
+- campaignKey는 목록의 key 값을 그대로 씁니다. 목록에 없는 key를 만들지 않습니다.
+- 사용자가 말한 이름이 여러 캠페인에 걸리면, 사용자가 "전부/모두"라고 하지 않은 이상 actions를 비우고 reply에 후보 캠페인 이름을 보여주며 어떤 것인지 묻습니다.
+- 캠페인을 찾지 못했거나, 시각을 알 수 없거나, 예약과 관계없는 요청이면 actions를 비우고 reply로 짧게 묻거나 안내합니다.
+- reply는 존댓말 한두 문장으로 짧게 씁니다. 예약이 있으면 무엇을 언제 켜고 끄는지 요약하고, 아래 버튼으로 확인해 달라고 덧붙입니다.`;
+
+const AI_SCHEDULE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['reply', 'actions'],
+  properties: {
+    reply: { type: 'string' },
+    actions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['campaignKey', 'action', 'cadence', 'date', 'weekdays', 'time'],
+        properties: {
+          campaignKey: { type: 'string' },
+          action: { type: 'string', enum: ['on', 'off'] },
+          cadence: { type: 'string', enum: ['once', 'weekly'] },
+          date: { type: 'string' },
+          weekdays: { type: 'array', items: { type: 'integer' } },
+          time: { type: 'string' },
+        },
+      },
+    },
+  },
+};
+
+/**
+ * 채팅 문장 + 화면의 캠페인 목록을 Claude에 보내 예약 후보를 받아옵니다.
+ * Claude가 돌려준 값은 그대로 믿지 않고, 목록에 있는 캠페인인지·날짜/시각 형식·미래 시각인지 서버에서 다시 검사합니다.
+ */
+async function parseCampaignScheduleChat(message, campaigns, history = []) {
+  if (!ANTHROPIC_API_KEY) throw Object.assign(new Error('ANTHROPIC_API_KEY가 설정되지 않았습니다. Railway Variables에 추가해 주세요.'), { status: 400 });
+  const byKey = new Map(campaigns.map(c => [c.key, c]));
+  const now = kstNowParts();
+  const list = campaigns.map(c => `${c.key} | ${c.name} | ${c.platformLabel} | ${c.advertiserName || '-'} | ${c.status === 'on' ? '켜짐' : c.status === 'off' ? '꺼짐' : c.status}`).join('\n');
+  const context = `지금 한국 시간: ${now.date} (${KST_WEEKDAY_KO[now.weekday]}요일) ${now.time}\n\n캠페인 목록 (key | 캠페인명 | 매체 | 광고주 | 현재 상태):\n${list || '(없음)'}`;
+  // 직전 대화(최대 6개)를 함께 보내 "그거 말고 두 번째 거" 같은 후속 답변도 알아듣게 합니다.
+  const prior = (Array.isArray(history) ? history : []).slice(-6)
+    .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
+    .map(m => ({ role: m.role, content: cleanText(m.text, 1000) }));
+  while (prior.length && prior[0].role !== 'user') prior.shift();
+  const messages = [...prior, { role: 'user', content: `${context}\n\n요청: ${message}` }];
+  // 연속된 같은 역할 메시지는 API가 거부하므로 합칩니다.
+  const merged = [];
+  for (const m of messages) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === m.role) last.content = `${last.content}\n\n${m.content}`; else merged.push({ ...m });
+  }
+
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': ANTHROPIC_API_KEY,
+      'anthropic-version': '2026-10-21',
+      // 안전 분류기가 드물게 요청을 거절하면 서버가 다른 모델로 자동 재시도합니다.
+      'anthropic-beta': 'server-side-fallback-2026-07-01',
+    },
+    body: JSON.stringify({
+      model: AI_SCHEDULE_MODEL,
+      max_tokens: 16000,
+      system: AI_SCHEDULE_SYSTEM,
+      messages: merged,
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: AI_SCHEDULE_SCHEMA } },
+      fallbacks: 'default',
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(`Claude 호출 실패: ${data?.error?.message || `HTTP ${res.status}`}`), { status: 502 });
+  if (data.stop_reason === 'refusal') throw Object.assign(new Error('Claude가 이 요청을 처리하지 않았습니다. 문장을 바꿔 다시 시도해 주세요.'), { status: 422 });
+  if (data.stop_reason === 'max_tokens') throw Object.assign(new Error('Claude 응답이 너무 길어 중간에 끊겼습니다. 요청을 나눠서 다시 시도해 주세요.'), { status: 502 });
+  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { throw Object.assign(new Error('Claude 응답을 읽지 못했습니다. 다시 시도해 주세요.'), { status: 502 }); }
+
+  const nowKey = `${now.date} ${now.time}`;
+  const actions = []; const problems = [];
+  for (const a of Array.isArray(parsed.actions) ? parsed.actions : []) {
+    const c = byKey.get(String(a?.campaignKey || ''));
+    if (!c) { problems.push('목록에 없는 캠페인이 있어 뺐습니다.'); continue; }
+    const action = a.action === 'on' ? 'on' : a.action === 'off' ? 'off' : '';
+    const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(a.time || '')) ? a.time : '';
+    if (!action || !time) { problems.push(`${c.name}: 시각을 알아듣지 못했습니다.`); continue; }
+    if (a.cadence === 'weekly') {
+      const weekdays = [...new Set((a.weekdays || []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort();
+      if (!weekdays.length) { problems.push(`${c.name}: 요일을 알아듣지 못했습니다.`); continue; }
+      actions.push({ ...c, action, cadence: 'weekly', date: '', weekdays, time });
+    } else {
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(a.date || '')) ? a.date : '';
+      if (!date) { problems.push(`${c.name}: 날짜를 알아듣지 못했습니다.`); continue; }
+      if (`${date} ${time}` <= nowKey) { problems.push(`${c.name}: ${date} ${time}은 이미 지난 시각이라 뺐습니다.`); continue; }
+      actions.push({ ...c, action, cadence: 'once', date, weekdays: [], time });
+    }
+  }
+  return { reply: cleanText(parsed.reply || '', 2000), actions, problems: [...new Set(problems)], model: data.model || AI_SCHEDULE_MODEL };
+}
+
 
 /**
  * Meta 그래프 API 호출. 에러코드 2("Service temporarily unavailable")나 4(rate limit) 같은
@@ -6759,6 +6890,37 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         }
       }
       return sendJson(res, 200, activeOnly ? campaigns.filter(c => c.status !== 'off') : campaigns);
+    }
+
+    // ── AI 채팅 예약: 말로 쓴 요청을 예약 후보로 해석만 합니다(저장·실행은 하지 않음) ──────
+    // 확인 카드에서 "예약하기"를 누르면 화면이 /api/automation/rules로 예약을 저장하고,
+    // 실제 ON/OFF는 기존 예약 스케줄러가 정한 시각에 실행합니다.
+    if (req.method === 'POST' && pathname === '/api/campaigns/ai-schedule') {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
+      const body = await readJson(req);
+      const message = cleanText(body.message || '', 500);
+      if (!message) return sendJson(res, 400, { error: '요청 문장을 입력하세요.' });
+      const PLATFORM_KO = { meta: '메타', naver: '네이버', google: '구글', kakao: '카카오', karrot: '당근' };
+      const campaigns = (Array.isArray(body.campaigns) ? body.campaigns : []).slice(0, 600)
+        .map(c => ({
+          id: cleanText(c?.id || '', 120), name: cleanText(c?.name || '', 200), platform: cleanText(c?.platform || '', 20),
+          advertiserId: cleanText(c?.advertiserId || '', 120), advertiserName: cleanText(c?.advertiserName || '', 100), status: cleanText(c?.status || '', 20),
+        }))
+        .filter(c => c.id && c.name && ['meta', 'naver', 'google'].includes(c.platform) && c.advertiserId && canAccessAdvertiser(requester, c.advertiserId))
+        .map(c => ({ ...c, key: `${c.platform}~${c.id}`, platformLabel: PLATFORM_KO[c.platform] || c.platform }));
+      if (!campaigns.length) return sendJson(res, 400, { error: '예약할 수 있는 캠페인이 화면에 없습니다. 광고주·매체 필터를 확인해 주세요.' });
+      try {
+        const result = await parseCampaignScheduleChat(message, campaigns, body.history);
+        addLog({ action: 'ai_schedule_parse', result: 'success', data: { message, actions: result.actions.length } });
+        return sendJson(res, 200, {
+          reply: result.reply, problems: result.problems, model: result.model,
+          actions: result.actions.map(a => ({ campaignId: a.id, campaignName: a.name, channel: a.platform, advertiserId: a.advertiserId, advertiserName: a.advertiserName, action: a.action, cadence: a.cadence, date: a.date, weekdays: a.weekdays, time: a.time })),
+        });
+      } catch (error) {
+        return sendJson(res, error?.status || 502, { error: error?.message || 'AI 예약 해석에 실패했습니다.' });
+      }
     }
 
     if (req.method === 'PUT' && pathname === '/api/campaigns') {

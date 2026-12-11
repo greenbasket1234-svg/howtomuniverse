@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Upload, Power, CalendarClock, RefreshCw, Search, Plus, FileSpreadsheet, ExternalLink, Pencil, ChevronRight } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
@@ -18,6 +18,7 @@ import type { CampaignMetricRow } from '../types/metrics';
 import { splitHighLowPerformers } from '../utils/performanceScoring';
 import { configuredKpiMode, guessKpiMode, KPI_MODE_LABEL, KPI_SOURCE_LABEL, type KpiMode, type KpiSource } from '../utils/kpiMode';
 import { salesChannelOf, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
+import { CampaignAiChat } from './CampaignAiChat';
 import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CpaText, kpiHeaders, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
@@ -71,6 +72,18 @@ export function CampaignManagementPage() {
       reloadCampaigns();
       setSyncingToday(false);
     }
+  };
+  // AI 예약 채팅이 찾을 캠페인 목록: 꺼진 캠페인도 켜야 하므로, "꺼진 캠페인도 보기"가 꺼져 있으면
+  // 전체 목록을 한 번 더 불러와(5분간 재사용) 씁니다. 상단에서 광고주를 골랐으면 그 광고주만 넘깁니다.
+  const allCampaignsCache=useRef<{at:number;rows:Campaign[]}|null>(null);
+  const getChatCampaigns=async():Promise<Campaign[]>=>{
+    let list=rows;
+    if(!showOff){
+      const cached=allCampaignsCache.current;
+      if(cached&&Date.now()-cached.at<5*60_000) list=cached.rows;
+      else{ list=(await apiFetch<Campaign[]>('/campaigns?status=all'))||[]; allCampaignsCache.current={at:Date.now(),rows:list}; }
+    }
+    return matchedAdvertiser?list.filter(r=>String(r.advertiserId)===String(matchedAdvertiser.id)):list;
   };
   const [platform,setPlatform] = useState<'all'|PlatformKey>('all');
   const [query,setQuery] = useState('');
@@ -319,6 +332,8 @@ export function CampaignManagementPage() {
 
     {showUpload && <div className="modal-backdrop" onClick={()=>setShowUpload(false)}><div className="modal-card" onClick={e=>e.stopPropagation()}><div className="modal-title">캠페인 업로드</div><p className="muted-text">개별 등록 또는 CSV/XLSX 대량 업로드를 선택하세요. 실제 API 키가 연결되면 사전 검증 후 매체로 전송됩니다.</p><div className="upload-drop"><Upload size={24}/><strong>파일을 놓거나 선택하세요</strong><span>CSV, XLSX · 최대 10MB</span></div><div className="modal-actions"><button className="btn" onClick={()=>setShowUpload(false)}>취소</button><button className="btn btn-primary" onClick={()=>setShowUpload(false)}>검증만 실행</button></div></div></div>}
     {scheduleModal}
+    <div style={{height:72}} aria-hidden/>
+    <CampaignAiChat getCampaigns={getChatCampaigns} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={autoRules} onChanged={reloadAutoRules}/>
   </div>
 }
 
