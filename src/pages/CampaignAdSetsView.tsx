@@ -93,13 +93,15 @@ type Props = {
   /** 이 광고주가 무엇으로 성과를 보는지(매출·ROAS / DB 수·단가) */
   kpiMode: KpiMode;
   scheduleSummary: (row: AdGroupRow) => string;
+  /** 바뀌면 세트 목록을 다시 불러옵니다(AI 추천에서 세트를 끈 뒤 등). */
+  reloadSignal?: number;
 };
 
 /** 캠페인 하나를 눌러 들어오는 세트(광고그룹) 관리 화면 */
 // 광고세트 화면 '오늘 동기화' 마지막 실행 시각(캠페인별) - 화면을 들락날락할 때 매번 매체를 부르지 않도록.
 const lastTodaySync = new Map<string, number>();
 
-export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary, kpiMode }: Props) {
+export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary, kpiMode, reloadSignal }: Props) {
   const isDb = kpiMode === 'db';
   const kh = kpiHeaders(kpiMode);
   const { range } = useMetricsQuery();
@@ -122,7 +124,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
       .catch(e => { setRows([]); setError(e instanceof Error ? e.message : `${unit} 목록을 불러오지 못했습니다.`); })
       .finally(() => setLoading(false));
   };
-  useEffect(load, [campaign.id, campaign.platform, campaign.advertiserId, range.from, range.to, showOff]);
+  useEffect(load, [campaign.id, campaign.platform, campaign.advertiserId, range.from, range.to, showOff, reloadSignal]);
 
   // 세트 성과는 DB(자동 동기화 9시·18시) 값이라, 오늘이 포함된 기간이면 이 캠페인의 오늘 세트 성과만
   // 매체에서 바로 가져와 덮어쓴 뒤 다시 그립니다. 새로고침 버튼도 같은 동작이고, 들어올 때는 2분에 한 번만 자동 실행합니다.

@@ -111,3 +111,23 @@
 .ai-chat-input input:focus{border-color:#4f45e4}
 .ai-chat-input .btn{padding:7px 11px}
 .ai-unit{font-style:normal;font-size:10.5px;font-weight:700;color:#4338ca;background:#eef0ff;border-radius:4px;padding:1px 5px;margin-right:5px}
+/* AI 추천(OFF 후보) */
+.ai-recs{display:flex;flex-direction:column;gap:6px}
+.ai-rec{background:#fff;border:1px solid #e5e7f0;border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:5px}
+.ai-rec.sev-high{border-left:3px solid #ef4444}
+.ai-rec.sev-medium{border-left:3px solid #f59e0b}
+.ai-rec.is-off,.ai-rec.is-kept{opacity:.65}
+.ai-rec-head{display:flex;align-items:center;gap:6px;font-size:12.5px;min-width:0}
+.ai-rec-reason{font-size:12.5px;line-height:1.5;color:#334155}
+.ai-rec-metrics{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11.5px;color:#64748b}
+.ai-rec-metrics b{color:#0f172a;font-weight:700}
+.ai-pill-warn{background:#fef3c7;color:#b45309}
+.ai-rec-tip{font-size:11.5px;color:#94a3b8}
+.btn.btn-danger-soft{border-color:#fecaca;background:#fef2f2;color:#b91c1c}
+.btn.btn-danger-soft:hover:not(:disabled){background:#fee2e2}
+.ai-rec-bar{padding:8px 10px 0;background:#fff;border-top:1px solid #eef0f5}
+.ai-rec-btn{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px dashed #c7cafe;background:#f5f4ff;color:#4338ca;border-radius:8px;padding:7px 10px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.ai-rec-btn:hover:not(:disabled){background:#eceaff}
+.ai-rec-btn:disabled{opacity:.5;cursor:not-allowed}
+.ai-rec-btn small{font-weight:500;color:#6366f1}
+.ai-rec-bar + .ai-chat-input{border-top:0}

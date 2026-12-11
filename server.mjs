@@ -952,6 +952,84 @@ async function parseCampaignScheduleChat(message, campaigns, history = []) {
   return { reply: cleanText(parsed.reply || '', 2000), actions, problems: [...new Set(problems)], model: data.model || AI_SCHEDULE_MODEL };
 }
 
+/* AI 추천(OFF 후보) - 선택 기간 성과를 보고 "CPC가 높으니 끄는 게 좋겠다" 같은 추천 목록을 만듭니다.
+   추천만 하고 아무것도 바꾸지 않습니다. 화면에서 사용자가 항목마다 "OFF 해줘"를 눌러야 실제로 꺼집니다. */
+async function callClaudeJson(system, userContent, schema) {
+  if (!ANTHROPIC_API_KEY) throw Object.assign(new Error('ANTHROPIC_API_KEY가 설정되지 않았습니다. Railway Variables에 추가해 주세요.'), { status: 400 });
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2026-10-21', 'anthropic-beta': 'server-side-fallback-2026-07-01' },
+    body: JSON.stringify({
+      model: AI_SCHEDULE_MODEL, max_tokens: 16000, system,
+      messages: [{ role: 'user', content: userContent }],
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+      fallbacks: 'default',
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(`Claude 호출 실패: ${data?.error?.message || `HTTP ${res.status}`}`), { status: 502 });
+  if (data.stop_reason === 'refusal') throw Object.assign(new Error('Claude가 이 요청을 처리하지 않았습니다. 다시 시도해 주세요.'), { status: 422 });
+  if (data.stop_reason === 'max_tokens') throw Object.assign(new Error('Claude 응답이 너무 길어 중간에 끊겼습니다. 다시 시도해 주세요.'), { status: 502 });
+  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  try { return JSON.parse(text); } catch { throw Object.assign(new Error('Claude 응답을 읽지 못했습니다. 다시 시도해 주세요.'), { status: 502 }); }
+}
+
+const AI_RECOMMEND_SYSTEM = `당신은 퍼포먼스 마케팅 운영자를 돕는 "HOWTOM 유니버스"의 광고 효율 점검 도우미입니다.
+선택 기간 성과 표를 보고, 지금 켜져 있는 캠페인·세트 중 꺼 두는(OFF) 편이 좋아 보이는 대상을 골라 추천합니다.
+당신은 아무것도 직접 바꾸지 않습니다. 사용자가 항목마다 "OFF 해줘" 또는 "그대로 두자"를 고릅니다.
+
+판단 기준:
+- KPI가 "매출형"이면 ROAS와 매출, "DB형"이면 DB 수와 DB당 단가(CPA)를 가장 중요하게 봅니다.
+- 함께 받은 평균값과 비교해 CPC가 크게 높거나, CTR이 크게 낮거나, 돈은 썼는데 전환(DB·구매)이 없거나, ROAS가 평균보다 크게 낮거나, CPA가 크게 높은 대상을 고릅니다.
+- 소진 금액이 너무 적어 판단하기 이른 대상(예: 평균 소진의 10% 미만이고 클릭도 적음)은 추천하지 않습니다.
+- 성과가 좋은 대상은 추천하지 않습니다. 확실한 것만 최대 10개까지, 우선순위가 높은 순서로 넣습니다.
+- key는 표의 key 값을 그대로 씁니다. 목록에 없는 key를 만들지 않습니다.
+- reason은 숫자를 넣어 한 문장으로 씁니다. 예: "CPC ₩1,250으로 평균 ₩640의 약 2배이고, ₩48,000을 쓰는 동안 구매 0건입니다."
+- severity는 바로 끄는 게 좋으면 "high", 지켜보다 끌 만하면 "medium"입니다.
+- summary는 존댓말 한두 문장으로 전체 판단을 요약합니다. 추천할 게 없으면 items를 비우고 summary에 이유를 씁니다.`;
+
+const AI_RECOMMEND_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['summary', 'items'],
+  properties: {
+    summary: { type: 'string' },
+    items: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['key', 'reason', 'severity'],
+      properties: { key: { type: 'string' }, reason: { type: 'string' }, severity: { type: 'string', enum: ['high', 'medium'] } } } },
+  },
+};
+
+function aiMetricRow(t) {
+  const m = t.metrics; const conv = m.dbCount + m.purchases;
+  const won = (n) => `₩${Math.round(n).toLocaleString('ko-KR')}`;
+  return {
+    cpc: m.clicks ? m.spend / m.clicks : null, ctr: m.impressions ? m.clicks / m.impressions * 100 : null,
+    roas: m.spend ? m.revenue / m.spend * 100 : null, cpa: m.dbCount ? m.spend / m.dbCount : null, conv,
+    line: `${t.key} | ${t.targetType === 'adset' ? '세트' : '캠페인'} | ${t.name} | ${t.parentName || '-'} | ${t.platformLabel} | ${t.kpiMode === 'db' ? 'DB형' : '매출형'} | 소진 ${won(m.spend)} | 노출 ${m.impressions} | 클릭 ${m.clicks} | CTR ${m.impressions ? (m.clicks / m.impressions * 100).toFixed(2) + '%' : '-'} | CPC ${m.clicks ? won(m.spend / m.clicks) : '-'} | DB ${m.dbCount} | 구매 ${m.purchases} | 매출 ${won(m.revenue)} | ROAS ${m.spend ? (m.revenue / m.spend * 100).toFixed(0) + '%' : '-'} | DB당 ${m.dbCount ? won(m.spend / m.dbCount) : '-'}`,
+  };
+}
+
+async function recommendCampaignOffs(targets, period) {
+  // 켜져 있고 기간 중 돈을 쓴 대상만, 소진이 큰 순서로 최대 300개 봅니다.
+  const live = targets.filter(t => t.status === 'on' && t.metrics.spend > 0).sort((a, b) => b.metrics.spend - a.metrics.spend).slice(0, 300);
+  if (!live.length) return { summary: '선택 기간에 켜져 있으면서 광고비를 쓴 대상이 없어 추천할 것이 없습니다. 기간을 넓혀 보세요.', items: [] };
+  const rows = live.map(t => ({ t, ...aiMetricRow(t) }));
+  const avg = (vals) => { const v = vals.filter(x => x !== null && Number.isFinite(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const sum = (f) => live.reduce((a, t) => a + f(t.metrics), 0);
+  const tot = { spend: sum(m => m.spend), clicks: sum(m => m.clicks), impressions: sum(m => m.impressions), revenue: sum(m => m.revenue), db: sum(m => m.dbCount) };
+  const avgLine = `전체 합계 기준 평균: CPC ${tot.clicks ? `₩${Math.round(tot.spend / tot.clicks).toLocaleString('ko-KR')}` : '-'}, CTR ${tot.impressions ? (tot.clicks / tot.impressions * 100).toFixed(2) + '%' : '-'}, ROAS ${tot.spend ? (tot.revenue / tot.spend * 100).toFixed(0) + '%' : '-'}, DB당 ${tot.db ? `₩${Math.round(tot.spend / tot.db).toLocaleString('ko-KR')}` : '-'}, 대상당 평균 소진 ₩${Math.round(avg(live.map(t => t.metrics.spend)) || 0).toLocaleString('ko-KR')}`;
+  const content = `기간: ${period.from || '?'} ~ ${period.to || '?'}\n${avgLine}\n\n성과 표 (key | 단위 | 이름 | 소속 캠페인 | 매체 | KPI | 지표…):\n${rows.map(r => r.line).join('\n')}`;
+  const parsed = await callClaudeJson(AI_RECOMMEND_SYSTEM, content, AI_RECOMMEND_SCHEMA);
+  const byKey = new Map(rows.map(r => [r.t.key, r]));
+  const seen = new Set(); const items = [];
+  for (const it of Array.isArray(parsed.items) ? parsed.items : []) {
+    const r = byKey.get(String(it?.key || ''));
+    if (!r || seen.has(r.t.key)) continue;
+    seen.add(r.t.key);
+    items.push({ t: r.t, reason: cleanText(it.reason || '', 500), severity: it.severity === 'high' ? 'high' : 'medium', cpc: r.cpc, ctr: r.ctr, roas: r.roas, cpa: r.cpa, conv: r.conv });
+    if (items.length >= 10) break;
+  }
+  return { summary: cleanText(parsed.summary || '', 1000), items };
+}
+
 
 /**
  * Meta 그래프 API 호출. 에러코드 2("Service temporarily unavailable")나 4(rate limit) 같은
@@ -6919,6 +6997,46 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const seenCampaigns = new Set();
       const uniqueCampaigns = campaigns.filter(c => { const k = `${c.platform}~${c.id}`; if (seenCampaigns.has(k)) return false; seenCampaigns.add(k); return true; });
       return sendJson(res, 200, activeOnly ? uniqueCampaigns.filter(c => c.status !== 'off') : uniqueCampaigns);
+    }
+
+    // ── AI 추천: 선택 기간 성과를 보고 OFF 후보 목록을 돌려줍니다(아무것도 바꾸지 않음) ──────
+    // 화면에서 항목마다 "OFF 해줘"를 누르면 기존 PUT /api/campaigns로 그 대상만 끕니다.
+    if (req.method === 'POST' && pathname === '/api/campaigns/ai-recommend') {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
+      const body = await readJson(req);
+      const PLATFORM_KO = { meta: '메타', naver: '네이버', google: '구글' };
+      const num = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : 0; };
+      const raw = (Array.isArray(body.campaigns) ? body.campaigns : []).slice(0, 600)
+        .map(c => ({
+          id: cleanText(c?.id || '', 120), name: cleanText(c?.name || '', 200), platform: cleanText(c?.platform || '', 20),
+          targetType: c?.targetType === 'adset' ? 'adset' : 'campaign', parentName: cleanText(c?.parentName || '', 200),
+          advertiserId: cleanText(c?.advertiserId || '', 120), advertiserName: cleanText(c?.advertiserName || '', 100), status: cleanText(c?.status || '', 20),
+          kpiMode: c?.kpiMode === 'db' ? 'db' : 'revenue',
+          metrics: { spend: num(c?.metrics?.spend), clicks: num(c?.metrics?.clicks), impressions: num(c?.metrics?.impressions), dbCount: num(c?.metrics?.dbCount), purchases: num(c?.metrics?.purchases), revenue: num(c?.metrics?.revenue) },
+        }))
+        .filter(c => c.id && c.name && ['meta', 'naver', 'google'].includes(c.platform) && c.advertiserId);
+      const resolved = new Map(); const targets = [];
+      for (const c of raw) {
+        const k = `${c.advertiserId}|${c.platform}`;
+        if (!resolved.has(k)) resolved.set(k, await resolveCampaignAdvertiserId(requester, c.advertiserId, c.platform));
+        const advertiserId = resolved.get(k);
+        if (!advertiserId) continue;
+        targets.push({ ...c, advertiserId, key: `${c.platform}~${c.targetType}~${c.id}`, platformLabel: PLATFORM_KO[c.platform] || c.platform });
+      }
+      if (!targets.length) return sendJson(res, 400, { error: raw.length ? CAMPAIGN_ACCESS_DENIED : '추천할 캠페인이 화면에 없습니다. 광고주·매체 필터를 확인해 주세요.' });
+      const period = { from: /^\d{4}-\d{2}-\d{2}$/.test(body.from || '') ? body.from : '', to: /^\d{4}-\d{2}-\d{2}$/.test(body.to || '') ? body.to : '' };
+      try {
+        const result = await recommendCampaignOffs(targets, period);
+        addLog({ action: 'ai_recommend_off', result: 'success', data: { candidates: targets.length, items: result.items.length } });
+        return sendJson(res, 200, {
+          summary: result.summary,
+          items: result.items.map(i => ({ targetType: i.t.targetType, parentName: i.t.parentName, campaignId: i.t.id, campaignName: i.t.name, channel: i.t.platform, advertiserId: i.t.advertiserId, advertiserName: i.t.advertiserName, kpiMode: i.t.kpiMode, spend: i.t.metrics.spend, cpc: i.cpc, ctr: i.ctr, roas: i.roas, cpa: i.cpa, conv: i.conv, reason: i.reason, severity: i.severity })),
+        });
+      } catch (error) {
+        return sendJson(res, error?.status || 502, { error: error?.message || 'AI 추천에 실패했습니다.' });
+      }
     }
 
     // ── AI 채팅 예약: 말로 쓴 요청을 예약 후보로 해석만 합니다(저장·실행은 하지 않음) ──────

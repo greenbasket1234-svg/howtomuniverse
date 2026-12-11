@@ -84,15 +84,24 @@ export function CampaignManagementPage() {
       else{ list=(await apiFetch<Campaign[]>('/campaigns?status=all'))||[]; allCampaignsCache.current={at:Date.now(),rows:list}; }
     }
     const scoped=matchedAdvertiser?list.filter(r=>String(r.advertiserId)===String(matchedAdvertiser.id)):list;
-    return scoped.map(c=>({id:c.id,name:c.name,platform:c.platform,advertiserId:c.advertiserId,status:c.status,targetType:'campaign' as const}));
+    // 선택 기간 성과와 KPI 기준도 함께 넘깁니다(AI 추천이 씁니다).
+    return scoped.map(c=>{const p=perfOf(c);return {id:c.id,name:c.name,platform:c.platform,advertiserId:c.advertiserId,status:c.status,targetType:'campaign' as const,kpiMode:kpiOf(c).mode,
+      metrics:{spend:p.spend,clicks:p.clicks,impressions:p.impressions,dbCount:p.dbCount,purchases:p.purchases,revenue:p.revenue}};});
   };
   // 세트 화면용: 지금 들어온 캠페인 + 그 아래 세트(꺼진 세트 포함)를 넘깁니다.
   const getDrillTargets=async():Promise<AiChatTarget[]>=>{
     const c=drillCampaign; if(!c) return [];
-    const q=new URLSearchParams({campaignId:c.id,channel:c.platform,advertiserId:c.advertiserId,status:'all'});
+    const q=new URLSearchParams({campaignId:c.id,channel:c.platform,advertiserId:c.advertiserId,status:'all',from:range.from,to:range.to});
     const sets=(await apiFetch<AdGroupRow[]>(`/campaigns/adgroups?${q.toString()}`))||[];
-    return [{id:c.id,name:c.name,platform:c.platform,advertiserId:c.advertiserId,status:c.status,targetType:'campaign'},
-      ...sets.map(ag=>({id:ag.id,name:ag.name,platform:ag.platform,advertiserId:ag.advertiserId||c.advertiserId,status:ag.status,targetType:'adset' as const,parentName:c.name}))];
+    const mode=kpiOf(c).mode; const p=perfOf(c);
+    return [{id:c.id,name:c.name,platform:c.platform,advertiserId:c.advertiserId,status:c.status,targetType:'campaign',kpiMode:mode,
+        metrics:{spend:p.spend,clicks:p.clicks,impressions:p.impressions,dbCount:p.dbCount,purchases:p.purchases,revenue:p.revenue}},
+      ...sets.map(ag=>({id:ag.id,name:ag.name,platform:ag.platform,advertiserId:ag.advertiserId||c.advertiserId,status:ag.status,targetType:'adset' as const,parentName:c.name,kpiMode:mode,
+        metrics:ag.metrics?{spend:ag.metrics.spend,clicks:ag.metrics.clicks,impressions:ag.metrics.impressions,dbCount:ag.metrics.dbCount,purchases:ag.metrics.purchases,revenue:ag.metrics.revenue}:undefined}))];
+  };
+  // AI 추천에서 "OFF 해줘"로 실제로 끈 뒤: 캠페인 목록·세트 목록을 다시 불러옵니다.
+  const [adsetReload,setAdsetReload]=useState(0);
+  const afterAiToggle=()=>{allCampaignsCache.current=null;reloadCampaigns();setAdsetReload(n=>n+1);
   };
   const [platform,setPlatform] = useState<'all'|PlatformKey>('all');
   const [query,setQuery] = useState('');
@@ -256,11 +265,11 @@ export function CampaignManagementPage() {
     return <div>
       <PageHeader title={drillCampaign?`${childLevelLabel(drillCampaign.platform)} 관리`:'캠페인 관리'} description="캠페인 아래 세트(광고그룹)별 상태·예산·성과를 보고 바로 ON/OFF·예산을 바꿉니다." />
       {drillCampaign
-        ? <CampaignAdSetsView campaign={drillCampaign} kpiMode={kpiOf(drillCampaign).mode} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))}/>
+        ? <CampaignAdSetsView campaign={drillCampaign} kpiMode={kpiOf(drillCampaign).mode} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))} reloadSignal={adsetReload}/>
         : <div className="card">{loaded?<>캠페인을 찾을 수 없습니다. 목록이 바뀌었거나 접근 권한이 없을 수 있습니다. <button className="btn" onClick={closeCampaign}>캠페인 전체로</button></>:'캠페인 불러오는 중...'}</div>}
       {scheduleModal}
       {drillCampaign&&<><div style={{height:72}} aria-hidden/>
-        <CampaignAiChat key={`${drillCampaign.platform}~${drillCampaign.id}`} scope="adset" scopeName={drillCampaign.name} getCampaigns={getDrillTargets} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={autoRules} onChanged={reloadAutoRules}/></>}
+        <CampaignAiChat key={`${drillCampaign.platform}~${drillCampaign.id}`} scope="adset" scopeName={drillCampaign.name} getCampaigns={getDrillTargets} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={autoRules} onChanged={reloadAutoRules}/></>}
     </div>;
   }
 
@@ -344,7 +353,7 @@ export function CampaignManagementPage() {
     {showUpload && <div className="modal-backdrop" onClick={()=>setShowUpload(false)}><div className="modal-card" onClick={e=>e.stopPropagation()}><div className="modal-title">캠페인 업로드</div><p className="muted-text">개별 등록 또는 CSV/XLSX 대량 업로드를 선택하세요. 실제 API 키가 연결되면 사전 검증 후 매체로 전송됩니다.</p><div className="upload-drop"><Upload size={24}/><strong>파일을 놓거나 선택하세요</strong><span>CSV, XLSX · 최대 10MB</span></div><div className="modal-actions"><button className="btn" onClick={()=>setShowUpload(false)}>취소</button><button className="btn btn-primary" onClick={()=>setShowUpload(false)}>검증만 실행</button></div></div></div>}
     {scheduleModal}
     <div style={{height:72}} aria-hidden/>
-    <CampaignAiChat getCampaigns={getChatCampaigns} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={autoRules} onChanged={reloadAutoRules}/>
+    <CampaignAiChat getCampaigns={getChatCampaigns} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={autoRules} onChanged={reloadAutoRules}/>
   </div>
 }
 
