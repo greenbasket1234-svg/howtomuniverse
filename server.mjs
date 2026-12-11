@@ -840,7 +840,8 @@ function kstNowParts(now = new Date()) {
 }
 
 const AI_SCHEDULE_SYSTEM = `당신은 광고 운영 도구 "HOWTOM 유니버스"의 캠페인 예약 도우미입니다.
-사용자가 한국어로 캠페인을 언제 켜고(on) 끌지(off) 말하면, 아래 캠페인 목록에서 대상을 찾아 예약 항목으로 바꿉니다.
+사용자가 한국어로 캠페인이나 광고세트(광고그룹)를 언제 켜고(on) 끌지(off) 말하면, 아래 대상 목록에서 대상을 찾아 예약 항목으로 바꿉니다.
+목록의 "단위" 열은 캠페인 또는 세트(메타 광고세트·네이버/구글 광고그룹)입니다. 사용자가 세트·광고세트·광고그룹·그룹 이름을 말하면 세트를, 캠페인을 말하면 캠페인을 고릅니다.
 당신은 예약을 직접 실행하지 않습니다. 사용자가 화면에서 확인 버튼을 눌러야 저장됩니다.
 
 규칙:
@@ -851,8 +852,8 @@ const AI_SCHEDULE_SYSTEM = `당신은 광고 운영 도구 "HOWTOM 유니버스"
 - 그 외에는 cadence="once"로 하고, date에 지금 이후 가장 가까운 그 요일·날짜(YYYY-MM-DD)를 넣습니다. weekdays는 빈 배열입니다. 오늘이 그 요일이어도 시각이 이미 지났으면 다음 주입니다.
 - "금요일 off 하고 일요일 on"처럼 이어지는 요청에서 켜는 시각은 끄는 시각보다 뒤여야 합니다(그 금요일 다음에 오는 일요일).
 - campaignKey는 목록의 key 값을 그대로 씁니다. 목록에 없는 key를 만들지 않습니다.
-- 사용자가 말한 이름이 여러 캠페인에 걸리면, 사용자가 "전부/모두"라고 하지 않은 이상 actions를 비우고 reply에 후보 캠페인 이름을 보여주며 어떤 것인지 묻습니다.
-- 캠페인을 찾지 못했거나, 시각을 알 수 없거나, 예약과 관계없는 요청이면 actions를 비우고 reply로 짧게 묻거나 안내합니다.
+- 사용자가 말한 이름이 여러 대상에 걸리면, 사용자가 "전부/모두"라고 하지 않은 이상 actions를 비우고 reply에 후보 이름을 보여주며 어떤 것인지 묻습니다. "세트 전부", "이 캠페인의 광고세트 모두"처럼 말하면 해당 세트를 모두 넣습니다.
+- 대상을 찾지 못했거나, 시각을 알 수 없거나, 예약과 관계없는 요청이면 actions를 비우고 reply로 짧게 묻거나 안내합니다.
 - reply는 존댓말 한두 문장으로 짧게 씁니다. 예약이 있으면 무엇을 언제 켜고 끄는지 요약하고, 아래 버튼으로 확인해 달라고 덧붙입니다.`;
 
 const AI_SCHEDULE_SCHEMA = {
@@ -888,8 +889,8 @@ async function parseCampaignScheduleChat(message, campaigns, history = []) {
   if (!ANTHROPIC_API_KEY) throw Object.assign(new Error('ANTHROPIC_API_KEY가 설정되지 않았습니다. Railway Variables에 추가해 주세요.'), { status: 400 });
   const byKey = new Map(campaigns.map(c => [c.key, c]));
   const now = kstNowParts();
-  const list = campaigns.map(c => `${c.key} | ${c.name} | ${c.platformLabel} | ${c.advertiserName || '-'} | ${c.status === 'on' ? '켜짐' : c.status === 'off' ? '꺼짐' : c.status}`).join('\n');
-  const context = `지금 한국 시간: ${now.date} (${KST_WEEKDAY_KO[now.weekday]}요일) ${now.time}\n\n캠페인 목록 (key | 캠페인명 | 매체 | 광고주 | 현재 상태):\n${list || '(없음)'}`;
+  const list = campaigns.map(c => `${c.key} | ${c.targetType === 'adset' ? '세트' : '캠페인'} | ${c.name} | ${c.parentName || '-'} | ${c.platformLabel} | ${c.advertiserName || '-'} | ${c.status === 'on' ? '켜짐' : c.status === 'off' ? '꺼짐' : c.status}`).join('\n');
+  const context = `지금 한국 시간: ${now.date} (${KST_WEEKDAY_KO[now.weekday]}요일) ${now.time}\n\n대상 목록 (key | 단위 | 이름 | 소속 캠페인 | 매체 | 광고주 | 현재 상태):\n${list || '(없음)'}`;
   // 직전 대화(최대 6개)를 함께 보내 "그거 말고 두 번째 거" 같은 후속 답변도 알아듣게 합니다.
   const prior = (Array.isArray(history) ? history : []).slice(-6)
     .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
@@ -933,7 +934,7 @@ async function parseCampaignScheduleChat(message, campaigns, history = []) {
   const actions = []; const problems = [];
   for (const a of Array.isArray(parsed.actions) ? parsed.actions : []) {
     const c = byKey.get(String(a?.campaignKey || ''));
-    if (!c) { problems.push('목록에 없는 캠페인이 있어 뺐습니다.'); continue; }
+    if (!c) { problems.push('목록에 없는 대상이 있어 뺐습니다.'); continue; }
     const action = a.action === 'on' ? 'on' : a.action === 'off' ? 'off' : '';
     const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(a.time || '')) ? a.time : '';
     if (!action || !time) { problems.push(`${c.name}: 시각을 알아듣지 못했습니다.`); continue; }
@@ -6931,20 +6932,31 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const message = cleanText(body.message || '', 500);
       if (!message) return sendJson(res, 400, { error: '요청 문장을 입력하세요.' });
       const PLATFORM_KO = { meta: '메타', naver: '네이버', google: '구글', kakao: '카카오', karrot: '당근' };
-      const campaigns = (Array.isArray(body.campaigns) ? body.campaigns : []).slice(0, 600)
+      // 캠페인 관리 화면은 캠페인 목록을, 세트 화면은 그 캠페인 + 세트(광고세트·광고그룹) 목록을 보냅니다.
+      const raw = (Array.isArray(body.campaigns) ? body.campaigns : []).slice(0, 600)
         .map(c => ({
           id: cleanText(c?.id || '', 120), name: cleanText(c?.name || '', 200), platform: cleanText(c?.platform || '', 20),
+          targetType: c?.targetType === 'adset' ? 'adset' : 'campaign', parentName: cleanText(c?.parentName || '', 200),
           advertiserId: cleanText(c?.advertiserId || '', 120), advertiserName: cleanText(c?.advertiserName || '', 100), status: cleanText(c?.status || '', 20),
         }))
-        .filter(c => c.id && c.name && ['meta', 'naver', 'google'].includes(c.platform) && c.advertiserId && canAccessAdvertiser(requester, c.advertiserId))
-        .map(c => ({ ...c, key: `${c.platform}~${c.id}`, platformLabel: PLATFORM_KO[c.platform] || c.platform }));
-      if (!campaigns.length) return sendJson(res, 400, { error: '예약할 수 있는 캠페인이 화면에 없습니다. 광고주·매체 필터를 확인해 주세요.' });
+        .filter(c => c.id && c.name && ['meta', 'naver', 'google'].includes(c.platform) && c.advertiserId);
+      // 접근 권한 확인은 캠페인·세트 화면과 같은 방식(같은 매체 계정이 연결된 광고주로 바꿔 처리)을 씁니다.
+      const resolved = new Map();
+      const campaigns = [];
+      for (const c of raw) {
+        const k = `${c.advertiserId}|${c.platform}`;
+        if (!resolved.has(k)) resolved.set(k, await resolveCampaignAdvertiserId(requester, c.advertiserId, c.platform));
+        const advertiserId = resolved.get(k);
+        if (!advertiserId) continue;
+        campaigns.push({ ...c, advertiserId, key: `${c.platform}~${c.targetType}~${c.id}`, platformLabel: PLATFORM_KO[c.platform] || c.platform });
+      }
+      if (!campaigns.length) return sendJson(res, 400, { error: raw.length ? CAMPAIGN_ACCESS_DENIED : '예약할 수 있는 캠페인이 화면에 없습니다. 광고주·매체 필터를 확인해 주세요.' });
       try {
         const result = await parseCampaignScheduleChat(message, campaigns, body.history);
         addLog({ action: 'ai_schedule_parse', result: 'success', data: { message, actions: result.actions.length } });
         return sendJson(res, 200, {
           reply: result.reply, problems: result.problems, model: result.model,
-          actions: result.actions.map(a => ({ campaignId: a.id, campaignName: a.name, channel: a.platform, advertiserId: a.advertiserId, advertiserName: a.advertiserName, action: a.action, cadence: a.cadence, date: a.date, weekdays: a.weekdays, time: a.time })),
+          actions: result.actions.map(a => ({ targetType: a.targetType, parentName: a.parentName, campaignId: a.id, campaignName: a.name, channel: a.platform, advertiserId: a.advertiserId, advertiserName: a.advertiserName, action: a.action, cadence: a.cadence, date: a.date, weekdays: a.weekdays, time: a.time })),
         });
       } catch (error) {
         return sendJson(res, error?.status || 502, { error: error?.message || 'AI 예약 해석에 실패했습니다.' });

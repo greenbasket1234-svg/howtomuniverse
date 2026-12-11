@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, CalendarClock, ChevronDown, ChevronUp, Send, X } from 'lucide-react';
 import { apiFetch } from '../hooks/useApi';
 import { automationApi, nextRunAt, type AutomationRule } from '../automation/automationApi';
-import type { Campaign } from '../types/operations';
 import '../styles/campaigns.css';
 
 /**
@@ -11,7 +10,10 @@ import '../styles/campaigns.css';
  * Claude로 캠페인·시각을 해석해 돌려주고, 여기서 확인 카드를 보여줍니다. "예약하기"를 눌러야만
  * 기존 예약 작업(automation_rules)으로 저장되며, 실제 ON/OFF는 서버 스케줄러가 그 시각에 실행합니다.
  */
+/** 채팅이 찾을 대상 하나(캠페인 또는 세트=메타 광고세트·네이버/구글 광고그룹). */
+export type AiChatTarget = { id: string; name: string; platform: string; advertiserId: string; status: string; targetType: 'campaign' | 'adset'; parentName?: string };
 type AiAction = {
+  targetType: 'campaign' | 'adset'; parentName?: string;
   campaignId: string; campaignName: string; channel: string; advertiserId: string; advertiserName: string;
   action: 'on' | 'off'; cadence: 'once' | 'weekly'; date: string; weekdays: number[]; time: string;
 };
@@ -22,6 +24,7 @@ type ChatMsg = {
 const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토'];
 const CHANNEL_KO: Record<string, string> = { meta: '메타', naver: '네이버', google: '구글' };
 const AI_SOURCE = 'ai-chat';
+const unitLabel = (targetType: string | undefined, channel: string | undefined) => targetType === 'adset' ? (channel === 'meta' ? '광고세트' : '광고그룹') : '캠페인';
 
 function whenText(a: { cadence: string; date?: string; weekdays?: number[]; time: string }) {
   if (a.cadence === 'weekly') return `매주 ${(a.weekdays || []).map(w => WEEKDAY[w]).join('·')} ${a.time}`;
@@ -31,15 +34,19 @@ function whenText(a: { cadence: string; date?: string; weekdays?: number[]; time
   return `${m}월 ${d}일(${WEEKDAY[wd]}) ${a.time}`;
 }
 
-export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChanged }: {
-  /** 채팅이 찾을 캠페인 목록(꺼진 캠페인 포함). 지금 보고 있는 광고주로 좁혀서 넘겨 주세요. */
-  getCampaigns: () => Promise<Campaign[]>;
+export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChanged, scope = 'campaign', scopeName }: {
+  /** 채팅이 찾을 대상 목록(꺼진 것 포함). 캠페인 화면은 캠페인, 세트 화면은 그 캠페인 + 세트를 넘깁니다. */
+  getCampaigns: () => Promise<AiChatTarget[]>;
+  /** 'adset'이면 세트 화면용 안내 문구를 보여줍니다. */
+  scope?: 'campaign' | 'adset';
+  scopeName?: string;
   advertiserNameOf: (advertiserId: string) => string;
   rules: AutomationRule[];
   onChanged: () => void;
 }) {
-  const [open, setOpen] = useState(() => { try { return localStorage.getItem('howtom-ai-chat-open') !== '0'; } catch { return true; } });
-  const setOpenSaved = (v: boolean) => { setOpen(v); try { localStorage.setItem('howtom-ai-chat-open', v ? '1' : '0'); } catch { /* 무시 */ } };
+  // 기본은 닫혀 있고(아래 막대만 보임), 막대를 누르면 열립니다.
+  const [open, setOpen] = useState(false);
+  const setOpenSaved = (v: boolean) => setOpen(v);
   const [tab, setTab] = useState<'chat' | 'list'>('chat');
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
@@ -68,7 +75,7 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
         method: 'POST',
         body: JSON.stringify({
           message: text, history,
-          campaigns: campaigns.map(c => ({ id: c.id, name: c.name, platform: c.platform, advertiserId: c.advertiserId, advertiserName: advertiserNameOf(c.advertiserId), status: c.status })),
+          campaigns: campaigns.map(c => ({ id: c.id, name: c.name, platform: c.platform, targetType: c.targetType, parentName: c.parentName || '', advertiserId: c.advertiserId, advertiserName: advertiserNameOf(c.advertiserId), status: c.status })),
         }),
       });
       push({ role: 'assistant', text: r.reply || (r.actions.length ? '아래 예약을 확인해 주세요.' : '요청을 이해하지 못했습니다. 캠페인명과 시각을 함께 적어 주세요.'), actions: r.actions, problems: r.problems, state: r.actions.length ? 'pending' : undefined });
@@ -86,7 +93,7 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
         await automationApi.rules.create({
           type: 'campaign', advertiserId: a.advertiserId,
           name: `${a.campaignName} ${a.action === 'on' ? 'ON' : 'OFF'} (AI 채팅)`,
-          config: { targetType: 'campaign', targetId: a.campaignId, targetName: a.campaignName, channel: a.channel, action: a.action, cadence: a.cadence, weekdays: a.weekdays, dayOfMonth: 1, date: a.date, time: a.time, source: AI_SOURCE, requestText: msgs.filter(x => x.role === 'user' && x.id < m.id).slice(-1)[0]?.text || '' },
+          config: { targetType: a.targetType === 'adset' ? 'adset' : 'campaign', parentName: a.parentName || '', targetId: a.campaignId, targetName: a.campaignName, channel: a.channel, action: a.action, cadence: a.cadence, weekdays: a.weekdays, dayOfMonth: 1, date: a.date, time: a.time, source: AI_SOURCE, requestText: msgs.filter(x => x.role === 'user' && x.id < m.id).slice(-1)[0]?.text || '' },
         });
       } catch (error) { failed.push(`${a.campaignName}: ${error instanceof Error ? error.message : String(error)}`); }
     }
@@ -105,7 +112,7 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
   return <div className={`ai-chat${open ? ' is-open' : ''}`}>
     <button type="button" className="ai-chat-head" onClick={() => setOpenSaved(!open)} aria-expanded={open}>
       <Bot size={16} /><b>AI 예약</b>
-      <span className="ai-chat-sub">말로 캠페인 ON/OFF 예약{pending.length ? ` · 대기 ${pending.length}건` : ''}</span>
+      <span className="ai-chat-sub">{scope === 'adset' ? '말로 세트·캠페인 ON/OFF 예약' : '말로 캠페인 ON/OFF 예약'}{pending.length ? ` · 대기 ${pending.length}건` : ''}</span>
       {open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
     </button>
     {open && <>
@@ -116,8 +123,14 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
       <div className="ai-chat-body" ref={bodyRef}>
         {tab === 'chat' && <>
           {msgs.length === 0 && <div className="ai-chat-hint">
-            예) <i>"TYF 신상 캠페인 금요일 6시 off 하고 일요일 오후 12시에 on 해줘"</i><br />
-            예) <i>"브랜드검색 매주 토요일 0시 끄고 월요일 9시 켜줘"</i><br />
+            {scope === 'adset' ? <>
+              {scopeName && <><b>{scopeName}</b> 캠페인과 그 아래 세트를 예약할 수 있어요.<br /></>}
+              예) <i>"리타겟 세트 금요일 6시 off 하고 일요일 오후 12시에 on 해줘"</i><br />
+              예) <i>"세트 전부 매주 토요일 0시 끄고 월요일 9시 켜줘"</i><br />
+            </> : <>
+              예) <i>"TYF 신상 캠페인 금요일 6시 off 하고 일요일 오후 12시에 on 해줘"</i><br />
+              예) <i>"브랜드검색 매주 토요일 0시 끄고 월요일 9시 켜줘"</i><br />
+            </>}
             시각은 한국 시간입니다. 실행 전에 꼭 확인 버튼을 눌러야 예약됩니다.
           </div>}
           {msgs.map(m => <div key={m.id} className={`ai-msg ai-msg-${m.role}${m.error ? ' is-error' : ''}`}>
@@ -126,7 +139,7 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
               {m.actions.map((a, i) => <div key={i} className="ai-confirm-row">
                 <span className={`ai-pill ai-pill-${a.action}`}>{a.action === 'on' ? '켜기' : '끄기'}</span>
                 <span className="ai-confirm-when">{whenText(a)}</span>
-                <span className="ai-confirm-name" title={`${CHANNEL_KO[a.channel] || a.channel} · ${a.advertiserName}`}>{a.campaignName}<small> {CHANNEL_KO[a.channel] || a.channel}{a.advertiserName ? ` · ${a.advertiserName}` : ''}</small></span>
+                <span className="ai-confirm-name" title={`${unitLabel(a.targetType, a.channel)} · ${CHANNEL_KO[a.channel] || a.channel} · ${a.advertiserName}${a.parentName ? ` · ${a.parentName}` : ''}`}><em className="ai-unit">{unitLabel(a.targetType, a.channel)}</em>{a.campaignName}<small> {CHANNEL_KO[a.channel] || a.channel}{a.advertiserName ? ` · ${a.advertiserName}` : ''}</small></span>
               </div>)}
               {m.problems && m.problems.length > 0 && <div className="ai-confirm-note">{m.problems.join(' ')}</div>}
               {(m.state === 'pending' || m.state === 'saving') && <div className="ai-confirm-actions">
@@ -144,12 +157,12 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
           : pending.map(({ rule }) => <div key={rule.id} className="ai-confirm-row ai-list-row">
             <span className={`ai-pill ai-pill-${rule.config?.action}`}>{rule.config?.action === 'on' ? '켜기' : '끄기'}</span>
             <span className="ai-confirm-when">{whenText(rule.config as any)}</span>
-            <span className="ai-confirm-name">{rule.config?.targetName || rule.name}<small> {CHANNEL_KO[rule.config?.channel] || rule.config?.channel}</small></span>
+            <span className="ai-confirm-name" title={rule.config?.parentName ? `소속 캠페인: ${rule.config.parentName}` : undefined}><em className="ai-unit">{unitLabel(rule.config?.targetType, rule.config?.channel)}</em>{rule.config?.targetName || rule.name}<small> {CHANNEL_KO[rule.config?.channel] || rule.config?.channel}</small></span>
             <button type="button" className="icon-btn" title="예약 취소" onClick={() => cancelRule(rule)}><X size={14} /></button>
           </div>))}
       </div>
       {tab === 'chat' && <form className="ai-chat-input" onSubmit={e => { e.preventDefault(); send(); }}>
-        <input value={input} onChange={e => setInput(e.target.value)} placeholder="예: 캠페인명 금요일 6시 off, 일요일 12시 on" maxLength={500} disabled={busy} />
+        <input value={input} onChange={e => setInput(e.target.value)} placeholder={scope === 'adset' ? '예: 세트명 금요일 6시 off, 일요일 12시 on' : '예: 캠페인명 금요일 6시 off, 일요일 12시 on'} maxLength={500} disabled={busy} />
         <button type="submit" className="btn btn-primary" disabled={busy || !input.trim()} title="보내기"><Send size={14} /></button>
       </form>}
     </>}

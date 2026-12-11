@@ -18,7 +18,7 @@ import type { CampaignMetricRow } from '../types/metrics';
 import { splitHighLowPerformers } from '../utils/performanceScoring';
 import { configuredKpiMode, guessKpiMode, KPI_MODE_LABEL, KPI_SOURCE_LABEL, type KpiMode, type KpiSource } from '../utils/kpiMode';
 import { salesChannelOf, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
-import { CampaignAiChat } from './CampaignAiChat';
+import { CampaignAiChat, type AiChatTarget } from './CampaignAiChat';
 import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CpaText, kpiHeaders, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
@@ -76,14 +76,23 @@ export function CampaignManagementPage() {
   // AI 예약 채팅이 찾을 캠페인 목록: 꺼진 캠페인도 켜야 하므로, "꺼진 캠페인도 보기"가 꺼져 있으면
   // 전체 목록을 한 번 더 불러와(5분간 재사용) 씁니다. 상단에서 광고주를 골랐으면 그 광고주만 넘깁니다.
   const allCampaignsCache=useRef<{at:number;rows:Campaign[]}|null>(null);
-  const getChatCampaigns=async():Promise<Campaign[]>=>{
+  const getChatCampaigns=async():Promise<AiChatTarget[]>=>{
     let list=rows;
     if(!showOff){
       const cached=allCampaignsCache.current;
       if(cached&&Date.now()-cached.at<5*60_000) list=cached.rows;
       else{ list=(await apiFetch<Campaign[]>('/campaigns?status=all'))||[]; allCampaignsCache.current={at:Date.now(),rows:list}; }
     }
-    return matchedAdvertiser?list.filter(r=>String(r.advertiserId)===String(matchedAdvertiser.id)):list;
+    const scoped=matchedAdvertiser?list.filter(r=>String(r.advertiserId)===String(matchedAdvertiser.id)):list;
+    return scoped.map(c=>({id:c.id,name:c.name,platform:c.platform,advertiserId:c.advertiserId,status:c.status,targetType:'campaign' as const}));
+  };
+  // 세트 화면용: 지금 들어온 캠페인 + 그 아래 세트(꺼진 세트 포함)를 넘깁니다.
+  const getDrillTargets=async():Promise<AiChatTarget[]>=>{
+    const c=drillCampaign; if(!c) return [];
+    const q=new URLSearchParams({campaignId:c.id,channel:c.platform,advertiserId:c.advertiserId,status:'all'});
+    const sets=(await apiFetch<AdGroupRow[]>(`/campaigns/adgroups?${q.toString()}`))||[];
+    return [{id:c.id,name:c.name,platform:c.platform,advertiserId:c.advertiserId,status:c.status,targetType:'campaign'},
+      ...sets.map(ag=>({id:ag.id,name:ag.name,platform:ag.platform,advertiserId:ag.advertiserId||c.advertiserId,status:ag.status,targetType:'adset' as const,parentName:c.name}))];
   };
   const [platform,setPlatform] = useState<'all'|PlatformKey>('all');
   const [query,setQuery] = useState('');
@@ -250,6 +259,8 @@ export function CampaignManagementPage() {
         ? <CampaignAdSetsView campaign={drillCampaign} kpiMode={kpiOf(drillCampaign).mode} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))}/>
         : <div className="card">{loaded?<>캠페인을 찾을 수 없습니다. 목록이 바뀌었거나 접근 권한이 없을 수 있습니다. <button className="btn" onClick={closeCampaign}>캠페인 전체로</button></>:'캠페인 불러오는 중...'}</div>}
       {scheduleModal}
+      {drillCampaign&&<><div style={{height:72}} aria-hidden/>
+        <CampaignAiChat key={`${drillCampaign.platform}~${drillCampaign.id}`} scope="adset" scopeName={drillCampaign.name} getCampaigns={getDrillTargets} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={autoRules} onChanged={reloadAutoRules}/></>}
     </div>;
   }
 

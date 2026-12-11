@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-11-ai-schedule-adset',
+    date: '2026-12-11', time: '12:10', type: '개선', area: '광고 운영',
+    title: 'AI 예약을 세트(광고세트·광고그룹) 화면에서도 쓰고, 세트 단위 ON/OFF 예약 지원',
+    details: [
+      '캠페인을 눌러 들어가는 세트 관리 화면 아래에도 "AI 예약" 창이 나옵니다. 그 캠페인과 아래 세트를 이름으로 골라 예약할 수 있습니다(예: "리타겟 세트 금요일 6시 off 일요일 12시 on", "세트 전부 매주 토요일 0시 끄고 월요일 9시 켜줘").',
+      '세트 예약은 기존 세트 예약과 같은 곳에 저장돼 세트 표의 예약 표시에도 보이고, 정한 시각에 메타·네이버·구글에서 세트만 켜고 끕니다.',
+      'AI 예약 창은 기본으로 닫혀 있고, 아래 막대를 누르면 열립니다.',
+    ],
+  },
+  {
     id: '2026-12-11-all-advertiser-staff-access',
     date: '2026-12-11', time: '12:10', type: '수정', area: '권한',
     title: '"전체 광고주" 담당 팀원이 세트 관리·ON/OFF에서 막히던 문제 수정',

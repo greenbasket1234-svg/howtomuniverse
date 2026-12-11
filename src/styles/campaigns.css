@@ -110,3 +110,4 @@
 .ai-chat-input input{flex:1;min-width:0;border:1px solid #dbe1ea;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;outline:none}
 .ai-chat-input input:focus{border-color:#4f45e4}
 .ai-chat-input .btn{padding:7px 11px}
+.ai-unit{font-style:normal;font-size:10.5px;font-weight:700;color:#4338ca;background:#eef0ff;border-radius:4px;padding:1px 5px;margin-right:5px}
