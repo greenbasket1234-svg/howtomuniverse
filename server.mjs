@@ -1624,12 +1624,12 @@ const naverFunnelSupportCache = new Map(); // customerId -> { result: {addToCart
  * "서버 전체가 죽는 것"이 아니라 "이 동기화 하나만 정상적으로 실패하는 것"으로 바꿉니다.
  * 이러면 다른 광고주/다른 요청은 영향을 받지 않고, 원인도 로그로 명확히 남습니다.
  *
- * (2026-08-31) Railway 컨테이너가 8GB RAM으로 확인되어, railway.toml에서 Node 힙 한계를
- * --max-old-space-size=6144(6GB)로 올렸습니다. 이 안전장치도 그에 맞춰 같이 올립니다.
- * 6GB 힙 한계보다 충분히 낮은 3.5GB에서 먼저 차단해, 실제 V8 OOM(로그도 못 남기고 프로세스가 죽음)에
- * 부딪히기 전에 우리 코드가 먼저 정상적으로 에러를 던질 여유를 남겨둡니다.
+ * (2026-12-12) Railway 메모리 상한을 2GB로 낮추면서 railway.toml의 Node 힙 한계를
+ * --max-old-space-size=1400으로 맞췄습니다. 이 안전장치도 그에 맞춰 1000MB로 낮춰,
+ * 실제 V8 OOM이나 컨테이너 강제 종료(로그도 못 남기고 프로세스가 죽음)에 부딪히기 전에
+ * 우리 코드가 먼저 정상적으로 에러를 던질 여유를 남겨둡니다.
  */
-const MEMORY_SAFETY_LIMIT_MB = 3500;
+const MEMORY_SAFETY_LIMIT_MB = 1000;
 function assertMemorySafe(context) {
   const heapUsedMb = process.memoryUsage().heapUsed / 1048576;
   if (heapUsedMb > MEMORY_SAFETY_LIMIT_MB) {
@@ -2519,7 +2519,7 @@ async function naverFetchDailyMetricsViaReport(credentials, since, until, option
       absorbRows(dayRows);
       const heapMb = process.memoryUsage().heapUsed / 1048576;
       console.log(`[naver-conversion-detail] ${day} 원본 ${dayRows.length}행 즉시 집계 · 캠페인 ${campaignMap.size} / 소재 ${creativeMap.size} / 키워드 ${keywordMap.size}건 · heapUsed=${heapMb.toFixed(0)}MB`);
-      if (global.gc && (i % 3 === 2 || heapMb > 2000)) global.gc();
+      if (global.gc && (i % 3 === 2 || heapMb > 800)) global.gc();
     } catch (error) {
       if (error?.naverCode === 10004) {
         console.log(`[naver-conversion-detail] ${day} 리포트에 지표 없음(그날 전환 0건, 정상)`);
