@@ -18,7 +18,7 @@ import { metricQuery } from '../hooks/useMetrics';
 import type { CampaignMetricRow } from '../types/metrics';
 import { splitHighLowPerformers } from '../utils/performanceScoring';
 import { configuredKpiMode, guessKpiMode, KPI_MODE_LABEL, KPI_SOURCE_LABEL, type KpiMode, type KpiSource } from '../utils/kpiMode';
-import { salesChannelOf, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
+import { salesChannelOf, salesChannelRuleFor, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
 import { CampaignAiChat, type AiChatTarget } from './CampaignAiChat';
 import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CpaText, kpiHeaders, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
@@ -183,7 +183,9 @@ export function CampaignManagementPage() {
       const advertiserName = advertiserNameById.get(String(r.advertiserId));
       return matchesAdvertiserFilter(advertiserName, filterValue) &&
         (platform==='all'||r.platform===platform) &&
-        (salesFilter==='all'||channelOf(r.name,r.advertiserId,r.platform)===salesFilter) &&
+        // 판매처 필터는 판매처 규칙이 있는 광고주(지금은 땡큐파머스)에만 적용합니다. 예전엔 대시보드에서 '자사몰'을 고르면
+        // (같은 저장값을 씀) 규칙이 없는 광고주의 캠페인이 전부 걸러졌고, 판매처 선택 칸도 숨겨져 0개로만 보였습니다.
+        (salesFilter==='all'||!salesChannelRuleFor(advertiserName)||channelOf(r.name,r.advertiserId,r.platform)===salesFilter) &&
         r.name.toLowerCase().includes(query.toLowerCase());
     });
     return [...list].sort((a,b) => {
@@ -221,8 +223,10 @@ export function CampaignManagementPage() {
   const hasSalesRules = salesTotals.own.campaigns.size+salesTotals.smartstore.campaigns.size>0 || rows.some(r=>matchesAdvertiserFilter(advertiserNameById.get(String(r.advertiserId)),filterValue)&&channelOf(r.name,r.advertiserId,r.platform)!==null);
   const totalOf=(keys:(SalesChannel|'none')[])=>keys.reduce((a,k)=>({spend:a.spend+salesTotals[k].spend,revenue:a.revenue+salesTotals[k].revenue,purchases:a.purchases+salesTotals[k].purchases}),{spend:0,revenue:0,purchases:0});
   // 상단 통합 매출: 판매처를 고르면 그 판매처 캠페인만 합칩니다.
-  const topTotal = totalOf(salesFilter==='all'?['own','smartstore','none']:[salesFilter]);
-  const topLabel = salesFilter==='all'?'통합':SALES_CHANNEL_LABEL[salesFilter];
+  // 판매처 규칙이 있는 광고주가 화면에 없으면(판매처 선택 칸도 안 보임) 저장된 판매처 값은 무시합니다.
+  const activeSales:'all'|SalesChannel = hasSalesRules?salesFilter:'all';
+  const topTotal = totalOf(activeSales==='all'?['own','smartstore','none']:[activeSales]);
+  const topLabel = activeSales==='all'?'통합':SALES_CHANNEL_LABEL[activeSales];
   const won=(n:number)=>`₩${Math.round(n).toLocaleString()}`;
   const roasPct=(t:{spend:number;revenue:number})=>t.spend?`${(t.revenue/t.spend*100).toFixed(0)}%`:'-';
   // 보이는 캠페인이 모두 같은 KPI면 열 이름을 그 KPI로, 섞여 있으면 "성과/효율"로 보여주고 칸마다 단위를 붙입니다.
