@@ -55,7 +55,8 @@ export function CampaignManagementPage() {
   useEffect(()=>{reloadPerf();},[range.from,range.to]);
   // 상단 전역 광고주 검색과 연결합니다 (화면마다 따로 있던 광고주 선택 드롭다운을 없애고 하나로 통일).
   const { filterValue } = useAdvertiserFilter();
-  const matchedAdvertiser = advertisers.find(a => matchesAdvertiserFilter(a.name, filterValue));
+  // 검색이 비어 있으면 matchesAdvertiserFilter가 모두 true라 첫 광고주가 골라졌습니다(동기화가 그 한 곳만 돌던 문제) - 비어 있으면 고르지 않습니다.
+  const matchedAdvertiser = filterValue.trim() ? advertisers.find(a => matchesAdvertiserFilter(a.name, filterValue)) : undefined;
   const advertiserNameById = useMemo(()=>{const m=new Map<string,string>();for(const a of advertisers)m.set(String(a.id),a.name);return m;},[advertisers]);
   // 같은 광고계정이 광고주 여러 곳에 연결돼 있어도, 상단에서 고른 광고주 쪽으로 캠페인을 보여줍니다.
   const rows = useMemo(()=>scopeCampaignsToAdvertiserFilter(rawRows,id=>advertiserNameById.get(id),filterValue),[rawRows,advertiserNameById,filterValue]);
