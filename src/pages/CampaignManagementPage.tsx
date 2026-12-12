@@ -11,6 +11,7 @@ import { useAdvertisers } from '../hooks/useAdvertisers';
 import { PLATFORM_LABEL, type Campaign, type PlatformKey, type AdGroupRow } from '../types/operations';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
+import { scopeCampaignsToAdvertiserFilter } from '../utils/campaignAdvertiser';
 import { apiFetch } from '../hooks/useApi';
 import { automationApi, ruleScheduleSummary, type AutomationRule } from '../automation/automationApi';
 import { metricQuery } from '../hooks/useMetrics';
@@ -27,7 +28,8 @@ const KPI_VIEW_KEY='howtom-campaigns-kpi-view';
 const SALES_CHANNEL_KEY='howtom-campaigns-sales-channel';
 type ScheduleTarget = { targetType:'campaign'|'adset'; id:string; name:string; channel:string; advertiserId:string; allowBudget:boolean };
 export function CampaignManagementPage() {
-  const [rows,setRows] = useState<Campaign[]>([]);
+  const [rawRows,setRows] = useState<Campaign[]>([]);
+  const [loadFailures,setLoadFailures]=useState<{label:string;error:string}[]>([]);
   const [loaded,setLoaded] = useState(false);
   const [campaignError,setCampaignError]=useState('');
   const [advertisers]=useAdvertisers();
@@ -35,7 +37,7 @@ export function CampaignManagementPage() {
   const [showOff,setShowOffState] = useState(()=>{try{return sessionStorage.getItem(SHOW_OFF_KEY)==='1';}catch{return false;}});
   const setShowOff=(v:boolean)=>{setShowOffState(v);try{sessionStorage.setItem(SHOW_OFF_KEY,v?'1':'0');}catch{}};
   const [campaignsLoading,setCampaignsLoading] = useState(false);
-  const reloadCampaigns=()=>{setCampaignError('');setCampaignsLoading(true);apiFetch<Campaign[]>(`/campaigns?status=${showOff?'all':'active'}`).then(live=>setRows(live||[])).catch(error=>{setRows([]);setCampaignError(error instanceof Error?error.message:String(error))}).finally(()=>{setLoaded(true);setCampaignsLoading(false);});};
+  const reloadCampaigns=()=>{setCampaignError('');setCampaignsLoading(true);apiFetch<{rows:Campaign[];failures?:{label:string;error:string}[]}>(`/campaigns?status=${showOff?'all':'active'}&withFailures=1`).then(live=>{setRows(live?.rows||[]);setLoadFailures(live?.failures||[]);}).catch(error=>{setRows([]);setLoadFailures([]);setCampaignError(error instanceof Error?error.message:String(error))}).finally(()=>{setLoaded(true);setCampaignsLoading(false);});};
   useEffect(()=>{reloadCampaigns();},[showOff]);
   // 예약 작업(AI 자동화 → 예약 작업)에 저장된 캠페인 ON/OFF 규칙을 함께 불러옵니다 -
   // 예전엔 이 화면의 "일정 설정"이 로컬 상태에만 저장되고 서버에 전혀 반영되지 않았습니다.
@@ -53,6 +55,9 @@ export function CampaignManagementPage() {
   // 상단 전역 광고주 검색과 연결합니다 (화면마다 따로 있던 광고주 선택 드롭다운을 없애고 하나로 통일).
   const { filterValue } = useAdvertiserFilter();
   const matchedAdvertiser = advertisers.find(a => matchesAdvertiserFilter(a.name, filterValue));
+  const advertiserNameById = useMemo(()=>{const m=new Map<string,string>();for(const a of advertisers)m.set(String(a.id),a.name);return m;},[advertisers]);
+  // 같은 광고계정이 광고주 여러 곳에 연결돼 있어도, 상단에서 고른 광고주 쪽으로 캠페인을 보여줍니다.
+  const rows = useMemo(()=>scopeCampaignsToAdvertiserFilter(rawRows,id=>advertiserNameById.get(id),filterValue),[rawRows,advertiserNameById,filterValue]);
   // "동기화" 버튼: 예전엔 캠페인 목록(상태·예산)만 다시 불러오고 소진·매출은 DB(아침 9시 자동 동기화 값)를
   // 그대로 보여줬습니다. 이제 지금 화면에 보이는 광고주의 "오늘" 캠페인 성과를 매체에서 바로 가져온 뒤 다시 그립니다.
   const [syncingToday,setSyncingToday]=useState(false);
@@ -83,7 +88,7 @@ export function CampaignManagementPage() {
       if(cached&&Date.now()-cached.at<5*60_000) list=cached.rows;
       else{ list=(await apiFetch<Campaign[]>('/campaigns?status=all'))||[]; allCampaignsCache.current={at:Date.now(),rows:list}; }
     }
-    const scoped=matchedAdvertiser?list.filter(r=>String(r.advertiserId)===String(matchedAdvertiser.id)):list;
+    const scoped=scopeCampaignsToAdvertiserFilter(list,id=>advertiserNameById.get(id),filterValue);
     // 선택 기간 성과와 KPI 기준도 함께 넘깁니다(AI 추천이 씁니다).
     return scoped.map(c=>{const p=perfOf(c);return {id:c.id,name:c.name,platform:c.platform,advertiserId:c.advertiserId,status:c.status,targetType:'campaign' as const,kpiMode:kpiOf(c).mode,
       metrics:{spend:p.spend,clicks:p.clicks,impressions:p.impressions,dbCount:p.dbCount,purchases:p.purchases,revenue:p.revenue}};});
@@ -170,11 +175,10 @@ export function CampaignManagementPage() {
   const resultOf=(r:Campaign,p:Perf)=>kpiOf(r).mode==='db'?p.dbCount:p.revenue;
   const effOf=(r:Campaign,p:Perf)=>kpiOf(r).mode==='db'?cpaOf(p):roasOf(p);
 
-  const advertiserNameById = useMemo(()=>{const m=new Map<string,string>();for(const a of advertisers)m.set(String(a.id),a.name);return m;},[advertisers]);
   const channelOf=(name:string,advertiserId:unknown,channel:string)=>salesChannelOf(name,advertiserNameById.get(String(advertiserId))||'',channel);
   const filtered = useMemo(()=>{
     const list = rows.filter(r => {
-      const advertiserName = advertisers.find(a => a.id === r.advertiserId)?.name;
+      const advertiserName = advertiserNameById.get(String(r.advertiserId));
       return matchesAdvertiserFilter(advertiserName, filterValue) &&
         (platform==='all'||r.platform===platform) &&
         (salesFilter==='all'||channelOf(r.name,r.advertiserId,r.platform)===salesFilter) &&
@@ -279,6 +283,10 @@ export function CampaignManagementPage() {
     <MetricsDateBar/>
 
     {campaignError&&<div className="card" style={{color:'#b91c1c',borderColor:'#fecaca'}}>{campaignError}</div>}
+    {(()=>{const shown=loadFailures.filter(f=>matchesAdvertiserFilter(f.label,filterValue));return shown.length>0&&<div className="card" style={{color:'#b45309',borderColor:'#fde68a'}}>
+      <b>일부 광고계정의 캠페인을 매체에서 불러오지 못했습니다.</b> 성과(소진 금액)는 저장된 값으로 보이지만, 아래 계정의 캠페인 목록은 빠져 있습니다.
+      <ul style={{margin:'6px 0 0',paddingLeft:18}}>{shown.map((f,i)=><li key={i}><b>{f.label}</b>: {f.error}</li>)}</ul>
+    </div>;})()}
     <div className="summary-grid summary-grid-compact">
       <div className="summary-card"><div className="summary-card-label">{showOff?'전체 캠페인':'불러온 캠페인 (운영 중)'}</div><div className="summary-card-value">{stats.total}</div></div>
       <div className="summary-card"><div className="summary-card-label">운영 중</div><div className="summary-card-value text-success">{stats.on}</div></div>

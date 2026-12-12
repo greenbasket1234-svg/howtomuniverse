@@ -30,6 +30,8 @@ export type Campaign = {
   level?: 'campaign' | 'adset' | 'adgroup';
   parentCampaignId?: string;
   capability: { upload: boolean; toggle: boolean; schedule: boolean; budgetEdit: boolean };
+  /** 같은 광고계정이 연결된 다른 광고주 ID들(서버가 중복 캠페인을 한 줄로 합칠 때 채움) */
+  sharedAdvertiserIds?: string[];
 };
 
 /** 광고그룹(네이버) 또는 광고세트(Meta) 하위 행 */

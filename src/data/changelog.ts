@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-12-campaigns-shared-account',
+    date: '2026-12-12', time: '09:40', type: '수정', area: '광고 운영 · 매체별 광고 관리',
+    title: '다른 광고주와 같은 광고계정을 연결한 광고주의 캠페인이 안 보이던 문제 수정',
+    details: [
+      '같은 매체 광고계정이 광고주 두 곳에 연결돼 있으면 먼저 연결된 광고주 쪽 캠페인만 남기고 버려서, 나중에 연결한 광고주로 검색하면 캠페인이 0개로 보였습니다(홈 소진 금액은 정상 표시).',
+      '이제 어느 광고주로 검색해도 그 광고주 기준으로 캠페인이 보이고, ON/OFF·예산·동기화도 그 광고주 기준으로 동작합니다.',
+      '매체에서 캠페인 목록을 불러오지 못한 계정은 조용히 빠지지 않고, 화면 위에 계정 이름과 실패 사유가 표시됩니다.',
+    ],
+  },
+  {
     id: '2026-12-11-campaign-schedule-catch-up',
     date: '2026-12-11', time: '19:10', type: '수정', area: '광고 운영 · 예약 작업',
     title: '예약 ON/OFF가 정해진 1분을 놓치면 실행되지 않던 문제 수정',

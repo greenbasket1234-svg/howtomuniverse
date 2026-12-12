@@ -9,6 +9,7 @@ import { buildReferenceConnectors } from './lib/referenceConnectors.mjs';
 import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
 import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser } from './lib/authHelpers.mjs';
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
+import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure } from './lib/campaignList.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
 // 안전장치를 둡니다. 개별 요청 핸들러에서 이미 잡히지 않은 예외만 여기서 잡습니다.
@@ -6955,7 +6956,12 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         : await pgPool.query(`SELECT id, name FROM advertisers WHERE tenant_id = $1 AND id::text = ANY($2::text[])`, [tenantId, requester.advertiserIds]);
       const scopedAdvertiserIds = new Set(advRes.rows.map(a => a.id));
       // status=active면 꺼진(OFF) 캠페인은 빼고 돌려줍니다. 화면은 기본으로 운영 중만 보고, "꺼진 캠페인 보기"를 누를 때만 status=all로 다시 부릅니다.
-      const activeOnly = new URL(req.url, 'http://x').searchParams.get('status') === 'active';
+      const campaignsQuery = new URL(req.url, 'http://x').searchParams;
+      const activeOnly = campaignsQuery.get('status') === 'active';
+      // withFailures=1이면 { rows, failures }로 돌려줍니다. 계정 하나에서 매체 조회가 실패해도 목록은 계속 보여주되,
+      // 어떤 계정이 왜 빠졌는지 화면에 알려줍니다(예전엔 조용히 버려서 "캠페인 0개"로만 보였습니다).
+      const withFailures = campaignsQuery.get('withFailures') === '1';
+      const failures = [];
       const metaAccRes = await pgPool.query(`SELECT advertiser_id, account_id FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND status='connected'`, [tenantId]);
       const naverAccRes = await pgPool.query(`SELECT advertiser_id, account_id, api_key_encrypted, secret_key_encrypted FROM media_accounts WHERE tenant_id=$1 AND channel='naver' AND status='connected'`, [tenantId]);
       const advNameMap = new Map(advRes.rows.map(a => [a.id, a.name]));
@@ -6982,13 +6988,17 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
                 capability: { upload: false, toggle: true, schedule: true, budgetEdit: hasCampaignBudget },
               });
             }
-          } catch { /* 한 광고주에서 실패해도 나머지는 계속 보여줍니다. */ }
+          } catch (error) {
+            // 한 광고주에서 실패해도 나머지는 계속 보여줍니다.
+            failures.push(campaignLoadFailure(`${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error));
+            console.error(`[campaigns] Meta 캠페인 조회 실패 (${advNameMap.get(acc.advertiser_id) || acc.advertiser_id}, ${acc.account_id}):`, error?.message || error);
+          }
         }
       }
       for (const acc of naverAccRes.rows) {
         if (!scopedAdvertiserIds.has(acc.advertiser_id)) continue;
         const apiKey = decryptSecret(acc.api_key_encrypted), secretKey = decryptSecret(acc.secret_key_encrypted);
-        if (!apiKey || !secretKey) continue;
+        if (!apiKey || !secretKey) { failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} 네이버`, error: 'API Key/Secret Key가 저장돼 있지 않습니다.' }); continue; }
         try {
           const credentials = { customerId: acc.account_id, apiKey, secretKey };
           const rows = await naverFetchCampaigns(credentials);
@@ -7006,7 +7016,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
               capability: { upload: false, toggle: true, schedule: true, budgetEdit: true },
             });
           }
-        } catch { /* 한 광고주에서 실패해도 나머지는 계속 보여줍니다. */ }
+        } catch (error) {
+          // 한 광고주에서 실패해도 나머지는 계속 보여줍니다.
+          failures.push(campaignLoadFailure(`${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} 네이버`, error));
+          console.error(`[campaigns] 네이버 캠페인 조회 실패 (${advNameMap.get(acc.advertiser_id) || acc.advertiser_id}):`, error?.message || error);
+        }
       }
       // 구글 광고: 연결된 고객 ID마다 GAQL 한 번으로 캠페인·예산·상태만 가져옵니다(Neon DB는 읽지 않음).
       if (googleAdsConfigured()) {
@@ -7030,13 +7044,17 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
                 capability: { upload: false, toggle: true, schedule: true, budgetEdit: !c.sharedBudget },
               });
             }
-          } catch (error) { console.error('[campaigns] 구글 캠페인 조회 실패:', error?.message || error); }
+          } catch (error) {
+            failures.push(campaignLoadFailure(`${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Google`, error));
+            console.error('[campaigns] 구글 캠페인 조회 실패:', error?.message || error);
+          }
         }
       }
-      // 같은 광고계정이 광고주 두 곳에 연결돼 있으면 같은 캠페인이 두 번 나옵니다 - 한 번만 남깁니다.
-      const seenCampaigns = new Set();
-      const uniqueCampaigns = campaigns.filter(c => { const k = `${c.platform}~${c.id}`; if (seenCampaigns.has(k)) return false; seenCampaigns.add(k); return true; });
-      return sendJson(res, 200, activeOnly ? uniqueCampaigns.filter(c => c.status !== 'off') : uniqueCampaigns);
+      // 같은 광고계정이 광고주 두 곳에 연결돼 있으면 같은 캠페인이 두 번 나옵니다 - 한 번만 남기되,
+      // 다른 광고주 ID도 sharedAdvertiserIds로 함께 넘겨 어느 광고주로 걸러 봐도 보이게 합니다.
+      const uniqueCampaigns = dedupeCampaignsAcrossAdvertisers(campaigns);
+      const resultRows = activeOnly ? uniqueCampaigns.filter(c => c.status !== 'off') : uniqueCampaigns;
+      return sendJson(res, 200, withFailures ? { rows: resultRows, failures } : resultRows);
     }
 
     // ── AI 추천: 선택 기간 성과를 보고 OFF 후보 목록을 돌려줍니다(아무것도 바꾸지 않음) ──────
