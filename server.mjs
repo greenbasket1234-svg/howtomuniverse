@@ -9,7 +9,7 @@ import { buildReferenceConnectors } from './lib/referenceConnectors.mjs';
 import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
 import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser } from './lib/authHelpers.mjs';
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
-import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure } from './lib/campaignList.mjs';
+import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
 // 안전장치를 둡니다. 개별 요청 핸들러에서 이미 잡히지 않은 예외만 여기서 잡습니다.
@@ -6962,6 +6962,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       // 어떤 계정이 왜 빠졌는지 화면에 알려줍니다(예전엔 조용히 버려서 "캠페인 0개"로만 보였습니다).
       const withFailures = campaignsQuery.get('withFailures') === '1';
       const failures = [];
+      const attempted = []; // 실제로 매체를 조회한 계정 - 캠페인 0개 원인 안내에 씁니다.
       const metaAccRes = await pgPool.query(`SELECT advertiser_id, account_id FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND status='connected'`, [tenantId]);
       const naverAccRes = await pgPool.query(`SELECT advertiser_id, account_id, api_key_encrypted, secret_key_encrypted FROM media_accounts WHERE tenant_id=$1 AND channel='naver' AND status='connected'`, [tenantId]);
       const advNameMap = new Map(advRes.rows.map(a => [a.id, a.name]));
@@ -6976,6 +6977,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           if (!acc.account_id) { failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error: '연결된 광고계정 ID가 비어 있습니다.' }); continue; }
           try {
             const campaignRows = await metaListCampaigns(acc.account_id, { activeOnly });
+            attempted.push({ advertiserId: acc.advertiser_id, channel: 'meta', ok: true, count: campaignRows.length });
             // 캠페인 행만 반환합니다. 광고세트는 ▶ 펼치기 시 /api/campaigns/adgroups로 별도 로드합니다.
             for (const c of campaignRows) {
               // 캠페인 예산(CBO)이 없으면 예산은 광고세트마다 따로 있습니다(ABO) - 이때는 캠페인 예산 수정을 막고 세트에서 수정합니다.
@@ -6995,6 +6997,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             }
           } catch (error) {
             // 한 광고주에서 실패해도 나머지는 계속 보여줍니다.
+            attempted.push({ advertiserId: acc.advertiser_id, channel: 'meta', ok: false, count: 0 });
             failures.push(campaignLoadFailure(`${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error));
             console.error(`[campaigns] Meta 캠페인 조회 실패 (${advNameMap.get(acc.advertiser_id) || acc.advertiser_id}, ${acc.account_id}):`, error?.message || error);
           }
@@ -7007,6 +7010,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         try {
           const credentials = { customerId: acc.account_id, apiKey, secretKey };
           const rows = await naverFetchCampaigns(credentials);
+          attempted.push({ advertiserId: acc.advertiser_id, channel: 'naver', ok: true, count: rows.length });
           for (const c of rows) {
             campaigns.push({
               id: c.nccCampaignId, advertiserId: acc.advertiser_id, platform: 'naver', name: c.name,
@@ -7023,6 +7027,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           }
         } catch (error) {
           // 한 광고주에서 실패해도 나머지는 계속 보여줍니다.
+          attempted.push({ advertiserId: acc.advertiser_id, channel: 'naver', ok: false, count: 0 });
           failures.push(campaignLoadFailure(`${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} 네이버`, error));
           console.error(`[campaigns] 네이버 캠페인 조회 실패 (${advNameMap.get(acc.advertiser_id) || acc.advertiser_id}):`, error?.message || error);
         }
@@ -7039,6 +7044,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           try {
             const customerId = normalizeGoogleCustomerId(acc.account_id);
             const rows = await googleAdsListCampaigns(customerId, { activeOnly });
+            attempted.push({ advertiserId: acc.advertiser_id, channel: 'google', ok: true, count: rows.length });
             for (const c of rows) {
               if (!c.id) continue;
               campaigns.push({
@@ -7054,6 +7060,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
               });
             }
           } catch (error) {
+            attempted.push({ advertiserId: acc.advertiser_id, channel: 'google', ok: false, count: 0 });
             failures.push(campaignLoadFailure(`${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Google`, error));
             console.error('[campaigns] 구글 캠페인 조회 실패:', error?.message || error);
           }
@@ -7063,7 +7070,23 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       // 다른 광고주 ID도 sharedAdvertiserIds로 함께 넘겨 어느 광고주로 걸러 봐도 보이게 합니다.
       const uniqueCampaigns = dedupeCampaignsAcrossAdvertisers(campaigns);
       const resultRows = activeOnly ? uniqueCampaigns.filter(c => c.status !== 'off') : uniqueCampaigns;
-      return sendJson(res, 200, withFailures ? { rows: resultRows, failures } : resultRows);
+      if (!withFailures) return sendJson(res, 200, resultRows);
+      // 캠페인이 0개인 광고주는 왜 빠졌는지 알려줍니다(작업공간·상태·매체가 달라 조회 대상에서 빠진 연결 포함).
+      let notices = [];
+      try {
+        const attemptedIds = new Set(attempted.map(a => String(a.advertiserId)));
+        const shownIds = new Set(campaigns.map(c => String(c.advertiserId)));
+        const missingIds = advRes.rows.map(a => String(a.id)).filter(id => !attemptedIds.has(id) && !shownIds.has(id));
+        const accountRows = missingIds.length
+          ? (await pgPool.query(
+              `SELECT advertiser_id, channel, status, (tenant_id = $1) AS same_tenant, (account_id IS NOT NULL AND account_id <> '') AS has_account_id
+                 FROM media_accounts WHERE advertiser_id::text = ANY($2::text[])`, [tenantId, missingIds])).rows
+          : [];
+        notices = explainEmptyCampaignAdvertisers({ attempted, scopedAdvertisers: advRes.rows, accountRows, campaignAdvertiserIds: [...shownIds] });
+      } catch (error) {
+        console.error('[campaigns] 0개 원인 확인 실패:', error?.message || error);
+      }
+      return sendJson(res, 200, { rows: resultRows, failures, notices });
     }
 
     // ── AI 추천: 선택 기간 성과를 보고 OFF 후보 목록을 돌려줍니다(아무것도 바꾸지 않음) ──────

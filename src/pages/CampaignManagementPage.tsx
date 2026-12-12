@@ -30,6 +30,7 @@ type ScheduleTarget = { targetType:'campaign'|'adset'; id:string; name:string; c
 export function CampaignManagementPage() {
   const [rawRows,setRows] = useState<Campaign[]>([]);
   const [loadFailures,setLoadFailures]=useState<{label:string;error:string}[]>([]);
+  const [loadNotices,setLoadNotices]=useState<{label:string;message:string}[]>([]);
   const [loaded,setLoaded] = useState(false);
   const [campaignError,setCampaignError]=useState('');
   const [advertisers]=useAdvertisers();
@@ -37,7 +38,7 @@ export function CampaignManagementPage() {
   const [showOff,setShowOffState] = useState(()=>{try{return sessionStorage.getItem(SHOW_OFF_KEY)==='1';}catch{return false;}});
   const setShowOff=(v:boolean)=>{setShowOffState(v);try{sessionStorage.setItem(SHOW_OFF_KEY,v?'1':'0');}catch{}};
   const [campaignsLoading,setCampaignsLoading] = useState(false);
-  const reloadCampaigns=()=>{setCampaignError('');setCampaignsLoading(true);apiFetch<{rows:Campaign[];failures?:{label:string;error:string}[]}>(`/campaigns?status=${showOff?'all':'active'}&withFailures=1`).then(live=>{setRows(live?.rows||[]);setLoadFailures(live?.failures||[]);}).catch(error=>{setRows([]);setLoadFailures([]);setCampaignError(error instanceof Error?error.message:String(error))}).finally(()=>{setLoaded(true);setCampaignsLoading(false);});};
+  const reloadCampaigns=()=>{setCampaignError('');setCampaignsLoading(true);apiFetch<{rows:Campaign[];failures?:{label:string;error:string}[];notices?:{label:string;message:string}[]}>(`/campaigns?status=${showOff?'all':'active'}&withFailures=1`).then(live=>{setRows(live?.rows||[]);setLoadFailures(live?.failures||[]);setLoadNotices(live?.notices||[]);}).catch(error=>{setRows([]);setLoadFailures([]);setLoadNotices([]);setCampaignError(error instanceof Error?error.message:String(error))}).finally(()=>{setLoaded(true);setCampaignsLoading(false);});};
   useEffect(()=>{reloadCampaigns();},[showOff]);
   // 예약 작업(AI 자동화 → 예약 작업)에 저장된 캠페인 ON/OFF 규칙을 함께 불러옵니다 -
   // 예전엔 이 화면의 "일정 설정"이 로컬 상태에만 저장되고 서버에 전혀 반영되지 않았습니다.
@@ -286,6 +287,11 @@ export function CampaignManagementPage() {
     {(()=>{const shown=loadFailures.filter(f=>matchesAdvertiserFilter(f.label,filterValue));return shown.length>0&&<div className="card" style={{color:'#b45309',borderColor:'#fde68a'}}>
       <b>일부 광고계정의 캠페인을 매체에서 불러오지 못했습니다.</b> 성과(소진 금액)는 저장된 값으로 보이지만, 아래 계정의 캠페인 목록은 빠져 있습니다.
       <ul style={{margin:'6px 0 0',paddingLeft:18}}>{shown.map((f,i)=><li key={i}><b>{f.label}</b>: {f.error}</li>)}</ul>
+    </div>;})()}
+    {/* 광고주를 골랐는데 캠페인이 0개면, 서버가 알려준 이유(연결 없음·상태·작업공간·매체 0개)를 보여줍니다. */}
+    {(()=>{if(!filterValue.trim())return null;const shown=loadNotices.filter(n=>matchesAdvertiserFilter(n.label,filterValue));return shown.length>0&&<div className="card" style={{color:'#b45309',borderColor:'#fde68a'}}>
+      <b>이 광고주의 캠페인이 보이지 않는 이유</b>
+      <ul style={{margin:'6px 0 0',paddingLeft:18}}>{shown.map((n,i)=><li key={i}><b>{n.label}</b>: {n.message}</li>)}</ul>
     </div>;})()}
     <div className="summary-grid summary-grid-compact">
       <div className="summary-card"><div className="summary-card-label">{showOff?'전체 캠페인':'불러온 캠페인 (운영 중)'}</div><div className="summary-card-value">{stats.total}</div></div>

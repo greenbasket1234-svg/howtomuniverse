@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure } from '../../lib/campaignList.mjs';
+import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from '../../lib/campaignList.mjs';
 import { scopeCampaignsToAdvertiserFilter, campaignAdvertiserIds } from '../utils/campaignAdvertiser';
 import type { Campaign } from '../types/operations';
 
@@ -55,5 +55,37 @@ describe('매체 조회 실패 기록', () => {
   it('실패 사유를 계정 이름과 함께 남기고 너무 긴 메시지는 자른다', () => {
     expect(campaignLoadFailure('리얼메타 Meta', new Error('권한 없음'))).toEqual({ label: '리얼메타 Meta', error: '권한 없음' });
     expect(campaignLoadFailure('x', 'a'.repeat(300)).error.length).toBe(201);
+  });
+});
+
+describe('캠페인이 0개인 광고주 이유 안내', () => {
+  const advs = [{ id: 'tyf', name: '땡큐파머스' }, { id: 'rm', name: '리얼메타' }, { id: 'sc', name: '신차레시피' }, { id: 'none', name: '빈광고주' }, { id: 'zero', name: '영개' }];
+  const notices = explainEmptyCampaignAdvertisers({
+    attempted: [{ advertiserId: 'tyf', channel: 'meta', ok: true, count: 4 }, { advertiserId: 'zero', channel: 'meta', ok: true, count: 0 }],
+    scopedAdvertisers: advs,
+    campaignAdvertiserIds: ['tyf'],
+    accountRows: [
+      { advertiser_id: 'rm', channel: 'meta', status: 'connected', same_tenant: false, has_account_id: true },
+      { advertiser_id: 'sc', channel: 'naver', status: 'disconnected', same_tenant: true, has_account_id: true },
+      { advertiser_id: 'sc', channel: 'kakao', status: 'connected', same_tenant: true, has_account_id: true },
+    ],
+  });
+  const byLabel = Object.fromEntries(notices.map(n => [n.label, n.message]));
+
+  it('캠페인이 보이는 광고주는 안내하지 않는다', () => {
+    expect(notices.some(n => n.label.startsWith('땡큐파머스'))).toBe(false);
+  });
+  it('다른 작업공간에 저장된 연결을 알려준다', () => {
+    expect(byLabel['리얼메타']).toContain('다른 작업공간');
+  });
+  it('연결 상태와 미지원 매체를 알려준다', () => {
+    expect(byLabel['신차레시피']).toContain("네이버: 연결 상태가 'disconnected'");
+    expect(byLabel['신차레시피']).toContain('카카오: 캠페인 관리가 지원하지 않는 매체');
+  });
+  it('연결이 하나도 없으면 그렇게 알려준다', () => {
+    expect(byLabel['빈광고주']).toContain('연결된 매체 계정이 없습니다');
+  });
+  it('매체가 캠페인을 0개 돌려주면 알려준다', () => {
+    expect(byLabel['영개 Meta']).toContain('0개');
   });
 });
