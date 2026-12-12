@@ -7550,6 +7550,16 @@ async function recordMissedCampaignRule(rule, at) {
   console.warn(`[AI 자동화] 놓친 1회 예약을 실패로 기록하고 껐습니다(${rule.id}, 예약 ${at.toISOString()}).`);
 }
 
+/** 캠페인 예약을 실행하지 못한 이유를 실행 기록에 남겨, 화면에서 보이게 합니다(조용히 건너뛰지 않음). */
+async function recordSkippedCampaignRule(rule, message) {
+  await pgPool.query(
+    `INSERT INTO automation_runs (tenant_id, rule_id, rule_type, rule_name, advertiser_id, trigger, status, error, result, finished_at)
+     VALUES ($1,$2,$3,$4,$5,'scheduled','failed',$6,$7,now())`,
+    [rule.tenant_id, rule.id, rule.type, rule.name, rule.advertiser_id, message, JSON.stringify({ skipped: true })]
+  );
+  await pgPool.query(`UPDATE automation_rules SET last_run_at=now() WHERE id=$1`, [rule.id]);
+}
+
 function scheduleAutomationRules() {
   setInterval(async () => {
     if (!pgPool) return;
@@ -7600,11 +7610,25 @@ function scheduleAutomationRules() {
         }
         if (!due) continue;
         if (rule.type !== 'campaign') lastAutomationRunKeys.set(rule.id, dateKey);
-        // 광고주 계정이 정지됐으면 정기 실행을 건너뜁니다(권한 회수 후 잔존 실행 방지).
+        // 광고주가 삭제됐으면 정기 실행을 건너뜁니다(삭제 후 잔존 실행 방지).
+        // advertisers 테이블엔 status 칸이 없습니다. 예전엔 없는 칸을 조회해 쿼리가 늘 실패했고,
+        // 그 실패를 "광고주 없음"으로 처리해 광고주가 연결된 예약이 전부 조용히 건너뛰어졌습니다(2026-12-11 확인).
+        // 이제 존재 여부만 보고, 조회 자체가 실패하면 건너뛰지 않고 다음 확인 때 다시 시도합니다.
         if (rule.advertiser_id) {
-          const advCheck = await pgPool.query(`SELECT status FROM advertisers WHERE id=$1 AND tenant_id=$2`, [rule.advertiser_id, rule.tenant_id]).catch(() => ({ rows: [] }));
-          if (!advCheck.rows.length || advCheck.rows[0].status === 'suspended' || advCheck.rows[0].status === 'inactive') {
-            console.log(`[AI 자동화] 광고주 비활성 - 규칙 건너뜀(${rule.id}, advertiser_id=${rule.advertiser_id})`);
+          let advCheck;
+          try {
+            advCheck = await pgPool.query(`SELECT id FROM advertisers WHERE id=$1 AND tenant_id=$2`, [rule.advertiser_id, rule.tenant_id]);
+          } catch (error) {
+            if (rule.type === 'campaign') lastAutomationRunKeys.delete(rule.id);
+            console.error(`[AI 자동화] 광고주 확인 실패 - 다음 확인 때 다시 시도(${rule.id}):`, error?.message || error);
+            continue;
+          }
+          if (!advCheck.rows.length) {
+            console.warn(`[AI 자동화] 광고주를 찾을 수 없어 규칙 건너뜀(${rule.id}, advertiser_id=${rule.advertiser_id})`);
+            if (rule.type === 'campaign') {
+              await recordSkippedCampaignRule(rule, '연결된 광고주를 찾을 수 없어 예약을 실행하지 않았습니다. 광고주가 삭제됐는지 확인해 주세요.')
+                .catch(error => console.error(`[AI 자동화] 건너뜀 기록 실패(${rule.id}):`, error?.message || error));
+            }
             continue;
           }
         }

@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-12-campaign-schedule-advertiser-check',
+    date: '2026-12-12', time: '18:30', type: '수정', area: '자동화 · 예약 실행',
+    title: '광고주가 연결된 예약 ON/OFF가 예약 시각에 조용히 건너뛰어지던 문제 수정',
+    details: [
+      '예약 실행 직전의 광고주 확인이 없는 항목을 조회하고 있어 매번 "광고주 비활성"으로 처리됐고, 그래서 광고주가 연결된 예약은 실행 기록도 남지 않고 건너뛰어졌습니다.',
+      '이제 광고주가 실제로 있는지만 확인합니다. 확인 자체가 실패하면 건너뛰지 않고 1분 뒤 다시 시도합니다.',
+      '광고주가 삭제돼 실행하지 못한 경우엔 그 이유를 실행 기록에 실패로 남겨 화면에서 볼 수 있습니다.',
+    ],
+  },
+  {
     id: '2026-12-12-campaign-run-retry-button',
     date: '2026-12-12', time: '18:00', type: '추가', area: '자동화 · 실행 기록 / 자동화 현황',
     title: '실패하거나 놓친 예약 ON/OFF를 "지금 끄기/켜기"로 바로 실행',
