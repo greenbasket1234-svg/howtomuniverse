@@ -7540,7 +7540,7 @@ const lastAutomationRunKeys = new Map();
 async function recordMissedCampaignRule(rule, at) {
   const cfg = rule.config || {};
   const what = cfg.action === 'on' ? '켜기' : cfg.action === 'off' ? '끄기' : '예약';
-  const message = `예약 시각(${cfg.date} ${cfg.time}, 한국 시간)을 놓쳐 ${what}를 실행하지 않았습니다. 지금 상태를 확인하고 필요하면 직접 켜거나 꺼 주세요.`;
+  const message = `예약 시각(${cfg.date} ${cfg.time}, 한국 시간)을 놓쳐 ${what}를 실행하지 않았습니다. 실행 기록이나 자동화 현황에서 "지금 ${cfg.action === 'on' ? '켜기' : '끄기'}"를 눌러 바로 실행할 수 있습니다.`;
   await pgPool.query(
     `INSERT INTO automation_runs (tenant_id, rule_id, rule_type, rule_name, advertiser_id, trigger, status, error, result, finished_at)
      VALUES ($1,$2,$3,$4,$5,'scheduled','failed',$6,$7,now())`,

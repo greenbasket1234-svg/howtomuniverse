@@ -5,6 +5,7 @@ import { PageHeader } from '../components/PageHeader';
 import { apiFetch } from '../hooks/useApi';
 import { automationApi, ruleScheduleSummary, nextRunAt, type AutomationRule, type AutomationRun, type BlogPublication } from '../automation/automationApi';
 import { contentStudioPath } from '../data/universeMenu';
+import { CampaignRunRetry } from '../automation/CampaignRunRetry';
 
 function dayKey(value: string | Date) {
   const d = value instanceof Date ? value : new Date(value); if (Number.isNaN(+d)) return '';
@@ -58,7 +59,7 @@ export function AutomationOverviewPage() {
   const todayBlogs = blogs.filter(b => dayKey(b.publishedAt) === today);
   const blogItems = todayBlogs.map(b => ({ kind: 'blog' as const, at: new Date(b.publishedAt), blog: b }));
   const timeline = [...runItems, ...upcomingToday, ...blogItems].sort((a, b) => +a.at - +b.at).slice(0, 20);
-  const issues = failures.map(r => ({ title: r.rule_name || r.rule_type, detail: r.error || '실행 실패 기록을 확인해 주세요.', link: '/automation/execution-logs' })).slice(0, 5);
+  const issues = failures.map(r => ({ run: r, title: r.rule_name || r.rule_type, detail: r.error || '실행 실패 기록을 확인해 주세요.', link: '/automation/execution-logs' })).slice(0, 5);
 
   return <div className="automation-engine-page">
     <PageHeader title="자동화 현황" description="서버에 저장된 자동화 규칙의 활성 상태, 오늘 실행 기록, 다음 실행과 확인 필요 항목을 한 화면에서 봅니다." action={<button className="btn secondary" onClick={reload} disabled={loading}><RefreshCw size={15} /> 새로고침</button>} />
@@ -95,7 +96,7 @@ export function AutomationOverviewPage() {
       </section>
     </div>
 
-    {issues.length > 0 && <section className="card auto-panel auto-issue-panel"><div className="auto-panel-head"><div><h3>자동화 확인 필요 {issues.length}건</h3><p>오늘 실패한 실행 기록입니다.</p></div></div>{issues.map((issue, i) => <div className="auto-issue-row" key={`${issue.title}-${i}`}><XCircle size={17} /><div><b>{issue.title}</b><small>{issue.detail}</small></div><Link to={issue.link}>확인</Link></div>)}</section>}
+    {issues.length > 0 && <section className="card auto-panel auto-issue-panel"><div className="auto-panel-head"><div><h3>자동화 확인 필요 {issues.length}건</h3><p>오늘 실패한 실행 기록입니다.</p></div></div>{issues.map((issue, i) => <div className="auto-issue-row" key={`${issue.title}-${i}`}><XCircle size={17} /><div><b>{issue.title}</b><small>{issue.detail}</small><CampaignRunRetry run={issue.run} rules={rules} runs={runs} onDone={() => void reload()} /></div><Link to={issue.link}>확인</Link></div>)}</section>}
 
     <section className="card auto-panel"><div className="auto-panel-head"><div><h3>자동화 전체</h3><p>자동화 현황에서는 설정을 중복 편집하지 않고 각 관리 화면으로 이동합니다.</p></div><span>{rules.length + blogs.length}개</span></div>
       <div className="table-scroll"><table className="data-table auto-table"><thead><tr><th>자동화</th><th>유형</th><th>광고주</th><th>주기</th><th>다음 실행</th><th>상태</th><th></th></tr></thead><tbody>

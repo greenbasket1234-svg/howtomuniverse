@@ -3239,3 +3239,5 @@ body{font-size:15.5px;line-height:1.55}
 .dashboard-top5-grid-2col {
   grid-template-columns: 1fr 1fr !important;
 }
+/* 실패·놓친 캠페인 ON/OFF를 "지금 끄기/켜기"로 바로 실행 (2026-12-12) */
+.auto-retry{margin:0 18px 14px;padding:11px 12px;border-radius:8px;border:1px solid #d4d2fe;background:#f6f5ff;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px;color:#312e81}.auto-retry span{flex:1;min-width:180px}.auto-issue-row .auto-retry{margin:6px 0 0;padding:8px 10px}.auto-retry-error{flex-basis:100%;color:#b42318;font-size:12.5px}.auto-retry-done{margin:0 18px 14px;padding:9px 12px;border-radius:8px;background:#e8f8ee;color:#168044;font-size:13px}.auto-issue-row .auto-retry-done{margin:6px 0 0}

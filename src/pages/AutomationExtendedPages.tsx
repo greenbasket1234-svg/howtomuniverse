@@ -3,6 +3,7 @@ import { apiFetch } from '../hooks/useApi';
 import { Link } from 'react-router-dom';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { automationApi, type AutomationRule, type AutomationRun, type AutomationNotification } from '../automation/automationApi';
+import { CampaignRunRetry } from '../automation/CampaignRunRetry';
 import { checkReportReadiness, generateReportsNow, previousMonthKey } from '../automation/report/reportAutomation';
 
 const fmt = (value?: string | null) => { if (!value) return '-'; const d = new Date(value); return Number.isNaN(+d) ? '-' : `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -262,7 +263,8 @@ function WorkflowRuleModal({ value, onClose, onSaved }: { value: AutomationRule 
 
 // ── 실행 기록 ────────────────────────────────────────────────────────────
 export function ExecutionLogsPage() {
-  const { runs } = useRuns();
+  const { runs, reload: reloadRuns } = useRuns();
+  const { rules: campaignRules, reload: reloadRules } = useRules('campaign');
   const [type, setType] = useState('all');
   const [status, setStatus] = useState('all');
   const [selected, setSelected] = useState<AutomationRun | null>(null);
@@ -271,7 +273,7 @@ export function ExecutionLogsPage() {
     <Header title="실행 기록" desc="보고서·광고 문구·알림·작업 흐름 실행을 서버 기준으로 추적합니다." />
     <Kpis items={[{ label: '전체 실행', value: runs.length }, { label: '성공', value: runs.filter(x => x.status === 'success').length }, { label: '실패', value: runs.filter(x => x.status === 'failed').length }]} />
     <section className="card auto28-card"><div className="auto28-filters">
-      <select value={type} onChange={e => setType(e.target.value)}><option value="all">전체 유형</option>{['report', 'ad-copy', 'notification', 'workflow'].map(x => <option key={x} value={x}>{x}</option>)}</select>
+      <select value={type} onChange={e => setType(e.target.value)}><option value="all">전체 유형</option>{['report', 'ad-copy', 'notification', 'workflow', 'campaign'].map(x => <option key={x} value={x}>{x}</option>)}</select>
       <select value={status} onChange={e => setStatus(e.target.value)}><option value="all">전체 결과</option>{['success', 'failed', 'running'].map(x => <option key={x} value={x}>{statusLabel[x]}</option>)}</select>
     </div>
       <div className="table-scroll"><table className="data-table auto28-table"><thead><tr><th>실행 시각</th><th>규칙</th><th>유형</th><th>트리거</th><th>결과</th></tr></thead><tbody>
@@ -283,6 +285,7 @@ export function ExecutionLogsPage() {
     {selected && <Modal title="실행 상세" onClose={() => setSelected(null)} wide>
       <div className="auto28-detailgrid"><div><span>실행 ID</span><b>{selected.id}</b></div><div><span>결과</span><b>{statusLabel[selected.status] || selected.status}</b></div><div><span>시작</span><b>{fmt(selected.started_at)}</b></div><div><span>종료</span><b>{fmt(selected.finished_at)}</b></div></div>
       {selected.error && <div className="auto28-error"><span>{selected.error}</span></div>}
+      <CampaignRunRetry run={selected} rules={campaignRules} runs={runs} onDone={() => { void reloadRuns(); void reloadRules(); }} />
       {selected.result && <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{JSON.stringify(selected.result, null, 2)}</pre>}
       <ModalActions onClose={() => setSelected(null)} /></Modal>}
   </div>;
