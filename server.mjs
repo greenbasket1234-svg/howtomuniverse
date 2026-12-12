@@ -6966,9 +6966,14 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const naverAccRes = await pgPool.query(`SELECT advertiser_id, account_id, api_key_encrypted, secret_key_encrypted FROM media_accounts WHERE tenant_id=$1 AND channel='naver' AND status='connected'`, [tenantId]);
       const advNameMap = new Map(advRes.rows.map(a => [a.id, a.name]));
       const campaigns = [];
+      // 서버에 매체 토큰이 없으면 그 매체 계정 전부가 조용히 빠졌습니다 - 계정마다 이유를 남깁니다.
+      if (!metaConfigured()) {
+        for (const acc of metaAccRes.rows) if (scopedAdvertiserIds.has(acc.advertiser_id)) failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error: '서버에 META_ACCESS_TOKEN이 설정돼 있지 않습니다.' });
+      }
       if (metaConfigured()) {
         for (const acc of metaAccRes.rows) {
-          if (!acc.account_id || !scopedAdvertiserIds.has(acc.advertiser_id)) continue;
+          if (!scopedAdvertiserIds.has(acc.advertiser_id)) continue;
+          if (!acc.account_id) { failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error: '연결된 광고계정 ID가 비어 있습니다.' }); continue; }
           try {
             const campaignRows = await metaListCampaigns(acc.account_id, { activeOnly });
             // 캠페인 행만 반환합니다. 광고세트는 ▶ 펼치기 시 /api/campaigns/adgroups로 별도 로드합니다.
@@ -7023,6 +7028,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         }
       }
       // 구글 광고: 연결된 고객 ID마다 GAQL 한 번으로 캠페인·예산·상태만 가져옵니다(Neon DB는 읽지 않음).
+      if (!googleAdsConfigured()) {
+        const googleAccRes = await pgPool.query(`SELECT advertiser_id FROM media_accounts WHERE tenant_id=$1 AND channel='google' AND status='connected'`, [tenantId]);
+        for (const acc of googleAccRes.rows) if (scopedAdvertiserIds.has(acc.advertiser_id)) failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Google`, error: '서버에 구글 광고 API 설정이 없습니다.' });
+      }
       if (googleAdsConfigured()) {
         const googleAccRes = await pgPool.query(`SELECT advertiser_id, account_id FROM media_accounts WHERE tenant_id=$1 AND channel='google' AND status='connected'`, [tenantId]);
         for (const acc of googleAccRes.rows) {
