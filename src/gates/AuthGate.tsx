@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { LoginPage } from '../pages/LoginPage';
 import { SignupPage } from '../pages/SignupPage';
 import { ForgotPasswordPage } from '../pages/ForgotPasswordPage';
+import { IdleLogoutWatcher } from '../components/IdleLogoutWatcher';
 
 type AuthScreen = 'login' | 'signup' | 'forgot-password';
 
@@ -35,5 +36,5 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return <LoginPage onSwitchToSignup={() => setScreen('signup')} onSwitchToForgotPassword={() => setScreen('forgot-password')} />;
   }
 
-  return <>{children}</>;
+  return <>{children}<IdleLogoutWatcher /></>;
 }

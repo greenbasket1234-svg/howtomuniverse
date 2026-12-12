@@ -1,5 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useState, ReactNode } from 'react';
 import { API_BASE } from '../config/runtime';
+import {
+  LOGOUT_REASON_KEY, clearSessionActivity, isSameUserToken, readLastActivity, recordActivity,
+  setLogoutReason, storeIdleSeconds, storedSessionIdleExpired,
+} from '../utils/sessionIdle';
 
 export type UserRole = 'admin' | 'advertiser' | 'member';
 
@@ -32,7 +36,10 @@ type AuthState = {
 
 type AuthContextValue = AuthState & {
   login: (email: string, password: string) => Promise<void>;
-  logout: () => void;
+  /** reason='idle'이면 로그인 화면에 "사용하지 않아 로그아웃되었습니다" 안내를 띄웁니다. */
+  logout: (reason?: unknown) => void;
+  /** 사용 중일 때 서버에서 토큰을 새로 받아 로그인을 연장합니다(미사용 자동 로그아웃용). */
+  refreshSession: () => Promise<void>;
   isAdmin: boolean;
   /** 세부 기능 단위 권한 확인이 필요할 때 씁니다. owner 계정은 항상 true입니다. */
   hasPermission: (key: string) => boolean;
@@ -66,14 +73,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const token = storedToken();
     if (!token) { setState(s => ({ ...s, loading: false })); return; }
 
+    // 브라우저를 닫아 둔 사이에 미사용 시간이 지났으면 서버에 묻기 전에 바로 로그아웃합니다.
+    if (storedSessionIdleExpired()) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      clearSessionActivity();
+      setLogoutReason('idle');
+      setState({ user: null, token: null, loading: false });
+      return;
+    }
+
     fetch(`${API_BASE}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
       .then(async r => {
         if (!r.ok) throw new Error(`인증 확인 실패 (${r.status})`);
-        const data = await r.json().catch(() => null) as { user?: AuthUser } | AuthUser | null;
+        const data = await r.json().catch(() => null) as { user?: AuthUser; session?: { idleTimeoutSeconds?: number } } | AuthUser | null;
         const verifiedUser = data && 'user' in data ? data.user : data;
         if (!verifiedUser || typeof verifiedUser !== 'object' || !('role' in verifiedUser)) {
           throw new Error('인증 서버 응답에 사용자 정보가 없습니다.');
         }
+        if (data && 'session' in data) storeIdleSeconds(data.session?.idleTimeoutSeconds);
+        if (readLastActivity() === null) recordActivity();
         localStorage.setItem(USER_KEY, JSON.stringify(verifiedUser));
         setState({ user: verifiedUser as AuthUser, token, loading: false });
       })
@@ -92,7 +111,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== null && e.key !== TOKEN_KEY) return;
-      if ((e.key === null ? storedToken() : e.newValue) === state.token) return;
+      const next = e.key === null ? storedToken() : e.newValue;
+      if (next === state.token) return;
+      // 다른 탭이 같은 로그인을 연장(토큰 재발급)한 경우엔 새로고침 없이 토큰만 바꿉니다.
+      if (next && isSameUserToken(state.token, next)) { setState(s => ({ ...s, token: next })); return; }
       window.location.reload();
     };
     window.addEventListener('storage', onStorage);
@@ -107,9 +129,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
-      const data = await res.json().catch(() => ({ error: `인증 서버 응답 오류 (${res.status})` })) as { token?: string; user?: AuthUser; error?: string };
+      const data = await res.json().catch(() => ({ error: `인증 서버 응답 오류 (${res.status})` })) as { token?: string; user?: AuthUser; error?: string; session?: { idleTimeoutSeconds?: number } };
       if (!res.ok) throw new Error(data.error ?? '로그인 실패');
       if (!data.token || !data.user) throw new Error('인증 서버가 토큰 또는 사용자 정보를 반환하지 않았습니다.');
+      storeIdleSeconds(data.session?.idleTimeoutSeconds);
+      recordActivity();
+      try { localStorage.removeItem(LOGOUT_REASON_KEY); } catch { /* ignore */ }
       localStorage.setItem(TOKEN_KEY, data.token);
       localStorage.setItem(USER_KEY, JSON.stringify(data.user));
       setState({ user: data.user, token: data.token, loading: false });
@@ -119,11 +144,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const logout = useCallback(() => {
+  const logout = useCallback((reason?: unknown) => {
+    // 버튼의 onClick={logout}처럼 이벤트가 들어올 수 있어 문자열일 때만 사유로 씁니다.
+    if (reason === 'idle') setLogoutReason('idle');
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    clearSessionActivity();
     setState({ user: null, token: null, loading: false });
   }, []);
+
+  const refreshSession = useCallback(async () => {
+    const token = storedToken();
+    if (!token) return;
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE}/auth/refresh`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    } catch { return; } // 네트워크 오류는 다음 조작 때 다시 시도합니다.
+    if (res.status === 401) {
+      // 그 사이 다른 탭이 이미 연장했다면 그 토큰을 그대로 씁니다.
+      if (storedToken() !== token) return;
+      logout();
+      return;
+    }
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null) as { token?: string; session?: { idleTimeoutSeconds?: number } } | null;
+    if (!data?.token) return;
+    if (storedToken() !== token) return; // 로그아웃했거나 다른 탭이 먼저 바꿨으면 덮어쓰지 않습니다.
+    storeIdleSeconds(data.session?.idleTimeoutSeconds);
+    localStorage.setItem(TOKEN_KEY, data.token);
+    setState(s => ({ ...s, token: data.token as string }));
+  }, [logout]);
 
   const refreshUser = useCallback(async () => {
     const token = storedToken();
@@ -142,7 +192,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const hasPermission = useCallback((key: string) => Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes(key)), [state.user]);
 
   return (
-    <AuthContext.Provider value={{ ...state, login, logout, hasPermission, refreshUser, isAdmin: Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes('admin.system.manage')) }}>
+    <AuthContext.Provider value={{ ...state, login, logout, refreshSession, hasPermission, refreshUser, isAdmin: Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes('admin.system.manage')) }}>
       {children}
     </AuthContext.Provider>
   );

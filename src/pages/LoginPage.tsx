@@ -1,8 +1,9 @@
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Eye, EyeOff } from 'lucide-react';
+import { AlertTriangle, Clock, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AuthLayout } from './AuthLayout';
+import { IDLE_LOGOUT_REASON, LOGOUT_REASON_KEY } from '../utils/sessionIdle';
 
 /** "도입 문의하기" 버튼이 여는 메일 주소입니다. 빌드 시 VITE_INQUIRY_EMAIL로 바꿀 수 있습니다. */
 const INQUIRY_EMAIL = (import.meta.env?.VITE_INQUIRY_EMAIL || 'p.team@howtom.co.kr').trim();
@@ -15,6 +16,8 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // 미사용 자동 로그아웃으로 이 화면에 왔으면 안내를 띄웁니다(로그인에 성공하면 지워집니다).
+  const [idleNotice] = useState(() => { try { return localStorage.getItem(LOGOUT_REASON_KEY) === IDLE_LOGOUT_REASON; } catch { return false; } });
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -73,6 +76,13 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
           <div className="hx-login-forgot">
             <button type="button" onClick={onSwitchToForgotPassword}>비밀번호를 잊으셨나요?</button>
           </div>
+
+          {idleNotice && !error && (
+            <div className="hx-login-error" role="status" style={{ background: 'rgba(59,130,246,.14)', borderColor: 'rgba(147,197,253,.35)', color: '#BFDBFE' }}>
+              <Clock size={15} aria-hidden="true" />
+              <span>한동안 사용하지 않아 자동으로 로그아웃되었습니다. 다시 로그인해 주세요.</span>
+            </div>
+          )}
 
           {error && (
             <div className="hx-login-error" role="alert">

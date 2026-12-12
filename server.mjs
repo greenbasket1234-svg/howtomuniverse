@@ -10,6 +10,7 @@ import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
 import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser } from './lib/authHelpers.mjs';
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
+import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
 // 안전장치를 둡니다. 개별 요청 핸들러에서 이미 잡히지 않은 예외만 여기서 잡습니다.
@@ -438,7 +439,8 @@ async function pgReadDb(tenantId, filters = {}) {
 
 const ADMIN_EMAIL = process.env.HOWTOM_ADMIN_EMAIL || '';
 const ADMIN_PASSWORD = process.env.HOWTOM_ADMIN_PASSWORD || '';
-const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 7일
+// 미사용 자동 로그아웃 시간(분). Railway 환경변수 SESSION_IDLE_MINUTES로 바꿀 수 있습니다(기본 30분).
+const SESSION_IDLE_SECONDS = resolveIdleSeconds(process.env.SESSION_IDLE_MINUTES);
 
 /* ========================================================================
    Meta(Facebook/Instagram) 광고 API 연동
@@ -2853,6 +2855,8 @@ function verifyToken(token) {
   let payload;
   try { payload = JSON.parse(base64urlDecode(body)); } catch { return null; }
   if (typeof payload.exp === 'number' && Date.now() / 1000 > payload.exp) return null;
+  // 미사용 자동 로그아웃: 정책보다 오래 유효한 토큰(예전 7일짜리 포함)은 받지 않습니다.
+  if (!tokenLifetimeAllowed(payload, SESSION_IDLE_SECONDS)) return null;
   return payload;
 }
 
@@ -3206,9 +3210,9 @@ async function handleAuth(req, res, pathname) {
 
     // 1) 최초 관리자(owner) 계정 - 환경변수 로그인. 항상 그대로 유지합니다.
     if (timingSafeStringEqual(email, ADMIN_EMAIL) && timingSafeStringEqual(password, ADMIN_PASSWORD)) {
-      const token = signToken({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role, iat: now, exp: now + TOKEN_TTL_SECONDS });
+      const token = signToken(sessionClaims({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, now, SESSION_IDLE_SECONDS));
       addLog({ action: 'login_success', email, ip, result: 'success' });
-      sendJson(res, 200, { token, user: ADMIN_USER });
+      sendJson(res, 200, { token, user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) });
       return true;
     }
 
@@ -3225,10 +3229,10 @@ async function handleAuth(req, res, pathname) {
           return true;
         }
         await pgPool.query('UPDATE app_users SET last_login_at = now() WHERE id = $1', [row.id]);
-        const token = signToken({ sub: row.id, email: row.email, iat: now, exp: now + TOKEN_TTL_SECONDS });
+        const token = signToken(sessionClaims({ sub: row.id, email: row.email }, now, SESSION_IDLE_SECONDS));
         const resolvedUser = await resolveRequestUser({ headers: { authorization: 'Bearer ' + token } });
         addLog({ action: 'login_success', email, ip, result: 'success' });
-        sendJson(res, 200, { token, user: { id: row.id, email: row.email, name: row.name, role: resolvedUser?.permissionKeys?.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: resolvedUser?.permissionKeys || [], advertiserIds: resolvedUser?.advertiserIds ?? null, isOwner: false, isAdvertiserAccount: resolvedUser?.isAdvertiserAccount || false, tier: resolvedUser?.tier ?? null, tierLabel: resolvedUser?.tier != null ? PORTAL_TIER_LABEL[resolvedUser.tier] : null } });
+        sendJson(res, 200, { token, session: sessionInfo(SESSION_IDLE_SECONDS), user: { id: row.id, email: row.email, name: row.name, role: resolvedUser?.permissionKeys?.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: resolvedUser?.permissionKeys || [], advertiserIds: resolvedUser?.advertiserIds ?? null, isOwner: false, isAdvertiserAccount: resolvedUser?.isAdvertiserAccount || false, tier: resolvedUser?.tier ?? null, tierLabel: resolvedUser?.tier != null ? PORTAL_TIER_LABEL[resolvedUser.tier] : null } });
         return true;
       }
     }
@@ -3241,8 +3245,26 @@ async function handleAuth(req, res, pathname) {
   if (req.method === 'GET' && pathname === '/api/auth/me') {
     const user = await resolveRequestUser(req);
     if (!user) { sendJson(res, 401, { error: '인증이 만료되었거나 유효하지 않습니다.' }); return true; }
-    if (user.isOwner) { sendJson(res, 200, { user: ADMIN_USER }); return true; }
-    sendJson(res, 200, { user: { id: user.id, email: user.email, name: user.name, role: user.permissionKeys.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: user.permissionKeys, advertiserIds: user.advertiserIds, isOwner: false, isAdvertiserAccount: user.isAdvertiserAccount || false, tier: user.tier ?? null, tierLabel: user.tier != null ? PORTAL_TIER_LABEL[user.tier] : null } });
+    if (user.isOwner) { sendJson(res, 200, { user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) }); return true; }
+    sendJson(res, 200, { session: sessionInfo(SESSION_IDLE_SECONDS), user: { id: user.id, email: user.email, name: user.name, role: user.permissionKeys.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: user.permissionKeys, advertiserIds: user.advertiserIds, isOwner: false, isAdvertiserAccount: user.isAdvertiserAccount || false, tier: user.tier ?? null, tierLabel: user.tier != null ? PORTAL_TIER_LABEL[user.tier] : null } });
+    return true;
+  }
+
+  // 화면을 실제로 쓰는 동안 브라우저가 1분에 한 번쯤 호출해 로그인을 연장합니다.
+  // 자동 새로고침(폴링) 요청으로는 연장되지 않고, 사용자가 조작했을 때만 호출됩니다.
+  if (req.method === 'POST' && pathname === '/api/auth/refresh') {
+    const payload = verifyToken(bearerToken(req));
+    const user = payload ? await resolveRequestUser(req) : null;
+    const now = Math.floor(Date.now() / 1000);
+    if (!payload || !user || !canRefreshSession(payload, now)) {
+      sendJson(res, 401, { error: '로그인이 만료되었습니다. 다시 로그인하세요.' });
+      return true;
+    }
+    const base = user.isOwner
+      ? { sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }
+      : { sub: payload.sub, email: payload.email };
+    const token = signToken(sessionClaims(base, now, SESSION_IDLE_SECONDS, payload.auth_time));
+    sendJson(res, 200, { token, session: sessionInfo(SESSION_IDLE_SECONDS) });
     return true;
   }
 
@@ -7329,7 +7351,8 @@ const EventEmitter = (await import('node:events')).EventEmitter;
 /** handleApi를 실제 HTTP 요청 없이 내부에서 호출합니다. */
 async function callApiInternally(method, pathname, bodyObj) {
   const now = Math.floor(Date.now() / 1000);
-  const internalToken = signToken({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role, iat: now, exp: now + 300 });
+  // 스케줄러용 내부 토큰은 사용자 로그인 세션과 무관하게 매번 새로 만듭니다(5분 유효).
+  const internalToken = signToken({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role, iat: now, exp: now + INTERNAL_TOKEN_SECONDS });
   const req = new EventEmitter();
   req.method = method;
   req.url = pathname;
