@@ -9,6 +9,7 @@ import { buildReferenceConnectors } from './lib/referenceConnectors.mjs';
 import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
 import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser } from './lib/authHelpers.mjs';
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
+import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
@@ -3409,30 +3410,21 @@ async function pgGetMediaAccountForSync(tenantId, advertiserId, channel) {
  * 켜고 끕니다.
  */
 /**
- * targetId가 실제로 해당 광고주의 연결된 Meta 광고 계정 소속인지 DB에서 확인합니다.
- * ad_items, campaign_management 등 실제 집계 DB에서 advertiser_id와 일치하는 행이
- * 있어야만 true를 반환합니다. 확인할 수 없으면 false를 반환해 외부 쓰기를 차단합니다.
+ * targetId가 실제로 해당 광고주의 연결된 Meta 광고 계정 소속인지 확인합니다.
+ * 판단 로직은 lib/metaOwnership.mjs에 있습니다(DB의 동기화 데이터 → 없으면 Meta에 소속 계정 확인).
+ * 확인할 수 없으면 owned=false로 외부 쓰기를 차단합니다.
  */
-async function verifyMetaTargetOwnership(tenantId, advertiserId, targetId) {
-  if (!pgPool) return false;
-  // daily_metrics, campaign_management 등에서 (advertiser_id, channel) 조합으로
-  // targetId 소속을 확인합니다. 둘 중 하나에서라도 일치하면 허용합니다.
-  const metricCheck = await pgPool.query(
-    `SELECT 1 FROM daily_metrics
-     WHERE tenant_id=$1 AND advertiser_id::text=$2 AND channel='meta'
-       AND (campaign_id=$3 OR adgroup_id=$3 OR ad_id=$3)
-     LIMIT 1`,
-    [tenantId, advertiserId, targetId]
-  ).catch(() => ({ rows: [] }));
-  if (metricCheck.rows.length > 0) return true;
-  const mgmtCheck = await pgPool.query(
-    `SELECT 1 FROM campaign_management
-     WHERE tenant_id=$1 AND advertiser_id::text=$2 AND channel='meta'
-       AND (campaign_id=$3 OR adgroup_id=$3 OR ad_id=$3)
-     LIMIT 1`,
-    [tenantId, advertiserId, targetId]
-  ).catch(() => ({ rows: [] }));
-  return mgmtCheck.rows.length > 0;
+async function checkMetaTargetOwnership(tenantId, advertiserId, targetId) {
+  if (!pgPool) return { owned: false, reason: 'no_db', errors: [] };
+  const result = await verifyMetaTargetOwnership({
+    tenantId,
+    advertiserId,
+    targetId,
+    query: (sql, params) => pgQueryWithRetry(sql, params, { maxAttempts: 3, label: `meta ownership ${targetId}` }),
+    graphGet: metaGraphGet,
+  });
+  if (result.errors.length) console.warn('[Meta 소속 확인] 조회 오류', { advertiserId, targetId, reason: result.reason, errors: result.errors });
+  return result;
 }
 
 async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserId, targetStatus }) {
@@ -3441,10 +3433,12 @@ async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserI
     // 외부 쓰기 전에 targetId가 실제로 이 광고주 소속인지 서버 DB에서 검증합니다.
     // 공유 토큰에 여러 광고 계정 권한이 있어도, 다른 광고주의 대상 ID를 넘기면 차단됩니다.
     const tenantId = await getCurrentTenantId();
-    const owned = await verifyMetaTargetOwnership(tenantId, advertiserId, targetId);
-    if (!owned) {
-      const e = new Error(`변경 대상(${targetId})이 광고주(${advertiserId})의 연결된 Meta 계정 소속으로 확인되지 않습니다. 외부 쓰기를 차단합니다.`);
-      e.status = 403; throw e;
+    const ownership = await checkMetaTargetOwnership(tenantId, advertiserId, targetId);
+    if (!ownership.owned) {
+      const e = new Error(ownershipDeniedMessage(ownership, targetId, advertiserId));
+      // 조회 오류로 확인하지 못한 경우는 503(다시 시도 가능), 소속이 아닌 경우는 403.
+      e.status = ownership.reason === 'db_error' || ownership.reason === 'lookup_error' || ownership.reason === 'no_db' ? 503 : 403;
+      throw e;
     }
     // 캠페인·광고 세트·광고(소재) 전부 Meta Graph API에서 같은 패턴(POST /{id} {status})을
     // 씁니다. 실제로 API 호출을 시도합니다 - 지금 연결된 토큰이 ads_read 전용이면 Meta가
