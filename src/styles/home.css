@@ -146,3 +146,6 @@ body,button,input,select,textarea{font-family:var(--hx-font)}
   .hx-shell .home-dashboard-header-v14.hx-home-hero{padding:22px 20px!important;border-radius:16px}
   .hx-shell .hx-home-hero .home-advertiser-select{width:100%}
 }
+
+/* 광고주 계정: 자기 광고주로 고정된 광고주 선택 — 흐리게 보이지 않게 합니다 */
+select.advertiser-select-locked:disabled{opacity:1;cursor:default;-webkit-text-fill-color:currentColor}

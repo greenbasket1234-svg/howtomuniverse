@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { useAuth } from '../context/AuthContext';
 import { useAdvertisers } from '../hooks/useAdvertisers';
+import { useOwnAdvertiser } from '../hooks/useOwnAdvertiser';
 import { useMetricRows } from '../hooks/useMetrics';
 import type { CreativeMetricRow, DailyMetricRow, KeywordMetricRow } from '../types/metrics';
 import { MetricsDateBar } from '../components/MetricsDateBar';
@@ -70,6 +71,7 @@ export function UniverseHomePage(){
     } catch { return []; }
   }, [isAdmin, user?.isAdvertiserAccount]);
   const [advertisers]=useAdvertisers();
+  const ownAdvertiser=useOwnAdvertiser(advertisers);
   const daily=useMetricRows<DailyMetricRow>('/metrics/daily');
   const keyword=useMetricRows<KeywordMetricRow>('/metrics/keywords');
   const creative=useMetricRows<CreativeMetricRow>('/metrics/creatives');
@@ -170,7 +172,10 @@ export function UniverseHomePage(){
   return <div className="universe-home-page universe-home-dashboard home-dashboard-v14">
     <header className="home-dashboard-header home-dashboard-header-v14 hx-home-hero"><div><span className="hx-home-eyebrow"><Sparkles size={14} aria-hidden="true"/> HOWTOM Universe · 광고 성과 플랫폼</span><h1>안녕하세요, {greetingName}님!</h1><p>{advertisers.length?'실제 연결된 매체 API 데이터와 업무 상태가 이곳에 표시됩니다.':'샘플 데이터 없이 시작합니다. 첫 광고주를 등록해 HOWTOM 유니버스를 설정하세요.'}</p></div>
       {/* 어드민·비어드민 모두 드롭다운 표시 — 전체 보기 + 광고주 목록 */}
-      <label className="home-advertiser-select"><span>광고주 선택</span><select value={selectedAdvertiser} onChange={e=>setFilter(e.target.value)} disabled={!advertisers.length}><option value="">전체 보기</option>{advertiserNames.map(name=><option key={name}>{name}</option>)}</select></label>
+      {/* 볼 수 있는 광고주가 1곳뿐인 계정은 그 광고주로 고정 — "전체 보기" 없이 선택된 채로 보입니다 */}
+      <label className="home-advertiser-select"><span>광고주 선택</span>{ownAdvertiser
+        ?<select className="advertiser-select-locked" value={ownAdvertiser.name} disabled title="이 계정은 이 광고주만 볼 수 있습니다"><option value={ownAdvertiser.name}>{ownAdvertiser.name}</option></select>
+        :<select value={selectedAdvertiser} onChange={e=>setFilter(e.target.value)} disabled={!advertisers.length}><option value="">전체 보기</option>{advertiserNames.map(name=><option key={name}>{name}</option>)}</select>}</label>
     </header>
     <MetricsDateBar/>
     {errors.length>0&&<div className="card" style={{color:'#b91c1c',borderColor:'#fecaca'}}>{errors[0]}</div>}

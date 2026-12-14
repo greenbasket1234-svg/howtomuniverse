@@ -5,12 +5,14 @@ import { shouldShowFilterBar } from '../data/sidebarMenuItems';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { useAuth } from '../context/AuthContext';
+import { useOwnAdvertiser } from '../hooks/useOwnAdvertiser';
 
 export function OptionalTopFilterBar() {
   const { pathname }                        = useLocation();
   const [advertisers]                       = useAdvertisers();
   const { filterValue, setFilter, clearFilter } = useAdvertiserFilter();
-  const { user, isAdmin }                   = useAuth();
+  const { isAdmin }                         = useAuth();
+  const ownAdvertiser                       = useOwnAdvertiser(advertisers);
 
   const knownAdvertisers = useMemo(
     () => advertisers.map(a => a.name).sort((a, b) => a.localeCompare(b, 'ko')),
@@ -19,8 +21,20 @@ export function OptionalTopFilterBar() {
 
   if (!shouldShowFilterBar(pathname)) return null;
 
-  // 비어드민(광고주 계정·단일 담당 직원): 드롭다운 없이 광고주명만 표시합니다.
-  // 비어드민: 전체 보기 + 광고주 목록 드롭다운
+  // 볼 수 있는 광고주가 1곳뿐인 계정(광고주 계정·담당 1곳 팀원): 그 광고주만 선택된 상태로 보여줍니다("전체 보기" 없음).
+  if (ownAdvertiser) {
+    return (
+      <div className="global-advertiser-filter">
+        <div className="global-advertiser-filter-main">
+          <select className="global-advertiser-select advertiser-select-locked" value={ownAdvertiser.name} disabled title="이 계정은 이 광고주만 볼 수 있습니다">
+            <option value={ownAdvertiser.name}>{ownAdvertiser.name}</option>
+          </select>
+        </div>
+      </div>
+    );
+  }
+
+  // 비어드민(담당 광고주가 정해진 직원): 전체 보기 + 담당 광고주 목록 드롭다운
   if (!isAdmin) {
     return (
       <div className="global-advertiser-filter">

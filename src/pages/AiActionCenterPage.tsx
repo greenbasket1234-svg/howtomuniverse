@@ -6,6 +6,8 @@ import { ChannelTag } from '../components/ChannelTag';
 import { Badge } from '../components/Badge';
 import { ModalPortal } from '../components/ModalPortal';
 import { useAdvertisers } from '../hooks/useAdvertisers';
+import { useOwnAdvertiser } from '../hooks/useOwnAdvertiser';
+import type { Advertiser } from '../data/advertisers';
 import { useAuth } from '../context/AuthContext';
 import {
   aiActionsApi, isPlanRequiredError, DEFAULT_AI_THRESHOLDS, SIGNAL_LABEL, SIGNAL_HELP, UNIT_LABEL, NAVER_BIZMONEY_RUN_TYPE,
@@ -68,12 +70,19 @@ function useAdvertiserOptions() {
   return useMemo(() => [...advertisers].sort((a, b) => a.name.localeCompare(b.name, 'ko')), [advertisers]);
 }
 
+/** 볼 수 있는 광고주가 1곳뿐인 계정이면 광고주 칸이 비어 있을 때 그 광고주로 채웁니다. */
+function useDefaultOwnAdvertiser(advertisers: Advertiser[], value: string, setValue: (id: string) => void) {
+  const own = useOwnAdvertiser(advertisers);
+  useEffect(() => { if (own && !value) setValue(String(own.id)); }, [own, value, setValue]);
+}
+
 /* ───────────── 오늘의 추천 ───────────── */
 function TodayTab({ onPlanLocked, onMakeRule }: { onPlanLocked: () => void; onMakeRule: (thresholds: AiThresholds, advertiserId: string) => void }) {
   const { hasPermission } = useAuth();
   const canEdit = hasPermission('campaign.edit');
   const advertisers = useAdvertiserOptions();
   const [advertiserId, setAdvertiserId] = useState('');
+  useDefaultOwnAdvertiser(advertisers, advertiserId, setAdvertiserId);
   const [thresholds, setThresholds] = useState<AiThresholds>(DEFAULT_AI_THRESHOLDS);
   const [showThresholds, setShowThresholds] = useState(false);
   const [unitFilter, setUnitFilter] = useState<AiUnit | 'all'>('all');
@@ -259,6 +268,8 @@ function RuleEditor({ draft, onClose, onSaved, onPlanLocked }: { draft: RuleDraf
   const canOff = hasPermission('campaign.edit');
   const advertisers = useAdvertiserOptions();
   const [form, setForm] = useState<RuleDraft>(draft);
+  const setDraftAdvertiser = useCallback((id: string) => setForm(f => (f.id ? f : { ...f, advertiserId: id })), []);
+  useDefaultOwnAdvertiser(advertisers, form.advertiserId, setDraftAdvertiser);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const scoped = Boolean(user?.isAdvertiserAccount || (user?.advertiserIds && !user?.isOwner));
@@ -545,6 +556,7 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
   const canManage = hasPermission('automation.manage');
   const advertisers = useAdvertiserOptions();
   const [advertiserId, setAdvertiserId] = useState('');
+  useDefaultOwnAdvertiser(advertisers, advertiserId, setAdvertiserId);
   const [keywords, setKeywords] = useState<NaverBidKeyword[]>([]);
   const [targets, setTargets] = useState<NaverBidTarget[]>([]);
   const [loading, setLoading] = useState(false);

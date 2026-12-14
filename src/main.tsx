@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AdvertiserFilterProvider } from './context/AdvertiserFilterContext';
 import { MetricsQueryProvider } from './context/MetricsQueryContext';
+import { AdvertiserAccountFilterSync } from './components/AdvertiserAccountFilterSync';
 import App from './App';
 import { runZeroStateMigration } from './utils/zeroStateMigration';
 import './index.css';
@@ -20,6 +21,7 @@ createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <AuthProvider>
         <AdvertiserFilterProvider>
+          <AdvertiserAccountFilterSync />
           <MetricsQueryProvider>
             <App />
           </MetricsQueryProvider>
