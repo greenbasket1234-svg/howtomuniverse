@@ -78,10 +78,10 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'budget-recommendations', label: '예산 추천', path: '/budget-recommendations' },
       ] },
       { key: 'operations-calendar', label: '광고 캘린더', path: '/operations-calendar/schedule', prefixPath: '/operations-calendar', icon: 'schedule-slots' },
-      { key: 'db-data', label: 'DB 데이터', path: '/db-management', icon: 'activity', tabs: [
-        { key: 'db-data', label: '집계 DB', path: '/db-management' },
+      { key: 'db-data', label: 'DB 데이터', path: '/db-management/meta-leads', icon: 'activity', tabs: [
         // 메타 잠재고객 양식 응답(개인정보). 서버가 자기 광고주 리드만 돌려줍니다(/api/meta-leads).
         { key: 'meta-leads', label: '메타 잠재고객', path: '/db-management/meta-leads' },
+        { key: 'db-data', label: '집계 DB', path: '/db-management' },
       ] },
     ],
   },
