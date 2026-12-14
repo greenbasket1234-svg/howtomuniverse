@@ -15,6 +15,8 @@ import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCamp
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL } from './lib/naverBidding.mjs';
+import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
+import XLSX from 'xlsx';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
@@ -1112,6 +1114,157 @@ async function metaListCampaigns(accountId, { activeOnly = false } = {}) {
     ...(activeOnly ? { effective_status: JSON.stringify(META_ACTIVE_STATUSES) } : {}),
   });
   return Array.isArray(data.data) ? data.data : [];
+}
+
+/* ========================================================================
+   메타 잠재고객(리드) 양식 응답 조회·내려받기
+   -----------------------------------------------------------------------
+   광고주의 Meta 광고 계정이 홍보하는 페이지 → 그 페이지의 리드 양식 → 양식 응답 순서로 읽습니다.
+   리드는 개인정보라 console·activity_logs에 내용을 남기지 않고, 내려받기는 건수·양식만 기록합니다.
+   페이지 토큰은 메모리에만 잠시 두고 어디에도 기록하지 않습니다.
+   ======================================================================== */
+const metaPageTokenCache = new Map(); // pageId → { token, expiresAt }
+const metaLeadFormsCache = new Map(); // `${tenantId}|${advertiserId}` → { at, value }
+const META_LEAD_FORMS_TTL_MS = 5 * 60 * 1000;
+
+/** 지정한 토큰으로 Graph GET(페이지 토큰용). 오류 메시지에 토큰은 들어가지 않습니다. */
+async function metaGraphGetAs(token, path, params = {}, attempt = 1) {
+  if (!token) return metaGraphGet(path, params, attempt);
+  const url = new URL(`${META_GRAPH_BASE}${path}`);
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  url.searchParams.set('access_token', token);
+  const res = await fetch(url.toString());
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    const code = data?.error?.code;
+    const retryable = code === 1 || code === 2 || code === 4 || code === 17 || res.status >= 500;
+    if (retryable && attempt < 3) {
+      await new Promise(r => setTimeout(r, 1000 * attempt));
+      return metaGraphGetAs(token, path, params, attempt + 1);
+    }
+    throw new Error(data?.error?.message || `Meta API HTTP ${res.status}`);
+  }
+  return data;
+}
+
+/** 페이지 토큰(시스템 사용자에게 페이지가 할당돼 있어야 받을 수 있음). 못 받으면 null → 시스템 사용자 토큰으로 시도. */
+async function metaPageToken(pageId) {
+  const hit = metaPageTokenCache.get(pageId);
+  if (hit && hit.expiresAt > Date.now()) return hit.token;
+  try {
+    const data = await metaGraphGet(`/${pageId}`, { fields: 'access_token' });
+    const token = typeof data?.access_token === 'string' ? data.access_token : null;
+    metaPageTokenCache.set(pageId, { token, expiresAt: Date.now() + 30 * 60 * 1000 });
+    return token;
+  } catch {
+    metaPageTokenCache.set(pageId, { token: null, expiresAt: Date.now() + 5 * 60 * 1000 });
+    return null;
+  }
+}
+
+/** 광고주에 연결된 Meta 광고 계정 ID들 */
+async function metaAccountIdsForAdvertiser(tenantId, advertiserId) {
+  const r = await pgPool.query(
+    `SELECT account_id FROM media_accounts WHERE tenant_id=$1 AND advertiser_id::text=$2 AND channel='meta' AND account_id IS NOT NULL AND account_id <> ''`,
+    [tenantId, String(advertiserId)]
+  );
+  return [...new Set(r.rows.map(x => actId(x.account_id)).filter(Boolean))];
+}
+
+/**
+ * 광고주의 리드 양식 목록. 광고 계정이 홍보하는 페이지(없으면 최근 광고에 쓰인 페이지)의 양식만 모읍니다.
+ * @returns {Promise<{ forms: ReturnType<typeof normalizeLeadForm>[], pages: { id: string, name: string }[], errors: string[], noAccount: boolean }>}
+ */
+async function metaLeadFormsForAdvertiser(tenantId, advertiserId, { fresh = false } = {}) {
+  const cacheKey = `${tenantId}|${advertiserId}`;
+  const hit = metaLeadFormsCache.get(cacheKey);
+  if (!fresh && hit && Date.now() - hit.at < META_LEAD_FORMS_TTL_MS) return hit.value;
+  const accounts = await metaAccountIdsForAdvertiser(tenantId, advertiserId);
+  const errors = [];
+  const pages = new Map();
+  for (const acc of accounts) {
+    try {
+      const data = await metaGraphGet(`/${acc}/promote_pages`, { fields: 'id,name', limit: '100' });
+      for (const p of Array.isArray(data?.data) ? data.data : []) if (p?.id) pages.set(String(p.id), { id: String(p.id), name: String(p.name || '') });
+    } catch (e) { errors.push(`광고 계정 ${acc} 페이지 조회: ${e?.message || e}`); }
+    if (!pages.size) {
+      try {
+        const ads = await metaGraphGet(`/${acc}/ads`, { fields: 'creative{object_story_spec{page_id},actor_id,effective_object_story_id}', limit: '100' });
+        for (const id of pageIdsFromAds(ads?.data)) if (!pages.has(id)) pages.set(id, { id, name: '' });
+      } catch (e) { errors.push(`광고 계정 ${acc} 광고 조회: ${e?.message || e}`); }
+    }
+  }
+  const forms = [];
+  for (const page of [...pages.values()].slice(0, 20)) {
+    const token = await metaPageToken(page.id);
+    try {
+      if (!page.name) {
+        const info = await metaGraphGetAs(token, `/${page.id}`, { fields: 'name' }).catch(() => null);
+        if (info?.name) page.name = String(info.name);
+      }
+      let after = '';
+      for (let i = 0; i < 5; i += 1) {
+        const data = await metaGraphGetAs(token, `/${page.id}/leadgen_forms`, {
+          fields: 'id,name,status,created_time,leads_count,questions{key,label,type}', limit: '100', ...(after ? { after } : {}),
+        });
+        for (const f of Array.isArray(data?.data) ? data.data : []) forms.push(normalizeLeadForm(f, page));
+        after = data?.paging?.next ? String(data?.paging?.cursors?.after || '') : '';
+        if (!after) break;
+      }
+    } catch (e) { errors.push(`페이지 ${page.name || page.id} 양식 조회: ${e?.message || e}`); }
+  }
+  forms.sort((a, b) => String(b.createdTime || '').localeCompare(String(a.createdTime || '')));
+  const value = { forms, pages: [...pages.values()], errors, noAccount: accounts.length === 0 };
+  // 오류 없이 읽은 결과만 잠시 기억합니다(권한을 고친 뒤 바로 다시 볼 수 있게).
+  if (!errors.length) metaLeadFormsCache.set(cacheKey, { at: Date.now(), value });
+  return value;
+}
+
+/** 양식 응답(리드). 접수 시각 기준 기간, 최대 MAX_LEADS_PER_REQUEST건. */
+async function metaFetchLeads(form, range) {
+  const token = await metaPageToken(form.pageId);
+  const fullFields = 'id,created_time,ad_name,adset_name,campaign_name,form_id,field_data,custom_disclaimer_responses,is_organic,platform';
+  const basicFields = 'id,created_time,form_id,field_data,is_organic';
+  const leads = [];
+  let fields = fullFields;
+  let after = '';
+  let truncated = false;
+  for (let i = 0; i < 100; i += 1) {
+    let data;
+    try {
+      data = await metaGraphGetAs(token, `/${form.id}/leads`, { fields, limit: '500', filtering: leadTimeFilter(range.fromTs, range.toTs), ...(after ? { after } : {}) });
+    } catch (e) {
+      // 광고 이름 같은 필드는 ads_management가 있어야 줍니다. 처음 요청에서 막히면 기본 필드로 다시 받습니다.
+      if (fields === fullFields && !after) { fields = basicFields; i -= 1; continue; }
+      throw e;
+    }
+    for (const l of Array.isArray(data?.data) ? data.data : []) leads.push(normalizeLead(l));
+    if (leads.length >= MAX_LEADS_PER_REQUEST) { truncated = true; break; }
+    after = data?.paging?.next ? String(data?.paging?.cursors?.after || '') : '';
+    if (!after) break;
+  }
+  leads.sort((a, b) => String(b.createdTime).localeCompare(String(a.createdTime)));
+  return { leads: leads.slice(0, MAX_LEADS_PER_REQUEST), truncated, adFieldsMissing: fields !== fullFields };
+}
+
+/**
+ * 리드 메뉴 접근 확인. 통과하면 null, 막으면 { status, error }.
+ * - 광고주 ID 필수, 요청자가 그 광고주를 볼 수 있어야 함(광고주 계정·광고주 1곳 팀원은 자기 광고주만).
+ * - 광고주 계정(포털)은 관리자가 계약·구독에서 '메타 잠재고객' 메뉴를 열어준 경우만.
+ * - 팀원은 광고 보기 권한(ads.view)이 있어야 함(디자이너 등은 개인정보를 보지 않게).
+ */
+async function metaLeadsAccessDenied(requester, advertiserId) {
+  if (!requester) return { status: 401, error: '인증이 필요합니다.' };
+  if (requester.status && requester.status !== 'active') return { status: 403, error: '비활성 계정입니다.' };
+  if (!advertiserId) return { status: 400, error: '광고주를 골라 주세요.' };
+  if (!canAccessAdvertiser(requester, advertiserId)) return { status: 403, error: CAMPAIGN_ACCESS_DENIED };
+  if (requester.isAdvertiserAccount) {
+    const sub = await pgPool.query('SELECT entitlements FROM advertiser_subscriptions WHERE advertiser_id::text = $1', [String(advertiserId)]);
+    if (!portalLeadsMenuOpen(sub.rows[0]?.entitlements)) return { status: 403, error: '메타 잠재고객 메뉴가 아직 열려 있지 않아요. 담당 매니저에게 문의해 주세요.' };
+    return null;
+  }
+  if (!hasPermission(requester, 'ads.view')) return { status: 403, error: '잠재고객 정보를 볼 권한이 없습니다(광고 보기 권한 필요).' };
+  return null;
 }
 
 /** "운영 중만 보기"에서 쓰는 Meta effective_status 필터. 캠페인·광고세트 둘 다 받는 값만 넣습니다(없는 값을 넣으면 Meta가 요청을 거부함). */
@@ -4034,6 +4187,117 @@ async function handleApi(req, res, pathname) {
       // 광고주 범위가 정해진 계정은 자기 광고주에 대한 기록만 봅니다(로그인 기록 등 광고주 없는 기록은 제외).
       const scope = aiActionAdvertiserScope(req.requester);
       return sendJson(res, 200, scope === null ? logs : logs.filter(l => l.advertiserId && inAdvertiserScope(scope, l.advertiserId)));
+    }
+
+    // ---- 메타 잠재고객(리드) 양식 응답: 광고 운영 > DB 데이터 > 메타 잠재고객 ----
+    if (pathname.startsWith('/api/meta-leads/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const tenantId = await getCurrentTenantId();
+      const qs = new URL(req.url, 'http://x').searchParams;
+
+      // 서버 토큰의 리드 권한 확인(전체 광고주를 보는 팀원·관리자에게만 자세히 보여줍니다)
+      if (req.method === 'GET' && pathname === '/api/meta-leads/status') {
+        if (!metaConfigured()) return sendJson(res, 200, { configured: false, checked: false, required: META_LEAD_PERMISSIONS, missing: META_LEAD_PERMISSIONS });
+        if (aiActionAdvertiserScope(requester) !== null) return sendJson(res, 200, { configured: true, checked: false });
+        try {
+          const perms = await metaGraphGet('/me/permissions', {});
+          return sendJson(res, 200, { configured: true, checked: true, required: META_LEAD_PERMISSIONS, missing: missingLeadPermissions(perms) });
+        } catch (error) {
+          return sendJson(res, 200, { configured: true, checked: false, required: META_LEAD_PERMISSIONS, error: error?.message || '권한을 확인하지 못했습니다.' });
+        }
+      }
+
+      const advertiserId = cleanText(qs.get('advertiserId') || '', 120);
+      const denied = await metaLeadsAccessDenied(requester, advertiserId);
+      if (denied) return sendJson(res, denied.status, { error: denied.error });
+      if (!metaConfigured()) return sendJson(res, 400, { error: '서버에 Meta 토큰(META_ACCESS_TOKEN)이 설정되지 않았습니다.' });
+
+      if (req.method === 'GET' && pathname === '/api/meta-leads/forms') {
+        try {
+          const result = await metaLeadFormsForAdvertiser(tenantId, advertiserId, { fresh: qs.get('fresh') === '1' });
+          return sendJson(res, 200, result);
+        } catch (error) {
+          console.error('[메타 잠재고객] 양식 목록 실패:', error?.message || error);
+          return sendJson(res, 502, { error: '리드 양식을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.' });
+        }
+      }
+
+      // 내려받기 기록(이 광고주 것만, 최근 50건)
+      if (req.method === 'GET' && pathname === '/api/meta-leads/downloads') {
+        const r = await pgPool.query(
+          `SELECT id, data, created_at AS "createdAt" FROM activity_logs
+            WHERE tenant_id=$1 AND action=$2 AND data->>'advertiserId' = $3 ORDER BY created_at DESC LIMIT 50`,
+          [tenantId, META_LEADS_DOWNLOAD_ACTION, advertiserId]
+        );
+        return sendJson(res, 200, r.rows.map(row => ({
+          id: row.id, createdAt: row.createdAt, actor: row.data?.actor || '', formName: row.data?.formName || '', rowCount: Number(row.data?.rowCount) || 0,
+          format: row.data?.format || '', from: row.data?.from || '', to: row.data?.to || '',
+        })));
+      }
+
+      if (req.method === 'GET' && (pathname === '/api/meta-leads/leads' || pathname === '/api/meta-leads/export')) {
+        const formId = cleanText(qs.get('formId') || '', 60);
+        if (!/^\d+$/.test(formId)) return sendJson(res, 400, { error: '양식을 골라 주세요.' });
+        const range = normalizeLeadRange(qs.get('from') || '', qs.get('to') || '');
+        if ('error' in range) return sendJson(res, 400, { error: range.error });
+        let form;
+        try {
+          // 넘어온 양식 ID가 이 광고주 페이지의 양식인지 서버에서 다시 확인합니다(다른 광고주 양식 차단).
+          let list = await metaLeadFormsForAdvertiser(tenantId, advertiserId);
+          form = list.forms.find(f => f.id === formId);
+          if (!form) { list = await metaLeadFormsForAdvertiser(tenantId, advertiserId, { fresh: true }); form = list.forms.find(f => f.id === formId); }
+        } catch (error) {
+          console.error('[메타 잠재고객] 양식 확인 실패:', error?.message || error);
+          return sendJson(res, 502, { error: '리드 양식을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.' });
+        }
+        if (!form) return sendJson(res, 404, { error: '이 광고주의 리드 양식이 아니에요.' });
+        let result;
+        try {
+          result = await metaFetchLeads(form, range);
+        } catch (error) {
+          console.error('[메타 잠재고객] 응답 조회 실패:', { formId, error: error?.message || String(error) });
+          return sendJson(res, 502, { error: `Meta에서 응답을 받지 못했어요: ${error?.message || '알 수 없는 오류'}` });
+        }
+        const table = leadTable(form.questions, result.leads);
+        if (pathname === '/api/meta-leads/leads') {
+          return sendJson(res, 200, {
+            form: { id: form.id, name: form.name, pageName: form.pageName, status: form.status },
+            from: range.from, to: range.to, header: table[0], rows: table.slice(1), count: result.leads.length,
+            truncated: result.truncated, adFieldsMissing: result.adFieldsMissing, max: MAX_LEADS_PER_REQUEST,
+          });
+        }
+        const format = qs.get('format') === 'csv' ? 'csv' : 'xlsx';
+        const advRes = await pgPool.query('SELECT name FROM advertisers WHERE id::text=$1', [advertiserId]);
+        const advertiserName = advRes.rows[0]?.name || '';
+        const base = `${safeFileName(advertiserName)}_${safeFileName(form.name)}_${range.from}_${range.to}`;
+        let body; let contentType; let fileName;
+        if (format === 'csv') {
+          body = Buffer.from(toLeadCsv(table), 'utf8'); contentType = 'text/csv; charset=utf-8'; fileName = `${base}.csv`;
+        } else {
+          // 모든 칸을 글자(문자열)로 넣어 수식이 만들어지지 않습니다.
+          const sheet = XLSX.utils.aoa_to_sheet(table.map(row => row.map(v => String(v ?? ''))));
+          sheet['!cols'] = table[0].map((h, i) => ({ wch: i === 0 ? 20 : Math.min(40, Math.max(10, String(h).length * 2)) }));
+          const book = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(book, sheet, '잠재고객');
+          body = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+          contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'; fileName = `${base}.xlsx`;
+        }
+        // 기록에는 누가·언제·어느 양식·몇 건만 남깁니다(리드 내용은 남기지 않음).
+        await addLog({
+          action: META_LEADS_DOWNLOAD_ACTION, advertiserId, advertiserName, channel: 'meta', formId: form.id, formName: form.name,
+          rowCount: result.leads.length, count: result.leads.length, format, from: range.from, to: range.to,
+          actor: requester.name || requester.email || '',
+        });
+        res.writeHead(200, {
+          ...SECURITY_HEADERS, 'Content-Type': contentType, 'Cache-Control': 'no-store',
+          'Content-Disposition': `attachment; filename="leads.${format}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        });
+        res.end(body);
+        return true;
+      }
+      return sendJson(res, 404, { error: '없는 요청입니다.' });
     }
 
     // ---- Meta 광고 API 연동 ----

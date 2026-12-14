@@ -39,6 +39,7 @@ import { AdvertiserPerformancePage } from './pages/AdvertiserPerformancePage';
 import { CampaignAnalysisPage } from './pages/CampaignAnalysisPage';
 import { CreativeAnalysisPage } from './pages/CreativeAnalysisPage';
 import { DbDataPage } from './pages/DbDataPage';
+import { MetaLeadsPage } from './pages/MetaLeadsPage';
 import { NaverSearchAdBrandListPage, NaverSearchAdDetailPage, GoogleSearchAdBrandListPage, GoogleSearchAdDetailPage, DaangnSearchAdBrandListPage, DaangnSearchAdDetailPage, KakaoSearchAdBrandListPage, KakaoSearchAdDetailPage } from './pages/SearchAdManagementPages';
 import { MetaAdBrandListPage, MetaAdDetailPage } from './pages/MetaAdManagementPage';
 import { SettingsDetailPage } from './pages/SettingsPage';
@@ -96,7 +97,7 @@ export default function App(){
     <Route path="report-builder" element={<Navigate to="/reports" replace/>}/>
     <Route path="naver-keyword-report" element={<Navigate to="/reports" replace/>}/>
     <Route path="meta-creative-report" element={<Navigate to="/reports" replace/>}/>
-    <Route path="google-creative-report" element={<Navigate to="/reports" replace/>}/><Route path="db-management" element={<DbDataPage/>}/><Route path="reservation-report" element={<Navigate to="/reports" replace/>}/><Route path="monthly-analysis" element={<Navigate to="/reports" replace/>}/>
+    <Route path="google-creative-report" element={<Navigate to="/reports" replace/>}/><Route path="db-management" element={<DbDataPage/>}/><Route path="db-management/meta-leads" element={<MetaLeadsPage/>}/><Route path="reservation-report" element={<Navigate to="/reports" replace/>}/><Route path="monthly-analysis" element={<Navigate to="/reports" replace/>}/>
     <Route path="reports/:brandId/*" element={<Navigate to="/reports" replace/>}/>
 
     <Route path="keywords" element={<KeywordAnalysisBrandListPage/>}/>

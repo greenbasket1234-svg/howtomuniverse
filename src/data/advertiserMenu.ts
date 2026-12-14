@@ -19,6 +19,8 @@ export type AdvertiserMenuItem = {
   menuKey?: string;
   /** 유료(자동화) 메뉴: 광고주 계정에는 항상 보이고, 구독에 '자동화 사용'이 없으면 잠겨서 안내가 뜹니다. */
   paid?: boolean;
+  /** 등급 기본 메뉴에 넣지 않고, 관리자가 직접 체크해야만 열리는 메뉴(개인정보 등). 서버도 같은 체크를 확인합니다. */
+  optIn?: boolean;
 };
 export type AdvertiserMenuGroup = { key: UniverseMenuGroup['key']; label: string; items: AdvertiserMenuItem[] };
 
@@ -34,6 +36,7 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'creatives', label: '소재 관리', minTier: 1, menuKey: 'creative-library' },
       { key: 'kpi-goals', label: 'KPI·예산 · KPI 관리', minTier: 1 },
       { key: 'budget-recommendations', label: 'KPI·예산 · 예산 추천', minTier: 2 },
+      { key: 'meta-leads', label: 'DB 데이터 · 메타 잠재고객 (개인정보, 직접 체크할 때만)', minTier: 1, optIn: true },
     ],
   },
   {
@@ -74,7 +77,7 @@ export const ADVERTISER_PAID_MENU_KEYS = CATALOG_ITEMS.filter(item => item.paid)
 /** 구독 등급의 기본 메뉴. 등급 미설정(0)도 VIEW 수준의 기본 메뉴는 봅니다. */
 export function defaultAdvertiserMenuKeys(tier: number | null | undefined): string[] {
   const level = Math.max(tier ?? 0, 1);
-  return CATALOG_ITEMS.filter(item => item.minTier <= level).map(item => item.key);
+  return CATALOG_ITEMS.filter(item => item.minTier <= level && !item.optIn).map(item => item.key);
 }
 
 /** entitlements.menuKeys에 저장된 값을 읽습니다. 관리자가 한 번도 고르지 않았으면 null입니다. */

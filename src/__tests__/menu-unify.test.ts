@@ -33,7 +33,10 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     expect(labels).not.toContain('설정');
     const keys = groups.flatMap(g => g.items.flatMap(i => [i.key, ...(i.tabs ?? []).map(t => t.key)]));
     expect(keys).not.toContain('advertiser-analysis');
-    expect(keys).not.toContain('db-data');
+    // DB 데이터 중 집계 DB 화면은 직원 전용이고, 메타 잠재고객 탭만 직접 열어줄 수 있다
+    const db = groups.flatMap(g => g.items).find(i => i.key === 'db-data');
+    expect(db?.path).toBe('/db-management/meta-leads');
+    expect(db?.tabs).toBeUndefined();
     expect(keys).not.toContain('scheduled-jobs');
   });
 
@@ -42,6 +45,13 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     const items = groups.flatMap(g => g.items);
     expect(items.find(i => i.key === 'ai-actions')?.paid).toBe(true);
     expect(items.find(i => i.key === 'automation-overview')?.paid).toBe(true);
+  });
+
+  it('메타 잠재고객(개인정보)은 등급 기본 메뉴에 없고, 직접 체크해야 열린다', () => {
+    for (const tier of [0, 1, 2, 3]) expect(defaultAdvertiserMenuKeys(tier)).not.toContain('meta-leads');
+    expect(readMenuKeys({ menuKeys: ['meta-leads'] })).toEqual(['meta-leads']);
+    const items = advertiserGroupsFromKeys(['meta-leads']).flatMap(g => g.items);
+    expect(items.find(i => i.key === 'db-data')?.label).toBe('DB 데이터');
   });
 
   it('예전에 저장한 menuKeys(creatives 등)를 그대로 읽는다', () => {
