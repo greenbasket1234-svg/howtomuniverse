@@ -3,6 +3,8 @@ import { Download, FileSpreadsheet, RefreshCw, Search, ShieldAlert } from 'lucid
 import { PageHeader } from '../components/PageHeader';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useOwnAdvertiser } from '../hooks/useOwnAdvertiser';
+import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
+import { advertiserForFilter } from '../utils/advertiserMatch';
 import { metaLeadsApi, type MetaLeadDownload, type MetaLeadForm, type MetaLeadsResponse, type MetaLeadsStatus } from '../utils/metaLeadsApi';
 
 /**
@@ -46,6 +48,11 @@ export function MetaLeadsPage() {
   const own = useOwnAdvertiser(advertisers);
   const [advertiserId, setAdvertiserId] = useState('');
   useEffect(() => { if (own && !advertiserId) setAdvertiserId(String(own.id)); }, [own, advertiserId]);
+  // 상단에서 고른 광고주를 따라갑니다(상단 선택이 바뀌면 이 칸도 바뀌고, 탭 안에서 직접 바꿀 수도 있어요).
+  // 어떤 광고주를 볼 수 있는지는 서버가 따로 확인합니다.
+  const { filterValue } = useAdvertiserFilter();
+  const topBarAdvertiser = useMemo(() => (own ? null : advertiserForFilter(advertisers, filterValue)), [own, advertisers, filterValue]);
+  useEffect(() => { if (topBarAdvertiser) setAdvertiserId(String(topBarAdvertiser.id)); }, [topBarAdvertiser]);
 
   const [status, setStatus] = useState<MetaLeadsStatus | null>(null);
   useEffect(() => { metaLeadsApi.status().then(setStatus).catch(() => setStatus(null)); }, []);

@@ -30,3 +30,16 @@ export function filterByAdvertiser<T>(
   if (!filterValue.trim()) return items;
   return items.filter(item => matchesAdvertiserFilter(getName(item), filterValue));
 }
+
+/**
+ * 상단 광고주 필터 값에 해당하는 광고주 한 곳을 고릅니다.
+ * 이름이 정확히 같은 광고주가 있으면 그곳, 없으면 이름에 필터 값이 들어간 광고주가 딱 한 곳일 때만 그곳을 돌려줍니다.
+ */
+export function advertiserForFilter<T extends { name: string }>(advertisers: T[], filterValue: string): T | null {
+  const q = normalizeAdvertiserName(filterValue);
+  if (!q) return null;
+  const exact = advertisers.find(a => normalizeAdvertiserName(a.name) === q);
+  if (exact) return exact;
+  const partial = advertisers.filter(a => normalizeAdvertiserName(a.name).includes(q));
+  return partial.length === 1 ? partial[0] : null;
+}

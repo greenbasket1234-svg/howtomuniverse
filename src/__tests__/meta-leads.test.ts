@@ -91,3 +91,12 @@ describe('기타', () => {
     ])).toEqual(['11', '22', '44']);
   });
 });
+
+import { advertiserForFilter } from '../utils/advertiserMatch';
+describe('advertiserForFilter (상단 광고주 선택 따라가기)', () => {
+  const list = [{ id: 1, name: '다방이사' }, { id: 2, name: '다방 이사 플러스' }, { id: 3, name: '리얼메타' }];
+  it('이름이 정확히 같으면 그 광고주', () => { expect(advertiserForFilter(list, '다방이사')?.id).toBe(1); });
+  it('부분 일치가 한 곳이면 그 광고주', () => { expect(advertiserForFilter(list, '리얼')?.id).toBe(3); });
+  it('여러 곳이 걸리면 고르지 않음', () => { expect(advertiserForFilter(list, '다방')).toBeNull(); });
+  it('비어 있으면 고르지 않음', () => { expect(advertiserForFilter(list, '  ')).toBeNull(); });
+});
