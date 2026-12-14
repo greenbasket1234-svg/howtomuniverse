@@ -73,6 +73,7 @@ function proxiedThumbUrl(url?: string | null): string | null {
 }
 
 const previewCache = new Map<string, string | null>();
+const thumbUrlCache = new Map<string, string | null>();
 
 // 슬라이드·영상 소재는 원본 파일(videoUrl)이나 수집된 캐러셀 이미지가 없을 때가 많아, 모달에서
 // 쓰던 "실제 미리보기"(Meta 광고 미리보기 API, 재생·슬라이드 넘김이 되는 iframe)를 카드 썸네일
@@ -96,9 +97,17 @@ function ApiPreviewThumb({adId,posterUrl,name}:{adId:string;posterUrl?:string|nu
           .then(r=>{previewCache.set(adId,r.previewUrl);setPreviewUrl(r.previewUrl)})
           .catch(()=>{previewCache.set(adId,null);setPreviewUrl(null)});
       }
-      // 2. 프록시 썸네일 — 가능하면 이미지로도 표시 (보조)
-      const src = adId ? `/api/proxy-thumb?adId=${encodeURIComponent(adId)}` : proxiedThumbUrl(posterUrl);
-      setThumbSrc(src);
+      // 2. 썸네일 이미지 — 가능하면 이미지로도 표시 (보조)
+      // 광고 번호로 이미지를 찾는 건 로그인·광고주 범위를 확인하는 API로 받아옵니다.
+      if(adId){
+        const cached=thumbUrlCache.get(adId);
+        if(cached!==undefined){ if(cached) setThumbSrc(cached); else setThumbOk(false); }
+        else apiFetch<{imageUrl:string|null}>(`/creative-thumb-url?adId=${encodeURIComponent(adId)}`)
+          .then(r=>{const u=r.imageUrl||null;thumbUrlCache.set(adId,u);if(u) setThumbSrc(u); else setThumbOk(false);})
+          .catch(()=>{thumbUrlCache.set(adId,null);setThumbOk(false);});
+      } else {
+        setThumbSrc(proxiedThumbUrl(posterUrl));
+      }
     },{threshold:0.1});
     io.observe(el);
     return ()=>io.disconnect();

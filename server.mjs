@@ -3651,83 +3651,15 @@ async function handleApi(req, res, pathname) {
       });
     }
 
-    // ── [임시] 소재 디버그 — 특정 광고주의 thumbnail_url 확인용 ──────────────
-    if (req.method === 'GET' && pathname === '/api/debug-creative-thumb') {
-      const q = new URL(req.url, 'http://x').searchParams;
-      const name = q.get('advertiser') || '';
-      if (!pgPool || !name) return sendJson(res, 400, { error: 'advertiser 파라미터 필요' });
-      const r = await pgPool.query(`
-        SELECT DISTINCT ad_id as "adId", ad_name as "adName", media_type as "mediaType",
-          thumbnail_url as "thumbnailUrl", LEFT(thumbnail_url, 80) as "thumbPreview"
-        FROM creative_daily_metrics
-        WHERE advertiser_id IN (
-          SELECT id FROM advertisers WHERE name ILIKE $1
-        )
-        ORDER BY ad_name LIMIT 20
-      `, [`%${name}%`]);
-      return sendJson(res, 200, r.rows);
-    }
-
     // ── 썸네일 이미지 프록시 (인증 불필요 — <img> 태그는 JWT를 못 보냄) ──
+    // 로그인 없이 열리는 주소라 Meta·인스타그램 이미지 서버 주소(url=)만 받아 그곳으로만 보냅니다.
+    // 예전에는 adId=로 아무 광고의 이미지를 찾아 주고, url=로 아무 사이트로나 보낼 수 있었습니다.
+    // 광고 번호로 이미지를 찾는 일은 로그인과 광고주 범위를 확인하는 /api/creative-thumb-url이 맡습니다.
     if (req.method === 'GET' && pathname === '/api/proxy-thumb') {
       const q = new URL(req.url, 'http://x').searchParams;
-      const adId = cleanText(q.get('adId') || '', 80);
-      const rawUrl = q.get('url') || '';
-      if (!adId && !rawUrl) return sendJson(res, 400, { error: 'adId 또는 url이 필요합니다.' });
-
-      let imageUrl = rawUrl || null;
-
-      // adId가 있으면 Meta Graph API에서 신선한 image_url을 가져옵니다.
-      if (adId && metaConfigured()) {
-        try {
-          const d = await metaGraphGet(`/${adId}`, {
-            fields: 'creative{image_url,thumbnail_url.width(1080).height(1080),effective_instagram_media_id,effective_object_story_id,object_story_id,object_story_spec{link_data{picture},video_data{image_url}}}',
-          });
-          const c = d?.creative;
-
-          // 1순위: 인스타그램 미디어 ID → IG API media_url
-          if (c?.effective_instagram_media_id) {
-            try {
-              const ig = await metaGraphGet(`/${c.effective_instagram_media_id}`, { fields: 'media_url,thumbnail_url' });
-              imageUrl = ig?.media_url || ig?.thumbnail_url || null;
-            } catch (igErr) {
-              console.warn('[proxy-thumb] IG media 조회 실패:', igErr?.message);
-            }
-          }
-
-          // 2순위: Facebook 페이지 게시물 → full_picture
-          if (!imageUrl) {
-            const postId = c?.effective_object_story_id || c?.object_story_id;
-            if (postId) {
-              try {
-                const post = await metaGraphGet(`/${postId}`, { fields: 'full_picture' });
-                imageUrl = post?.full_picture || null;
-              } catch (postErr) {
-                console.warn('[proxy-thumb] 페이스북 게시물 조회 실패:', postErr?.message);
-              }
-            }
-          }
-
-          // 3순위: creative 직접 필드
-          if (!imageUrl) {
-            imageUrl = c?.image_url ||
-              c?.object_story_spec?.link_data?.picture ||
-              c?.object_story_spec?.video_data?.image_url ||
-              c?.thumbnail_url || null;
-          }
-        } catch (e) {
-          console.warn('[proxy-thumb] Meta API 조회 실패:', e?.message);
-        }
-      }
-
-      if (!imageUrl) {
-        console.warn(`[proxy-thumb] 이미지 URL 없음 - adId:${adId}`);
-        return sendJson(res, 404, { error: '이미지 URL을 찾을 수 없습니다.' });
-      }
-
-      // 브라우저가 직접 Meta CDN에서 이미지를 로드하도록 302 리다이렉트합니다.
-      // 서버가 Instagram CDN 이미지를 직접 다운로드하면 인증 오류(502)가 나지만,
-      // 브라우저 <img> 태그는 CORS 없이 크로스오리진 이미지를 로드할 수 있습니다.
+      const imageUrl = q.get('url') || '';
+      if (!imageUrl) return sendJson(res, 400, { error: 'url이 필요합니다.' });
+      if (!isMetaImageUrl(imageUrl)) return sendJson(res, 400, { error: 'Meta 이미지 주소만 열 수 있습니다.' });
       res.writeHead(302, {
         'Location': imageUrl,
         'Cache-Control': 'public, max-age=3600',
@@ -4096,7 +4028,13 @@ async function handleApi(req, res, pathname) {
       await pgPool.query(`DELETE FROM advertisers WHERE id = $1 AND tenant_id = $2`, [id, tenantId]);
       return sendJson(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && pathname === '/api/logs') { const tenantId = await getCurrentTenantId(); return sendJson(res, 200, (await pgReadDb(tenantId, { tables: ['logs'] })).logs); }
+    if (req.method === 'GET' && pathname === '/api/logs') {
+      const tenantId = await getCurrentTenantId();
+      const logs = (await pgReadDb(tenantId, { tables: ['logs'] })).logs;
+      // 광고주 범위가 정해진 계정은 자기 광고주에 대한 기록만 봅니다(로그인 기록 등 광고주 없는 기록은 제외).
+      const scope = aiActionAdvertiserScope(req.requester);
+      return sendJson(res, 200, scope === null ? logs : logs.filter(l => l.advertiserId && inAdvertiserScope(scope, l.advertiserId)));
+    }
 
     // ---- Meta 광고 API 연동 ----
     if (req.method === 'GET' && pathname === '/api/integrations/meta/status') {
@@ -5180,6 +5118,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
 
       if (channel === 'meta') {
         if (!metaConfigured()) return sendJson(res, 400, { error: 'Meta API가 설정되지 않았습니다.' });
+        // 공유 토큰으로 조회하므로, 광고주 범위가 정해진 계정은 캠페인이 그 광고주 소속인지 먼저 확인합니다.
+        if (aiActionAdvertiserScope(requester) !== null) {
+          const own = await checkMetaTargetOwnership(tenantId, advertiserId, campaignId);
+          if (!own.owned) return sendJson(res, 403, { error: CAMPAIGN_ACCESS_DENIED });
+        }
         try {
           const data = await metaGraphGet(`/${campaignId}/adsets`, {
             fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,bid_amount,optimization_goal,start_time,end_time',
@@ -5277,11 +5220,22 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
     // 소재 상세를 열 때만(목록 전체가 아니라) 그 순간 Meta 미리보기를 요청합니다 - 매번 전체 동기화에서
     // 불러오면 API 호출이 너무 많아지고, 실제로 눌러본 소재만 필요하기 때문입니다.
+    if (req.method === 'GET' && pathname === '/api/creative-thumb-url') {
+      const query = new URL(req.url, 'http://x').searchParams;
+      const adId = cleanText(query.get('adId') || '', 60);
+      if (!adId) return sendJson(res, 400, { error: 'adId가 필요합니다.' });
+      const tenantId = await getCurrentTenantId();
+      if (!(await metaTargetInRequesterScope(req.requester, tenantId, adId))) return sendJson(res, 403, { error: '이 광고에 접근할 권한이 없습니다.' });
+      const imageUrl = await lookupMetaAdImageUrl(adId);
+      return sendJson(res, 200, { imageUrl: imageUrl && isMetaImageUrl(imageUrl) ? imageUrl : null });
+    }
     if (req.method === 'GET' && pathname === '/api/creative-preview') {
       const query = new URL(req.url, 'http://x').searchParams;
       const adId = cleanText(query.get('adId') || '', 60);
       if (!adId) return sendJson(res, 400, { error: 'adId가 필요합니다.' });
       if (!metaConfigured()) return sendJson(res, 400, { error: 'META_ACCESS_TOKEN이 설정되지 않았습니다.' });
+      // 광고주 범위가 정해진 계정은 자기 광고주의 광고만 미리볼 수 있습니다.
+      if (!(await metaTargetInRequesterScope(req.requester, await getCurrentTenantId(), adId))) return sendJson(res, 403, { error: '이 광고에 접근할 권한이 없습니다.' });
       try {
         const previewUrl = await metaFetchAdPreview(adId);
         return sendJson(res, 200, { previewUrl });
@@ -6991,7 +6945,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     if (req.method === 'GET' && pathname === '/api/integrations/sync-validation') {
       const tenantId = await getCurrentTenantId(); const filters=await parseMetricQuery(); if(!filters)return true; const db=(await pgReadDb(tenantId, { ...filters, tables: ['validation'] })); let rows=db.syncValidationLogs||[];
       const totalBeforeFilter = rows.length;
-      if(filters.advertiserId)rows=rows.filter(r=>String(r.advertiserId)===filters.advertiserId);if(filters.channels.length)rows=rows.filter(r=>filters.channels.includes(String(r.channel)));
+      {const svScope=aiActionAdvertiserScope(req.requester);if(svScope!==null)rows=rows.filter(r=>inAdvertiserScope(svScope,r.advertiserId));}if(filters.advertiserId)rows=rows.filter(r=>String(r.advertiserId)===filters.advertiserId);if(filters.channels.length)rows=rows.filter(r=>filters.channels.includes(String(r.channel)));
       const limit=Math.min(200,Math.max(1,Number(filters.query.get('limit')||50)));
       console.log(`[Sync 검증 로그 조회] tenantId=${tenantId}, DB에 ${totalBeforeFilter}건 → 필터 후 ${rows.length}건 (advertiserId=${filters.advertiserId||'전체'}, channels=${filters.channels.join(',')||'전체'})`);
       const names=advertiserNameMap(db);return sendJson(res,200,{rows:rows.slice(0,limit).map(r=>({...r,advertiserName:names.get(String(r.advertiserId))||String(r.advertiserId)}))});
@@ -7430,8 +7384,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     if (req.method === 'GET' && pathname === '/api/funnels/channels') {
       const tenantId = await getCurrentTenantId();
       const db = await pgReadDb(tenantId, { tables: ['daily'] });
+      // 광고주 범위가 정해진 계정은 자기 광고주 성과만 합산합니다.
+      const funnelScope = aiActionAdvertiserScope(req.requester);
       const byChannel = new Map();
       for (const m of db.dailyMetrics) {
+        if (!inAdvertiserScope(funnelScope, m.advertiserId)) continue;
         const cur = byChannel.get(m.channel) || { spend: 0, impressions: 0, clicks: 0, leads: 0, purchases: 0, purchaseValue: 0 };
         cur.spend += m.spend || 0; cur.impressions += m.impressions || 0; cur.clicks += m.clicks || 0;
         cur.leads += m.dbCount || 0; cur.purchases += m.purchases || 0; cur.purchaseValue += m.revenue || 0;
@@ -7448,13 +7405,23 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     if (req.method === 'GET' && pathname === '/api/schedule-slots') {
       const tenantId = await getCurrentTenantId();
       const r = await pgPool.query(`SELECT id, data FROM schedule_slots WHERE tenant_id=$1`, [tenantId]);
-      return sendJson(res, 200, r.rows.map(row => ({ ...(row.data || {}), id: row.id })));
+      // 광고주 범위가 정해진 계정은 자기 광고주 일정만 봅니다.
+      const slotScope = aiActionAdvertiserScope(req.requester);
+      const rows = slotScope === null ? r.rows : r.rows.filter(row => inAdvertiserScope(slotScope, row.data?.advertiserId));
+      return sendJson(res, 200, rows.map(row => ({ ...(row.data || {}), id: row.id })));
     }
     const slotMatch = pathname.match(/^\/api\/schedule-slots\/([^/]+)$/);
     if (slotMatch && req.method === 'PUT') {
       const id = decodeURIComponent(slotMatch[1]);
       const body = await readJson(req);
       const tenantId = await getCurrentTenantId();
+      // 광고주 범위가 정해진 계정은 자기 광고주 일정만 만들고 고칠 수 있습니다.
+      const slotScope = aiActionAdvertiserScope(req.requester);
+      if (slotScope !== null) {
+        if (!inAdvertiserScope(slotScope, body?.advertiserId)) return sendJson(res, 403, { error: '이 광고주의 일정을 저장할 권한이 없습니다.' });
+        const cur = await pgPool.query(`SELECT tenant_id, data FROM schedule_slots WHERE id=$1`, [id]);
+        if (cur.rows[0] && (String(cur.rows[0].tenant_id) !== String(tenantId) || !inAdvertiserScope(slotScope, cur.rows[0].data?.advertiserId))) return sendJson(res, 403, { error: '이 일정을 고칠 권한이 없습니다.' });
+      }
       const saved = { ...body, id };
       await pgPool.query(
         `INSERT INTO schedule_slots (id, tenant_id, data) VALUES ($1,$2,$3)
@@ -7466,6 +7433,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     if (slotMatch && req.method === 'DELETE') {
       const id = decodeURIComponent(slotMatch[1]);
       const tenantId = await getCurrentTenantId();
+      const slotScope = aiActionAdvertiserScope(req.requester);
+      if (slotScope !== null) {
+        const cur = await pgPool.query(`SELECT data FROM schedule_slots WHERE tenant_id=$1 AND id=$2`, [tenantId, id]);
+        if (cur.rows[0] && !inAdvertiserScope(slotScope, cur.rows[0].data?.advertiserId)) return sendJson(res, 403, { error: '이 일정을 지울 권한이 없습니다.' });
+      }
       await pgPool.query(`DELETE FROM schedule_slots WHERE tenant_id=$1 AND id=$2`, [tenantId, id]);
       return sendJson(res, 200, { ok: true });
     }
@@ -7785,6 +7757,78 @@ function kstYesterdayDate(now = new Date()) {
 }
 
 /** 요청자가 볼 수 있는 광고주 범위: null = 전체, 배열 = 그 광고주만 */
+
+/** Meta·인스타그램 이미지 서버(https) 주소인지 확인합니다. 썸네일 프록시가 다른 곳으로 보내지 않게 합니다. */
+const META_IMAGE_HOST_SUFFIXES = ['fbcdn.net', 'cdninstagram.com', 'fbsbx.com', 'facebook.com', 'instagram.com', 'akamaihd.net'];
+function isMetaImageUrl(raw) {
+  let u;
+  try { u = new URL(String(raw || '')); } catch { return false; }
+  if (u.protocol !== 'https:' || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  return META_IMAGE_HOST_SUFFIXES.some(suffix => host === suffix || host.endsWith(`.${suffix}`));
+}
+
+/** Meta 광고 번호(adId)로 지금 쓸 수 있는 썸네일 이미지 주소를 찾습니다. 못 찾으면 null. */
+async function lookupMetaAdImageUrl(adId) {
+  if (!adId || !metaConfigured()) return null;
+  let imageUrl = null;
+  try {
+    const d = await metaGraphGet(`/${adId}`, {
+      fields: 'creative{image_url,thumbnail_url.width(1080).height(1080),effective_instagram_media_id,effective_object_story_id,object_story_id,object_story_spec{link_data{picture},video_data{image_url}}}',
+    });
+    const c = d?.creative;
+    // 1순위: 인스타그램 미디어 ID → IG API media_url
+    if (c?.effective_instagram_media_id) {
+      try {
+        const ig = await metaGraphGet(`/${c.effective_instagram_media_id}`, { fields: 'media_url,thumbnail_url' });
+        imageUrl = ig?.media_url || ig?.thumbnail_url || null;
+      } catch (igErr) {
+        console.warn('[creative-thumb] IG media 조회 실패:', igErr?.message);
+      }
+    }
+    // 2순위: Facebook 페이지 게시물 → full_picture
+    if (!imageUrl) {
+      const postId = c?.effective_object_story_id || c?.object_story_id;
+      if (postId) {
+        try {
+          const post = await metaGraphGet(`/${postId}`, { fields: 'full_picture' });
+          imageUrl = post?.full_picture || null;
+        } catch (postErr) {
+          console.warn('[creative-thumb] 페이스북 게시물 조회 실패:', postErr?.message);
+        }
+      }
+    }
+    // 3순위: creative 직접 필드
+    if (!imageUrl) {
+      imageUrl = c?.image_url || c?.object_story_spec?.link_data?.picture || c?.object_story_spec?.video_data?.image_url || c?.thumbnail_url || null;
+    }
+  } catch (e) {
+    console.warn('[creative-thumb] Meta API 조회 실패:', e?.message);
+  }
+  return imageUrl;
+}
+
+/** 요청자의 광고주 범위 안에 있는 광고주 ID인지(범위 null = 전체). */
+function inAdvertiserScope(scope, advertiserId) {
+  if (scope === null) return true;
+  return advertiserId != null && advertiserId !== '' && scope.includes(String(advertiserId));
+}
+
+/**
+ * Meta 대상(캠페인·광고 등) ID가 요청자가 볼 수 있는 광고주 소속인지 확인합니다.
+ * 전체 광고주를 보는 계정은 그대로 통과하고, 광고주 범위가 정해진 계정(광고주 계정, 담당 광고주가
+ * 정해진 팀원)은 담당 광고주 중 한 곳의 소속으로 확인될 때만 통과합니다.
+ */
+async function metaTargetInRequesterScope(requester, tenantId, targetId) {
+  const scope = aiActionAdvertiserScope(requester);
+  if (scope === null) return true;
+  for (const advertiserId of scope.slice(0, 10)) {
+    const r = await checkMetaTargetOwnership(tenantId, advertiserId, targetId);
+    if (r.owned) return true;
+  }
+  return false;
+}
+
 function aiActionAdvertiserScope(requester) {
   if (!requester) return [];
   if (requester.isOwner) return null;
