@@ -244,6 +244,21 @@ CREATE TABLE IF NOT EXISTS media_accounts (
 );
 CREATE INDEX IF NOT EXISTS idx_media_accounts_tenant ON media_accounts(tenant_id);
 
+-- 네이버 비즈머니 감시 (AI 추천·조치 > 처리 기록). 계정마다 마지막 확인 잔액과 '0원 상태'를 보관해
+-- 0원이 된 순간·충전된 순간에만 처리 기록(automation_runs, rule_type='naver_bizmoney')을 남깁니다.
+CREATE TABLE IF NOT EXISTS naver_bizmoney_status (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  account_id TEXT NOT NULL,
+  balance BIGINT,
+  budget_lock BOOLEAN NOT NULL DEFAULT false,
+  exhausted BOOLEAN NOT NULL DEFAULT false,
+  exhausted_since TIMESTAMPTZ,
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_error TEXT,
+  PRIMARY KEY (advertiser_id, account_id)
+);
+
 -- ────────────────────────────────────────────────────────────
 -- 성과 데이터 (일별 / 소재별 / 키워드별)
 -- ────────────────────────────────────────────────────────────

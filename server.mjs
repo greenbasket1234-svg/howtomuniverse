@@ -13,6 +13,7 @@ import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwn
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
+import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
@@ -5876,10 +5877,26 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       }
 
       if (req.method === 'GET' && pathname === '/api/ai-actions/history') {
-        const clauses = [`tenant_id=$1`, `(rule_type = $2 OR rule_type = 'performance')`]; const params = [tenantId, AI_ACTION_RUN_TYPE];
+        const clauses = [`tenant_id=$1`, `(rule_type = $2 OR rule_type = 'performance' OR rule_type = $3)`]; const params = [tenantId, AI_ACTION_RUN_TYPE, NAVER_BIZMONEY_RUN_TYPE];
         if (scope !== null) { params.push(scope); clauses.push(`advertiser_id::text = ANY($${params.length}::text[])`); }
         const rows = await pgPool.query(`SELECT * FROM automation_runs WHERE ${clauses.join(' AND ')} ORDER BY started_at DESC LIMIT 200`, params);
         return sendJson(res, 200, { items: rows.rows });
+      }
+      // 네이버 비즈머니: 계정별 마지막 확인 잔액(0원이 되면 처리 기록에 남습니다)
+      if (req.method === 'GET' && pathname === '/api/ai-actions/naver-bizmoney') {
+        const clauses = ['s.tenant_id=$1']; const params = [tenantId];
+        if (scope !== null) { params.push(scope); clauses.push(`s.advertiser_id::text = ANY($${params.length}::text[])`); }
+        const rows = await pgPool.query(
+          `SELECT s.advertiser_id::text AS advertiser_id, a.name AS advertiser_name, s.account_id, s.balance, s.budget_lock, s.exhausted, s.exhausted_since, s.checked_at, s.last_error
+             FROM naver_bizmoney_status s JOIN advertisers a ON a.id = s.advertiser_id
+            WHERE ${clauses.join(' AND ')} ORDER BY s.exhausted DESC, a.name`, params);
+        return sendJson(res, 200, { items: rows.rows });
+      }
+      // 지금 바로 확인(전체 광고주를 보는 계정만). 정기 확인은 30분마다 자동으로 돕니다.
+      if (req.method === 'POST' && pathname === '/api/ai-actions/naver-bizmoney/check') {
+        if (scope !== null) return sendJson(res, 403, { error: '전체 광고주를 볼 수 있는 계정만 지금 확인할 수 있어요.' });
+        const summary = await checkNaverBizmoneyForAllAccounts('manual');
+        return sendJson(res, 200, summary);
       }
       return sendJson(res, 404, { error: '알 수 없는 요청입니다.' });
     }
@@ -7926,6 +7943,82 @@ function scheduleAutomationRules() {
   console.log('[AI 자동화] 스케줄러 시작 - 매분 예약 시각을 확인합니다.');
 }
 
+/* ========================================================================
+   네이버 비즈머니 감시 (lib/naverBizmoney.mjs)
+   -----------------------------------------------------------------------
+   연결된 네이버 계정마다 GET /billing/bizmoney(읽기 전용)로 잔액을 확인하고,
+   0원이 된 순간과 다시 충전된 순간에만 AI 추천·조치 > 처리 기록에 남깁니다.
+   광고 설정은 아무것도 바꾸지 않습니다.
+   ======================================================================== */
+let naverBizmoneyCheckRunning = false;
+async function checkNaverBizmoneyForAllAccounts(trigger = 'scheduled') {
+  const summary = { checked: 0, exhausted: 0, recorded: 0, failed: 0 };
+  if (!pgPool) return summary;
+  if (naverBizmoneyCheckRunning) return { ...summary, skipped: '이미 확인 중이에요.' };
+  naverBizmoneyCheckRunning = true;
+  try {
+    const accounts = await pgQueryWithRetry(NAVER_BIZMONEY_ACCOUNTS_SQL, [], { maxAttempts: 3, label: 'naver bizmoney accounts' });
+    for (const acc of accounts.rows) {
+      let parsed = null;
+      try {
+        const credentials = { customerId: acc.account_id, apiKey: decryptSecret(acc.api_key_encrypted), secretKey: decryptSecret(acc.secret_key_encrypted) };
+        if (!credentials.apiKey || !credentials.secretKey) throw new Error('네이버 API 키를 읽지 못했습니다.');
+        parsed = parseBizmoneyResponse(await naverApiRequest('GET', '/billing/bizmoney', {}, credentials));
+        if (!parsed) throw new Error('비즈머니 잔액을 읽지 못했습니다.');
+      } catch (error) {
+        summary.failed++;
+        const message = String(error?.message || error).slice(0, 500);
+        console.error(`[네이버 비즈머니] 확인 실패 - ${acc.advertiser_name}(${acc.account_id}):`, message);
+        await pgPool.query(NAVER_BIZMONEY_ERROR_SQL, [acc.tenant_id, acc.advertiser_id, acc.account_id, message]).catch(() => {});
+        continue;
+      }
+      summary.checked++;
+      const empty = isBizmoneyEmpty(parsed.balance);
+      if (empty) summary.exhausted++;
+      // 처음 확인하는 계정(상태 행 없음)은 prev=null → 이미 0원이면 바로 기록합니다.
+      const prev = acc.exhausted === null || acc.exhausted === undefined ? null : { exhausted: acc.exhausted };
+      const event = bizmoneyTransition(prev, parsed.balance);
+      if (event !== 'none') {
+        const rec = bizmoneyRunRecord({ event, balance: parsed.balance, advertiserName: acc.advertiser_name, accountId: acc.account_id });
+        try {
+          await pgPool.query(
+            `INSERT INTO automation_runs (tenant_id, rule_id, rule_type, rule_name, advertiser_id, trigger, status, error, result, finished_at)
+             VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,$8,now())`,
+            [acc.tenant_id, NAVER_BIZMONEY_RUN_TYPE, rec.ruleName, acc.advertiser_id, trigger === 'manual' ? 'manual' : 'scheduled', rec.status, rec.error, JSON.stringify(rec.result)]
+          );
+          summary.recorded++;
+          console.log(`[네이버 비즈머니] ${acc.advertiser_name}(${acc.account_id}) ${event === 'exhausted' ? '잔액 0원 → 처리 기록에 남김' : `충전 확인(₩${parsed.balance}) → 처리 기록에 남김`}`);
+        } catch (error) {
+          // 기록을 못 남겼으면 상태도 바꾸지 않아 다음 확인 때 다시 기록을 시도합니다.
+          console.error('[네이버 비즈머니] 처리 기록 실패:', error?.message || error);
+          continue;
+        }
+      }
+      await pgPool.query(NAVER_BIZMONEY_UPSERT_SQL, [acc.tenant_id, acc.advertiser_id, acc.account_id, parsed.balance, parsed.budgetLock, empty])
+        .catch(error => console.error('[네이버 비즈머니] 상태 저장 실패:', error?.message || error));
+    }
+  } catch (error) {
+    console.error('[네이버 비즈머니] 확인 오류:', error?.message || error);
+  } finally {
+    naverBizmoneyCheckRunning = false;
+  }
+  return summary;
+}
+
+let lastBizmoneyCheckKey = '';
+function scheduleNaverBizmoneyCheck() {
+  setInterval(() => {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', hour: 'numeric', minute: 'numeric', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const get = (type) => parts.find(p => p.type === type)?.value;
+    const minute = Number(get('minute'));
+    const key = `${get('year')}-${get('month')}-${get('day')}-${get('hour')}-${minute}`;
+    if (!BIZMONEY_CHECK_MINUTES.includes(minute) || lastBizmoneyCheckKey === key) return;
+    lastBizmoneyCheckKey = key;
+    checkNaverBizmoneyForAllAccounts('scheduled').catch(error => console.error('[네이버 비즈머니] 처리되지 않은 오류:', error?.message || error));
+  }, 60_000);
+  console.log(`[네이버 비즈머니] 감시 시작 - 매시 ${BIZMONEY_CHECK_MINUTES.join('·')}분에 잔액을 확인합니다.`);
+}
+
 /** 매일 09:00, 18:00(한국 시간)에 자동 동기화를 실행합니다.
  * (2026-12-08) 하루 5회(7·9·14·17·19시)에서 2회로 줄였습니다. DB(Neon) 사용량과 전송량을 줄이기 위해서입니다. */
 const AUTO_SYNC_HOURS_KST = [9, 18];
@@ -7947,6 +8040,7 @@ function scheduleAutoSync() {
 }
 if (pgPool) scheduleAutoSync();
 if (pgPool) scheduleAutomationRules();
+if (pgPool) scheduleNaverBizmoneyCheck();
 
 http.createServer(async (req,res)=>{
   let pathname;

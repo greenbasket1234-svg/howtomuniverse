@@ -8,8 +8,8 @@ import { ModalPortal } from '../components/ModalPortal';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useAuth } from '../context/AuthContext';
 import {
-  aiActionsApi, isPlanRequiredError, DEFAULT_AI_THRESHOLDS, SIGNAL_LABEL, SIGNAL_HELP, UNIT_LABEL,
-  type AiActionRun, type AiRecommendation, type AiRecommendationResponse, type AiSignalCode, type AiThresholds, type AiUnit,
+  aiActionsApi, isPlanRequiredError, DEFAULT_AI_THRESHOLDS, SIGNAL_LABEL, SIGNAL_HELP, UNIT_LABEL, NAVER_BIZMONEY_RUN_TYPE,
+  type AiActionRun, type NaverBizmoneyStatus, type AiRecommendation, type AiRecommendationResponse, type AiSignalCode, type AiThresholds, type AiUnit,
   type PerformanceRule, type PerformanceRuleConfig,
 } from '../utils/aiActionsApi';
 
@@ -404,15 +404,97 @@ function RulesTab({ draftFromToday, onDraftUsed, onPlanLocked }: { draftFromToda
 }
 
 /* ───────────── 처리 기록 ───────────── */
+/** 네이버 비즈머니: 계정별 마지막 확인 잔액. 0원이 된 순간·충전된 순간은 아래 처리 기록에 남습니다. */
+function NaverBizmoneyPanel({ onChecked }: { onChecked: () => void }) {
+  const { user } = useAuth();
+  const canCheckNow = Boolean(user?.isOwner || (user?.advertiserIds === null && !user?.isAdvertiserAccount));
+  const [items, setItems] = useState<NaverBizmoneyStatus[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [checking, setChecking] = useState(false);
+  const [message, setMessage] = useState('');
+  const load = useCallback(() => {
+    aiActionsApi.naverBizmoney().then(setItems).catch(() => setItems([])).finally(() => setLoading(false));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const checkNow = async () => {
+    setChecking(true); setMessage('');
+    try {
+      const r = await aiActionsApi.checkNaverBizmoney();
+      setMessage(r.skipped ? r.skipped : `네이버 계정 ${r.checked}개 확인 · 0원 ${r.exhausted}개${r.failed ? ` · 확인 실패 ${r.failed}개` : ''}${r.recorded ? ` · 새 기록 ${r.recorded}건` : ''}`);
+      load(); onChecked();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '확인하지 못했어요.');
+    } finally {
+      setChecking(false);
+    }
+  };
+  const empties = items.filter(i => i.exhausted);
+  return (
+    <section className="card ops-card" style={{ marginBottom: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div>
+          <strong>네이버 비즈머니</strong>
+          <div style={{ fontSize: 13, color: '#64748b' }}>30분마다 잔액을 확인해요. 0원이 되면 광고가 노출되지 않아 처리 기록에 남겨요.</div>
+        </div>
+        {canCheckNow && <button className="btn sm secondary" disabled={checking} onClick={() => void checkNow()}><RefreshCw size={14} /> {checking ? '확인 중…' : '지금 확인'}</button>}
+      </div>
+      {message && <div className="db-settings-message" style={{ marginTop: 8 }}>{message}</div>}
+      {loading ? null : items.length === 0 ? (
+        <div style={{ marginTop: 8, fontSize: 13, color: '#94a3b8' }}>아직 확인한 네이버 계정이 없어요.</div>
+      ) : (
+        <div className="table-scroll" style={{ marginTop: 8 }}>
+          <table className="ops-table">
+            <thead><tr><th>광고주</th><th>네이버 계정</th><th>잔액</th><th>상태</th><th>마지막 확인</th></tr></thead>
+            <tbody>
+              {[...empties, ...items.filter(i => !i.exhausted)].map(i => (
+                <tr key={`${i.advertiser_id}-${i.account_id}`}>
+                  <td>{i.advertiser_name}</td>
+                  <td>{i.account_id}</td>
+                  <td>{i.balance == null ? '-' : won(Number(i.balance))}</td>
+                  <td>
+                    {i.exhausted ? <Badge tone="danger">잔액 없음{i.exhausted_since ? ` · ${fmtTime(i.exhausted_since)}부터` : ''}</Badge> : i.balance == null ? <Badge tone="neutral">확인 전</Badge> : <Badge tone="success">정상</Badge>}
+                    {i.last_error && <div style={{ fontSize: 12, color: '#dc2626', whiteSpace: 'normal' }}>최근 확인 실패: {i.last_error}</div>}
+                  </td>
+                  <td>{fmtTime(i.checked_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function HistoryTab() {
   const [runs, setRuns] = useState<AiActionRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  useEffect(() => {
+  const loadRuns = useCallback(() => {
     aiActionsApi.history().then(setRuns).catch(err => setError(err instanceof Error ? err.message : '기록을 불러오지 못했어요.')).finally(() => setLoading(false));
   }, []);
+  useEffect(() => { loadRuns(); }, [loadRuns]);
+  const kindLabel = (run: AiActionRun) => {
+    if (run.rule_type === 'ai_action') return '직접 끄기';
+    if (run.rule_type === NAVER_BIZMONEY_RUN_TYPE) return '네이버 비즈머니';
+    return `규칙 · ${run.rule_name ?? ''}`;
+  };
+  const resultBadge = (run: AiActionRun) => {
+    if (run.rule_type === NAVER_BIZMONEY_RUN_TYPE) {
+      const event = (run.result as Record<string, unknown> | null)?.event;
+      return event === 'recovered' ? <Badge tone="success">충전됨</Badge> : <Badge tone="danger">잔액 없음</Badge>;
+    }
+    return <Badge tone={run.status === 'success' ? 'success' : run.status === 'failed' ? 'danger' : 'neutral'}>{run.status === 'success' ? '완료' : run.status === 'failed' ? '실패' : '진행 중'}</Badge>;
+  };
   const summary = (run: AiActionRun) => {
     const r = (run.result ?? {}) as Record<string, unknown>;
+    if (run.rule_type === NAVER_BIZMONEY_RUN_TYPE) {
+      const name = String(r.advertiserName ?? '');
+      const account = r.accountId ? ` (네이버 계정 ${String(r.accountId)})` : '';
+      return r.event === 'recovered'
+        ? `${name}${account} 비즈머니 충전 확인 · 잔액 ${won(Number(r.balance ?? 0))}`
+        : `${name}${account} 비즈머니 잔액 ${won(Number(r.balance ?? 0))} · 광고가 노출되지 않아요`;
+    }
     if (run.rule_type === 'ai_action') {
       const unit = UNIT_LABEL[r.unit as AiUnit] ?? '';
       return `${unit} "${String(r.name ?? r.id ?? '')}" 끄기${Array.isArray(r.signals) ? ` · ${(r.signals as string[]).map(s => SIGNAL_LABEL[s as AiSignalCode] ?? s).join(', ')}` : ''}`;
@@ -421,6 +503,8 @@ function HistoryTab() {
     return r.action === 'off' ? `조건에 맞는 ${matched}개 중 ${off}개 끔` : `조건에 맞는 ${matched}개 알림`;
   };
   return (
+    <>
+    <NaverBizmoneyPanel onChecked={loadRuns} />
     <section className="card ops-card" style={{ padding: 0 }}>
       {error && <div className="db-settings-message bad">{error}</div>}
       <div className="table-scroll">
@@ -432,15 +516,16 @@ function HistoryTab() {
             {!loading && runs.map(run => (
               <tr key={run.id}>
                 <td>{fmtTime(run.started_at)}</td>
-                <td>{run.rule_type === 'ai_action' ? '직접 끄기' : `규칙 · ${run.rule_name ?? ''}`}{run.trigger === 'schedule' ? ' (예약)' : ''}</td>
+                <td>{kindLabel(run)}{run.trigger === 'schedule' ? ' (예약)' : ''}</td>
                 <td style={{ whiteSpace: 'normal' }}>{summary(run)}</td>
-                <td><Badge tone={run.status === 'success' ? 'success' : run.status === 'failed' ? 'danger' : 'neutral'}>{run.status === 'success' ? '완료' : run.status === 'failed' ? '실패' : '진행 중'}</Badge>{run.error && <div style={{ fontSize: 12, color: '#dc2626', whiteSpace: 'normal' }}>{run.error}</div>}</td>
+                <td>{resultBadge(run)}{run.error && <div style={{ fontSize: 12, color: '#dc2626', whiteSpace: 'normal' }}>{run.error}</div>}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
     </section>
+    </>
   );
 }
 

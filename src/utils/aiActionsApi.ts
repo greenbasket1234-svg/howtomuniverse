@@ -102,6 +102,21 @@ export type AiActionRun = {
   finished_at: string | null;
 };
 
+/** 네이버 비즈머니 감시 (서버 lib/naverBizmoney.mjs) - 처리 기록의 rule_type */
+export const NAVER_BIZMONEY_RUN_TYPE = 'naver_bizmoney';
+
+export type NaverBizmoneyStatus = {
+  advertiser_id: string;
+  advertiser_name: string;
+  account_id: string;
+  balance: number | string | null;
+  budget_lock: boolean;
+  exhausted: boolean;
+  exhausted_since: string | null;
+  checked_at: string;
+  last_error: string | null;
+};
+
 export type AiOffItem = Pick<AiRecommendation, 'unit' | 'id' | 'channel' | 'advertiserId' | 'name' | 'campaignName' | 'signals' | 'metrics'>;
 
 export const aiActionsApi = {
@@ -110,6 +125,9 @@ export const aiActionsApi = {
   turnOff: (items: AiOffItem[]) =>
     apiFetch<{ results: { id: string; unit?: AiUnit; ok: boolean; error?: string }[]; okCount: number }>('/ai-actions/off', { method: 'POST', body: JSON.stringify({ items }) }),
   history: () => apiFetch<{ items: AiActionRun[] }>('/ai-actions/history').then(r => r.items),
+  naverBizmoney: () => apiFetch<{ items: NaverBizmoneyStatus[] }>('/ai-actions/naver-bizmoney').then(r => r.items),
+  checkNaverBizmoney: () =>
+    apiFetch<{ checked: number; exhausted: number; recorded: number; failed: number; skipped?: string }>('/ai-actions/naver-bizmoney/check', { method: 'POST' }),
   listRules: () => apiFetch<{ items: PerformanceRule[] }>('/automation/rules?type=performance').then(r => r.items),
   createRule: (input: { name: string; advertiserId: string | null; config: PerformanceRuleConfig; enabled?: boolean }) =>
     apiFetch<PerformanceRule>('/automation/rules', { method: 'POST', body: JSON.stringify({ type: 'performance', ...input }) }),
