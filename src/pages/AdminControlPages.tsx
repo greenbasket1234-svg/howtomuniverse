@@ -99,8 +99,15 @@ function UsersAdmin(){
     const next=has?(u.role_ids||[]).filter(r=>r!==roleId):[...(u.role_ids||[]),roleId];
     await teamApi.patchUser(u.id,{roleIds:next}); refresh();
   };
-  const setScopeAll=async(u:TeamUserRow)=>{ await teamApi.patchUser(u.id,{advertiserIds:null}); refresh(); };
+  const setScopeAll=async(u:TeamUserRow)=>{ if(u.is_advertiser_account)return; await teamApi.patchUser(u.id,{advertiserIds:null}); refresh(); };
   const toggleAdvertiserScope=async(u:TeamUserRow,advertiserId:string)=>{
+    // 광고주 계정은 광고주 1곳만: 다른 광고주를 누르면 그 1곳으로 바꿉니다(비우거나 여럿으로 넓히지 않음).
+    if(u.is_advertiser_account){
+      if((u.advertiser_ids||[])[0]===advertiserId)return;
+      if(!confirm('이 광고주 계정이 볼 광고주를 바꿀까요? 바꾸면 이전 광고주 정보는 더 이상 볼 수 없습니다.'))return;
+      try{ await teamApi.patchUser(u.id,{advertiserIds:[advertiserId]}); }catch(e){ alert(e instanceof Error?e.message:'바꾸지 못했습니다.'); }
+      refresh(); return;
+    }
     const current=u.advertiser_ids||[];
     const next=current.includes(advertiserId)?current.filter(a=>a!==advertiserId):[...current,advertiserId];
     await teamApi.patchUser(u.id,{advertiserIds:next}); refresh();
@@ -150,7 +157,7 @@ function UsersAdmin(){
             <td><b>{u.name}</b>{u.is_owner&&<small className="ctrl-cell-sub">최초 관리자</small>}</td>
             <td>{u.email}</td>
             <td>{roles.filter(r=>(u.role_ids||[]).includes(r.id)).map(r=>r.name).join(', ')||'-'}</td>
-            <td>{!u.advertiser_ids?.length?'전체':`${u.advertiser_ids.length}곳`}</td>
+            <td>{u.is_advertiser_account?'광고주 계정':!u.advertiser_ids?.length?'전체':`${u.advertiser_ids.length}곳`}</td>
             <td>{!u.advertiser_ids?.length?'-':u.advertiser_ids.map(id=>advertisers.find(a=>a.id===id)?.name||'삭제된 광고주').join(', ')}</td>
             <td><ControlStatus tone={u.status==='active'?'success':u.status==='rejected'?'danger':'warning'}>{u.status==='active'?'활성':u.status==='invited'?'초대됨':u.status==='rejected'?'거절됨':'중지됨'}</ControlStatus></td>
             <td>
@@ -164,10 +171,10 @@ function UsersAdmin(){
               <div><b>역할 (클릭해서 배정/해제)</b><div className="ctrl-chip-row">{roles.map(r=>{const has=(u.role_ids||[]).includes(r.id);return <button key={r.id} type="button" className={`ctrl-chip${has?' active':''}`} onClick={()=>toggleRole(u,r.id)}>{r.name}</button>})}</div></div>
               <div><b>담당 광고주 범위</b>
                 <div className="ctrl-chip-row">
-                  <button type="button" className={`ctrl-chip${!u.advertiser_ids?.length?' active':''}`} onClick={()=>setScopeAll(u)}>전체 광고주</button>
+                  {!u.is_advertiser_account&&<button type="button" className={`ctrl-chip${!u.advertiser_ids?.length?' active':''}`} onClick={()=>setScopeAll(u)}>전체 광고주</button>}
                   {advertisers.map(a=>{const has=(u.advertiser_ids||[]).includes(a.id);return <button key={a.id} type="button" className={`ctrl-chip${has?' active':''}`} onClick={()=>toggleAdvertiserScope(u,a.id)}>{a.name}</button>})}
                 </div>
-                <small className="ctrl-cell-sub">개별 광고주를 하나라도 선택하면 "전체 광고주"에서 그 목록으로 범위가 좁혀집니다.</small>
+                <small className="ctrl-cell-sub">{u.is_advertiser_account?'광고주 계정은 광고주 1곳만 볼 수 있어요. 다른 광고주를 누르면 그 광고주로 바뀝니다.':'개별 광고주를 하나라도 선택하면 "전체 광고주"에서 그 목록으로 범위가 좁혀집니다.'}</small>
               </div>
             </div>
           </td></tr>}

@@ -24,3 +24,12 @@ export function useOwnAdvertiser(advertisers: Advertiser[]): Advertiser | null {
   const ownId = singleAdvertiserIdOf(user);
   return useMemo(() => (ownId ? advertisers.find(a => String(a.id) === ownId) ?? null : null), [advertisers, ownId]);
 }
+
+/**
+ * 담당 광고주 범위가 정해진 계정인지(광고주 포털 계정, 담당 광고주가 정해진 팀원).
+ * 이런 계정은 "전체 광고주" 대상 자동화 규칙을 만들거나 볼 수 없습니다(서버도 막습니다).
+ */
+export function isAdvertiserScoped(user: AuthUser | null | undefined): boolean {
+  if (!user || user.isOwner) return false;
+  return Boolean(user.isAdvertiserAccount) || Array.isArray(user.advertiserIds);
+}

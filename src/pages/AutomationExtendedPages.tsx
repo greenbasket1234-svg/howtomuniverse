@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '../hooks/useApi';
 import { Link } from 'react-router-dom';
 import { useAdvertisers } from '../hooks/useAdvertisers';
+import { useAuth } from '../context/AuthContext';
+import { isAdvertiserScoped } from '../hooks/useOwnAdvertiser';
 import { automationApi, type AutomationRule, type AutomationRun, type AutomationNotification } from '../automation/automationApi';
 import { CampaignRunRetry } from '../automation/CampaignRunRetry';
 import { checkReportReadiness, generateReportsNow, previousMonthKey } from '../automation/report/reportAutomation';
@@ -192,9 +194,13 @@ export function NotificationAutomationPage() {
 }
 function NotificationRuleModal({ value, onClose, onSaved }: { value: AutomationRule | null; onClose: () => void; onSaved: () => void }) {
   const [advs] = useAdvertisers();
+  const { user } = useAuth();
+  const scoped = isAdvertiserScoped(user);
   const c = value?.config || {};
   const [name, setName] = useState(value?.name || '예산 소진 경고');
   const [advertiserId, setAdvertiserId] = useState(c.advertiserId || '');
+  // 담당 광고주가 정해진 계정은 "전체 광고주" 규칙을 만들 수 없어, 첫 광고주를 기본으로 고릅니다.
+  useEffect(() => { if (scoped && !advertiserId && advs[0]) setAdvertiserId(advs[0].id); }, [scoped, advertiserId, advs]);
   const [triggerType, setTriggerType] = useState(c.triggerType || 'budget_pacing');
   const [threshold, setThreshold] = useState(c.threshold ?? 90);
   const [recipient, setRecipient] = useState(c.recipient || 'admin');
@@ -209,7 +215,7 @@ function NotificationRuleModal({ value, onClose, onSaved }: { value: AutomationR
   return <Modal title="알림 자동화 규칙" onClose={onClose}><div className="auto28-form">
     <label className="span-2">규칙 이름<input value={name} onChange={e => setName(e.target.value)} /></label>
     <label>트리거<select value={triggerType} onChange={e => setTriggerType(e.target.value)}>{Object.entries(triggerLabels).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-    <label>광고주<select value={advertiserId} onChange={e => setAdvertiserId(e.target.value)}><option value="">전체 광고주</option>{advs.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+    <label>광고주<select value={advertiserId} onChange={e => setAdvertiserId(e.target.value)}>{!scoped && <option value="">전체 광고주</option>}{advs.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     {triggerType === 'budget_pacing' && <label>예산 소진율 기준(%)<input type="number" min="1" max="200" value={threshold} onChange={e => setThreshold(Number(e.target.value) || 90)} /></label>}
     <label>수신 대상<select value={recipient} onChange={e => setRecipient(e.target.value)}><option value="advertiser_manager">광고주 담당자</option><option value="admin">관리자</option><option value="content_manager">콘텐츠 담당자</option><option value="all">전체</option></select></label>
     <label><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> 규칙 ON</label>
@@ -235,9 +241,12 @@ export function WorkflowsPage() {
 const stepLabels: Record<string, string> = { data_sync: '데이터 동기화', data_validation: '데이터 품질 검사', report_generation: '보고서 생성', ad_copy_generation: '광고 문구 생성', notification: '내부 알림', approval: '담당자 승인', wait: '대기' };
 function WorkflowRuleModal({ value, onClose, onSaved }: { value: AutomationRule | null; onClose: () => void; onSaved: () => void }) {
   const [advs] = useAdvertisers();
+  const { user } = useAuth();
+  const scoped = isAdvertiserScoped(user);
   const c = value?.config || {};
   const [name, setName] = useState(value?.name || '월간 보고 업무');
   const [advertiserId, setAdvertiserId] = useState(c.advertiserId || '');
+  useEffect(() => { if (scoped && !advertiserId && advs[0]) setAdvertiserId(advs[0].id); }, [scoped, advertiserId, advs]);
   const [steps, setSteps] = useState<{ type: string; name: string }[]>(c.steps || [{ type: 'data_sync', name: '광고 데이터 동기화' }]);
   const [enabled, setEnabled] = useState(value?.enabled !== false);
   const addStep = (type: string) => setSteps([...steps, { type, name: stepLabels[type] }]);
@@ -250,7 +259,7 @@ function WorkflowRuleModal({ value, onClose, onSaved }: { value: AutomationRule 
   };
   return <Modal title="작업 흐름 편집" onClose={onClose} wide><div className="auto28-form">
     <label className="span-2">이름<input value={name} onChange={e => setName(e.target.value)} /></label>
-    <label>광고주<select value={advertiserId} onChange={e => setAdvertiserId(e.target.value)}><option value="">공통</option>{advs.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+    <label>광고주<select value={advertiserId} onChange={e => setAdvertiserId(e.target.value)}>{!scoped && <option value="">공통</option>}{advs.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
   </div>
     <div className="auto28-step-editor">{steps.map((s, i) => <div className="auto28-stepedit" key={i}><i>{i + 1}</i>
       <select value={s.type} onChange={e => setSteps(steps.map((x, j) => j === i ? { type: e.target.value, name: stepLabels[e.target.value] } : x))}>{Object.entries(stepLabels).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>

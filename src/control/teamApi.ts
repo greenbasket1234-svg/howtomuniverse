@@ -8,6 +8,8 @@ export type TeamUserRow = {
   department: string | null;
   status: 'pending' | 'invited' | 'active' | 'disabled' | 'rejected';
   is_owner: boolean;
+  // 광고주 포털 계정이면 true. 광고주 범위는 항상 광고주 1곳입니다(전체 광고주로 바꿀 수 없음).
+  is_advertiser_account?: boolean;
   last_login_at: string | null;
   created_at: string;
   updated_at: string;

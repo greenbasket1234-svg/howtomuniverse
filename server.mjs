@@ -7,7 +7,7 @@ import dns from 'node:dns';
 import { fileURLToPath } from 'node:url';
 import { buildReferenceConnectors } from './lib/referenceConnectors.mjs';
 import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
-import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser } from './lib/authHelpers.mjs';
+import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser, advertiserScopeOf, scopedAdvertiserClause, normalizeAdvertiserIds, validAdvertiserAccountScope } from './lib/authHelpers.mjs';
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
@@ -3289,7 +3289,8 @@ async function resolveRequestUser(req) {
     const sub = await pgPool.query('SELECT plan_name FROM advertiser_subscriptions WHERE advertiser_id = $1', [row.advertiser_ids[0]]);
     tier = portalTierFromPlanName(sub.rows[0]?.plan_name || '미설정');
   }
-  return { id: row.id, email: row.email, name: row.name, isOwner: false, permissionKeys, advertiserIds: row.advertiser_ids, status: row.status, isAdvertiserAccount: row.is_advertiser_account, tier };
+  // 광고주 계정은 범위가 비어 있어도(null) 전체 광고주로 넓어지지 않게 빈 범위로 바꿉니다.
+  return { id: row.id, email: row.email, name: row.name, isOwner: false, permissionKeys, advertiserIds: normalizeAdvertiserIds(row.is_advertiser_account, row.advertiser_ids), status: row.status, isAdvertiserAccount: row.is_advertiser_account, tier };
 }
 
 function hasPermission(user, key) {
@@ -5817,7 +5818,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method === 'GET' && pathname === '/api/users') {
         if (denyUnlessPermitted(res, requester, 'admin.users.manage')) return true;
         const rows = await pgPool.query(
-          `SELECT u.id, u.email, u.name, u.title, u.department, u.status, u.is_owner, u.last_login_at, u.created_at, u.updated_at,
+          `SELECT u.id, u.email, u.name, u.title, u.department, u.status, u.is_owner, u.is_advertiser_account, u.last_login_at, u.created_at, u.updated_at,
              m.role_ids, m.advertiser_ids
            FROM app_users u LEFT JOIN app_memberships m ON m.user_id = u.id
            WHERE u.tenant_id = $1 ORDER BY u.created_at ASC`, [tenantId]);
@@ -5876,6 +5877,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           if (!upd.rows.length) return sendJson(res, 404, { error: '팀원 계정을 찾을 수 없거나 수정할 수 없는 계정입니다.' });
         }
         if (body.roleIds !== undefined || body.advertiserIds !== undefined) {
+          // 광고주 계정은 항상 자기 광고주 1곳만 봅니다. "전체 광고주"(null)나 빈 범위, 여러 광고주로
+          // 바꾸지 못하게 막습니다(관리자 화면에서 실수로 전체 보기로 넓어지는 것 방지).
+          const target = await pgPool.query('SELECT is_advertiser_account FROM app_users WHERE id = $1 AND tenant_id = $2', [targetId, tenantId]);
+          if (!target.rows.length) return sendJson(res, 404, { error: '팀원 계정을 찾을 수 없습니다.' });
+          if (target.rows[0].is_advertiser_account && body.advertiserIds !== undefined) {
+            if (!validAdvertiserAccountScope(body.advertiserIds)) return sendJson(res, 400, { error: ADVERTISER_ACCOUNT_SCOPE_ERROR });
+            const adv = await pgPool.query('SELECT 1 FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [String(body.advertiserIds[0]), tenantId]);
+            if (!adv.rows.length) return sendJson(res, 400, { error: '광고주를 찾을 수 없습니다.' });
+          }
           const existing = await pgPool.query('SELECT role_ids, advertiser_ids FROM app_memberships WHERE user_id = $1', [targetId]);
           const roleIds = body.roleIds !== undefined ? body.roleIds : (existing.rows[0]?.role_ids || []);
           const advertiserIds = body.advertiserIds !== undefined ? body.advertiserIds : (existing.rows[0]?.advertiser_ids ?? null);
@@ -5896,6 +5906,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const cur = await pgPool.query('SELECT status FROM app_users WHERE id=$1 AND tenant_id=$2', [targetId, tenantId]);
         if (!cur.rows.length) return sendJson(res, 404, { error: '가입 신청을 찾을 수 없습니다.' });
         if (cur.rows[0].status !== 'pending') return sendJson(res, 409, { error: '이미 처리된 가입 신청입니다.' });
+        const approveTarget = await pgPool.query('SELECT is_advertiser_account FROM app_users WHERE id=$1 AND tenant_id=$2', [targetId, tenantId]);
+        if (approveTarget.rows[0]?.is_advertiser_account && (Array.isArray(body.roleIds) || Array.isArray(body.advertiserIds)) && !validAdvertiserAccountScope(body.advertiserIds)) {
+          return sendJson(res, 400, { error: ADVERTISER_ACCOUNT_SCOPE_ERROR });
+        }
         await pgPool.query(`UPDATE app_users SET status='active', updated_at=now() WHERE id=$1 AND tenant_id=$2`, [targetId, tenantId]);
         if (Array.isArray(body.roleIds) || Array.isArray(body.advertiserIds)) {
           await pgPool.query(
@@ -6576,7 +6590,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const type = q.get('type');
         const clauses = ['tenant_id=$1']; const params = [tenantId];
         if (type) { params.push(type); clauses.push(`type=$${params.length}`); }
-        if (!requester.isOwner && requester.advertiserIds) { params.push([...requester.advertiserIds, null]); clauses.push(`(advertiser_id = ANY($${params.length}::uuid[]) OR advertiser_id IS NULL)`); }
+        { const scoped = scopedAdvertiserClause(requester, params); if (scoped) clauses.push(scoped); }
         const rows = await pgPool.query(`SELECT * FROM automation_rules WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC`, params);
         return sendJson(res, 200, { items: rows.rows });
       }
@@ -6594,8 +6608,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if ((type === 'campaign' || (type === 'performance' && config.action === 'off')) && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         let advertiserId = cleanText(body.advertiserId || '', 120) || null;
         if (advertiserId && !canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
-        // 광고주 계정·담당 광고주가 정해진 팀원의 성과 규칙은 반드시 광고주 하나에 묶습니다(전체 대상 규칙 방지).
-        if (type === 'performance' && !advertiserId && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+        // 광고주 계정·담당 광고주가 정해진 팀원의 규칙은 반드시 광고주 하나에 묶습니다(전체 대상 규칙 방지).
+        // 전체 광고주 대상 규칙과 그 실행 기록은 이런 계정에 보이지 않으므로, 만들 수도 없게 합니다.
+        if (!advertiserId && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
         const name = cleanText(body.name || '', 200);
         if (!name) return sendJson(res, 400, { error: '규칙 이름을 입력하세요.' });
         const insert = await pgPool.query(
@@ -6617,7 +6632,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const offRule = cur.rows[0].type === 'performance' && ((nextConfig ?? cur.rows[0].config)?.action === 'off');
         if ((cur.rows[0].type === 'campaign' || offRule) && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         if (cur.rows[0].advertiser_id && !canAccessAdvertiser(requester, cur.rows[0].advertiser_id)) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
-        if (!cur.rows[0].advertiser_id && cur.rows[0].type === 'performance' && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
+        if (!cur.rows[0].advertiser_id && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
         const sets = ['updated_at=now()']; const params = [];
         if (body.name !== undefined) { params.push(cleanText(body.name, 200)); sets.push(`name=$${params.length}`); }
         if (nextConfig !== undefined) { params.push(JSON.stringify(nextConfig)); sets.push(`config=$${params.length}`); }
@@ -6633,7 +6648,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
         if (cur.rows[0].type === 'campaign' && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         if (cur.rows[0].advertiser_id && !canAccessAdvertiser(requester, cur.rows[0].advertiser_id)) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
-        if (!cur.rows[0].advertiser_id && cur.rows[0].type === 'performance' && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
+        if (!cur.rows[0].advertiser_id && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
         await pgPool.query('DELETE FROM automation_rules WHERE tenant_id=$1 AND id=$2', [tenantId, id]);
         return sendJson(res, 200, { ok: true });
       }
@@ -6647,7 +6662,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (await denyUnlessAutomationPlan(res, requester)) return true;
         if ((rule.rows[0].type === 'campaign' || (rule.rows[0].type === 'performance' && rule.rows[0].config?.action === 'off')) && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         if (rule.rows[0].advertiser_id && !canAccessAdvertiser(requester, rule.rows[0].advertiser_id)) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
-        if (!rule.rows[0].advertiser_id && rule.rows[0].type === 'performance' && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
+        if (!rule.rows[0].advertiser_id && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
         // 계정 정지 후에도 수동 실행이 가능한 문제를 막습니다.
         if (requester.status && requester.status !== 'active') return sendJson(res, 403, { error: '비활성 계정은 자동화를 실행할 수 없습니다.' });
         try {
@@ -6661,7 +6676,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const q = new URL(req.url, 'http://x').searchParams;
         const clauses = ['tenant_id=$1']; const params = [tenantId];
         if (q.get('ruleId')) { params.push(q.get('ruleId')); clauses.push(`rule_id=$${params.length}`); }
-        if (!requester.isOwner && requester.advertiserIds) { params.push([...requester.advertiserIds, null]); clauses.push(`(advertiser_id = ANY($${params.length}::uuid[]) OR advertiser_id IS NULL)`); }
+        { const scoped = scopedAdvertiserClause(requester, params); if (scoped) clauses.push(scoped); }
         const rows = await pgPool.query(`SELECT * FROM automation_runs WHERE ${clauses.join(' AND ')} ORDER BY started_at DESC LIMIT 200`, params);
         return sendJson(res, 200, { items: rows.rows });
       }
@@ -6706,13 +6721,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       }
       if (req.method === 'GET' && pathname === '/api/automation/notifications') {
         const clauses = ['tenant_id=$1']; const params = [tenantId];
-        if (!requester.isOwner && requester.advertiserIds) { params.push([...requester.advertiserIds, null]); clauses.push(`(advertiser_id = ANY($${params.length}::uuid[]) OR advertiser_id IS NULL)`); }
+        { const scoped = scopedAdvertiserClause(requester, params); if (scoped) clauses.push(scoped); }
         const rows = await pgPool.query(`SELECT * FROM automation_notifications WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT 200`, params);
         return sendJson(res, 200, { items: rows.rows });
       }
       const notifReadMatch = pathname.match(/^\/api\/automation\/notifications\/([^/]+)\/read$/);
       if (notifReadMatch && req.method === 'PATCH') {
-        await pgPool.query('UPDATE automation_notifications SET read_at=now() WHERE tenant_id=$1 AND id=$2', [tenantId, notifReadMatch[1]]);
+        const params = [tenantId, notifReadMatch[1]]; const clauses = ['tenant_id=$1', 'id=$2'];
+        { const scoped = scopedAdvertiserClause(requester, params); if (scoped) clauses.push(scoped); }
+        await pgPool.query(`UPDATE automation_notifications SET read_at=now() WHERE ${clauses.join(' AND ')}`, params);
         return sendJson(res, 200, { ok: true });
       }
     }
@@ -8485,11 +8502,10 @@ async function metaTargetInRequesterScope(requester, tenantId, targetId) {
   return false;
 }
 
+const ADVERTISER_ACCOUNT_SCOPE_ERROR = '광고주 계정은 광고주 1곳만 볼 수 있어요. 전체 광고주나 여러 광고주로 바꿀 수 없습니다.';
+
 function aiActionAdvertiserScope(requester) {
-  if (!requester) return [];
-  if (requester.isOwner) return null;
-  if (requester.advertiserIds === null && !requester.isAdvertiserAccount) return null;
-  return Array.isArray(requester.advertiserIds) ? requester.advertiserIds.map(String) : [];
+  return advertiserScopeOf(requester);
 }
 
 /**
