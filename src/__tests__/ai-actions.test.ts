@@ -124,3 +124,22 @@ describe('유료 플랜', () => {
     expect(automationAllowedFor(null)).toBe(false);
   });
 });
+
+describe('유료 플랜 확인 대상 계정', () => {
+  it('광고주 포털 계정과 광고주 한 곳만 보는 팀원 계정', async () => {
+    const { automationPlanScope } = await import('../../lib/aiActions.mjs');
+    expect(automationPlanScope({ isAdvertiserAccount: true, advertiserIds: ['a1'] })).toEqual({ gated: true, advertiserId: 'a1' });
+    expect(automationPlanScope({ isAdvertiserAccount: false, advertiserIds: ['a1'], permissionKeys: ['campaign.edit'] })).toEqual({ gated: true, advertiserId: 'a1' });
+  });
+  it('대표·시스템 관리자·전체 또는 여러 광고주를 보는 직원은 확인하지 않음', async () => {
+    const { automationPlanScope } = await import('../../lib/aiActions.mjs');
+    expect(automationPlanScope({ isOwner: true, advertiserIds: null }).gated).toBe(false);
+    expect(automationPlanScope({ advertiserIds: null, permissionKeys: [] }).gated).toBe(false);
+    expect(automationPlanScope({ advertiserIds: ['a1', 'a2'], permissionKeys: [] }).gated).toBe(false);
+    expect(automationPlanScope({ advertiserIds: ['a1'], permissionKeys: ['admin.system.manage'] }).gated).toBe(false);
+  });
+  it('광고주가 정해지지 않은 광고주 포털 계정은 확인 대상이지만 광고주가 없음(=막힘)', async () => {
+    const { automationPlanScope } = await import('../../lib/aiActions.mjs');
+    expect(automationPlanScope({ isAdvertiserAccount: true, advertiserIds: [] })).toEqual({ gated: true, advertiserId: null });
+  });
+});

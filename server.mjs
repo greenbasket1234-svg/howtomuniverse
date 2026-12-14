@@ -12,7 +12,7 @@ import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
-import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
+import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL } from './lib/naverBidding.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
@@ -5979,7 +5979,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         // 광고주 계정은 구독에 자동화가 켜져 있어야(유료) 규칙을 만들 수 있습니다.
         if (await denyUnlessAutomationPlan(res, requester)) return true;
         let config = body.config || {};
-        if (type === 'performance') config = { ...normalizePerformanceConfig(config), createdBy: { userId: requester.id || null, advertiserAccount: Boolean(requester.isAdvertiserAccount) } };
+        if (type === 'performance') config = { ...normalizePerformanceConfig(config), createdBy: { userId: requester.id || null, advertiserAccount: automationPlanScope(requester).gated } };
         // 캠페인 ON/OFF 자동화(성과 규칙의 자동 끄기 포함)는 직접 변경과 동일한 campaign.edit 권한까지 요구합니다.
         if ((type === 'campaign' || (type === 'performance' && config.action === 'off')) && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         let advertiserId = cleanText(body.advertiserId || '', 120) || null;
@@ -6003,7 +6003,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
         if (await denyUnlessAutomationPlan(res, requester)) return true;
         let nextConfig = body.config;
-        if (cur.rows[0].type === 'performance' && nextConfig !== undefined) nextConfig = { ...normalizePerformanceConfig(nextConfig), createdBy: cur.rows[0].config?.createdBy || { userId: requester.id || null, advertiserAccount: Boolean(requester.isAdvertiserAccount) } };
+        if (cur.rows[0].type === 'performance' && nextConfig !== undefined) nextConfig = { ...normalizePerformanceConfig(nextConfig), createdBy: cur.rows[0].config?.createdBy || { userId: requester.id || null, advertiserAccount: automationPlanScope(requester).gated } };
         const offRule = cur.rows[0].type === 'performance' && ((nextConfig ?? cur.rows[0].config)?.action === 'off');
         if ((cur.rows[0].type === 'campaign' || offRule) && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         if (cur.rows[0].advertiser_id && !canAccessAdvertiser(requester, cur.rows[0].advertiser_id)) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
@@ -7794,8 +7794,9 @@ function aiActionAdvertiserScope(requester) {
 
 /** 광고주 계정이면 구독 기능 권한(automationEnabled)을 확인합니다. 막혔으면 true(응답 보냄). */
 async function denyUnlessAutomationPlan(res, requester) {
-  if (!requester?.isAdvertiserAccount) return false;
-  const advertiserId = Array.isArray(requester.advertiserIds) && requester.advertiserIds.length === 1 ? requester.advertiserIds[0] : null;
+  // 광고주 포털 계정과, 광고주 한 곳만 보는 팀원 계정은 그 광고주의 구독에 자동화가 켜져 있어야 합니다.
+  const { gated, advertiserId } = automationPlanScope(requester);
+  if (!gated) return false;
   let allowed = false;
   if (advertiserId && pgPool) {
     try {

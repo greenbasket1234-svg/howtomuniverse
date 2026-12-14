@@ -24,6 +24,15 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-14-ai-actions-plan-notice',
+    date: '2026-12-14', time: '14:10', type: '변경', area: '광고 운영 · AI 추천·조치',
+    title: '유료 플랜 안내를 광고주 한 곳만 보는 팀원 계정에도 적용',
+    details: [
+      '유료 플랜이 없는 광고주 계정이 화면을 열면 "자동화 규칙을 사용하려면 유료 플랜 가입이 필요해요. 담당 매니저에게 문의해 주세요." 안내가 뜹니다.',
+      '광고주 포털 계정뿐 아니라 광고주 한 곳만 보도록 만든 팀원 계정도, 그 광고주의 계약·구독에 "자동화 사용"이 꺼져 있으면 같은 안내가 뜨고 자동화 규칙 저장이 막힙니다. 대표·시스템 관리자와 여러 광고주를 맡은 직원은 그대로 씁니다.',
+    ],
+  },
+  {
     id: '2026-12-14-naver-bid-suggestions',
     date: '2026-12-14', time: '15:30', type: '추가', area: '광고 운영 · AI 추천·조치',
     title: '네이버 키워드 순위 입찰 제안(입찰가는 바꾸지 않음)',
