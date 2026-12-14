@@ -7,6 +7,7 @@ import { useMetricsQuery } from '../context/MetricsQueryContext';
 import { apiFetch } from '../hooks/useApi';
 import type { AdGroupRow, Campaign, CampaignStatus } from '../types/operations';
 import type { KpiMode } from '../utils/kpiMode';
+import { cpcText } from '../utils/cpc';
 import '../styles/campaigns.css';
 
 export const statusLabel: Record<CampaignStatus,string> = {on:'운영 중',off:'중지',scheduled:'예약 대기',review:'심사 중',error:'오류',unsupported:'지원 불가'};
@@ -95,13 +96,15 @@ type Props = {
   scheduleSummary: (row: AdGroupRow) => string;
   /** 바뀌면 세트 목록을 다시 불러옵니다(AI 추천에서 세트를 끈 뒤 등). */
   reloadSignal?: number;
+  /** 세트(광고그룹)를 누르면 그 아래 소재 목록으로 들어갑니다. */
+  onOpenAdSet?: (row: AdGroupRow) => void;
 };
 
 /** 캠페인 하나를 눌러 들어오는 세트(광고그룹) 관리 화면 */
 // 광고세트 화면 '오늘 동기화' 마지막 실행 시각(캠페인별) - 화면을 들락날락할 때 매번 매체를 부르지 않도록.
 const lastTodaySync = new Map<string, number>();
 
-export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary, kpiMode, reloadSignal }: Props) {
+export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary, kpiMode, reloadSignal, onOpenAdSet }: Props) {
   const isDb = kpiMode === 'db';
   const kh = kpiHeaders(kpiMode);
   const { range } = useMetricsQuery();
@@ -160,7 +163,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
   }, [campaign.id, campaign.platform, includesToday]);
 
   // 기본은 소진 금액이 큰 순서. 소진·매출·ROAS·전환 머리글을 누르면 그 기준으로 바꿉니다.
-  type SortKey = 'spend' | 'result' | 'eff' | 'conv';
+  type SortKey = 'spend' | 'result' | 'eff' | 'conv' | 'cpc';
   const [sortKey, setSortKey] = useState<SortKey>('spend');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const sortValue = (r: AdGroupRow) => {
@@ -168,20 +171,21 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
     if (sortKey === 'spend') return m.spend;
     if (sortKey === 'result') return isDb ? m.dbCount : m.revenue;
     if (sortKey === 'eff') return isDb ? (m.dbCount ? m.spend / m.dbCount : (m.spend ? Number.MAX_SAFE_INTEGER : -1)) : (m.spend ? m.revenue / m.spend : 0);
+    if (sortKey === 'cpc') return m.clicks ? m.spend / m.clicks : (m.spend ? Number.MAX_SAFE_INTEGER : -1);
     return m.dbCount + m.purchases;
   };
   const filtered = useMemo(() => rows
     .filter(r => r.name.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => { const d = sortValue(a) - sortValue(b) || a.name.localeCompare(b.name, undefined, { numeric: true }); return sortDir === 'asc' ? d : -d; }),
   [rows, query, sortKey, sortDir, kpiMode]);
-  const toggleSort = (k: SortKey) => { if (k === sortKey) setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); else { setSortKey(k); setSortDir('desc'); } };
+  const toggleSort = (k: SortKey) => { if (k === sortKey) setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); else { setSortKey(k); setSortDir(k === 'cpc' ? 'asc' : 'desc'); } };
   const arrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '';
 
   const totals = useMemo(() => rows.reduce((t, r) => {
     const m = r.metrics; if (!m) return t;
     return { spend: t.spend + m.spend, revenue: t.revenue + m.revenue, db: t.db + m.dbCount, clicks: t.clicks + m.clicks, impressions: t.impressions + m.impressions, conv: t.conv + m.dbCount + m.purchases };
   }, { spend: 0, revenue: 0, db: 0, clicks: 0, impressions: 0, conv: 0 }), [rows]);
-  const colCount = isDb ? 12 : 14;
+  const colCount = isDb ? 13 : 15;
 
   const toggle = async (ag: AdGroupRow) => {
     const next = ag.status === 'on' ? 'off' : 'on';
@@ -256,7 +260,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
           <th>{unit}</th><th>상태</th>
           <th className="num cm-sort-th" onClick={() => toggleSort('spend')}>소진 금액{arrow('spend')}</th><th className="num cm-sort-th" onClick={() => toggleSort('result')}>{kh.result}{arrow('result')}</th><th className="num cm-sort-th" onClick={() => toggleSort('eff')}>{kh.eff}{arrow('eff')}</th>
           <th className="num">예산</th><th>운영 기간</th>
-          <th className="num">노출</th><th className="num">클릭</th><th className="num">CTR</th>{!isDb && <><th className="num cm-sort-th" onClick={() => toggleSort('conv')}>전환{arrow('conv')}</th><th className="num">전환당 비용</th></>}
+          <th className="num">노출</th><th className="num">클릭</th><th className="num">CTR</th><th className="num cm-sort-th" onClick={() => toggleSort('cpc')}>CPC{arrow('cpc')}</th>{!isDb && <><th className="num cm-sort-th" onClick={() => toggleSort('conv')}>전환{arrow('conv')}</th><th className="num">전환당 비용</th></>}
           <th>자동 일정</th><th>작업</th>
         </tr></thead>
         <tbody>
@@ -268,7 +272,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
             const ctr = m && m.impressions ? (m.clicks / m.impressions) * 100 : 0;
             const sched = scheduleSummary(ag);
             return <tr key={ag.id}>
-              <td><strong>{ag.name}</strong>{ag.platform === 'google' && ag.cpcBid ? <div className="cm-muted">CPC 입찰 {won(ag.cpcBid)}</div> : null}</td>
+              <td>{onOpenAdSet ? <button type="button" className="cm-name-link" title="이 세트의 소재 보기" onClick={() => onOpenAdSet(ag)}>{ag.name}</button> : <strong>{ag.name}</strong>}{onOpenAdSet && <div><button type="button" className="cm-drill-btn" style={{ marginTop: 4 }} onClick={() => onOpenAdSet(ag)}>소재 보기<ChevronRight size={13} /></button></div>}{ag.platform === 'google' && ag.cpcBid ? <div className="cm-muted">CPC 입찰 {won(ag.cpcBid)}</div> : null}</td>
               <td><Badge tone={statusTone[ag.status]}>{statusLabel[ag.status]}</Badge></td>
               <td className="num cm-metric-strong">{m && m.spend ? won(m.spend) : <span className="cm-muted">-</span>}</td>
               {isDb
@@ -285,6 +289,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
               <td className="num">{m ? m.impressions.toLocaleString() : '-'}</td>
               <td className="num">{m ? m.clicks.toLocaleString() : '-'}</td>
               <td className="num">{m ? `${ctr.toFixed(2)}%` : '-'}</td>
+              <td className="num">{m ? cpcText(m.spend, m.clicks) : '-'}</td>
               {!isDb && <><td className="num">{m ? conv.toLocaleString() : '-'}</td>
               <td className="num">{m && conv ? won(m.spend / conv) : '-'}</td></>}
               <td>{sched || '-'}</td>

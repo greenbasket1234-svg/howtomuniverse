@@ -24,6 +24,16 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-14-campaigns-cpc-ads',
+    date: '2026-12-14', time: '12:00', type: '추가', area: '광고 운영 · 매체별 광고 관리',
+    title: '세트 표에 CPC 추가, 세트를 누르면 소재별 성과로 이동',
+    details: [
+      '캠페인 > 세트(광고그룹) 표에 CPC(소진 금액 ÷ 클릭) 열을 넣었습니다. 머리글을 누르면 CPC 낮은 순으로 정렬됩니다.',
+      '세트 이름이나 "소재 보기"를 누르면 그 세트 안의 소재 목록이 열립니다. 썸네일·문구와 소진·매출·ROAS·CTR·CPC·전환을 소재별로 보고, 소재를 누르면 이미지·영상을 크게 볼 수 있습니다.',
+      '소재 화면은 동기화로 받아 둔 데이터만 읽어 열 때 매체를 부르지 않습니다. 오늘 숫자를 새로 받으려면 동기화를 누르세요.',
+    ],
+  },
+  {
     id: '2026-12-12-campaign-schedule-advertiser-check',
     date: '2026-12-12', time: '18:30', type: '수정', area: '자동화 · 예약 실행',
     title: '광고주가 연결된 예약 ON/OFF가 예약 시각에 조용히 건너뛰어지던 문제 수정',

@@ -20,6 +20,7 @@ import { splitHighLowPerformers } from '../utils/performanceScoring';
 import { configuredKpiMode, guessKpiMode, KPI_MODE_LABEL, KPI_SOURCE_LABEL, type KpiMode, type KpiSource } from '../utils/kpiMode';
 import { salesChannelOf, salesChannelRuleFor, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
 import { CampaignAiChat, type AiChatTarget } from './CampaignAiChat';
+import { CampaignAdsView } from './CampaignAdsView';
 import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CpaText, kpiHeaders, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
@@ -133,7 +134,11 @@ export function CampaignManagementPage() {
   // 주소로 바로 들어온 캠페인이 꺼진 캠페인이라 목록에 없으면, 꺼진 캠페인까지 불러와서 다시 찾습니다.
   useEffect(()=>{if(drillKey&&loaded&&!campaignsLoading&&!drillCampaign&&!showOff&&!campaignError)setShowOff(true);},[drillKey,loaded,campaignsLoading,drillCampaign,showOff,campaignError]);
   const openCampaign=(c:Campaign)=>{const next=new URLSearchParams(searchParams);next.set('campaign',`${c.platform}~${c.id}`);setSearchParams(next);window.scrollTo({top:0});};
-  const closeCampaign=()=>{const next=new URLSearchParams(searchParams);next.delete('campaign');setSearchParams(next);};
+  const closeCampaign=()=>{const next=new URLSearchParams(searchParams);next.delete('campaign');next.delete('adset');setSearchParams(next);};
+  // 세트(광고그룹)를 누르면 그 아래 소재 목록으로 들어갑니다(?adset=). 뒤로가기·새로고침에도 유지됩니다.
+  const adsetKey = searchParams.get('adset') || '';
+  const openAdSet=(ag:AdGroupRow)=>{const next=new URLSearchParams(searchParams);next.set('adset',ag.id);setSearchParams(next);window.scrollTo({top:0});};
+  const closeAdSet=()=>{const next=new URLSearchParams(searchParams);next.delete('adset');setSearchParams(next);};
 
   const saveBudget=async(c: Campaign, v:number)=>{
     setBudgetSaving(true);
@@ -273,9 +278,11 @@ export function CampaignManagementPage() {
   // ── 세트(광고그룹) 관리 화면 ──
   if (drillKey) {
     return <div>
-      <PageHeader title={drillCampaign?`${childLevelLabel(drillCampaign.platform)} 관리`:'캠페인 관리'} description="캠페인 아래 세트(광고그룹)별 상태·예산·성과를 보고 바로 ON/OFF·예산을 바꿉니다." />
+      <PageHeader title={drillCampaign?(adsetKey?'소재 성과':`${childLevelLabel(drillCampaign.platform)} 관리`):'캠페인 관리'} description={adsetKey?'세트(광고그룹) 안의 소재별 이미지·문구와 기간 성과(CPC 포함)를 봅니다.':'캠페인 아래 세트(광고그룹)별 상태·예산·성과를 보고 바로 ON/OFF·예산을 바꿉니다.'} />
       {drillCampaign
-        ? <CampaignAdSetsView campaign={drillCampaign} kpiMode={kpiOf(drillCampaign).mode} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))} reloadSignal={adsetReload}/>
+        ? (adsetKey
+          ? <CampaignAdsView campaign={drillCampaign} adgroupId={adsetKey} kpiMode={kpiOf(drillCampaign).mode} onBackToCampaigns={closeCampaign} onBack={closeAdSet}/>
+          : <CampaignAdSetsView campaign={drillCampaign} kpiMode={kpiOf(drillCampaign).mode} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))} reloadSignal={adsetReload} onOpenAdSet={openAdSet}/>)
         : <div className="card">{loaded?<>캠페인을 찾을 수 없습니다. 목록이 바뀌었거나 접근 권한이 없을 수 있습니다. <button className="btn" onClick={closeCampaign}>캠페인 전체로</button></>:'캠페인 불러오는 중...'}</div>}
       {scheduleModal}
       {drillCampaign&&<><div style={{height:72}} aria-hidden/>

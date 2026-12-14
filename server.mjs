@@ -10,6 +10,7 @@ import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
 import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser } from './lib/authHelpers.mjs';
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
+import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
@@ -5104,6 +5105,36 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['daily'] })); const names = advertiserNameMap(db); const source = filterMetricRows(db.dailyMetrics, filters);
       const rows = groupMetrics(source, r => `${r.advertiserId}`, r => ({ advertiserId: r.advertiserId, advertiserName: names.get(String(r.advertiserId)) || String(r.advertiserId), impressions:0, clicks:0, spend:0, dbCount:0, purchases:0, revenue:0 })).sort((a,b)=>b.spend-a.spend);
       return sendJson(res, 200, { rows, meta: metricMeta(db, filters) });
+    }
+
+    // ── 세트(광고그룹) 하위 소재 목록 + 기간 성과 ─────────────────────────────
+    // DB(동기화된 creative_daily_metrics)만 읽습니다. 매체 API는 부르지 않습니다.
+    if (req.method === 'GET' && pathname === '/api/campaigns/ads') {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!pgPool) return sendJson(res, 503, { error: 'DB가 연결되지 않았습니다.' });
+      const tenantId = await getCurrentTenantId();
+      const q = new URL(req.url, 'http://x').searchParams;
+      const campaignId = cleanText(q.get('campaignId') || '', 120);
+      const adgroupId = cleanText(q.get('adgroupId') || '', 120);
+      const channel = cleanText(q.get('channel') || '', 20);
+      const requestedAdvertiserId = cleanText(q.get('advertiserId') || '', 120);
+      const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') || '') ? q.get('from') : '';
+      const toDate = /^\d{4}-\d{2}-\d{2}$/.test(q.get('to') || '') ? q.get('to') : '';
+      if (!campaignId || !adgroupId || !channel || !requestedAdvertiserId || !fromDate || !toDate) return sendJson(res, 400, { error: 'campaignId, adgroupId, channel, advertiserId, from, to가 필요합니다.' });
+      const advertiserId = await resolveCampaignAdvertiserId(requester, requestedAdvertiserId, channel);
+      if (!advertiserId) return sendJson(res, 403, { error: CAMPAIGN_ACCESS_DENIED });
+      try {
+        const params = [tenantId, advertiserId, channel, campaignId, adgroupId, fromDate, toDate];
+        const [sums, info] = await Promise.all([pgPool.query(CAMPAIGN_ADS_SUM_SQL, params), pgPool.query(CAMPAIGN_ADS_INFO_SQL, params)]);
+        const ids = sums.rows.map(r => String(r.ad_id));
+        const statuses = ids.length ? (await pgPool.query(CAMPAIGN_ADS_STATUS_SQL, [tenantId, advertiserId, channel, ids]).catch(() => ({ rows: [] }))).rows : [];
+        const rows = mergeCampaignAds(sums.rows, info.rows, statuses);
+        return sendJson(res, 200, { rows, adgroupName: rows.find(r => r.adgroupName)?.adgroupName || '' });
+      } catch (error) {
+        console.error('[campaigns/ads] 소재 조회 실패', error?.message || error);
+        return sendJson(res, 500, { error: '소재 목록을 불러오지 못했습니다.' });
+      }
     }
 
     // ── 광고그룹·광고세트 목록 조회 (캠페인 하위) ───────────────────────────
