@@ -7776,7 +7776,7 @@ async function recordSkippedCampaignRule(rule, message) {
    광고주 계정은 구독 기능 권한 automationEnabled(유료)가 켜져 있어야 씁니다.
    ======================================================================== */
 const AI_ACTION_RUN_TYPE = 'ai_action';
-const AUTOMATION_PLAN_REQUIRED = '자동화(AI 추천·조치, 자동화 규칙)는 유료 플랜에서 쓸 수 있어요. 담당자에게 문의해 주세요.';
+const AUTOMATION_PLAN_REQUIRED = '자동화 규칙을 사용하려면 유료 플랜 가입이 필요해요. 담당 매니저에게 문의해 주세요.';
 
 /** 한국 시간 기준 어제 날짜 - 오늘은 아직 쌓이는 중이라 추천 계산에서 뺍니다. */
 function kstYesterdayDate(now = new Date()) {

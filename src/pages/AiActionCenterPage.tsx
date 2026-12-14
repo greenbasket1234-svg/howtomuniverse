@@ -34,8 +34,8 @@ function PlanLock() {
   return (
     <section className="card ops-card" style={{ textAlign: 'center', padding: '48px 24px' }}>
       <Lock size={32} color="#4f45e4" />
-      <h3 style={{ margin: '14px 0 6px' }}>유료 플랜에서 쓸 수 있어요</h3>
-      <p style={{ color: '#64748b', margin: 0 }}>AI 추천·조치와 자동화 규칙은 자동화가 포함된 플랜에서 열립니다. 담당자에게 문의해 주세요.</p>
+      <h3 style={{ margin: '14px 0 6px' }}>자동화 규칙을 사용하려면 유료 플랜 가입이 필요해요</h3>
+      <p style={{ color: '#64748b', margin: 0 }}>AI 추천·조치와 자동화 규칙은 유료 플랜에서 쓸 수 있어요. 담당 매니저에게 문의해 주세요.</p>
     </section>
   );
 }
