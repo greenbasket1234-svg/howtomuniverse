@@ -117,6 +117,27 @@ export type NaverBizmoneyStatus = {
   last_error: string | null;
 };
 
+/** 네이버 순위 입찰 - 제안만 (서버 lib/naverBidding.mjs). 입찰가는 바꾸지 않습니다. */
+export type NaverBidDevice = 'PC' | 'MOBILE';
+export type NaverBidKeyword = {
+  keyword_id: string; keyword: string; adgroup_id: string | null; adgroup_name: string | null; campaign_name: string | null;
+  campaign_type: string | null; impressions: number | string; clicks: number | string; spend: number | string;
+};
+export type NaverBidTarget = {
+  keyword_id: string; keyword: string | null; adgroup_id: string | null; adgroup_name: string | null; campaign_name: string | null;
+  device: NaverBidDevice; target_rank: number; max_bid: number; max_change_pct: number; enabled: boolean; updated_at: string;
+};
+export type NaverBidSuggestion = {
+  keywordId: string; keyword: string; adgroupName: string; campaignName: string; device: NaverBidDevice;
+  targetRank: number; maxBid: number; currentBid: number | null; usesGroupBid: boolean; keywordOff: boolean; found: boolean;
+  estimateBid: number | null; avgRank: number | null;
+  action: 'raise' | 'lower' | 'keep' | 'set' | 'unknown'; suggestedBid: number | null; capped: boolean; limited: boolean; reasons: string[];
+};
+export type NaverBidTargetInput = {
+  advertiserId: string; keywordId: string; keyword?: string; adgroupId?: string | null; adgroupName?: string | null; campaignName?: string | null;
+  device: NaverBidDevice; targetRank: number; maxBid: number; maxChangePct?: number; enabled?: boolean;
+};
+
 export type AiOffItem = Pick<AiRecommendation, 'unit' | 'id' | 'channel' | 'advertiserId' | 'name' | 'campaignName' | 'signals' | 'metrics'>;
 
 export const aiActionsApi = {
@@ -128,6 +149,14 @@ export const aiActionsApi = {
   naverBizmoney: () => apiFetch<{ items: NaverBizmoneyStatus[] }>('/ai-actions/naver-bizmoney').then(r => r.items),
   checkNaverBizmoney: () =>
     apiFetch<{ checked: number; exhausted: number; recorded: number; failed: number; skipped?: string }>('/ai-actions/naver-bizmoney/check', { method: 'POST' }),
+  naverBids: (advertiserId: string) =>
+    apiFetch<{ since: string; keywords: NaverBidKeyword[]; targets: NaverBidTarget[] }>(`/ai-actions/naver-bids?advertiserId=${encodeURIComponent(advertiserId)}`),
+  saveNaverBidTarget: (input: NaverBidTargetInput) =>
+    apiFetch<NaverBidTarget>('/ai-actions/naver-bids/targets', { method: 'PUT', body: JSON.stringify(input) }),
+  deleteNaverBidTarget: (advertiserId: string, keywordId: string, device: NaverBidDevice) =>
+    apiFetch<{ ok: true }>(`/ai-actions/naver-bids/targets?advertiserId=${encodeURIComponent(advertiserId)}&keywordId=${encodeURIComponent(keywordId)}&device=${device}`, { method: 'DELETE' }),
+  naverBidSuggestions: (advertiserId: string) =>
+    apiFetch<{ checkedAt: string; rankDate: string; items: NaverBidSuggestion[]; errors: string[] }>('/ai-actions/naver-bids/suggestions', { method: 'POST', body: JSON.stringify({ advertiserId }) }),
   listRules: () => apiFetch<{ items: PerformanceRule[] }>('/automation/rules?type=performance').then(r => r.items),
   createRule: (input: { name: string; advertiserId: string | null; config: PerformanceRuleConfig; enabled?: boolean }) =>
     apiFetch<PerformanceRule>('/automation/rules', { method: 'POST', body: JSON.stringify({ type: 'performance', ...input }) }),

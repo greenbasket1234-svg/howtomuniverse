@@ -246,6 +246,26 @@ CREATE INDEX IF NOT EXISTS idx_media_accounts_tenant ON media_accounts(tenant_id
 
 -- 네이버 비즈머니 감시 (AI 추천·조치 > 처리 기록). 계정마다 마지막 확인 잔액과 '0원 상태'를 보관해
 -- 0원이 된 순간·충전된 순간에만 처리 기록(automation_runs, rule_type='naver_bizmoney')을 남깁니다.
+-- 네이버 순위 입찰(제안만): 키워드별 목표 순위·최대 입찰가. 지금은 제안 계산에만 쓰고 입찰가는 바꾸지 않습니다.
+CREATE TABLE IF NOT EXISTS naver_bid_targets (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  keyword_id TEXT NOT NULL,
+  keyword TEXT,
+  adgroup_id TEXT,
+  adgroup_name TEXT,
+  campaign_name TEXT,
+  device TEXT NOT NULL DEFAULT 'PC', -- PC | MOBILE
+  target_rank INTEGER NOT NULL,
+  max_bid INTEGER NOT NULL,
+  max_change_pct INTEGER NOT NULL DEFAULT 30,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  updated_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (advertiser_id, keyword_id, device)
+);
+
 CREATE TABLE IF NOT EXISTS naver_bizmoney_status (
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,

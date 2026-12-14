@@ -58,6 +58,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'ai-actions', label: '오늘의 추천', path: '/ai-actions' },
         { key: 'ai-actions-rules', label: '성과 규칙', path: '/ai-actions/rules' },
         { key: 'ai-actions-history', label: '처리 기록', path: '/ai-actions/history' },
+        { key: 'ai-actions-naver-bids', label: '네이버 순위 입찰', path: '/ai-actions/naver-bids' },
       ] },
       { key: 'campaigns', label: '매체별 광고 관리', path: '/campaigns', icon: 'campaigns', tabs: [
         { key: 'campaigns', label: '캠페인 전체', path: '/campaigns' },

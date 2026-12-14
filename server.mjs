@@ -14,6 +14,7 @@ import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, m
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
+import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL } from './lib/naverBidding.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
@@ -5882,6 +5883,59 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const rows = await pgPool.query(`SELECT * FROM automation_runs WHERE ${clauses.join(' AND ')} ORDER BY started_at DESC LIMIT 200`, params);
         return sendJson(res, 200, { items: rows.rows });
       }
+      // ── 네이버 순위 입찰(제안만): 키워드별 목표 순위·최대 입찰가 설정과 제안 입찰가 계산.
+      // 이 단계에서는 네이버 입찰가를 바꾸지 않습니다(읽기·예상가 조회만).
+      if (pathname === '/api/ai-actions/naver-bids' || pathname.startsWith('/api/ai-actions/naver-bids/')) {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req);
+        const advertiserId = cleanText(q.get('advertiserId') || body.advertiserId || '', 120);
+        if (!advertiserId) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+
+        if (req.method === 'GET' && pathname === '/api/ai-actions/naver-bids') {
+          const since = addDays(kstYesterdayDate(), -13);
+          const [keywords, targets] = await Promise.all([
+            pgQueryWithRetry(NAVER_BID_KEYWORDS_SQL, [tenantId, advertiserId, since]),
+            pgPool.query(`SELECT * FROM naver_bid_targets WHERE tenant_id=$1 AND advertiser_id=$2 ORDER BY updated_at DESC`, [tenantId, advertiserId]),
+          ]);
+          return sendJson(res, 200, { since, keywords: keywords.rows, targets: targets.rows });
+        }
+        if (req.method === 'PUT' && pathname === '/api/ai-actions/naver-bids/targets') {
+          if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
+          const t = normalizeBidTarget(body);
+          if (t.error) return sendJson(res, 400, { error: t.error });
+          const count = await pgPool.query(`SELECT count(*)::int AS n FROM naver_bid_targets WHERE tenant_id=$1 AND advertiser_id=$2`, [tenantId, advertiserId]);
+          const exists = await pgPool.query(`SELECT 1 FROM naver_bid_targets WHERE advertiser_id=$1 AND keyword_id=$2 AND device=$3`, [advertiserId, t.keywordId, t.device]);
+          if (!exists.rows.length && count.rows[0].n >= MAX_TARGETS_PER_ADVERTISER) return sendJson(res, 400, { error: `광고주마다 키워드 ${MAX_TARGETS_PER_ADVERTISER}개까지 설정할 수 있어요.` });
+          const saved = await pgPool.query(
+            `INSERT INTO naver_bid_targets (tenant_id, advertiser_id, keyword_id, keyword, adgroup_id, adgroup_name, campaign_name, device, target_rank, max_bid, max_change_pct, enabled, updated_by, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())
+             ON CONFLICT (advertiser_id, keyword_id, device) DO UPDATE SET keyword=EXCLUDED.keyword, adgroup_id=EXCLUDED.adgroup_id, adgroup_name=EXCLUDED.adgroup_name,
+               campaign_name=EXCLUDED.campaign_name, target_rank=EXCLUDED.target_rank, max_bid=EXCLUDED.max_bid, max_change_pct=EXCLUDED.max_change_pct,
+               enabled=EXCLUDED.enabled, updated_by=EXCLUDED.updated_by, updated_at=now()
+             RETURNING *`,
+            [tenantId, advertiserId, t.keywordId, t.keyword, t.adgroupId, t.adgroupName, t.campaignName, t.device, t.targetRank, t.maxBid, t.maxChangePct, t.enabled, requester.name || requester.email || null]
+          );
+          return sendJson(res, 200, saved.rows[0]);
+        }
+        if (req.method === 'DELETE' && pathname === '/api/ai-actions/naver-bids/targets') {
+          if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
+          const keywordId = cleanText(q.get('keywordId') || '', 120);
+          const device = String(q.get('device') || '').toUpperCase() === 'MOBILE' ? 'MOBILE' : 'PC';
+          await pgPool.query(`DELETE FROM naver_bid_targets WHERE tenant_id=$1 AND advertiser_id=$2 AND keyword_id=$3 AND device=$4`, [tenantId, advertiserId, keywordId, device]);
+          return sendJson(res, 200, { ok: true });
+        }
+        if (req.method === 'POST' && pathname === '/api/ai-actions/naver-bids/suggestions') {
+          try {
+            const result = await loadNaverBidSuggestions({ tenantId, advertiserId });
+            return sendJson(res, 200, result);
+          } catch (error) {
+            console.error('[네이버 순위 입찰] 제안 계산 실패:', error?.message || error);
+            return sendJson(res, error?.status || 502, { error: error?.message || '제안을 계산하지 못했어요.' });
+          }
+        }
+        return sendJson(res, 404, { error: '알 수 없는 요청입니다.' });
+      }
       // 네이버 비즈머니: 계정별 마지막 확인 잔액(0원이 되면 처리 기록에 남습니다)
       if (req.method === 'GET' && pathname === '/api/ai-actions/naver-bizmoney') {
         const clauses = ['s.tenant_id=$1']; const params = [tenantId];
@@ -7941,6 +7995,104 @@ function scheduleAutomationRules() {
     }
   }, 60_000);
   console.log('[AI 자동화] 스케줄러 시작 - 매분 예약 시각을 확인합니다.');
+}
+
+/* ========================================================================
+   네이버 순위 입찰 - 제안만 (lib/naverBidding.mjs)
+   -----------------------------------------------------------------------
+   설정한 키워드마다 현재 입찰가(GET /ncc/keywords, /ncc/adgroups), 목표 순위의 예상 입찰가
+   (POST /estimate/average-position-bid/id), 어제 평균 노출순위(/stats avgRnk)를 읽어
+   제안 입찰가를 계산합니다. 네이버 입찰가는 바꾸지 않습니다.
+   ======================================================================== */
+async function loadNaverBidSuggestions({ tenantId, advertiserId }) {
+  const targetsRes = await pgPool.query(
+    `SELECT * FROM naver_bid_targets WHERE tenant_id=$1 AND advertiser_id=$2 AND enabled = true ORDER BY updated_at DESC LIMIT $3`,
+    [tenantId, advertiserId, MAX_TARGETS_PER_ADVERTISER]
+  );
+  const targets = targetsRes.rows;
+  const yesterday = kstYesterdayDate();
+  if (!targets.length) return { checkedAt: new Date().toISOString(), rankDate: yesterday, items: [], errors: [] };
+  let account = null;
+  try { account = await pgGetMediaAccountForSync(tenantId, advertiserId, 'naver'); } catch { account = null; }
+  if (!account || account.status !== 'connected' || !account.api_key || !account.secret_key) {
+    throw Object.assign(new Error('이 광고주는 네이버 검색광고 계정이 연결되어 있지 않아요.'), { status: 400 });
+  }
+  const credentials = { customerId: account.account_id, apiKey: account.api_key, secretKey: account.secret_key };
+  const errors = [];
+
+  // 1) 현재 입찰가: 광고그룹별 키워드 목록 + 광고그룹 입찰가(광고그룹 입찰가를 쓰는 키워드용)
+  const keywordById = new Map();
+  const adgroupBid = new Map();
+  const adgroupIds = [...new Set(targets.map(t => t.adgroup_id).filter(Boolean))];
+  await mapWithConcurrency(adgroupIds, 3, async agid => {
+    try {
+      const [kws, ag] = await Promise.all([
+        naverApiRequest('GET', '/ncc/keywords', { nccAdgroupId: agid }, credentials),
+        naverApiRequest('GET', `/ncc/adgroups/${agid}`, {}, credentials),
+      ]);
+      for (const k of Array.isArray(kws) ? kws : []) if (k?.nccKeywordId) keywordById.set(String(k.nccKeywordId), k);
+      if (ag && ag.bidAmt !== undefined) adgroupBid.set(agid, ag.bidAmt);
+    } catch (error) {
+      errors.push(`광고그룹 ${agid} 현재 입찰가 조회 실패: ${error?.message || error}`);
+    }
+  });
+  for (const t of targets.filter(t => !keywordById.has(t.keyword_id))) {
+    try {
+      const k = await naverApiRequest('GET', `/ncc/keywords/${t.keyword_id}`, {}, credentials);
+      if (k?.nccKeywordId) {
+        keywordById.set(String(k.nccKeywordId), k);
+        if (k.useGroupBidAmt && k.nccAdgroupId && !adgroupBid.has(k.nccAdgroupId)) {
+          const ag = await naverApiRequest('GET', `/ncc/adgroups/${k.nccAdgroupId}`, {}, credentials).catch(() => null);
+          if (ag && ag.bidAmt !== undefined) adgroupBid.set(k.nccAdgroupId, ag.bidAmt);
+        }
+      }
+    } catch (error) {
+      errors.push(`키워드 "${t.keyword || t.keyword_id}" 현재 입찰가 조회 실패: ${error?.message || error}`);
+    }
+  }
+
+  // 2) 목표 순위 예상 입찰가: 기기별로 50개씩
+  const estimateByDevice = { PC: new Map(), MOBILE: new Map() };
+  for (const device of ['PC', 'MOBILE']) {
+    const list = targets.filter(t => t.device === device);
+    for (const part of chunk(list, 50)) {
+      try {
+        const data = await naverApiRequest('POST', '/estimate/average-position-bid/id', {}, credentials, {
+          device, items: part.map(t => ({ key: t.keyword_id, position: Number(t.target_rank) })),
+        });
+        for (const [id, bid] of parsePositionBidEstimate(data)) estimateByDevice[device].set(id, bid);
+      } catch (error) {
+        errors.push(`${device === 'PC' ? 'PC' : '모바일'} 예상 입찰가 조회 실패: ${error?.message || error}`);
+      }
+    }
+  }
+
+  // 3) 어제 평균 노출순위(PC·모바일 합산)
+  const rankById = new Map();
+  const uniqueIds = [...new Set(targets.map(t => t.keyword_id))];
+  await mapWithConcurrency(uniqueIds, 3, async id => {
+    const data = await naverApiRequest('GET', '/stats', {
+      id, fields: JSON.stringify(['impCnt', 'avgRnk']), timeRange: JSON.stringify({ since: yesterday, until: yesterday }),
+    }, credentials).catch(() => null);
+    const row = Array.isArray(data?.data) ? data.data[0] : null;
+    const rank = Number(row?.avgRnk);
+    if (row && Number(row.impCnt) > 0 && Number.isFinite(rank) && rank > 0) rankById.set(id, rank);
+  });
+
+  const items = targets.map(t => {
+    const kw = keywordById.get(t.keyword_id) || null;
+    const currentBid = kw ? effectiveKeywordBid(kw, adgroupBid.get(kw.nccAdgroupId || t.adgroup_id)) : null;
+    const estimateBid = estimateByDevice[t.device]?.get(t.keyword_id) ?? null;
+    const avgRank = rankById.get(t.keyword_id) ?? null;
+    const s = computeBidSuggestion({ currentBid, estimateBid, avgRank, targetRank: Number(t.target_rank), maxBid: Number(t.max_bid), maxChangePct: Number(t.max_change_pct) });
+    return {
+      keywordId: t.keyword_id, keyword: t.keyword || kw?.keyword || t.keyword_id, adgroupName: t.adgroup_name || '', campaignName: t.campaign_name || '',
+      device: t.device, targetRank: Number(t.target_rank), maxBid: Number(t.max_bid),
+      currentBid, usesGroupBid: Boolean(kw?.useGroupBidAmt), keywordOff: Boolean(kw?.userLock), found: Boolean(kw),
+      estimateBid, avgRank, ...s,
+    };
+  });
+  return { checkedAt: new Date().toISOString(), rankDate: yesterday, items, errors: errors.slice(0, 20) };
 }
 
 /* ========================================================================

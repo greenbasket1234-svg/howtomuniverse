@@ -11,6 +11,7 @@ import {
   aiActionsApi, isPlanRequiredError, DEFAULT_AI_THRESHOLDS, SIGNAL_LABEL, SIGNAL_HELP, UNIT_LABEL, NAVER_BIZMONEY_RUN_TYPE,
   type AiActionRun, type NaverBizmoneyStatus, type AiRecommendation, type AiRecommendationResponse, type AiSignalCode, type AiThresholds, type AiUnit,
   type PerformanceRule, type PerformanceRuleConfig,
+  type NaverBidDevice, type NaverBidKeyword, type NaverBidSuggestion, type NaverBidTarget,
 } from '../utils/aiActionsApi';
 
 /**
@@ -20,7 +21,7 @@ import {
  * 광고주 계정은 계약·구독에서 '자동화 사용'이 켜진 유료 플랜일 때만 씁니다(서버가 402로 막습니다).
  */
 
-type Tab = 'today' | 'rules' | 'history';
+type Tab = 'today' | 'rules' | 'history' | 'naver-bids';
 
 const SIGNAL_CODES: AiSignalCode[] = ['no_conversion', 'low_roas', 'high_cpa', 'low_ctr', 'cpc_rise', 'fatigue'];
 const UNITS: AiUnit[] = ['campaign', 'adset', 'creative'];
@@ -529,6 +530,182 @@ function HistoryTab() {
   );
 }
 
+/* ───────────── 네이버 순위 입찰 (제안만) ───────────── */
+const BID_ACTION_LABEL: Record<NaverBidSuggestion['action'], { text: string; tone: 'success' | 'warning' | 'danger' | 'neutral' | 'accent' }> = {
+  raise: { text: '올리기', tone: 'warning' },
+  lower: { text: '내리기', tone: 'success' },
+  keep: { text: '유지', tone: 'neutral' },
+  set: { text: '새로 정하기', tone: 'accent' },
+  unknown: { text: '판단 어려움', tone: 'neutral' },
+};
+const deviceLabel = (d: NaverBidDevice) => (d === 'PC' ? 'PC' : '모바일');
+
+function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
+  const { hasPermission } = useAuth();
+  const canManage = hasPermission('automation.manage');
+  const advertisers = useAdvertiserOptions();
+  const [advertiserId, setAdvertiserId] = useState('');
+  const [keywords, setKeywords] = useState<NaverBidKeyword[]>([]);
+  const [targets, setTargets] = useState<NaverBidTarget[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState<{ keywordId: string; device: NaverBidDevice; targetRank: number; maxBid: number; maxChangePct: number }>({ keywordId: '', device: 'PC', targetRank: 3, maxBid: 1000, maxChangePct: 30 });
+  const [saving, setSaving] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestions, setSuggestions] = useState<{ checkedAt: string; rankDate: string; items: NaverBidSuggestion[]; errors: string[] } | null>(null);
+
+  const load = useCallback(async (id: string) => {
+    if (!id) { setKeywords([]); setTargets([]); return; }
+    setLoading(true); setError('');
+    try {
+      const res = await aiActionsApi.naverBids(id);
+      setKeywords(res.keywords); setTargets(res.targets);
+    } catch (err) {
+      if (isPlanRequiredError(err)) { onPlanLocked(); return; }
+      setError(err instanceof Error ? err.message : '키워드를 불러오지 못했어요.');
+    } finally { setLoading(false); }
+  }, [onPlanLocked]);
+  useEffect(() => { setSuggestions(null); void load(advertiserId); }, [advertiserId, load]);
+
+  const save = async () => {
+    const kw = keywords.find(k => k.keyword_id === form.keywordId);
+    if (!advertiserId || !kw) { setError('키워드를 골라 주세요.'); return; }
+    setSaving(true); setError('');
+    try {
+      await aiActionsApi.saveNaverBidTarget({
+        advertiserId, keywordId: kw.keyword_id, keyword: kw.keyword, adgroupId: kw.adgroup_id, adgroupName: kw.adgroup_name, campaignName: kw.campaign_name,
+        device: form.device, targetRank: form.targetRank, maxBid: form.maxBid, maxChangePct: form.maxChangePct, enabled: true,
+      });
+      setForm(f => ({ ...f, keywordId: '' }));
+      await load(advertiserId);
+    } catch (err) {
+      if (isPlanRequiredError(err)) { onPlanLocked(); return; }
+      setError(err instanceof Error ? err.message : '저장하지 못했어요.');
+    } finally { setSaving(false); }
+  };
+  const remove = async (t: NaverBidTarget) => {
+    try { await aiActionsApi.deleteNaverBidTarget(advertiserId, t.keyword_id, t.device); await load(advertiserId); }
+    catch (err) { setError(err instanceof Error ? err.message : '지우지 못했어요.'); }
+  };
+  const suggest = async () => {
+    setSuggesting(true); setError('');
+    try { setSuggestions(await aiActionsApi.naverBidSuggestions(advertiserId)); }
+    catch (err) {
+      if (isPlanRequiredError(err)) { onPlanLocked(); return; }
+      setError(err instanceof Error ? err.message : '제안을 계산하지 못했어요.');
+    } finally { setSuggesting(false); }
+  };
+
+  return (
+    <>
+      <section className="card ops-card" style={{ marginBottom: 16 }}>
+        <strong>네이버 순위 입찰 · 제안만</strong>
+        <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
+          키워드마다 목표 순위와 최대 입찰가를 정해 두면, 네이버 공식 API의 순위별 예상 입찰가와 어제 평균 노출순위로 제안 입찰가를 계산해요.
+          지금은 제안만 보여주고 네이버 입찰가는 바꾸지 않아요. 예상 입찰가는 네이버의 추정치라 실제 순위와 다를 수 있어요.
+        </div>
+        <div className="ops-toolbar" style={{ marginTop: 12, flexWrap: 'wrap' }}>
+          <select value={advertiserId} onChange={e => setAdvertiserId(e.target.value)}>
+            <option value="">광고주를 골라 주세요</option>
+            {advertisers.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+          {advertiserId && <button className="btn secondary" onClick={() => void load(advertiserId)} disabled={loading}><RefreshCw size={15} /> 새로고침</button>}
+          {advertiserId && targets.length > 0 && (
+            <button className="btn primary" onClick={() => void suggest()} disabled={suggesting}><Play size={15} /> {suggesting ? '계산 중…' : '제안 계산'}</button>
+          )}
+        </div>
+        {error && <div className="db-settings-message" style={{ marginTop: 8, color: '#dc2626' }}>{error}</div>}
+      </section>
+
+      {advertiserId && canManage && (
+        <section className="card ops-card" style={{ marginBottom: 16 }}>
+          <strong>키워드 목표 정하기</strong>
+          <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>최근 14일 비용이 많은 키워드부터 보여요. PC는 1~10위, 모바일은 1~5위까지 정할 수 있어요.</div>
+          {loading ? <div style={{ marginTop: 8, fontSize: 13, color: '#94a3b8' }}>불러오는 중…</div> : keywords.length === 0 ? (
+            <div style={{ marginTop: 8, fontSize: 13, color: '#94a3b8' }}>최근 14일 수집된 네이버 키워드가 없어요. 네이버 검색광고 계정 연결과 수집을 확인해 주세요.</div>
+          ) : (
+            <div className="form-grid" style={{ gridTemplateColumns: '2fr repeat(4, minmax(0, 1fr)) auto', alignItems: 'end', marginTop: 8 }}>
+              <label className="field-label">키워드
+                <select value={form.keywordId} onChange={e => setForm(f => ({ ...f, keywordId: e.target.value }))}>
+                  <option value="">골라 주세요</option>
+                  {keywords.map(k => <option key={k.keyword_id} value={k.keyword_id}>{k.keyword}{k.adgroup_name ? ` · ${k.adgroup_name}` : ''} ({won(Number(k.spend))})</option>)}
+                </select>
+              </label>
+              <label className="field-label">기기
+                <select value={form.device} onChange={e => { const device = e.target.value as NaverBidDevice; setForm(f => ({ ...f, device, targetRank: Math.min(f.targetRank, device === 'PC' ? 10 : 5) })); }}>
+                  <option value="PC">PC</option><option value="MOBILE">모바일</option>
+                </select>
+              </label>
+              <label className="field-label">목표 순위
+                <input type="number" min={1} max={form.device === 'PC' ? 10 : 5} value={form.targetRank} onChange={e => setForm(f => ({ ...f, targetRank: Number(e.target.value) }))} />
+              </label>
+              <label className="field-label">최대 입찰가(원)
+                <input type="number" min={70} step={10} value={form.maxBid} onChange={e => setForm(f => ({ ...f, maxBid: Number(e.target.value) }))} />
+              </label>
+              <label className="field-label">한 번에 바꿀 폭(%)
+                <input type="number" min={5} max={100} value={form.maxChangePct} onChange={e => setForm(f => ({ ...f, maxChangePct: Number(e.target.value) }))} />
+              </label>
+              <button className="btn primary" disabled={saving || !form.keywordId} onClick={() => void save()}>{saving ? '저장 중…' : '저장'}</button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {advertiserId && (
+        <section className="card ops-card" style={{ padding: 0 }}>
+          <div className="table-scroll">
+            <table className="ops-table">
+              <thead><tr>
+                <th>키워드</th><th>기기</th><th>목표 순위</th><th>최대 입찰가</th>
+                {suggestions && <><th>어제 평균 순위</th><th>현재 입찰가</th><th>목표 순위 예상가</th><th>제안</th><th>이유</th></>}
+                {canManage && <th />}
+              </tr></thead>
+              <tbody>
+                {targets.length === 0 ? (
+                  <tr><td colSpan={10} style={{ textAlign: 'center', color: '#94a3b8', padding: 24 }}>아직 목표를 정한 키워드가 없어요.</td></tr>
+                ) : targets.map(t => {
+                  const s = suggestions?.items.find(i => i.keywordId === t.keyword_id && i.device === t.device);
+                  return (
+                    <tr key={`${t.keyword_id}-${t.device}`}>
+                      <td>{t.keyword ?? t.keyword_id}<div style={{ fontSize: 12, color: '#94a3b8' }}>{[t.campaign_name, t.adgroup_name].filter(Boolean).join(' · ')}</div></td>
+                      <td>{deviceLabel(t.device)}</td>
+                      <td>{t.target_rank}위</td>
+                      <td>{won(t.max_bid)}</td>
+                      {suggestions && (s ? (
+                        <>
+                          <td>{s.avgRank == null ? '-' : `${s.avgRank.toFixed(1)}위`}</td>
+                          <td>{won(s.currentBid)}{s.usesGroupBid && <div style={{ fontSize: 12, color: '#94a3b8' }}>광고그룹 입찰가 사용</div>}</td>
+                          <td>{won(s.estimateBid)}</td>
+                          <td>
+                            <Badge tone={BID_ACTION_LABEL[s.action].tone}>{BID_ACTION_LABEL[s.action].text}</Badge>
+                            <div style={{ fontWeight: 600, marginTop: 2 }}>{won(s.suggestedBid)}</div>
+                          </td>
+                          <td style={{ whiteSpace: 'normal', fontSize: 12, color: '#475569', minWidth: 220 }}>
+                            {!s.found && <div style={{ color: '#dc2626' }}>네이버에서 이 키워드를 찾지 못했어요.</div>}
+                            {s.keywordOff && <div>지금 꺼져 있는 키워드예요.</div>}
+                            {s.reasons.map((r, i) => <div key={i}>{r}</div>)}
+                          </td>
+                        </>
+                      ) : <td colSpan={5} style={{ color: '#94a3b8' }}>꺼 둔 목표라 계산하지 않았어요.</td>)}
+                      {canManage && <td><button className="btn sm secondary" aria-label="목표 지우기" onClick={() => void remove(t)}><Trash2 size={14} /></button></td>}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {suggestions && (
+            <div style={{ padding: '10px 16px', fontSize: 12, color: '#64748b' }}>
+              {fmtTime(suggestions.checkedAt)}에 계산 · 평균 순위는 {suggestions.rankDate} 기준이에요. 입찰가는 바꾸지 않았어요.
+              {suggestions.errors.map((e, i) => <div key={i} style={{ color: '#dc2626' }}>{e}</div>)}
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
 export function AiActionCenterPage({ tab }: { tab: Tab }) {
   const [locked, setLocked] = useState(false);
   const navigate = useNavigate();
@@ -546,6 +723,7 @@ export function AiActionCenterPage({ tab }: { tab: Tab }) {
           {tab === 'today' && <TodayTab onPlanLocked={onPlanLocked} onMakeRule={(thresholds, advertiserId) => navigate('/ai-actions/rules', { state: { ruleDraft: { name: '', advertiserId, config: emptyConfig(thresholds) } } })} />}
           {tab === 'rules' && <RulesTab draftFromToday={draftFromState} onDraftUsed={onDraftUsed} onPlanLocked={onPlanLocked} />}
           {tab === 'history' && <HistoryTab />}
+          {tab === 'naver-bids' && <NaverBidsTab onPlanLocked={onPlanLocked} />}
         </>
       )}
     </div>
