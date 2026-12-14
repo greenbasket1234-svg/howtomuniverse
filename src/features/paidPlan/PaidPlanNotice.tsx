@@ -1,4 +1,5 @@
 import { Lock } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { ModalPortal } from '../../components/ModalPortal';
 
 /** 유료(자동화) 메뉴 안내 문구. 서버 402 응답(AUTOMATION_PLAN_REQUIRED)과 같은 말입니다. */
@@ -15,7 +16,8 @@ export function PaidPlanModal({ menuLabel, onClose }: { menuLabel?: string; onCl
         <h3 id="hx-paid-modal-title">{PAID_PLAN_TITLE}</h3>
         <p>{PAID_PLAN_BODY}</p>
         <div className="action-row" style={{ justifyContent: 'center' }}>
-          <button type="button" className="btn primary" onClick={onClose} autoFocus>확인</button>
+          <button type="button" className="btn secondary" onClick={onClose}>닫기</button>
+          <Link to="/my-plan" className="btn primary" onClick={onClose} autoFocus>구독 상품 보기</Link>
         </div>
       </div>
     </ModalPortal>
@@ -29,6 +31,7 @@ export function PaidPlanLockedPage() {
       <Lock size={32} color="#4f45e4" />
       <h3 style={{ margin: '14px 0 6px' }}>{PAID_PLAN_TITLE}</h3>
       <p style={{ color: '#64748b', margin: 0 }}>{PAID_PLAN_BODY}</p>
+      <Link to="/my-plan" className="btn primary" style={{ marginTop: 16, display: 'inline-flex' }}>구독 상품 보기</Link>
     </section>
   );
 }

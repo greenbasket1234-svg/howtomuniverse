@@ -17,6 +17,7 @@ import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse,
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL } from './lib/naverBidding.mjs';
 import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate } from './lib/metaLeadSheets.mjs';
+import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
 import XLSX from 'xlsx';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
@@ -3349,6 +3350,35 @@ function deriveEntitlementsFromPlan(entitlements) {
     automationEnabled: Boolean(find('automation')?.enabled),
   };
 }
+/**
+ * 상품을 광고주 구독에 적용합니다. 상품이 정하는 기능 권한만 바꾸고, 광고주에게 보여줄 메뉴·메타 잠재고객처럼
+ * 직원이 직접 켠 값은 유지합니다. activate면 상태를 '이용 중(active)'으로 바꿉니다(구독 신청 승인).
+ */
+async function applyPlanToAdvertiser(tenantId, advertiserId, plan, { activate = false } = {}) {
+  const current = await ensureAdvertiserSubscription(tenantId, advertiserId);
+  const entitlements = mergePlanEntitlements(current.entitlements, deriveEntitlementsFromPlan(plan.entitlements));
+  const upd = await pgPool.query(
+    `UPDATE advertiser_subscriptions SET plan_id=$3, plan_name=$4, entitlements=$5${activate ? ", status='active'" : ''}, updated_at=now() WHERE advertiser_id=$1 AND tenant_id=$2 RETURNING *`,
+    [advertiserId, tenantId, plan.id, plan.name, JSON.stringify(entitlements)]
+  );
+  return upd.rows[0];
+}
+let subscriptionRequestsTableReady = false;
+/** 서버 시작 때 스키마 적용이 잠금 경합으로 건너뛰어졌어도 신청 테이블은 있게 합니다. */
+async function ensureSubscriptionRequestsTable() {
+  if (subscriptionRequestsTableReady || !pgPool) return;
+  await pgPool.query(`CREATE TABLE IF NOT EXISTS subscription_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+    plan_id UUID REFERENCES subscription_plans(id) ON DELETE SET NULL,
+    plan_name TEXT NOT NULL, monthly_price NUMERIC, status TEXT NOT NULL DEFAULT 'pending', note TEXT,
+    requested_by TEXT, requested_by_name TEXT, decided_by TEXT, decided_by_name TEXT, decision_note TEXT, decided_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  await pgPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_subscription_requests_pending ON subscription_requests(advertiser_id) WHERE status = 'pending'`);
+  await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_subscription_requests_tenant ON subscription_requests(tenant_id, status, created_at DESC)`);
+  subscriptionRequestsTableReady = true;
+}
 async function ensureAdvertiserSubscription(tenantId, advertiserId) {
   const existing = await pgPool.query('SELECT * FROM advertiser_subscriptions WHERE advertiser_id = $1', [advertiserId]);
   if (existing.rows.length) return existing.rows[0];
@@ -6208,8 +6238,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const tenantId = await getCurrentTenantId();
       const detailMatch = pathname.match(/^\/api\/subscription-plans\/([^/]+)$/);
 
+      // 광고주 계정의 '구독·플랜' 화면: 판매중 상품을 광고주에게 보여줄 값만 담아 돌려줍니다.
+      if (req.method === 'GET' && pathname === '/api/subscription-plans/available') {
+        const rows = await pgPool.query(`SELECT * FROM subscription_plans WHERE tenant_id = $1 AND status = 'active' ORDER BY monthly_price ASC NULLS LAST, created_at ASC`, [tenantId]);
+        return sendJson(res, 200, { items: rows.rows.map(publicPlan).filter(Boolean) });
+      }
       if (req.method === 'GET' && pathname === '/api/subscription-plans') {
-        const rows = await pgPool.query('SELECT * FROM subscription_plans WHERE tenant_id = $1 ORDER BY created_at DESC', [tenantId]);
+        // 상품을 관리하는 직원만 설계안·보관 상품까지 봅니다. 광고주 계정 등은 판매중 상품만.
+        const manager = hasPermission(requester, 'admin.plans.manage');
+        const rows = await pgPool.query(`SELECT * FROM subscription_plans WHERE tenant_id = $1${manager ? '' : " AND status = 'active'"} ORDER BY created_at DESC`, [tenantId]);
         return sendJson(res, 200, { items: rows.rows });
       }
       if (req.method === 'POST' && pathname === '/api/subscription-plans') {
@@ -6246,6 +6283,100 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       }
     }
 
+    // ── 광고주 구독 신청 (결제 미연동: 광고주가 신청 → 직원이 계약·구독에서 승인) ─────────
+    const subReqAdvMatch = pathname.match(/^\/api\/advertisers\/([^/]+)\/subscription-requests$/);
+    const subReqActMatch = pathname.match(/^\/api\/subscription-requests\/([^/]+)\/(cancel|approve|reject)$/);
+    if (subReqAdvMatch || subReqActMatch || pathname === '/api/subscription-requests') {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (requester.status && requester.status !== 'active') return sendJson(res, 403, { error: '비활성 계정입니다.' });
+      await ensureSubscriptionRequestsTable();
+      const tenantId = await getCurrentTenantId();
+      const actor = String(requester.name || requester.email || '').slice(0, 100) || null;
+
+      // 직원용: 대기 중(또는 전체) 신청 목록 - 계약·구독 화면과 메뉴 알림 숫자
+      if (req.method === 'GET' && pathname === '/api/subscription-requests') {
+        if (denyUnlessPermitted(res, requester, 'admin.plans.manage')) return true;
+        const status = new URL(req.url, 'http://x').searchParams.get('status') === 'all' ? null : 'pending';
+        const clauses = ['tenant_id = $1']; const params = [tenantId];
+        if (status) { params.push(status); clauses.push(`status = $${params.length}`); }
+        if (!requester.isOwner && Array.isArray(requester.advertiserIds)) {
+          params.push(requester.advertiserIds.map(String)); clauses.push(`advertiser_id::text = ANY($${params.length}::text[])`);
+        } else if (!requester.isOwner && requester.isAdvertiserAccount) {
+          return sendJson(res, 200, { items: [] });
+        }
+        const rows = await pgPool.query(`SELECT * FROM subscription_requests WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT 200`, params);
+        return sendJson(res, 200, { items: rows.rows.map(requestView) });
+      }
+
+      if (subReqAdvMatch) {
+        const advertiserId = decodeURIComponent(subReqAdvMatch[1]);
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        if (req.method === 'GET') {
+          const rows = await pgPool.query('SELECT * FROM subscription_requests WHERE tenant_id = $1 AND advertiser_id::text = $2 ORDER BY created_at DESC LIMIT 20', [tenantId, advertiserId]);
+          return sendJson(res, 200, { items: rows.rows.map(requestView) });
+        }
+        if (req.method === 'POST') {
+          const body = await readJson(req);
+          const planId = typeof body.planId === 'string' ? body.planId : '';
+          if (!/^[0-9a-f-]{36}$/i.test(planId)) return sendJson(res, 400, { error: '신청할 상품을 골라 주세요.' });
+          const plan = await pgPool.query('SELECT * FROM subscription_plans WHERE id = $1 AND tenant_id = $2', [planId, tenantId]);
+          const pub = publicPlan(plan.rows[0]);
+          if (!pub) return sendJson(res, 404, { error: '지금 신청할 수 있는 상품이 아니에요.' });
+          const current = await ensureAdvertiserSubscription(tenantId, advertiserId);
+          if (current.plan_id && String(current.plan_id) === pub.id && current.status !== 'cancelled' && current.status !== 'paused') {
+            return sendJson(res, 400, { error: '이미 이 상품을 쓰고 있어요.' });
+          }
+          try {
+            const ins = await pgPool.query(
+              `INSERT INTO subscription_requests (tenant_id, advertiser_id, plan_id, plan_name, monthly_price, status, note, requested_by, requested_by_name)
+               VALUES ($1,$2,$3,$4,$5,'pending',$6,$7,$8) RETURNING *`,
+              [tenantId, advertiserId, pub.id, pub.name, pub.monthlyPrice, cleanRequestNote(body.note), String(requester.id || ''), actor]
+            );
+            await addLog({ action: SUBSCRIPTION_REQUEST_ACTION, event: 'requested', advertiserId, planName: pub.name, actor, at: new Date().toISOString() });
+            return sendJson(res, 201, requestView(ins.rows[0]));
+          } catch (error) {
+            if (error?.code === '23505') return sendJson(res, 409, { error: '이미 처리를 기다리는 신청이 있어요. 기존 신청을 취소한 뒤 다시 신청해 주세요.' });
+            throw error;
+          }
+        }
+        return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+      }
+
+      if (subReqActMatch && req.method === 'POST') {
+        const [, requestId, action] = subReqActMatch;
+        if (!/^[0-9a-f-]{36}$/i.test(requestId)) return sendJson(res, 404, { error: '신청을 찾을 수 없어요.' });
+        const found = await pgPool.query('SELECT * FROM subscription_requests WHERE id = $1 AND tenant_id = $2', [requestId, tenantId]);
+        const request = found.rows[0];
+        // 다른 광고주의 신청은 있는지조차 알려주지 않습니다.
+        if (!request || !canAccessAdvertiser(requester, String(request.advertiser_id))) return sendJson(res, 404, { error: '신청을 찾을 수 없어요.' });
+        const body = await readJson(req).catch(() => ({}));
+        if (action === 'cancel') {
+          if (request.status !== 'pending') return sendJson(res, 400, { error: '이미 처리된 신청이에요.' });
+          const upd = await pgPool.query(`UPDATE subscription_requests SET status='cancelled', decided_by=$3, decided_by_name=$4, decided_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$2 AND status='pending' RETURNING *`, [requestId, tenantId, String(requester.id || ''), actor]);
+          if (!upd.rows.length) return sendJson(res, 400, { error: '이미 처리된 신청이에요.' });
+          await addLog({ action: SUBSCRIPTION_REQUEST_ACTION, event: 'cancelled', advertiserId: String(request.advertiser_id), planName: request.plan_name, actor, at: new Date().toISOString() });
+          return sendJson(res, 200, requestView(upd.rows[0]));
+        }
+        if (denyUnlessPermitted(res, requester, 'admin.plans.manage')) return true;
+        const plan = request.plan_id ? (await pgPool.query('SELECT * FROM subscription_plans WHERE id = $1 AND tenant_id = $2', [request.plan_id, tenantId])).rows[0] : null;
+        const problem = decisionError(request, action, plan);
+        if (problem) return sendJson(res, 400, { error: problem });
+        const decisionNote = cleanRequestNote(body.note);
+        const upd = await pgPool.query(
+          `UPDATE subscription_requests SET status=$3, decided_by=$4, decided_by_name=$5, decision_note=$6, decided_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$2 AND status='pending' RETURNING *`,
+          [requestId, tenantId, action === 'approve' ? 'approved' : 'rejected', String(requester.id || ''), actor, decisionNote]
+        );
+        if (!upd.rows.length) return sendJson(res, 400, { error: '이미 처리된 신청이에요.' });
+        let subscription = null;
+        if (action === 'approve') subscription = await applyPlanToAdvertiser(tenantId, String(request.advertiser_id), plan, { activate: true });
+        await addLog({ action: SUBSCRIPTION_REQUEST_ACTION, event: action === 'approve' ? 'approved' : 'rejected', advertiserId: String(request.advertiser_id), planName: request.plan_name, actor, at: new Date().toISOString() });
+        return sendJson(res, 200, { request: requestView(upd.rows[0]), subscription });
+      }
+      return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
+
     // ── 광고주별 구독 조회/적용 ────────────────────────────────────────
     const subMatch = pathname.match(/^\/api\/advertisers\/([^/]+)\/subscription$/);
     if (subMatch) {
@@ -6266,12 +6397,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (body.planId) {
           const plan = await pgPool.query('SELECT * FROM subscription_plans WHERE id = $1 AND tenant_id = $2', [body.planId, tenantId]);
           if (!plan.rows.length) return sendJson(res, 404, { error: '구독 상품을 찾을 수 없습니다.' });
-          const entitlements = deriveEntitlementsFromPlan(plan.rows[0].entitlements);
-          const upd = await pgPool.query(
-            `UPDATE advertiser_subscriptions SET plan_id=$3, plan_name=$4, entitlements=$5, updated_at=now() WHERE advertiser_id=$1 AND tenant_id=$2 RETURNING *`,
-            [advertiserId, tenantId, body.planId, plan.rows[0].name, JSON.stringify(entitlements)]
-          );
-          return sendJson(res, 200, upd.rows[0]);
+          return sendJson(res, 200, await applyPlanToAdvertiser(tenantId, advertiserId, plan.rows[0]));
         }
         const sets = []; const params = [advertiserId, tenantId];
         const set = (col, val) => { params.push(val); sets.push(`${col} = $${params.length}`); };

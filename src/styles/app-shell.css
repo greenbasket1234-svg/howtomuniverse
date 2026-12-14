@@ -222,3 +222,4 @@ button.hx-sub-item { width: 100%; background: none; border: 0; font: inherit; te
 .hx-paid-modal-menu { display: block; margin-top: 12px; color: #64748b; }
 .hx-paid-modal h3 { margin: 8px 0 6px; }
 .hx-paid-modal p { color: #64748b; margin: 0 0 18px; }
+.hx-sub-badge { margin-left: auto; flex: none; min-width: 18px; padding: 0 6px; border-radius: 99px; background: #f59e0b; color: #fff; font-style: normal; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }

@@ -12,7 +12,7 @@ import { CREATIVE_LIBRARY } from '../data/creativeLibrary';
 import { loadDbRows, summarizeDbRows } from '../utils/dbDataStore';
 import { loadTemplates, createProject, loadProjects, patchProject, type ContentProject, type DocumentBlock, type VideoScriptScene } from '../utils/contentStore';
 import { upsertAsset } from '../utils/assetStore';
-import { subscriptionApi, type SubscriptionFeature, type SubscriptionPlanRow, type FeatureCheckResult, type FeatureEntitlements } from '../utils/subscriptionApi';
+import { subscriptionApi, type SubscriptionFeature, type FeatureCheckResult } from '../utils/subscriptionApi';
 import { useFeatureAccess } from '../control/useFeatureAccess';
 const now=()=>new Date().toISOString();
 const uid=(p:string)=>`${p}-${Date.now()}-${Math.random().toString(36).slice(2,8)}`;
@@ -26,8 +26,6 @@ function baseProject(advertiserId:string, advertiserName:string, projectType:'bl
   };
 }
 import { CONTENT_STUDIO_URL } from '../data/universeMenu';
-import { readMenuKeys } from '../data/advertiserMenu';
-import { AdvertiserMenuAccessCard } from './AdvertiserMenuAccess';
 function projectRoute(project:ContentProject){if(project.projectType==='blog')return CONTENT_STUDIO_URL.replace(/\/$/,'')+'/production/blog';if(project.projectType==='video-script')return `/content/video-scripts?project=${project.projectId}`;if(project.projectType==='document')return `/content/documents?project=${project.projectId}`;return `/content/ad-creation?project=${project.projectId}`;}
 /** 예전엔 localStorage에서 동기적으로 바로 계산했지만, 이제 서버에 물어봐야 해서
  * 비동기 상태 기반 컴포넌트로 바뀌었습니다 - 표시 문구와 판단 로직은 동일합니다. */
@@ -93,39 +91,4 @@ export function DocumentsWritingPage(){
   const updateBlock=(id:string,c:Partial<DocumentBlock>)=>patchData({blocks:blocks.map(b=>b.blockId===id?{...b,...c}:b)});const addMetric=(key:string)=>{const value=metricFor(draft.advertiserId,draft.advertiserName,key);patchData({blocks:[...blocks,{blockId:uid('doc'),type:'metric',title:{db:'DB',validDb:'유효DB',contracts:'계약',spend:'광고비',revenue:'매출'}[key]||key,metricKey:key,dataMode:'snapshot',snapshotValue:value}]})};return <div className="pro26-page"><PageHeader title="문서 작성" description="일반 업무 문서·기획서·제안 초안을 HOWTOM 데이터와 함께 작성합니다." action={<div className="pro26-actions"><button className="btn secondary" onClick={()=>setParams({})}>목록</button><button className="btn primary" onClick={complete}><Check size={15}/> 제작 완료</button></div>}/>{notice&&<div className="pro26-notice">{notice}</div>}<section className="card pro26-section"><div className="pro26-form-grid"><label>문서명<input value={draft.title} onChange={e=>patch({title:e.target.value})}/></label><label>광고주<select value={draft.advertiserId} onChange={e=>{const a=advertisers.find(x=>x.id===e.target.value);patch({advertiserId:e.target.value,advertiserName:a?.name||''})}}>{advertisers.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label><label>문서 유형<select value={draft.documentData?.documentType||'기획서'} onChange={e=>patchData({documentType:e.target.value})}>{['기획서','제안 초안','광고 전략서','캠페인 계획서','업무 문서','회의 정리','브리프','교육 자료','공지','자유 문서'].map(v=><option key={v}>{v}</option>)}</select></label><label>사용량<div><GateBadge advertiserId={draft.advertiserId} feature="document"/></div></label></div></section><div className="pro26-doc-layout"><main><section className="card pro26-section"><div className="pro26-section-head"><h3>문서 블록</h3><div><button className="pro26-mini" onClick={()=>void generateWithAi()} disabled={aiLoading}><Sparkles size={13}/> {aiLoading?'AI 생성 중...':'AI로 초안 생성'}</button><button className="pro26-mini" onClick={()=>patchData({blocks:[...blocks,{blockId:uid('doc'),type:'h2',title:'새 섹션',text:''}]})}>+ 섹션</button><button className="pro26-mini" onClick={()=>patchData({blocks:[...blocks,{blockId:uid('doc'),type:'paragraph',title:'',text:''}]})}>+ 본문</button><button className="pro26-mini" onClick={()=>patchData({blocks:[...blocks,{blockId:uid('doc'),type:'callout',title:'핵심',text:''}]})}>+ 콜아웃</button></div></div><div className="pro26-block-list">{blocks.map(b=><article key={b.blockId} className="pro26-block"><div className="pro26-block-tools"><b>{b.type==='metric'?'DATA':b.type.toUpperCase()}</b><button onClick={()=>patchData({blocks:blocks.filter(x=>x.blockId!==b.blockId)})}><Trash2 size={14}/></button></div>{b.type==='metric'?<div className="pro26-metric-block"><select value={b.dataMode||'snapshot'} onChange={e=>updateBlock(b.blockId,{dataMode:e.target.value as 'live'|'snapshot',snapshotValue:e.target.value==='snapshot'?metricFor(draft.advertiserId,draft.advertiserName,b.metricKey||'db'):b.snapshotValue})}><option value="snapshot">현재 값으로 고정</option><option value="live">현재 데이터와 연결</option></select><strong>{b.title}</strong><b>{b.dataMode==='live'?metricFor(draft.advertiserId,draft.advertiserName,b.metricKey||'db'):b.snapshotValue}</b></div>:<><input value={b.title||''} onChange={e=>updateBlock(b.blockId,{title:e.target.value})} placeholder="블록 제목"/><textarea rows={b.type==='paragraph'?6:3} value={b.text||''} onChange={e=>updateBlock(b.blockId,{text:e.target.value})} placeholder="내용 입력"/></>}</article>)}</div></section></main><aside><section className="card pro26-side"><h3>HOWTOM 데이터 블록</h3><p>Google Sheets DB 등 연결된 실제 데이터가 있을 때 선택 광고주 기준으로 가져옵니다.</p>{[['db','DB'],['validDb','유효DB'],['contracts','계약'],['spend','광고비'],['revenue','매출']].map(([k,l])=><button key={k} className="pro26-data-add" onClick={()=>addMetric(k)}><span>{l}</span><b>{metricFor(draft.advertiserId,draft.advertiserName,k)}</b><Plus size={14}/></button>)}</section><section className="card pro26-side"><h3>전문 생성 메뉴 구분</h3><p>월간 보고서·다음달 제안서는 기존 운영센터 전문 생성 기능에서 계속 생성합니다.</p><Link className="btn secondary wide" to="/report-center">보고서로 이동</Link></section></aside></div></div>;
 }
 
-export function AdvertiserSubscriptionsPage(){
-  const [advertisers]=useAdvertisers();
-  const filteredAdvertisers=advertisers.filter(a=>a.id!=='default');
-  const [selected,setSelected]=useState('');
-  useEffect(()=>{ if(!selected&&filteredAdvertisers.length)setSelected(filteredAdvertisers[0].id); },[filteredAdvertisers,selected]);
-  const [subscription,setSubscription]=useState<Awaited<ReturnType<typeof subscriptionApi.getSubscription>>|null>(null);
-  const [usages,setUsages]=useState<{feature:SubscriptionFeature;used:number;limit?:number}[]>([]);
-  const [plans,setPlans]=useState<SubscriptionPlanRow[]>([]);
-  const [planToApply,setPlanToApply]=useState('');
-  const [loading,setLoading]=useState(true);
-
-  const refresh=async(advertiserId:string)=>{
-    if(!advertiserId)return;
-    setLoading(true);
-    try{
-      const [sub,planList]=await Promise.all([subscriptionApi.getSubscription(advertiserId),subscriptionApi.listPlans()]);
-      setSubscription(sub);setPlans(planList);
-      const features:SubscriptionFeature[]=['blog','video-script','document','ad-creation'];
-      const checks=await Promise.all(features.map(f=>subscriptionApi.checkFeature(advertiserId,f)));
-      setUsages(features.map((feature,i)=>({feature,used:checks[i].used,limit:checks[i].limit})));
-    }finally{setLoading(false);}
-  };
-  useEffect(()=>{refresh(selected)},[selected]);
-
-  const applyPlan=async()=>{if(!planToApply||!selected)return;
-    // 상품을 적용하면 서버가 기능 권한을 상품 값으로 통째로 바꿉니다. 관리자가 직접 골라둔 광고주 메뉴는 유지되도록 다시 저장합니다.
-    const keepMenuKeys=readMenuKeys(subscription?.entitlements);
-    await subscriptionApi.applyPlan(selected,planToApply);
-    if(keepMenuKeys)await subscriptionApi.patchSubscription(selected,{entitlements:{menuKeys:keepMenuKeys}});
-    refresh(selected);};
-  const change=async(key:keyof FeatureEntitlements,value:number|boolean)=>{if(!selected)return;await subscriptionApi.patchSubscription(selected,{entitlements:{[key]:value}});refresh(selected);};
-
-  if(loading||!subscription)return <div className="pro26-page"><PageHeader title="계약 구독" description="광고주별 콘텐츠 기능 권한과 월 사용량을 관리합니다."/><p className="pro26-muted">불러오는 중...</p></div>;
-
-  return <div className="pro26-page"><PageHeader title="계약 구독" description="광고주별 콘텐츠 기능 권한과 월 사용량을 관리합니다. 현재는 결제 미연동 서버 구조입니다."/><section className="card pro26-hero"><div><b>광고주</b><select value={selected} onChange={e=>setSelected(e.target.value)}>{filteredAdvertisers.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></div><div><b>현재 상품</b><span>{subscription.plan_name}</span></div><div><b>상태</b><span>{subscription.status==='trial'?'체험/테스트':subscription.status}</span></div><div><b>다음 갱신 기준일</b><span>{fmt(subscription.renews_at||'')}</span></div></section><section className="card pro26-section"><h3>구독 상품 적용</h3><p className="pro26-muted">관리자 &gt; 구독 상품 관리에서 설계한 상품을 선택하면, 그 상품의 기능 권한 월 한도가 아래 "기능 권한 월 한도"에 그대로 적용됩니다.</p><div className="pro26-sub-form" style={{gridTemplateColumns:'2fr auto'}}><label><span>적용할 상품</span><select value={planToApply} onChange={e=>setPlanToApply(e.target.value)}><option value="">상품 선택</option>{plans.map(p=><option key={p.id} value={p.id}>{p.name} {p.status==='draft'?'(초안)':p.status==='archived'?'(보관)':''}{p.monthly_price?` · 월 ${p.monthly_price.toLocaleString()}원`:''}</option>)}</select></label><button className="btn primary" disabled={!planToApply} onClick={applyPlan}>이 상품 적용</button></div>{plans.length===0&&<p className="pro26-muted">등록된 구독 상품이 없습니다. 관리자 &gt; 구독 상품 관리에서 상품을 먼저 만들어 주세요. (콘텐츠 제작소만 열어주려면 아래 메뉴에서 '콘텐츠 제작소'를 체크하고 저장해도 됩니다.)</p>}</section><AdvertiserMenuAccessCard advertiserId={selected} subscription={subscription} onSaved={()=>refresh(selected)}/><section className="pro26-sub-grid"><article className="card pro26-section"><h3>기능 권한 월 한도</h3><div className="pro26-sub-form"><label><span>블로그 사용</span><input type="checkbox" checked={subscription.entitlements.blogEnabled} onChange={e=>change('blogEnabled',e.target.checked)}/></label><label title="광고 운영 > AI 추천·조치와 자동화 규칙을 이 광고주 계정에 엽니다(유료)."><span>자동화 사용 (AI 추천·조치, 유료)</span><input type="checkbox" checked={Boolean(subscription.entitlements.automationEnabled)} onChange={e=>change('automationEnabled',e.target.checked)}/></label><label><span>블로그 월 작성</span><input type="number" value={subscription.entitlements.blogPostsPerMonth||0} onChange={e=>change('blogPostsPerMonth',Number(e.target.value))}/></label><label><span>영상 대본 월 작성</span><input type="number" value={subscription.entitlements.videoScriptsPerMonth||0} onChange={e=>change('videoScriptsPerMonth',Number(e.target.value))}/></label><label><span>문서 월 작성</span><input type="number" value={subscription.entitlements.documentsPerMonth||0} onChange={e=>change('documentsPerMonth',Number(e.target.value))}/></label><label><span>광고 제작 월 작성</span><input type="number" value={subscription.entitlements.adCreationsPerMonth||0} onChange={e=>change('adCreationsPerMonth',Number(e.target.value))}/></label><label><span>블로그 외부 연동 수</span><input type="number" value={subscription.entitlements.blogIntegrations||0} onChange={e=>change('blogIntegrations',Number(e.target.value))}/></label></div></article><article className="card pro26-section"><h3>이번 달 사용량</h3><div className="pro26-usage-list">{usages.map(u=><div key={u.feature}><span>{projectTypeLabel[u.feature==='video-script'?'video-script':u.feature==='document'?'document':u.feature==='blog'?'blog':'ad']||u.feature}</span><b>{u.used} / {u.limit===undefined?'∞':u.limit}</b><div><i style={{width:`${u.limit?Math.min(100,u.used/u.limit*100):0}%`}}/></div></div>)}</div><p className="pro26-muted">실제 결제·정기결제·청구는 Railway 백엔드와 결제 시스템을 붙이는 마지막 단계에서 연결합니다.</p></article></section></div>;
-}
+// 광고주 > 계약·구독 화면은 SubscriptionPages.tsx로 옮겼습니다(상단 광고주 선택 하나로 고르고, 구독 신청 승인까지).

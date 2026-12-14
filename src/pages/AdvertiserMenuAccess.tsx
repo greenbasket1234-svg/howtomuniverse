@@ -18,10 +18,12 @@ export function tierFromPlanName(planName: string | null | undefined): number {
  * 체크한 메뉴만 그 광고주 계정의 좌측 메뉴에 보입니다(entitlements.menuKeys에 저장).
  * 한 번도 저장하지 않았으면 구독 등급별 기본 메뉴를 씁니다.
  */
-export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved }: {
+export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved, hideOptIn = false }: {
   advertiserId: string;
   subscription: AdvertiserSubscriptionRow;
   onSaved: () => void;
+  /** 직접 켜는 메뉴(메타 잠재고객 등)를 이 카드에서 빼고 보여줍니다. 계약·구독 화면은 '데이터·개인정보'에서 따로 켭니다. 저장할 때 그 값은 그대로 둡니다. */
+  hideOptIn?: boolean;
 }) {
   const tier = tierFromPlanName(subscription.plan_name);
   const saved = readMenuKeys(subscription.entitlements);
@@ -84,7 +86,7 @@ export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved }
       </div>
 
       <div className="hx-menu-access-grid">
-        {ADVERTISER_MENU_CATALOG.map(group => {
+        {ADVERTISER_MENU_CATALOG.map(fullGroup => ({ ...fullGroup, items: hideOptIn ? fullGroup.items.filter(item => !item.optIn) : fullGroup.items })).map(group => {
           // 유료 메뉴는 체크와 상관없이 항상 보이므로(플랜이 없으면 잠김) 묶음 체크에서 뺍니다.
           const keys = group.items.filter(item => !item.paid).map(item => item.key);
           if (!keys.length) {

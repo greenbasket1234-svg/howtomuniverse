@@ -891,3 +891,31 @@ CREATE TABLE IF NOT EXISTS meta_lead_sheet_sent (
   sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (sync_id, lead_id)
 );
+
+-- ============================================================
+-- 광고주 구독 신청 (결제 미연동)
+-- 광고주 계정이 '구독·플랜' 화면에서 판매중 상품을 고르면 여기에 신청이 쌓이고,
+-- 직원이 광고주 > 계약·구독에서 승인하면 그 상품이 advertiser_subscriptions에 적용됩니다.
+-- 광고주당 대기 중인 신청은 하나만 둡니다.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS subscription_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  plan_id UUID REFERENCES subscription_plans(id) ON DELETE SET NULL,
+  plan_name TEXT NOT NULL,
+  monthly_price NUMERIC,
+  status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'approved' | 'rejected' | 'cancelled'
+  note TEXT,
+  requested_by TEXT,
+  requested_by_name TEXT,
+  decided_by TEXT,
+  decided_by_name TEXT,
+  decision_note TEXT,
+  decided_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_subscription_requests_tenant ON subscription_requests(tenant_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_subscription_requests_advertiser ON subscription_requests(advertiser_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_subscription_requests_pending ON subscription_requests(advertiser_id) WHERE status = 'pending';

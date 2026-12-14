@@ -257,6 +257,7 @@ export function Sidebar() {
                   >
                     <ItemIcon size={16} strokeWidth={1.9} aria-hidden="true" className="hx-sub-icon" />
                     <span>{label}</span>
+                    {item.badge && <em className="hx-sub-badge" aria-label={item.key === 'advertiser-subscription' ? `처리할 구독 신청 ${item.badge}건` : undefined}>{item.badge}</em>}
                   </Link>
                 </li>
               );

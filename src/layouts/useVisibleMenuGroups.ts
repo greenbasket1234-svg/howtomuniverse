@@ -2,9 +2,32 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
-import { subscriptionApi } from '../utils/subscriptionApi';
+import { subscriptionApi, SUBSCRIPTION_REQUESTS_CHANGED } from '../utils/subscriptionApi';
 import { loadMenuVisibility } from '../control/controlStore';
 import { useAutomationPlan } from '../utils/automationPlan';
+
+/** 광고주 계정(유료 플랜 확인 대상)에게만 보이는 '내 계정 > 구독·플랜' 메뉴. 구독 상품을 비교하고 신청합니다. */
+export const MY_PLAN_GROUP: UniverseMenuGroup = {
+  key: 'settings', label: '내 계정', path: '/my-plan', planet: 'mercury',
+  items: [{ key: 'my-plan', label: '구독·플랜', path: '/my-plan', icon: 'settlement' }],
+};
+
+/** 직원(구독 상품 관리 권한): 광고주가 보낸 구독 신청 대기 건수. 계약·구독 메뉴 옆 숫자로 보여줍니다. */
+function usePendingSubscriptionRequests(enabled: boolean): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!enabled) { setCount(0); return; }
+    let alive = true;
+    const load = () => subscriptionApi.listPendingRequests()
+      .then(items => { if (alive) setCount(items.length); })
+      .catch(() => { if (alive) setCount(0); });
+    void load();
+    window.addEventListener('focus', load);
+    window.addEventListener(SUBSCRIPTION_REQUESTS_CHANGED, load);
+    return () => { alive = false; window.removeEventListener('focus', load); window.removeEventListener(SUBSCRIPTION_REQUESTS_CHANGED, load); };
+  }, [enabled]);
+  return count;
+}
 
 /** 어드민 전용 메뉴 항목 key 목록 — 비어드민 계정에서는 숨깁니다. */
 export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
@@ -16,9 +39,10 @@ export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
  * 유료(자동화) 메뉴는 유료 플랜이 없는 광고주 계정·광고주 한 곳만 보는 팀원 계정에서 locked로 표시합니다.
  */
 export function useVisibleMenuGroups(): UniverseMenuGroup[] {
-  const { isAdmin, user } = useAuth();
+  const { isAdmin, user, hasPermission } = useAuth();
   const plan = useAutomationPlan();
   const paidLocked = plan.gated && !plan.allowed;
+  const pendingRequests = usePendingSubscriptionRequests(Boolean(user && !plan.gated && !user.isAdvertiserAccount && hasPermission('admin.plans.manage')));
 
   // 관리자 > 메뉴 노출 설정을 실제로 반영합니다. 라우트 자체는 지우지 않고 사이드바
   // 목록에서만 숨기는 방식입니다("노출 정책"이지 "접근 차단"이 아님).
@@ -57,11 +81,13 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
       : universeMenuGroups
         .filter(group => !group.adminOnly || isAdmin)
         .filter(group => menuVisibility[group.label] !== false);
-    return groups.map(group => ({
+    const withPlan = plan.gated ? [...groups.filter(group => group.key !== MY_PLAN_GROUP.key), MY_PLAN_GROUP] : groups;
+    return withPlan.map(group => ({
       ...group,
       items: group.items
         .filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key))
-        .map(item => (item.paid && paidLocked ? { ...item, locked: true } : item)),
+        .map(item => (item.paid && paidLocked ? { ...item, locked: true } : item))
+        .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item)),
     }));
-  }, [isAdmin, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked]);
+  }, [isAdmin, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, plan.gated, pendingRequests]);
 }
