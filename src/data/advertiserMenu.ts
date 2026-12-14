@@ -1,64 +1,80 @@
-import { CONTENT_STUDIO_URL, type UniverseMenuGroup, type UniverseMenuItem } from './universeMenu';
+import { universeMenuGroups, type UniverseMenuGroup, type UniverseMenuItem } from './universeMenu';
 
 /**
  * 광고주 계정에게 열어줄 수 있는 메뉴 목록입니다.
  * - 관리자 > 광고주 > 계약·구독 화면에서 광고주별로 체크해서 열어줍니다(entitlements.menuKeys).
  * - 체크한 적이 없는 광고주는 구독 등급(minTier)에 맞는 기본 메뉴를 봅니다.
  * minTier: 1 = VIEW, 2 = INSIGHT, 3 = CONTENT PRO
+ *
+ * 2026-12 메뉴 통일: 광고주 계정의 좌측 메뉴는 따로 만들지 않고, 관리자와 같은 메뉴(universeMenuGroups)에서
+ * 열어준 메뉴만 골라 같은 이름·같은 순서로 보여줍니다. 아래 목록의 key는 저장된 menuKeys와 맞추려고
+ * 예전 key를 그대로 쓰고, menuKey는 관리자 메뉴에서 그 메뉴(또는 탭)의 key입니다.
+ * 광고주 계정에 새 화면을 열 때는 그 화면의 서버 API가 자기 광고주 데이터만 돌려주는지 먼저 확인합니다.
  */
-export type AdvertiserMenuItem = UniverseMenuItem & { minTier: 1 | 2 | 3 };
-export type AdvertiserMenuGroup = Omit<UniverseMenuGroup, 'items'> & { items: AdvertiserMenuItem[] };
+export type AdvertiserMenuItem = {
+  key: string;
+  label: string;
+  minTier: 1 | 2 | 3;
+  /** 관리자 메뉴(universeMenuGroups)에서 이 메뉴 또는 탭의 key. 없으면 key와 같습니다. */
+  menuKey?: string;
+  /** 유료(자동화) 메뉴: 광고주 계정에는 항상 보이고, 구독에 '자동화 사용'이 없으면 잠겨서 안내가 뜹니다. */
+  paid?: boolean;
+};
+export type AdvertiserMenuGroup = { key: UniverseMenuGroup['key']; label: string; items: AdvertiserMenuItem[] };
 
 export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
   {
-    key: 'operations', label: '광고 운영', path: '/dashboard', planet: 'jupiter',
+    key: 'operations', label: '광고 운영',
     items: [
-      { key: 'dashboard', label: '대시보드', path: '/dashboard', icon: 'dashboard', minTier: 1 },
-      { key: 'kpi-goals', label: 'KPI 관리', path: '/kpi-goals', icon: 'target', minTier: 1 },
-      { key: 'campaigns', label: '캠페인 관리', path: '/campaigns', icon: 'campaigns', minTier: 1 },
-      { key: 'ai-actions', label: 'AI 추천·조치', path: '/ai-actions', icon: 'automation-rules', minTier: 2 },
-      { key: 'keywords', label: '키워드 관리', path: '/keywords', icon: 'keyword-analysis', minTier: 1 },
-      { key: 'creatives', label: '소재 관리', path: '/creatives', icon: 'creative-library', minTier: 1 },
+      { key: 'dashboard', label: '대시보드 · 전체', minTier: 1 },
+      { key: 'media-analysis', label: '대시보드 · 매체별', minTier: 2 },
+      { key: 'ai-actions', label: 'AI 추천·조치 (유료)', minTier: 2, paid: true },
+      { key: 'campaigns', label: '매체별 광고 관리 · 캠페인 전체', minTier: 1 },
+      { key: 'keywords', label: '매체별 광고 관리 · 키워드', minTier: 1 },
+      { key: 'creatives', label: '소재 관리', minTier: 1, menuKey: 'creative-library' },
+      { key: 'kpi-goals', label: 'KPI·예산 · KPI 관리', minTier: 1 },
+      { key: 'budget-recommendations', label: 'KPI·예산 · 예산 추천', minTier: 2 },
     ],
   },
   {
-    key: 'insights', label: '분석·AI', path: '/insights', planet: 'neptune',
+    key: 'insights', label: '분석·AI',
     items: [
-      { key: 'integrated-performance', label: '통합 성과 분석', path: '/insights/performance', icon: 'trend', minTier: 2 },
-      { key: 'media-analysis', label: '매체별 분석', path: '/insights/media', icon: 'trend', minTier: 2 },
-      { key: 'campaign-analysis', label: '캠페인 분석', path: '/insights/campaigns', icon: 'campaigns', minTier: 2 },
-      { key: 'creative-analysis', label: '소재 분석', path: '/insights/creatives', icon: 'creative-library', minTier: 2 },
-      { key: 'budget-recommendations', label: '예산 추천', path: '/budget-recommendations', icon: 'trend', minTier: 2 },
-      { key: 'ai-recommendations', label: 'AI 추천', path: '/insights/ai-recommendations', icon: 'automation-rules', minTier: 2 },
+      { key: 'integrated-performance', label: '통합 성과 분석 · 통합', minTier: 2 },
+      { key: 'campaign-analysis', label: '통합 성과 분석 · 캠페인 분석', minTier: 2 },
+      { key: 'creative-analysis', label: '통합 성과 분석 · 소재 분석', minTier: 2 },
+      { key: 'ai-recommendations', label: 'AI 추천', minTier: 2 },
     ],
   },
   {
-    key: 'reports', label: '보고서', path: '/report-center', planet: 'pluto',
+    key: 'reports', label: '보고서',
     items: [
-      { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center', icon: 'reports', minTier: 1 },
-      { key: 'ad-data', label: '일간 광고 데이터', path: '/reports', icon: 'reports', minTier: 1 },
+      { key: 'report-center', label: '보고서 센터 · 보고서', minTier: 1 },
+      { key: 'ad-data', label: '보고서 센터 · 일간 광고 데이터', minTier: 1 },
     ],
   },
   {
-    key: 'content', label: '콘텐츠', path: '/content', planet: 'saturn',
+    key: 'content', label: '콘텐츠·자산',
     items: [
-      { key: 'content-studio', label: '콘텐츠 제작소', path: CONTENT_STUDIO_URL, icon: 'dashboard', external: true, minTier: 3 },
+      { key: 'content-studio', label: '콘텐츠 제작소', minTier: 3 },
     ],
   },
   {
-    key: 'automation', label: '자동화', path: '/automation/overview', planet: 'mars',
+    key: 'automation', label: '자동화',
     items: [
-      { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview', icon: 'automation-rules', minTier: 2 },
+      { key: 'automation-overview', label: '자동화 현황 (유료)', minTier: 2, paid: true },
     ],
   },
 ];
 
-const ALL_KEYS = new Set(ADVERTISER_MENU_CATALOG.flatMap(group => group.items.map(item => item.key)));
+const CATALOG_ITEMS = ADVERTISER_MENU_CATALOG.flatMap(group => group.items);
+const ALL_KEYS = new Set(CATALOG_ITEMS.map(item => item.key));
+/** 유료 메뉴 key: 광고주 계정에는 체크와 상관없이 항상 보입니다(없으면 잠김). */
+export const ADVERTISER_PAID_MENU_KEYS = CATALOG_ITEMS.filter(item => item.paid).map(item => item.key);
 
 /** 구독 등급의 기본 메뉴. 등급 미설정(0)도 VIEW 수준의 기본 메뉴는 봅니다. */
 export function defaultAdvertiserMenuKeys(tier: number | null | undefined): string[] {
   const level = Math.max(tier ?? 0, 1);
-  return ADVERTISER_MENU_CATALOG.flatMap(group => group.items.filter(item => item.minTier <= level).map(item => item.key));
+  return CATALOG_ITEMS.filter(item => item.minTier <= level).map(item => item.key);
 }
 
 /** entitlements.menuKeys에 저장된 값을 읽습니다. 관리자가 한 번도 고르지 않았으면 null입니다. */
@@ -68,10 +84,27 @@ export function readMenuKeys(entitlements: unknown): string[] | null {
   return raw.filter((key): key is string => typeof key === 'string' && ALL_KEYS.has(key));
 }
 
-/** 고른 메뉴 key로 사이드바 대메뉴 목록을 만듭니다(비어 있는 대메뉴는 뺍니다). */
-export function advertiserGroupsFromKeys(keys: string[]): UniverseMenuGroup[] {
-  const allowed = new Set(keys);
-  return ADVERTISER_MENU_CATALOG
-    .map(group => ({ ...group, items: group.items.filter(item => allowed.has(item.key)).map(({ minTier: _minTier, ...item }) => item) }))
+/**
+ * 고른 메뉴 key로 광고주 계정의 좌측 메뉴를 만듭니다.
+ * 관리자 메뉴와 같은 대메뉴·메뉴·탭 이름과 순서를 쓰고, 열어준 메뉴(탭)만 남깁니다(비어 있는 대메뉴는 뺍니다).
+ * 유료 메뉴는 체크와 상관없이 항상 넣습니다(잠금은 useVisibleMenuGroups가 정합니다).
+ */
+export function advertiserGroupsFromKeys(keys: string[], menu: UniverseMenuGroup[] = universeMenuGroups): UniverseMenuGroup[] {
+  const allowed = new Set<string>();
+  for (const key of [...keys, ...ADVERTISER_PAID_MENU_KEYS]) {
+    const item = CATALOG_ITEMS.find(entry => entry.key === key);
+    if (item) allowed.add(item.menuKey ?? item.key);
+  }
+  return menu
+    .map(group => ({
+      ...group,
+      items: group.items.flatMap((item): UniverseMenuItem[] => {
+        if (!item.tabs?.length) return allowed.has(item.key) ? [item] : [];
+        const tabs = item.tabs.filter(tab => allowed.has(tab.key));
+        if (!tabs.length) return [];
+        // 열어준 탭이 하나뿐이면 탭 줄 없이 그 화면으로 바로 갑니다.
+        return [{ ...item, path: tabs[0].path, prefixPath: tabs.length === 1 ? tabs[0].prefixPath : item.prefixPath, tabs: tabs.length > 1 ? tabs : undefined }];
+      }),
+    }))
     .filter(group => group.items.length > 0);
 }

@@ -85,7 +85,21 @@ export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved }
 
       <div className="hx-menu-access-grid">
         {ADVERTISER_MENU_CATALOG.map(group => {
-          const keys = group.items.map(item => item.key);
+          // 유료 메뉴는 체크와 상관없이 항상 보이므로(플랜이 없으면 잠김) 묶음 체크에서 뺍니다.
+          const keys = group.items.filter(item => !item.paid).map(item => item.key);
+          if (!keys.length) {
+            return (
+              <fieldset key={group.key} className="hx-menu-access-group">
+                <legend><label><span>{group.label}</span></label></legend>
+                {group.items.map(item => (
+                  <label key={item.key} className="hx-menu-access-item" title="유료 메뉴는 항상 보이고, 구독에 '자동화 사용'이 꺼져 있으면 잠겨서 안내가 떠요.">
+                    <input type="checkbox" checked disabled />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </fieldset>
+            );
+          }
           const count = keys.filter(key => selected.has(key)).length;
           return (
             <fieldset key={group.key} className="hx-menu-access-group">
@@ -102,8 +116,8 @@ export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved }
                 </label>
               </legend>
               {group.items.map(item => (
-                <label key={item.key} className="hx-menu-access-item">
-                  <input type="checkbox" checked={selected.has(item.key)} onChange={e => toggle(item.key, e.target.checked)} />
+                <label key={item.key} className="hx-menu-access-item" title={item.paid ? "유료 메뉴는 항상 보이고, 구독에 '자동화 사용'이 꺼져 있으면 잠겨서 안내가 떠요." : undefined}>
+                  <input type="checkbox" checked={item.paid || selected.has(item.key)} disabled={item.paid} onChange={e => toggle(item.key, e.target.checked)} />
                   <span>{item.label.replace(/\s*↗\s*$/, '')}</span>
                   {item.minTier > Math.max(tier, 1) && <em title="이 등급보다 낮은 구독에서는 일부 데이터가 보이지 않을 수 있습니다.">{item.minTier >= 3 ? 'PRO' : TIER_LABEL[item.minTier]} 이상</em>}
                 </label>
@@ -115,6 +129,7 @@ export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved }
       {draft.some(key => ADVERTISER_MENU_CATALOG.some(g => g.items.some(i => i.key === key && i.minTier === 2))) && tier < 2 && (
         <p className="hx-menu-access-note">"INSIGHT 이상" 표시가 있는 메뉴는 열어줘도, 캠페인별 분석 데이터는 서버에서 INSIGHT 이상 구독일 때만 내려줍니다.</p>
       )}
+      <p className="hx-menu-access-note">'(유료)' 메뉴는 광고주 계정에 항상 보여요. 구독에 '자동화 사용'이 꺼져 있으면 잠겨 있고, 누르면 유료 플랜 안내가 떠요. 메뉴 이름과 순서는 관리자 메뉴와 같아요.</p>
       {message && <p className="hx-menu-access-message" role="status">{message}</p>}
     </section>
   );

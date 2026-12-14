@@ -5773,6 +5773,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     // 담당합니다(이 블록은 규칙 등록·조회·수동 실행·이력 조회만 담당). ────────────────
     // ── 광고 운영 > AI 추천·조치 ─────────────────────────────────────────
     // 계정 전체 OFF 추천(DB 성과만 읽음), 확인한 대상 끄기, 처리 기록.
+    // 좌측 메뉴의 유료(자동화) 메뉴 잠금 여부 - 내 계정 기준
+    if (req.method === 'GET' && pathname === '/api/me/automation-plan') {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const status = await automationPlanStatus(requester);
+      return sendJson(res, 200, { ...status, message: status.allowed ? null : AUTOMATION_PLAN_REQUIRED });
+    }
     if (pathname.startsWith('/api/ai-actions/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
@@ -7836,11 +7843,15 @@ function aiActionAdvertiserScope(requester) {
   return Array.isArray(requester.advertiserIds) ? requester.advertiserIds.map(String) : [];
 }
 
-/** 광고주 계정이면 구독 기능 권한(automationEnabled)을 확인합니다. 막혔으면 true(응답 보냄). */
-async function denyUnlessAutomationPlan(res, requester) {
+/**
+ * 이 계정이 유료 플랜(자동화) 확인 대상인지와, 지금 자동화를 쓸 수 있는지.
+ * 좌측 메뉴의 유료 메뉴 잠금(GET /api/me/automation-plan)과 API 402 차단이 같은 기준을 씁니다.
+ * @returns {Promise<{ gated: boolean, allowed: boolean }>}
+ */
+async function automationPlanStatus(requester) {
   // 광고주 포털 계정과, 광고주 한 곳만 보는 팀원 계정은 그 광고주의 구독에 자동화가 켜져 있어야 합니다.
   const { gated, advertiserId } = automationPlanScope(requester);
-  if (!gated) return false;
+  if (!gated) return { gated: false, allowed: true };
   let allowed = false;
   if (advertiserId && pgPool) {
     try {
@@ -7851,6 +7862,12 @@ async function denyUnlessAutomationPlan(res, requester) {
       console.error('[AI 추천·조치] 구독 확인 실패:', error?.message || error);
     }
   }
+  return { gated: true, allowed };
+}
+
+/** 광고주 계정이면 구독 기능 권한(automationEnabled)을 확인합니다. 막혔으면 true(응답 보냄). */
+async function denyUnlessAutomationPlan(res, requester) {
+  const { allowed } = await automationPlanStatus(requester);
   if (allowed) return false;
   sendJson(res, 402, { error: AUTOMATION_PLAN_REQUIRED, code: 'automation_plan_required' });
   return true;

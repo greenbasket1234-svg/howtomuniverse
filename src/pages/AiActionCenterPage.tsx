@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Lock, Play, RefreshCw, Settings2, Trash2, Zap } from 'lucide-react';
+import { Play, RefreshCw, Settings2, Trash2, Zap } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { ChannelTag } from '../components/ChannelTag';
 import { Badge } from '../components/Badge';
 import { ModalPortal } from '../components/ModalPortal';
+import { PaidPlanLockedPage } from '../features/paidPlan/PaidPlanNotice';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useOwnAdvertiser } from '../hooks/useOwnAdvertiser';
 import type { Advertiser } from '../data/advertisers';
@@ -32,15 +33,8 @@ const won = (n: number | null | undefined) => (n == null || !Number.isFinite(n) 
 const pct = (n: number | null | undefined, digits = 2) => (n == null || !Number.isFinite(n) ? '-' : `${n.toFixed(digits)}%`);
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-');
 
-function PlanLock() {
-  return (
-    <section className="card ops-card" style={{ textAlign: 'center', padding: '48px 24px' }}>
-      <Lock size={32} color="#4f45e4" />
-      <h3 style={{ margin: '14px 0 6px' }}>자동화 규칙을 사용하려면 유료 플랜 가입이 필요해요</h3>
-      <p style={{ color: '#64748b', margin: 0 }}>AI 추천·조치와 자동화 규칙은 유료 플랜에서 쓸 수 있어요. 담당 매니저에게 문의해 주세요.</p>
-    </section>
-  );
-}
+/** 유료 플랜 안내(좌측 메뉴 잠금 안내와 같은 문구) */
+const PlanLock = PaidPlanLockedPage;
 
 function ThresholdPanel({ value, onChange }: { value: AiThresholds; onChange: (next: AiThresholds) => void }) {
   const field = (key: keyof AiThresholds, label: string, step = 1) => (

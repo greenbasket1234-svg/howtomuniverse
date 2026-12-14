@@ -4,17 +4,21 @@ import { universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
 import { subscriptionApi } from '../utils/subscriptionApi';
 import { loadMenuVisibility } from '../control/controlStore';
+import { useAutomationPlan } from '../utils/automationPlan';
 
 /** 어드민 전용 메뉴 항목 key 목록 — 비어드민 계정에서는 숨깁니다. */
 export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
 
 /**
  * 지금 로그인한 계정이 볼 수 있는 대메뉴 목록입니다. 사이드바와 상단 메뉴 검색이 같이 씁니다.
- * - 광고주 계정: 관리자가 열어준 메뉴(없으면 구독 등급별 기본 메뉴)
+ * - 광고주 계정: 관리자와 같은 메뉴에서 관리자가 열어준 메뉴만(없으면 구독 등급별 기본 메뉴)
  * - 내부 계정: universeMenuGroups 중 관리자 전용·메뉴 노출 설정을 반영한 것
+ * 유료(자동화) 메뉴는 유료 플랜이 없는 광고주 계정·광고주 한 곳만 보는 팀원 계정에서 locked로 표시합니다.
  */
 export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   const { isAdmin, user } = useAuth();
+  const plan = useAutomationPlan();
+  const paidLocked = plan.gated && !plan.allowed;
 
   // 관리자 > 메뉴 노출 설정을 실제로 반영합니다. 라우트 자체는 지우지 않고 사이드바
   // 목록에서만 숨기는 방식입니다("노출 정책"이지 "접근 차단"이 아님).
@@ -55,7 +59,9 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .filter(group => menuVisibility[group.label] !== false);
     return groups.map(group => ({
       ...group,
-      items: group.items.filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key)),
+      items: group.items
+        .filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key))
+        .map(item => (item.paid && paidLocked ? { ...item, locked: true } : item)),
     }));
-  }, [isAdmin, menuVisibility, user?.isAdvertiserAccount, advertiserGroups]);
+  }, [isAdmin, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked]);
 }

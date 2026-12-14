@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   CalendarDays, ChevronDown, Database, ExternalLink, FileText, FolderOpen, History, Image as ImageIcon, Images,
-  LayoutDashboard, LineChart, Link2, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
+  LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
   Receipt, Settings, ShieldCheck, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { activeUniverseGroup, isUniverseItemActive, type UniverseMenuGroup } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
+import { PaidPlanModal } from '../features/paidPlan/PaidPlanNotice';
 
 const SIDEBAR_COLLAPSED_KEY = 'howtom-universe-v09-sidebar-collapsed';
 const OPEN_GROUPS_KEY = 'howtom-universe-v09-open-groups';
@@ -188,6 +189,9 @@ export function Sidebar() {
       : [...openGroups, group.key]);
   };
 
+  // 잠긴 유료(자동화) 메뉴를 누르면 화면을 옮기지 않고 유료 플랜 안내 창을 띄웁니다.
+  const [paidNotice, setPaidNotice] = useState<string | null>(null);
+
   const rail = collapsed && !mobileOpen;
   const operateGroups = groups.filter(group => !MANAGE_GROUP_KEYS.has(group.key));
   const manageGroups = groups.filter(group => MANAGE_GROUP_KEYS.has(group.key));
@@ -224,6 +228,22 @@ export function Sidebar() {
                       <span>{label}</span>
                       <ExternalLink size={13} aria-hidden="true" className="hx-sub-ext" />
                     </a>
+                  </li>
+                );
+              }
+              if (item.locked) {
+                return (
+                  <li key={item.key}>
+                    <button
+                      type="button"
+                      className="hx-sub-item is-locked"
+                      onClick={() => setPaidNotice(cleanLabel(item.label))}
+                      title="유료 플랜에서 쓸 수 있어요"
+                    >
+                      <ItemIcon size={16} strokeWidth={1.9} aria-hidden="true" className="hx-sub-icon" />
+                      <span>{label}</span>
+                      <Lock size={13} aria-label="유료" className="hx-sub-lock" />
+                    </button>
                   </li>
                 );
               }
@@ -290,6 +310,7 @@ export function Sidebar() {
 
         <SidebarFooter collapsed={rail} />
       </aside>
+      {paidNotice !== null && <PaidPlanModal menuLabel={paidNotice} onClose={() => setPaidNotice(null)} />}
     </Fragment>
   );
 }

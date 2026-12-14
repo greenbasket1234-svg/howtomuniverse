@@ -7,15 +7,20 @@ import { GlobalAdvertiserFilterScope } from './GlobalAdvertiserFilterScope';
 import { UniversalTableFilterEnhancer } from '../components/UniversalTableFilterEnhancer';
 import { SectionTabs } from '../components/SectionTabs';
 import { useAuth } from '../context/AuthContext';
-import { universeMenuTabsFor } from '../data/universeMenu';
+import { isPaidMenuPath, isUniverseItemActive, universeMenuTabsFor } from '../data/universeMenu';
+import { useVisibleMenuGroups } from './useVisibleMenuGroups';
+import { useAutomationPlan } from '../utils/automationPlan';
+import { PaidPlanLockedPage } from '../features/paidPlan/PaidPlanNotice';
 
 /** 메뉴 하나로 합쳐진 화면들(universeMenu의 tabs)을 화면 상단 탭으로 오가게 합니다. */
 function MenuSectionTabs({ pathname }: { pathname: string }) {
   const { user } = useAuth();
-  // 광고주 계정은 등급별 메뉴만 보므로, 관리자용으로 묶인 탭은 보여주지 않습니다.
-  if (user?.isAdvertiserAccount) return null;
-  const tabs = universeMenuTabsFor(pathname);
-  if (!tabs) return null;
+  const groups = useVisibleMenuGroups();
+  // 광고주 계정은 관리자와 같은 메뉴에서 열어준 탭만 봅니다(좌측 메뉴와 같은 목록).
+  const tabs = user?.isAdvertiserAccount
+    ? groups.flatMap(group => group.items.filter(item => isUniverseItemActive(pathname, item, group.items)))[0]?.tabs ?? null
+    : universeMenuTabsFor(pathname);
+  if (!tabs || tabs.length < 2) return null;
   return <SectionTabs tabs={tabs.map(tab => ({ label: tab.label, to: tab.path, end: !tab.prefixPath }))} />;
 }
 
@@ -27,6 +32,13 @@ function MenuSectionTabs({ pathname }: { pathname: string }) {
 //          └─ PageContent
 //              └─ RouteContentErrorBoundary
 //                  └─ Outlet
+/** 유료(자동화) 메뉴 화면은 유료 플랜이 없는 광고주 쪽 계정에게 화면 대신 안내를 보여줍니다(서버도 402로 막습니다). */
+function PageOutlet({ pathname }: { pathname: string }) {
+  const plan = useAutomationPlan();
+  if (plan.gated && !plan.allowed && isPaidMenuPath(pathname)) return <PaidPlanLockedPage />;
+  return <Outlet />;
+}
+
 export function AppLayout() {
   const { pathname } = useLocation();
   return (
@@ -39,7 +51,7 @@ export function AppLayout() {
           <div className="page-content-fade" key={pathname}>
             <MenuSectionTabs pathname={pathname} />
             <RouteContentErrorBoundary>
-              <Outlet />
+              <PageOutlet pathname={pathname} />
             </RouteContentErrorBoundary>
           </div>
         </div>

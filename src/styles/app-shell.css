@@ -212,3 +212,13 @@ a.hx-app-switcher-item:hover{background:var(--hx-accent-soft);color:var(--hx-tex
 .hx-shell .page-content :is(.btn-primary,.btn.primary,.primary-btn){background:var(--hx-accent);border-color:var(--hx-accent);color:#fff;border-radius:10px}
 .hx-shell .page-content :is(.btn-primary,.btn.primary,.primary-btn):hover:not(:disabled){background:var(--hx-accent-strong);border-color:var(--hx-accent-strong)}
 .hx-logout{flex:0 0 32px}
+
+/* 잠긴 유료(자동화) 메뉴와 안내 창 */
+.hx-sub-item.is-locked { opacity: .78; }
+.hx-sub-item.is-locked .hx-sub-lock { margin-left: auto; flex: none; }
+button.hx-sub-item { width: 100%; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; }
+.hx-paid-modal { text-align: center; padding: 8px 4px; max-width: 380px; margin: 0 auto; }
+.hx-paid-modal-icon { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; background: #eef2ff; color: #4f45e4; }
+.hx-paid-modal-menu { display: block; margin-top: 12px; color: #64748b; }
+.hx-paid-modal h3 { margin: 8px 0 6px; }
+.hx-paid-modal p { color: #64748b; margin: 0 0 18px; }

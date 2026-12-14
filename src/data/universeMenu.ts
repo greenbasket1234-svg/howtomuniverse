@@ -14,6 +14,10 @@ export type UniverseMenuItem = {
    * 첫 번째 탭의 path가 이 메뉴의 path와 같아야 합니다.
    */
   tabs?: UniverseMenuTab[];
+  /** 유료(자동화) 메뉴입니다. 광고주 계정은 구독에 '자동화 사용'이 켜져 있어야 씁니다. */
+  paid?: boolean;
+  /** 지금 계정에서 잠긴 유료 메뉴(useVisibleMenuGroups가 채움). 누르면 유료 플랜 안내가 뜹니다. */
+  locked?: boolean;
 };
 
 export type UniverseMenuTab = { key: string; label: string; path: string; prefixPath?: string };
@@ -54,7 +58,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'media-analysis', label: '매체별', path: '/insights/media' },
         { key: 'advertiser-analysis', label: '광고주별', path: '/insights/advertisers' },
       ] },
-      { key: 'ai-actions', label: 'AI 추천·조치', path: '/ai-actions', icon: 'automation-rules', tabs: [
+      { key: 'ai-actions', label: 'AI 추천·조치', path: '/ai-actions', icon: 'automation-rules', paid: true, tabs: [
         { key: 'ai-actions', label: '오늘의 추천', path: '/ai-actions' },
         { key: 'ai-actions-rules', label: '성과 규칙', path: '/ai-actions/rules' },
         { key: 'ai-actions-history', label: '처리 기록', path: '/ai-actions/history' },
@@ -102,7 +106,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
         { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
       ] },
-      { key: 'report-automation', label: '보고서 자동화', path: '/automation/report-generation', icon: 'reports' },
+      { key: 'report-automation', label: '보고서 자동화', path: '/automation/report-generation', icon: 'reports', paid: true },
     ],
   },
   {
@@ -129,16 +133,16 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
   {
     key: 'automation', label: '자동화', path: '/automation/overview', planet: 'mars',
     items: [
-      { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview', icon: 'automation-rules', tabs: [
+      { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview', icon: 'automation-rules', paid: true, tabs: [
         { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview' },
         { key: 'scheduled-jobs', label: '예약 작업', path: '/automation/scheduled-jobs' },
       ] },
-      { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows', icon: 'folder', tabs: [
+      { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows', icon: 'folder', paid: true, tabs: [
         { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows' },
         { key: 'notification-automation', label: '알림 자동화', path: '/automation/notifications' },
         { key: 'copy-automation', label: '광고 문구 자동 생성', path: '/automation/ad-copy' },
       ] },
-      { key: 'automation-history', label: '실행 기록', path: '/automation/execution-logs', icon: 'history' },
+      { key: 'automation-history', label: '실행 기록', path: '/automation/execution-logs', icon: 'history', paid: true },
     ],
   },
   {
@@ -271,6 +275,16 @@ export function findUniverseMenuLocation(pathname: string): MenuLocation | null 
     }
   }
   return best;
+}
+
+/** 유료(자동화) 메뉴의 화면 주소 목록(메뉴와 그 탭). 잠긴 계정이 주소로 들어와도 안내를 보여줍니다. */
+const PAID_MENU_PATHS: string[] = universeMenuGroups.flatMap(group => group.items
+  .filter(item => item.paid)
+  .flatMap(item => [item.path, ...(item.tabs ?? []).map(tab => tab.path)]));
+
+/** 이 주소가 유료(자동화) 메뉴 화면인지 */
+export function isPaidMenuPath(pathname: string): boolean {
+  return PAID_MENU_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`));
 }
 
 /** 지금 화면 상단에 보여줄 탭입니다(합쳐진 메뉴의 화면일 때만). */
