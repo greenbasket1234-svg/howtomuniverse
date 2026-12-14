@@ -12,6 +12,7 @@ import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
+import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
@@ -3023,6 +3024,8 @@ function deriveEntitlementsFromPlan(entitlements) {
     adCreationsPerMonth: adCreation?.limit ?? null,
     aiCreditsPerMonth: aiContent?.limit ?? null,
     blogIntegrations: blogIntegration?.limit ?? null,
+    // 자동화(AI 추천·조치·자동화 규칙) - 상품에 'automation'이 켜져 있을 때만(유료)
+    automationEnabled: Boolean(find('automation')?.enabled),
   };
 }
 async function ensureAdvertiserSubscription(tenantId, advertiserId) {
@@ -5812,6 +5815,75 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     // ── 사용량 기록/조회 (구독 한도 집계의 유일한 원본) ───────────────────
     // ── AI 자동화 - 서버 저장, 팀 전체 공유. 실제 예약 실행은 scheduleAutomationRules()가
     // 담당합니다(이 블록은 규칙 등록·조회·수동 실행·이력 조회만 담당). ────────────────
+    // ── 광고 운영 > AI 추천·조치 ─────────────────────────────────────────
+    // 계정 전체 OFF 추천(DB 성과만 읽음), 확인한 대상 끄기, 처리 기록.
+    if (pathname.startsWith('/api/ai-actions/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (await denyUnlessAutomationPlan(res, requester)) return true;
+      const tenantId = await getCurrentTenantId();
+      const scope = aiActionAdvertiserScope(requester);
+
+      if (req.method === 'POST' && pathname === '/api/ai-actions/recommendations') {
+        const body = await readJson(req);
+        let advertiserIds = scope;
+        const only = cleanText(body.advertiserId || '', 120);
+        if (only) {
+          if (!canAccessAdvertiser(requester, only)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+          advertiserIds = [only];
+        }
+        try {
+          const result = await loadAiActionRecommendations({ tenantId, advertiserIds, thresholds: body.thresholds });
+          return sendJson(res, 200, { ...result, items: result.items.slice(0, 500), total: result.items.length });
+        } catch (error) {
+          console.error('[AI 추천·조치] 추천 계산 실패:', error?.message || error);
+          return sendJson(res, 500, { error: '추천을 계산하지 못했습니다. 잠시 후 다시 시도해 주세요.' });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai-actions/off') {
+        if (denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
+        if (requester.status && requester.status !== 'active') return sendJson(res, 403, { error: '비활성 계정은 광고를 끌 수 없습니다.' });
+        const body = await readJson(req);
+        const raw = Array.isArray(body.items) ? body.items.slice(0, 30) : [];
+        if (!raw.length) return sendJson(res, 400, { error: '끌 대상을 골라 주세요.' });
+        const actor = requester.name || requester.email || null;
+        const results = [];
+        for (const r of raw) {
+          const item = {
+            unit: ['campaign', 'adset', 'creative'].includes(r?.unit) ? r.unit : '',
+            id: cleanText(r?.id || '', 120), channel: cleanText(r?.channel || '', 20), name: cleanText(r?.name || '', 300),
+            campaignName: cleanText(r?.campaignName || '', 300), signals: Array.isArray(r?.signals) ? r.signals.slice(0, 6).map(sg => ({ label: cleanText(sg?.label || '', 40) })) : [],
+            metrics: { spend: Number(r?.metrics?.spend) || 0 },
+          };
+          let advertiserId = cleanText(r?.advertiserId || '', 120);
+          if (!item.unit || !item.id || !item.channel || !advertiserId) { results.push({ id: item.id, ok: false, error: '대상 정보가 부족합니다.' }); continue; }
+          advertiserId = await resolveCampaignAdvertiserId(requester, advertiserId, item.channel);
+          if (!advertiserId) { results.push({ id: item.id, ok: false, error: CAMPAIGN_ACCESS_DENIED }); continue; }
+          item.advertiserId = advertiserId;
+          try {
+            await turnOffAiActionTarget({ tenantId, item, trigger: 'manual', actor });
+            await recordAiActionRun({ tenantId, item, status: 'success', actor });
+            results.push({ id: item.id, unit: item.unit, ok: true });
+          } catch (error) {
+            const message = error?.message || '끄지 못했습니다.';
+            await recordAiActionRun({ tenantId, item, status: 'failed', error: message, actor });
+            results.push({ id: item.id, unit: item.unit, ok: false, error: message });
+          }
+        }
+        return sendJson(res, 200, { results, okCount: results.filter(r => r.ok).length });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/ai-actions/history') {
+        const clauses = [`tenant_id=$1`, `(rule_type = $2 OR rule_type = 'performance')`]; const params = [tenantId, AI_ACTION_RUN_TYPE];
+        if (scope !== null) { params.push(scope); clauses.push(`advertiser_id::text = ANY($${params.length}::text[])`); }
+        const rows = await pgPool.query(`SELECT * FROM automation_runs WHERE ${clauses.join(' AND ')} ORDER BY started_at DESC LIMIT 200`, params);
+        return sendJson(res, 200, { items: rows.rows });
+      }
+      return sendJson(res, 404, { error: '알 수 없는 요청입니다.' });
+    }
+
     if (pathname.startsWith('/api/automation/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
@@ -5830,33 +5902,44 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method === 'POST' && pathname === '/api/automation/rules') {
         const body = await readJson(req);
         const type = cleanText(body.type || '', 20);
-        if (!['report', 'ad-copy', 'notification', 'workflow', 'campaign'].includes(type)) return sendJson(res, 400, { error: 'type은 report, ad-copy, notification, workflow, campaign 중 하나여야 합니다.' });
+        if (!['report', 'ad-copy', 'notification', 'workflow', 'campaign', 'performance'].includes(type)) return sendJson(res, 400, { error: 'type은 report, ad-copy, notification, workflow, campaign, performance 중 하나여야 합니다.' });
         // 자동화 규칙 등록은 automation.manage 권한이 필요합니다.
         if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
-        // 캠페인 ON/OFF 자동화는 직접 변경과 동일한 campaign.edit 권한까지 요구합니다.
-        if (type === 'campaign' && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
-        const advertiserId = cleanText(body.advertiserId || '', 120) || null;
+        // 광고주 계정은 구독에 자동화가 켜져 있어야(유료) 규칙을 만들 수 있습니다.
+        if (await denyUnlessAutomationPlan(res, requester)) return true;
+        let config = body.config || {};
+        if (type === 'performance') config = { ...normalizePerformanceConfig(config), createdBy: { userId: requester.id || null, advertiserAccount: Boolean(requester.isAdvertiserAccount) } };
+        // 캠페인 ON/OFF 자동화(성과 규칙의 자동 끄기 포함)는 직접 변경과 동일한 campaign.edit 권한까지 요구합니다.
+        if ((type === 'campaign' || (type === 'performance' && config.action === 'off')) && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
+        let advertiserId = cleanText(body.advertiserId || '', 120) || null;
         if (advertiserId && !canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        // 광고주 계정·담당 광고주가 정해진 팀원의 성과 규칙은 반드시 광고주 하나에 묶습니다(전체 대상 규칙 방지).
+        if (type === 'performance' && !advertiserId && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
         const name = cleanText(body.name || '', 200);
         if (!name) return sendJson(res, 400, { error: '규칙 이름을 입력하세요.' });
         const insert = await pgPool.query(
           `INSERT INTO automation_rules (tenant_id, type, advertiser_id, name, config, enabled) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-          [tenantId, type, advertiserId, name, JSON.stringify(body.config || {}), body.enabled !== false]
+          [tenantId, type, advertiserId, name, JSON.stringify(config), body.enabled !== false]
         );
         return sendJson(res, 201, insert.rows[0]);
       }
       const ruleMatch = pathname.match(/^\/api\/automation\/rules\/([^/]+)$/);
       if (ruleMatch && req.method === 'PATCH') {
         const id = ruleMatch[1]; const body = await readJson(req);
-        const cur = await pgPool.query('SELECT advertiser_id, type FROM automation_rules WHERE tenant_id=$1 AND id=$2', [tenantId, id]);
+        const cur = await pgPool.query('SELECT advertiser_id, type, config FROM automation_rules WHERE tenant_id=$1 AND id=$2', [tenantId, id]);
         if (!cur.rows.length) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
         // advertiser_id가 NULL인 공용 규칙 수정도 automation.manage가 필요합니다.
         if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
-        if (cur.rows[0].type === 'campaign' && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
+        if (await denyUnlessAutomationPlan(res, requester)) return true;
+        let nextConfig = body.config;
+        if (cur.rows[0].type === 'performance' && nextConfig !== undefined) nextConfig = { ...normalizePerformanceConfig(nextConfig), createdBy: cur.rows[0].config?.createdBy || { userId: requester.id || null, advertiserAccount: Boolean(requester.isAdvertiserAccount) } };
+        const offRule = cur.rows[0].type === 'performance' && ((nextConfig ?? cur.rows[0].config)?.action === 'off');
+        if ((cur.rows[0].type === 'campaign' || offRule) && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         if (cur.rows[0].advertiser_id && !canAccessAdvertiser(requester, cur.rows[0].advertiser_id)) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
+        if (!cur.rows[0].advertiser_id && cur.rows[0].type === 'performance' && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
         const sets = ['updated_at=now()']; const params = [];
         if (body.name !== undefined) { params.push(cleanText(body.name, 200)); sets.push(`name=$${params.length}`); }
-        if (body.config !== undefined) { params.push(JSON.stringify(body.config)); sets.push(`config=$${params.length}`); }
+        if (nextConfig !== undefined) { params.push(JSON.stringify(nextConfig)); sets.push(`config=$${params.length}`); }
         if (body.enabled !== undefined) { params.push(Boolean(body.enabled)); sets.push(`enabled=$${params.length}`); }
         params.push(tenantId, id);
         const updated = await pgPool.query(`UPDATE automation_rules SET ${sets.join(', ')} WHERE tenant_id=$${params.length - 1} AND id=$${params.length} RETURNING *`, params);
@@ -5869,6 +5952,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
         if (cur.rows[0].type === 'campaign' && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         if (cur.rows[0].advertiser_id && !canAccessAdvertiser(requester, cur.rows[0].advertiser_id)) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
+        if (!cur.rows[0].advertiser_id && cur.rows[0].type === 'performance' && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
         await pgPool.query('DELETE FROM automation_rules WHERE tenant_id=$1 AND id=$2', [tenantId, id]);
         return sendJson(res, 200, { ok: true });
       }
@@ -5879,8 +5963,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (!rule.rows.length) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
         // 수동 실행도 등록·수정과 동일한 권한 검사를 적용합니다(자동화 우회 방지).
         if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
-        if (rule.rows[0].type === 'campaign' && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
+        if (await denyUnlessAutomationPlan(res, requester)) return true;
+        if ((rule.rows[0].type === 'campaign' || (rule.rows[0].type === 'performance' && rule.rows[0].config?.action === 'off')) && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         if (rule.rows[0].advertiser_id && !canAccessAdvertiser(requester, rule.rows[0].advertiser_id)) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
+        if (!rule.rows[0].advertiser_id && rule.rows[0].type === 'performance' && aiActionAdvertiserScope(requester) !== null) return sendJson(res, 404, { error: '규칙을 찾을 수 없습니다.' });
         // 계정 정지 후에도 수동 실행이 가능한 문제를 막습니다.
         if (requester.status && requester.status !== 'active') return sendJson(res, 403, { error: '비활성 계정은 자동화를 실행할 수 없습니다.' });
         try {
@@ -7472,6 +7558,8 @@ async function runAutomationRule(rule, trigger, meta = null) {
       result = await runNotificationAutomationRule(rule);
     } else if (rule.type === 'campaign') {
       result = await runCampaignAutomationRule(rule);
+    } else if (rule.type === 'performance') {
+      result = await runPerformanceAutomationRule(rule);
     } else if (rule.type === 'report') {
       // 보고서 자동 생성의 서버 사이드 계산 로직은 다음 단계에서 완성됩니다 - 지금은
       // 안전하게 "아직 지원 예정"으로 실패 처리하고, 화면에서 수동 생성은 그대로 가능합니다.
@@ -7608,6 +7696,142 @@ async function recordSkippedCampaignRule(rule, message) {
   await pgPool.query(`UPDATE automation_rules SET last_run_at=now() WHERE id=$1`, [rule.id]);
 }
 
+
+/* ========================================================================
+   광고 운영 > AI 추천·조치
+   -----------------------------------------------------------------------
+   계정 전체(캠페인·세트·소재)를 DB 성과로 훑어 끄는 걸 검토할 대상을 고르고(lib/aiActions.mjs),
+   사람이 확인한 대상만 끄거나, 성과 규칙(type='performance')이 매일 정해진 시각에 알림/끄기를 합니다.
+   광고주 계정은 구독 기능 권한 automationEnabled(유료)가 켜져 있어야 씁니다.
+   ======================================================================== */
+const AI_ACTION_RUN_TYPE = 'ai_action';
+const AUTOMATION_PLAN_REQUIRED = '자동화(AI 추천·조치, 자동화 규칙)는 유료 플랜에서 쓸 수 있어요. 담당자에게 문의해 주세요.';
+
+/** 한국 시간 기준 어제 날짜 - 오늘은 아직 쌓이는 중이라 추천 계산에서 뺍니다. */
+function kstYesterdayDate(now = new Date()) {
+  const kst = new Date(now.getTime() + 9 * 3600000);
+  return addDays(kst.toISOString().slice(0, 10), -1);
+}
+
+/** 요청자가 볼 수 있는 광고주 범위: null = 전체, 배열 = 그 광고주만 */
+function aiActionAdvertiserScope(requester) {
+  if (!requester) return [];
+  if (requester.isOwner) return null;
+  if (requester.advertiserIds === null && !requester.isAdvertiserAccount) return null;
+  return Array.isArray(requester.advertiserIds) ? requester.advertiserIds.map(String) : [];
+}
+
+/** 광고주 계정이면 구독 기능 권한(automationEnabled)을 확인합니다. 막혔으면 true(응답 보냄). */
+async function denyUnlessAutomationPlan(res, requester) {
+  if (!requester?.isAdvertiserAccount) return false;
+  const advertiserId = Array.isArray(requester.advertiserIds) && requester.advertiserIds.length === 1 ? requester.advertiserIds[0] : null;
+  let allowed = false;
+  if (advertiserId && pgPool) {
+    try {
+      const sub = await pgPool.query('SELECT entitlements, status FROM advertiser_subscriptions WHERE advertiser_id = $1', [advertiserId]);
+      const row = sub.rows[0];
+      allowed = Boolean(row && row.status !== 'cancelled' && row.status !== 'paused' && automationAllowedFor(row.entitlements));
+    } catch (error) {
+      console.error('[AI 추천·조치] 구독 확인 실패:', error?.message || error);
+    }
+  }
+  if (allowed) return false;
+  sendJson(res, 402, { error: AUTOMATION_PLAN_REQUIRED, code: 'automation_plan_required' });
+  return true;
+}
+
+/** 규칙을 만든 사람이 광고주 계정이면 실행 직전에 구독을 다시 확인합니다(해지 뒤 자동 실행 방지). */
+async function automationPlanStillActive(rule) {
+  const creator = rule.config?.createdBy;
+  if (!creator?.advertiserAccount) return true;
+  if (!rule.advertiser_id) return false;
+  const sub = await pgPool.query('SELECT entitlements, status FROM advertiser_subscriptions WHERE advertiser_id = $1', [rule.advertiser_id]);
+  const row = sub.rows[0];
+  return Boolean(row && row.status !== 'cancelled' && row.status !== 'paused' && automationAllowedFor(row.entitlements));
+}
+
+async function loadAiActionRecommendations({ tenantId, advertiserIds, thresholds, endDate }) {
+  const t = normalizeThresholds(thresholds);
+  const end = endDate || kstYesterdayDate();
+  const win = windowsFor(end, t.days);
+  const scope = advertiserIds === null || advertiserIds === undefined ? null : advertiserIds.map(String);
+  if (scope && !scope.length) return { items: [], period: { from: win.curFrom, to: win.curTo, compareFrom: win.prevFrom, compareTo: win.prevTo }, thresholds: t };
+  const [creative, campaign, status, names] = await Promise.all([
+    pgQueryWithRetry(AI_ACTIONS_CREATIVE_SQL, [tenantId, win.prevFrom, win.curTo, scope]),
+    pgQueryWithRetry(AI_ACTIONS_CAMPAIGN_SQL, [tenantId, win.prevFrom, win.curTo, scope]),
+    pgQueryWithRetry(AI_ACTIONS_STATUS_SQL, [tenantId, scope]),
+    pgQueryWithRetry(`SELECT id::text AS id, name FROM advertisers WHERE tenant_id=$1`, [tenantId]),
+  ]);
+  const advertiserNames = Object.fromEntries(names.rows.map(r => [r.id, r.name]));
+  return buildOffRecommendations({ creativeRows: creative.rows, campaignRows: campaign.rows, statusRows: status.rows, endDate: end, thresholds: t, advertiserNames });
+}
+
+const AI_UNIT_TARGET = { campaign: 'campaign', adset: 'adset', creative: 'creative' };
+const AI_UNIT_LABEL = { campaign: '캠페인', adset: '세트', creative: '소재' };
+
+/**
+ * 대상 하나를 매체에서 끄고 상태 표(ad_entity_status)에 남깁니다.
+ * 직접 끄기는 recordAiActionRun으로 하나씩, 성과 규칙은 규칙 실행 기록 하나에 모아 남깁니다.
+ */
+async function turnOffAiActionTarget({ tenantId, item, trigger, actor }) {
+  const targetType = AI_UNIT_TARGET[item.unit];
+  if (!targetType) throw Object.assign(new Error('알 수 없는 단위입니다.'), { status: 400 });
+  await toggleAdTargetStatus({ targetType, targetId: item.id, channel: item.channel, advertiserId: item.advertiserId, targetStatus: 'off' });
+  await upsertEntityStatuses(tenantId, item.advertiserId, item.channel, { [targetType]: [{ id: item.id, name: item.name, status: 'off' }] })
+    .catch(error => console.error('[AI 추천·조치] 상태 저장 실패:', error?.message || error));
+  return { ok: true, trigger, actor };
+}
+
+async function recordAiActionRun({ tenantId, item, status, error, actor }) {
+  await pgPool.query(
+    `INSERT INTO automation_runs (tenant_id, rule_id, rule_type, rule_name, advertiser_id, trigger, status, error, result, finished_at)
+     VALUES ($1,NULL,$2,$3,$4,'manual',$5,$6,$7,now())`,
+    [tenantId, AI_ACTION_RUN_TYPE, `${AI_UNIT_LABEL[item.unit] || ''} 끄기 · ${String(item.name || item.id).slice(0, 150)}`, item.advertiserId, status, error || null,
+      JSON.stringify({ action: 'off', unit: item.unit, id: item.id, channel: item.channel, name: item.name, campaignName: item.campaignName || '', signals: (item.signals || []).map(s => s.label || SIGNAL_LABEL[s.code] || s.code), spend: item.metrics?.spend ?? null, by: actor || null })]
+  ).catch(e => console.error('[AI 추천·조치] 실행 기록 실패:', e?.message || e));
+}
+
+/** 성과 규칙 실행: 조건에 맞는 대상을 알림으로 보내거나, 최대 N개까지 끕니다. */
+async function runPerformanceAutomationRule(rule) {
+  if (!(await automationPlanStillActive(rule))) {
+    throw Object.assign(new Error('이 광고주의 구독에 자동화가 꺼져 있어 실행하지 않았습니다.'), { status: 402 });
+  }
+  const cfg = normalizePerformanceConfig(rule.config || {});
+  const scope = rule.advertiser_id ? [String(rule.advertiser_id)] : null;
+  const rec = await loadAiActionRecommendations({ tenantId: rule.tenant_id, advertiserIds: scope, thresholds: cfg.thresholds });
+  const matched = matchPerformanceRule(rec.items, cfg);
+  const summary = matched.slice(0, 20).map(i => ({ unit: i.unit, id: i.id, channel: i.channel, name: i.name, advertiserId: i.advertiserId, advertiserName: i.advertiserName, signals: i.signals.map(s => s.label), spend: Math.round(i.metrics.spend) }));
+  if (!matched.length) return { matched: 0, period: rec.period, action: cfg.action };
+  if (cfg.action === 'notify') {
+    const lines = summary.slice(0, 10).map(i => `· ${AI_UNIT_LABEL[i.unit]} ${i.name} (${i.signals.join(', ')})`).join('\n');
+    await pgPool.query(
+      `INSERT INTO automation_notifications (tenant_id, rule_id, advertiser_id, title, message, recipient, channels) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [rule.tenant_id, rule.id, rule.advertiser_id, `[OFF 추천] ${rule.name} - ${matched.length}건`, `${rec.period.from}~${rec.period.to} 성과 기준으로 끄는 걸 검토할 대상입니다.\n${lines}`, 'admin', ['internal']]
+    );
+    return { matched: matched.length, action: 'notify', period: rec.period, items: summary };
+  }
+  const offs = []; const failures = [];
+  for (const item of matched.filter(i => i.canToggle).slice(0, cfg.maxOffPerRun)) {
+    try {
+      await turnOffAiActionTarget({ tenantId: rule.tenant_id, item, trigger: 'scheduled', actor: `규칙 ${rule.name}` });
+      offs.push({ unit: item.unit, id: item.id, channel: item.channel, name: item.name, signals: item.signals.map(s => s.label), spend: Math.round(item.metrics.spend) });
+    } catch (error) {
+      failures.push({ unit: item.unit, id: item.id, name: item.name, error: error?.message || String(error) });
+    }
+  }
+  if (offs.length || failures.length) {
+    await pgPool.query(
+      `INSERT INTO automation_notifications (tenant_id, rule_id, advertiser_id, title, message, recipient, channels) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [rule.tenant_id, rule.id, rule.advertiser_id, `[자동 OFF] ${rule.name} - ${offs.length}건 끔${failures.length ? `, ${failures.length}건 실패` : ''}`,
+        [...offs.map(i => `· 끔: ${AI_UNIT_LABEL[i.unit]} ${i.name} (${i.signals.join(', ')})`), ...failures.map(f => `· 실패: ${AI_UNIT_LABEL[f.unit]} ${f.name} - ${f.error}`)].join('\n'), 'admin', ['internal']]
+    ).catch(e => console.error('[AI 추천·조치] 알림 기록 실패:', e?.message || e));
+  }
+  if (failures.length && !offs.length) {
+    throw Object.assign(new Error(`끄기에 모두 실패했습니다: ${failures.map(f => `${f.name} - ${f.error}`).join(' / ').slice(0, 900)}`), { status: 502 });
+  }
+  return { matched: matched.length, action: 'off', period: rec.period, turnedOff: offs, failures };
+}
+
 function scheduleAutomationRules() {
   setInterval(async () => {
     if (!pgPool) return;
@@ -7624,7 +7848,7 @@ function scheduleAutomationRules() {
       // 정기 실행: enabled=true인 규칙만 조회하되, 해당 테넌트가 활성 상태인지도 확인합니다.
       // 직원 권한 회수·계정 정지 후에도 정기 실행이 계속되지 않도록, 규칙별 소유 광고주의
       // 상태를 실행 직전에 재확인합니다(광고주 계정이 정지됐으면 건너뜁니다).
-      const rules = await pgPool.query(`SELECT * FROM automation_rules WHERE enabled = true AND type IN ('ad-copy','notification','campaign')`);
+      const rules = await pgPool.query(`SELECT * FROM automation_rules WHERE enabled = true AND type IN ('ad-copy','notification','campaign','performance')`);
       for (const rule of rules.rows) {
         if (lastAutomationRunKeys.get(rule.id) === dateKey) continue; // 이 분에 이미 처리함
         const cfg = rule.config || {};
@@ -7636,6 +7860,14 @@ function scheduleAutomationRules() {
         } else if (rule.type === 'notification') {
           // 알림 조건은 예약 시각이 아니라 "주기적으로 계속 감시"하는 성격이라, 정각(0분)마다 재확인합니다.
           if (minute === 0) due = true;
+        } else if (rule.type === 'performance') {
+          // 성과 규칙(AI 추천·조치): 매일 정한 시각 이후 그날 아직 안 돌았으면 실행합니다(늦게라도 그날 안에 한 번).
+          const decision = performanceRuleDue(rule, nowDate);
+          if (!decision.due) continue;
+          const occurrenceKey = `performance@${decision.at.toISOString()}`;
+          if (lastAutomationRunKeys.get(rule.id) === occurrenceKey) continue;
+          lastAutomationRunKeys.set(rule.id, occurrenceKey);
+          due = true;
         } else if (rule.type === 'campaign') {
           // 캠페인/소재 ON/OFF는 once/daily/weekly/monthly 중 하나입니다. 정확히 그 1분에만 실행하면
           // 서버 재시작·DB 대기 등으로 그 1분을 놓쳤을 때 영영 실행되지 않으므로(2026-12-11 실제 발생),
@@ -7657,7 +7889,7 @@ function scheduleAutomationRules() {
           due = true;
         }
         if (!due) continue;
-        if (rule.type !== 'campaign') lastAutomationRunKeys.set(rule.id, dateKey);
+        if (rule.type !== 'campaign' && rule.type !== 'performance') lastAutomationRunKeys.set(rule.id, dateKey);
         // 광고주가 삭제됐으면 정기 실행을 건너뜁니다(삭제 후 잔존 실행 방지).
         // advertisers 테이블엔 status 칸이 없습니다. 예전엔 없는 칸을 조회해 쿼리가 늘 실패했고,
         // 그 실패를 "광고주 없음"으로 처리해 광고주가 연결된 예약이 전부 조용히 건너뛰어졌습니다(2026-12-11 확인).
@@ -7667,7 +7899,7 @@ function scheduleAutomationRules() {
           try {
             advCheck = await pgPool.query(`SELECT id FROM advertisers WHERE id=$1 AND tenant_id=$2`, [rule.advertiser_id, rule.tenant_id]);
           } catch (error) {
-            if (rule.type === 'campaign') lastAutomationRunKeys.delete(rule.id);
+            if (rule.type === 'campaign' || rule.type === 'performance') lastAutomationRunKeys.delete(rule.id);
             console.error(`[AI 자동화] 광고주 확인 실패 - 다음 확인 때 다시 시도(${rule.id}):`, error?.message || error);
             continue;
           }
@@ -7683,7 +7915,7 @@ function scheduleAutomationRules() {
         runAutomationRule(rule, 'scheduled', campaignMeta).catch(error => {
           // 캠페인 예약은 실행 기록조차 못 남긴 실패(예: DB 연결 대기 시간 초과)면 다음 확인 때 다시 시도합니다.
           // 매체 API 실패처럼 실행 기록이 남은 경우엔 last_run_at이 갱신돼 다시 실행하지 않습니다.
-          if (rule.type === 'campaign') lastAutomationRunKeys.delete(rule.id);
+          if (rule.type === 'campaign' || rule.type === 'performance') lastAutomationRunKeys.delete(rule.id);
           console.error(`[AI 자동화] 규칙 실행 실패(${rule.id}):`, error?.message || error);
         });
       }

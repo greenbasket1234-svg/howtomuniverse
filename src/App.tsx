@@ -15,6 +15,7 @@ import { NaverKeywordReportPage } from './pages/NaverKeywordReportPage';
 import { MetaCreativeReportPage } from './pages/MetaCreativeReportPage';
 import { KeywordAnalysisBrandListPage, KeywordAnalysisPage } from './pages/KeywordAnalysisPage';
 import { CreativeFatiguePage } from './pages/CreativeFatiguePage';
+import { AiActionCenterPage } from './pages/AiActionCenterPage';
 import { CreativeReuploadPage } from './pages/CreativeReuploadPage';
 import { CreativeLibraryPage } from './pages/CreativeLibraryPage';
 import { CreativeDetailPage } from './pages/CreativeDetailPage';
@@ -113,7 +114,7 @@ export default function App(){
     <Route path="search-ads/google" element={<GoogleSearchAdBrandListPage/>}/><Route path="search-ads/google/:brandId" element={<GoogleSearchAdDetailPage/>}/>
     <Route path="search-ads/daangn" element={<DaangnSearchAdBrandListPage/>}/><Route path="search-ads/daangn/:brandId" element={<DaangnSearchAdDetailPage/>}/>
     <Route path="search-ads/kakao" element={<KakaoSearchAdBrandListPage/>}/><Route path="search-ads/kakao/:brandId" element={<KakaoSearchAdDetailPage/>}/>
-    <Route path="campaigns" element={<CampaignManagementPage/>}/><Route path="advertisers/subscription" element={<AdvertiserSubscriptionsPage/>}/><Route path="advertisers/dashboard" element={<AdvertiserWorkspaceDashboardPage/>}/><Route path="advertisers/contacts" element={<AdvertiserContactsPage/>}/><Route path="advertisers/permissions" element={<AdvertiserPermissionsPage/>}/><Route path="advertisers/approvals" element={<AdvertiserApprovalsPage/>}/><Route path="advertisers/shared-materials" element={<AdvertiserSharedMaterialsPage/>}/><Route path="advertisers/activity" element={<AdvertiserActivityPage/>}/><Route path="advertisers/portal-preview" element={<AdvertiserPortalPreviewPage/>}/><Route path="advertisers/portal-accounts" element={<AdvertiserAccountsAdminPage/>}/>
+    <Route path="campaigns" element={<CampaignManagementPage/>}/><Route path="ai-actions" element={<AiActionCenterPage tab="today"/>}/><Route path="ai-actions/rules" element={<AiActionCenterPage tab="rules"/>}/><Route path="ai-actions/history" element={<AiActionCenterPage tab="history"/>}/><Route path="advertisers/subscription" element={<AdvertiserSubscriptionsPage/>}/><Route path="advertisers/dashboard" element={<AdvertiserWorkspaceDashboardPage/>}/><Route path="advertisers/contacts" element={<AdvertiserContactsPage/>}/><Route path="advertisers/permissions" element={<AdvertiserPermissionsPage/>}/><Route path="advertisers/approvals" element={<AdvertiserApprovalsPage/>}/><Route path="advertisers/shared-materials" element={<AdvertiserSharedMaterialsPage/>}/><Route path="advertisers/activity" element={<AdvertiserActivityPage/>}/><Route path="advertisers/portal-preview" element={<AdvertiserPortalPreviewPage/>}/><Route path="advertisers/portal-accounts" element={<AdvertiserAccountsAdminPage/>}/>
     <Route path="support" element={<SupportHubPage/>}/>
     <Route path="support/knowledge" element={<SupportKnowledgePage/>}/>
     <Route path="support/sales" element={<SupportSalesPage/>}/>

@@ -13,6 +13,8 @@ export type FeatureEntitlements = {
   blogIntegrations?: number | null;
   /** 광고주 계정 좌측 메뉴에 보여줄 메뉴 key 목록(관리자가 계약·구독 화면에서 고름). 없으면 구독 등급 기본 메뉴. */
   menuKeys?: string[] | null;
+  /** 광고 운영 > AI 추천·조치와 자동화 규칙 사용(유료). 광고주 계정은 true일 때만 쓸 수 있고, 내부 직원은 항상 씁니다. */
+  automationEnabled?: boolean;
 };
 
 export type AdvertiserSubscriptionRow = {

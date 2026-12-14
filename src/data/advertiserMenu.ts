@@ -16,6 +16,7 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'dashboard', label: '대시보드', path: '/dashboard', icon: 'dashboard', minTier: 1 },
       { key: 'kpi-goals', label: 'KPI 관리', path: '/kpi-goals', icon: 'target', minTier: 1 },
       { key: 'campaigns', label: '캠페인 관리', path: '/campaigns', icon: 'campaigns', minTier: 1 },
+      { key: 'ai-actions', label: 'AI 추천·조치', path: '/ai-actions', icon: 'automation-rules', minTier: 2 },
       { key: 'keywords', label: '키워드 관리', path: '/keywords', icon: 'keyword-analysis', minTier: 1 },
       { key: 'creatives', label: '소재 관리', path: '/creatives', icon: 'creative-library', minTier: 1 },
     ],

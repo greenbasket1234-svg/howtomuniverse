@@ -54,6 +54,11 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'media-analysis', label: '매체별', path: '/insights/media' },
         { key: 'advertiser-analysis', label: '광고주별', path: '/insights/advertisers' },
       ] },
+      { key: 'ai-actions', label: 'AI 추천·조치', path: '/ai-actions', icon: 'automation-rules', tabs: [
+        { key: 'ai-actions', label: '오늘의 추천', path: '/ai-actions' },
+        { key: 'ai-actions-rules', label: '성과 규칙', path: '/ai-actions/rules' },
+        { key: 'ai-actions-history', label: '처리 기록', path: '/ai-actions/history' },
+      ] },
       { key: 'campaigns', label: '매체별 광고 관리', path: '/campaigns', icon: 'campaigns', tabs: [
         { key: 'campaigns', label: '캠페인 전체', path: '/campaigns' },
         { key: 'meta-ads', label: '메타', path: '/meta-ads', prefixPath: '/meta-ads' },
