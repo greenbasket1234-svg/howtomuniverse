@@ -1,0 +1,64 @@
+import crypto from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import {
+  parseSpreadsheetId, normalizeSheetName, sheetColumnOptions, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range,
+  syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, DEFAULT_SHEET_NAME,
+} from '../../lib/metaLeadSheets.mjs';
+import { sheetColumnOptions as clientOptions } from '../utils/metaLeadsApi';
+
+const questions = [{ key: 'full_name', label: '이름', type: 'FULL_NAME' }, { key: 'phone_number', label: '연락처', type: 'PHONE' }];
+const ID = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-ab';
+
+describe('metaLeadSheets', () => {
+  it('시트 주소나 ID에서 ID만 꺼냄', () => {
+    expect(parseSpreadsheetId(`https://docs.google.com/spreadsheets/d/${ID}/edit#gid=0`)).toBe(ID);
+    expect(parseSpreadsheetId(ID)).toBe(ID);
+    expect(parseSpreadsheetId('https://example.com/x')).toBeNull();
+    expect(parseSpreadsheetId('')).toBeNull();
+  });
+  it('탭 이름 정리', () => {
+    expect(normalizeSheetName('  ')).toBe(DEFAULT_SHEET_NAME);
+    expect(normalizeSheetName('리드/DB:1')).toBe('리드DB1');
+  });
+  it('서버와 화면의 열 목록이 같음', () => {
+    expect(clientOptions(questions)).toEqual(sheetColumnOptions(questions));
+  });
+  it('양식에 없는 열은 빼고 중복은 한 번만', () => {
+    expect(normalizeSheetColumns(['created', 'q:phone_number', 'q:nope', 'created', 'evil'], questions)).toEqual(['created', 'q:phone_number']);
+  });
+  it('제목 줄과 행', () => {
+    const cols = ['created', 'q:full_name', 'q:phone_number', 'organic', 'platform'];
+    expect(sheetHeader(cols, questions)).toEqual(['접수 시각', '이름', '연락처', '유입', '플랫폼']);
+    const lead = { id: '9', createdTime: '2026-12-14T01:02:03+0000', answers: { full_name: '홍길동', phone_number: '+821012345678' }, isOrganic: false, platform: 'ig' };
+    expect(leadSheetRow(lead, cols)).toEqual(['2026-12-14 10:02:03', '홍길동', '+821012345678', '광고', '인스타그램']);
+  });
+  it('범위 표기에서 작은따옴표를 두 번 씀', () => {
+    expect(a1Range("Kim's", 'A1')).toBe("'Kim''s'!A1");
+  });
+  it('읽을 기간: 처음엔 시작일부터, 다음엔 마지막 보낸 날 3일 전부터', () => {
+    const now = Date.parse('2026-12-20T03:00:00Z');
+    expect(syncWindow('2026-12-01', null, now)).toEqual({ from: '2026-12-01', to: '2026-12-20' });
+    expect(syncWindow('2026-12-01', '2026-12-19T03:00:00Z', now)).toEqual({ from: '2026-12-16', to: '2026-12-20' });
+    expect(syncWindow('2026-12-18', '2026-12-19T03:00:00Z', now)).toEqual({ from: '2026-12-18', to: '2026-12-20' });
+  });
+  it('보낸 리드는 빼고 오래된 것부터', () => {
+    const leads = [{ id: '3', createdTime: '2026-12-03' }, { id: '1', createdTime: '2026-12-01' }, { id: '2', createdTime: '2026-12-02' }];
+    expect(newLeadsInOrder(leads, new Set(['2'])).map(l => l.id)).toEqual(['1', '3']);
+  });
+  it('서비스 계정 읽기와 서명', () => {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const sa = serviceAccountFromEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: JSON.stringify({ client_email: 'bot@p.iam.gserviceaccount.com', private_key: pem }) });
+    expect(sa?.clientEmail).toBe('bot@p.iam.gserviceaccount.com');
+    expect(serviceAccountFromEnv({})).toBeNull();
+    expect(serviceAccountFromEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: '{bad' })).toBeNull();
+    const jwt = serviceAccountJwt(sa!, 1000);
+    const [h, c, sig] = jwt.split('.');
+    const claims = JSON.parse(Buffer.from(c, 'base64url').toString());
+    expect(claims).toMatchObject({ iss: 'bot@p.iam.gserviceaccount.com', scope: 'https://www.googleapis.com/auth/spreadsheets', exp: 4600 });
+    expect(crypto.verify('RSA-SHA256', Buffer.from(`${h}.${c}`), publicKey, Buffer.from(sig, 'base64url'))).toBe(true);
+  });
+  it('권한 오류는 공유하라고 안내', () => {
+    expect(sheetErrorMessage(403, 'x', 'bot@p')).toContain('bot@p');
+  });
+});

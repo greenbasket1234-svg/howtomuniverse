@@ -15,7 +15,8 @@ import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCamp
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL } from './lib/naverBidding.mjs';
-import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
+import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
+import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate } from './lib/metaLeadSheets.mjs';
 import XLSX from 'xlsx';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
@@ -1265,6 +1266,171 @@ async function metaLeadsAccessDenied(requester, advertiserId) {
   }
   if (!hasPermission(requester, 'ads.view')) return { status: 403, error: '잠재고객 정보를 볼 권한이 없습니다(광고 보기 권한 필요).' };
   return null;
+}
+
+// ============================================================
+// 메타 잠재고객 → 광고주 구글 시트 누적
+// ------------------------------------------------------------
+// 양식마다 광고주 시트(탭)를 정해 두면, 새 리드만 시트 맨 아래에 붙입니다(매시 10·40분, '지금 보내기').
+// 시트에는 서비스 계정으로 씁니다. 광고주 시트를 그 계정 이메일에 편집자로 공유해야 합니다.
+// 리드 내용은 로그에 남기지 않고, 처리 기록에는 건수만 남깁니다. 보낸 리드는 리드 ID만 저장합니다.
+// ============================================================
+let googleSheetsTokenCache = null;
+function googleServiceAccount() { return serviceAccountFromEnv(process.env); }
+
+async function googleSheetsToken() {
+  const sa = googleServiceAccount();
+  if (!sa) throw Object.assign(new Error('구글 시트용 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 서버에 설정되지 않았습니다.'), { status: 0 });
+  if (googleSheetsTokenCache && googleSheetsTokenCache.email === sa.clientEmail && googleSheetsTokenCache.expiresAt > Date.now() + 60_000) return googleSheetsTokenCache.token;
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: serviceAccountJwt(sa) }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) throw Object.assign(new Error(`구글 인증 실패: ${data.error_description || data.error || res.status}`), { status: 0 });
+  googleSheetsTokenCache = { email: sa.clientEmail, token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 };
+  return data.access_token;
+}
+
+async function sheetsApi(method, pathAndQuery, body) {
+  const token = await googleSheetsToken();
+  const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${pathAndQuery}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const sa = googleServiceAccount();
+    throw Object.assign(new Error(sheetErrorMessage(res.status, data?.error?.message, sa?.clientEmail)), { status: res.status });
+  }
+  return data;
+}
+
+/** 시트 제목과 탭 목록 */
+async function sheetInfo(spreadsheetId) {
+  const data = await sheetsApi('GET', `${encodeURIComponent(spreadsheetId)}?fields=properties.title,sheets.properties.title`);
+  return { title: String(data?.properties?.title || ''), tabs: (data?.sheets || []).map(x => String(x?.properties?.title || '')) };
+}
+
+/** 탭이 없으면 만들고, 첫 줄(제목 줄)을 돌려줍니다. */
+async function prepareSheetTab(spreadsheetId, sheetName) {
+  const info = await sheetInfo(spreadsheetId);
+  if (!info.tabs.includes(sheetName)) {
+    await sheetsApi('POST', `${encodeURIComponent(spreadsheetId)}:batchUpdate`, { requests: [{ addSheet: { properties: { title: sheetName } } }] });
+  }
+  const first = await sheetsApi('GET', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(a1Range(sheetName, 'A1:ZZ2'))}`);
+  const values = Array.isArray(first?.values) ? first.values : [];
+  return { title: info.title, firstRow: (values[0] || []).map(v => String(v ?? '')), hasRows: values.length > 1 };
+}
+
+async function writeSheetHeader(spreadsheetId, sheetName, header) {
+  await sheetsApi('PUT', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(a1Range(sheetName, 'A1'))}?valueInputOption=RAW`, { values: [header] });
+}
+
+/** 모든 칸을 글자 그대로(RAW) 붙여 수식이 만들어지지 않습니다. */
+async function appendSheetRows(spreadsheetId, sheetName, rows) {
+  await sheetsApi('POST', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(a1Range(sheetName, 'A1'))}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: rows });
+}
+
+/** 설정을 고칠 수 있는 사람: 전체 광고주를 보는 팀원·관리자 중 광고주 관리 권한이 있는 사람(광고주 계정·광고주 1곳 팀원은 보기만). */
+function canManageLeadSheets(requester) {
+  return Boolean(requester && !requester.isAdvertiserAccount && aiActionAdvertiserScope(requester) === null && hasPermission(requester, 'advertisers.manage'));
+}
+
+function leadSheetSyncView(row) {
+  return {
+    id: String(row.id), formId: row.form_id, formName: row.form_name, spreadsheetId: row.spreadsheet_id, spreadsheetTitle: row.spreadsheet_title,
+    sheetName: row.sheet_name, columns: Array.isArray(row.columns) ? row.columns : [],
+    startDate: row.start_date instanceof Date ? row.start_date.toISOString().slice(0, 10) : String(row.start_date || '').slice(0, 10),
+    enabled: row.enabled, lastRunAt: row.last_run_at, lastTriedAt: row.updated_at, lastSent: row.last_sent, totalSent: row.total_sent, lastError: row.last_error || null,
+  };
+}
+
+const leadSheetSyncRunning = new Set();
+/**
+ * 시트 하나에 새 리드를 붙입니다. 이 광고주의 양식인지, 이 시트를 다른 광고주가 쓰지 않는지 매번 다시 확인합니다.
+ * @returns {Promise<{ sent: number, error: string | null }>}
+ */
+async function runMetaLeadSheetSync(row, trigger, actor = '') {
+  const id = String(row.id);
+  if (leadSheetSyncRunning.has(id)) return { sent: 0, error: '이미 보내는 중이에요.' };
+  leadSheetSyncRunning.add(id);
+  let sent = 0;
+  let error = null;
+  try {
+    const other = await pgPool.query('SELECT 1 FROM meta_lead_sheet_syncs WHERE spreadsheet_id=$1 AND advertiser_id<>$2 LIMIT 1', [row.spreadsheet_id, row.advertiser_id]);
+    if (other.rows.length) throw new Error('이 시트를 다른 광고주도 쓰고 있어 보내지 않았어요. 광고주마다 다른 시트를 써 주세요.');
+    const list = await metaLeadFormsForAdvertiser(row.tenant_id, row.advertiser_id);
+    const form = list.forms.find(f => f.id === row.form_id);
+    if (!form) throw new Error('이 광고주의 리드 양식을 찾지 못했어요(양식이 지워졌거나 권한이 바뀌었을 수 있어요).');
+    const columns = normalizeSheetColumns(row.columns, form.questions);
+    if (!columns.length) throw new Error('보낼 항목이 없어요.');
+    const win = syncWindow(row.start_date instanceof Date ? row.start_date.toISOString().slice(0, 10) : String(row.start_date).slice(0, 10), row.last_run_at);
+    const range = normalizeLeadRange(win.from, win.to);
+    if ('error' in range) throw new Error(range.error);
+    const { leads } = await metaFetchLeads(form, range);
+    const ids = leads.map(l => l.id).filter(Boolean);
+    const sentRes = ids.length ? await pgPool.query('SELECT lead_id FROM meta_lead_sheet_sent WHERE sync_id=$1 AND lead_id = ANY($2::text[])', [id, ids]) : { rows: [] };
+    const fresh = newLeadsInOrder(leads, new Set(sentRes.rows.map(r => r.lead_id)));
+    const tab = await prepareSheetTab(row.spreadsheet_id, row.sheet_name);
+    if (!tab.firstRow.some(v => v.trim())) await writeSheetHeader(row.spreadsheet_id, row.sheet_name, sheetHeader(columns, form.questions));
+    if (tab.title && tab.title !== row.spreadsheet_title) await pgPool.query('UPDATE meta_lead_sheet_syncs SET spreadsheet_title=$2 WHERE id=$1', [id, tab.title]);
+    for (let i = 0; i < fresh.length; i += 500) {
+      const part = fresh.slice(i, i + 500);
+      await appendSheetRows(row.spreadsheet_id, row.sheet_name, part.map(l => leadSheetRow(l, columns)));
+      await pgPool.query('INSERT INTO meta_lead_sheet_sent (sync_id, lead_id) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING', [id, part.map(l => l.id)]);
+      sent += part.length;
+    }
+  } catch (e) {
+    error = String(e?.message || e).slice(0, 300);
+  } finally {
+    leadSheetSyncRunning.delete(id);
+  }
+  await pgPool.query(
+    `UPDATE meta_lead_sheet_syncs SET last_run_at = CASE WHEN $3::text IS NULL THEN now() ELSE last_run_at END,
+       last_sent=$2, total_sent = total_sent + $2, last_error=$3, updated_at=now() WHERE id=$1`,
+    [id, sent, error]
+  ).catch(err => console.error('[메타 잠재고객 시트] 상태 저장 실패:', err?.message || err));
+  if (sent > 0 || trigger !== 'scheduled' || error) {
+    const adv = await pgPool.query('SELECT name FROM advertisers WHERE id=$1', [row.advertiser_id]).catch(() => ({ rows: [] }));
+    await addLog({
+      action: META_LEADS_SHEET_SYNC_ACTION, advertiserId: String(row.advertiser_id), advertiserName: adv.rows[0]?.name || '', channel: 'meta',
+      formId: row.form_id, formName: row.form_name, count: sent, trigger, ok: !error, actor,
+    });
+  }
+  if (error) console.error(`[메타 잠재고객 시트] 보내기 실패 sync=${id}:`, error);
+  else if (sent) console.log(`[메타 잠재고객 시트] sync=${id} ${sent}건 추가`);
+  return { sent, error };
+}
+
+let metaLeadSheetSyncAllRunning = false;
+async function runAllMetaLeadSheetSyncs() {
+  if (metaLeadSheetSyncAllRunning || !metaConfigured() || !googleServiceAccount()) return;
+  metaLeadSheetSyncAllRunning = true;
+  try {
+    const r = await pgPool.query('SELECT * FROM meta_lead_sheet_syncs WHERE enabled ORDER BY id');
+    for (const row of r.rows) await runMetaLeadSheetSync(row, 'scheduled');
+  } catch (error) {
+    console.error('[메타 잠재고객 시트] 자동 보내기 오류:', error?.message || error);
+  } finally {
+    metaLeadSheetSyncAllRunning = false;
+  }
+}
+
+let lastLeadSheetSyncKey = '';
+function scheduleMetaLeadSheetSync() {
+  setInterval(() => {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', hour: 'numeric', minute: 'numeric', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const get = (type) => parts.find(p => p.type === type)?.value;
+    const minute = Number(get('minute'));
+    const key = `${get('year')}-${get('month')}-${get('day')}-${get('hour')}-${minute}`;
+    if (!SHEET_SYNC_MINUTES.includes(minute) || lastLeadSheetSyncKey === key) return;
+    lastLeadSheetSyncKey = key;
+    runAllMetaLeadSheetSyncs().catch(error => console.error('[메타 잠재고객 시트] 처리되지 않은 오류:', error?.message || error));
+  }, 60_000);
+  console.log(`[메타 잠재고객 시트] 자동 보내기 시작 - 매시 ${SHEET_SYNC_MINUTES.join('·')}분에 새 리드를 시트에 붙입니다.`);
 }
 
 /** "운영 중만 보기"에서 쓰는 Meta effective_status 필터. 캠페인·광고세트 둘 다 받는 값만 넣습니다(없는 값을 넣으면 Meta가 요청을 거부함). */
@@ -4235,6 +4401,99 @@ async function handleApi(req, res, pathname) {
           id: row.id, createdAt: row.createdAt, actor: row.data?.actor || '', formName: row.data?.formName || '', rowCount: Number(row.data?.rowCount) || 0,
           format: row.data?.format || '', from: row.data?.from || '', to: row.data?.to || '',
         })));
+      }
+
+      // ---- 구글 시트로 누적 보내기 설정(이 광고주 것만) ----
+      if (pathname === '/api/meta-leads/sheet-syncs' || pathname.startsWith('/api/meta-leads/sheet-syncs/')) {
+        const canManage = canManageLeadSheets(requester);
+        const sa = googleServiceAccount();
+        const loadRow = async (syncId) => {
+          if (!/^\d+$/.test(String(syncId || ''))) return null;
+          const r = await pgPool.query('SELECT * FROM meta_lead_sheet_syncs WHERE id=$1 AND tenant_id=$2 AND advertiser_id::text=$3', [syncId, tenantId, advertiserId]);
+          return r.rows[0] || null;
+        };
+        if (req.method === 'GET' && pathname === '/api/meta-leads/sheet-syncs') {
+          const r = await pgPool.query('SELECT * FROM meta_lead_sheet_syncs WHERE tenant_id=$1 AND advertiser_id::text=$2 ORDER BY created_at', [tenantId, advertiserId]);
+          return sendJson(res, 200, { configured: Boolean(sa), serviceAccountEmail: canManage ? (sa?.clientEmail || '') : '', canManage, syncs: r.rows.map(leadSheetSyncView) });
+        }
+        if (!canManage) return sendJson(res, 403, { error: '시트 보내기 설정은 광고주 관리 권한이 있는 팀원만 바꿀 수 있어요.' });
+        if (req.method === 'POST' && pathname === '/api/meta-leads/sheet-syncs') {
+          if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+          const body = await readJson(req);
+          const formId = cleanText(body?.formId, 60);
+          if (!/^\d+$/.test(formId)) return sendJson(res, 400, { error: '양식을 골라 주세요.' });
+          const spreadsheetId = parseSpreadsheetId(body?.sheetUrl);
+          if (!spreadsheetId) return sendJson(res, 400, { error: '구글 시트 주소를 확인해 주세요.' });
+          const sheetName = normalizeSheetName(body?.sheetName);
+          const startDate = isKstDate(body?.startDate) ? body.startDate : kstToday();
+          let form;
+          try {
+            let list = await metaLeadFormsForAdvertiser(tenantId, advertiserId);
+            form = list.forms.find(f => f.id === formId);
+            if (!form) { list = await metaLeadFormsForAdvertiser(tenantId, advertiserId, { fresh: true }); form = list.forms.find(f => f.id === formId); }
+          } catch (error) {
+            return sendJson(res, 502, { error: '리드 양식을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.' });
+          }
+          if (!form) return sendJson(res, 404, { error: '이 광고주의 리드 양식이 아니에요.' });
+          const columns = normalizeSheetColumns(body?.columns, form.questions);
+          if (!columns.length) return sendJson(res, 400, { error: '시트에 보낼 항목을 하나 이상 골라 주세요.' });
+          // 개인정보라 한 시트는 한 광고주만 씁니다.
+          const other = await pgPool.query('SELECT 1 FROM meta_lead_sheet_syncs WHERE spreadsheet_id=$1 AND advertiser_id::text<>$2 LIMIT 1', [spreadsheetId, advertiserId]);
+          if (other.rows.length) return sendJson(res, 409, { error: '이 시트는 다른 광고주가 쓰고 있어요. 광고주마다 다른 시트를 써 주세요.' });
+          let tab;
+          try { tab = await prepareSheetTab(spreadsheetId, sheetName); }
+          catch (error) { return sendJson(res, 400, { error: error?.message || '시트를 열지 못했어요.' }); }
+          const prev = (await pgPool.query('SELECT columns, spreadsheet_id, sheet_name FROM meta_lead_sheet_syncs WHERE advertiser_id::text=$1 AND form_id=$2', [advertiserId, formId])).rows[0];
+          const header = sheetHeader(columns, form.questions);
+          // 이미 리드가 쌓인 탭에서 항목을 바꾸면 위아래 열이 어긋나니 새 탭을 쓰게 합니다.
+          const sameTab = prev && prev.spreadsheet_id === spreadsheetId && prev.sheet_name === sheetName;
+          if (sameTab && tab.hasRows && JSON.stringify(prev.columns || []) !== JSON.stringify(columns)) {
+            return sendJson(res, 409, { error: '이미 리드가 쌓인 탭이라 항목을 바꾸면 열이 어긋나요. 항목을 바꾸려면 새 탭 이름을 적어 주세요.' });
+          }
+          try {
+            const empty = !tab.firstRow.some(v => v.trim());
+            const prevHeader = prev && prev.spreadsheet_id === spreadsheetId && prev.sheet_name === sheetName ? sheetHeader(prev.columns || [], form.questions) : null;
+            // 제목 줄이 비어 있거나, 예전 설정의 제목 줄 그대로면 새 항목에 맞춰 바꿉니다(사람이 고친 제목 줄은 건드리지 않음).
+            if (empty || (prevHeader && prevHeader.join('\u0001') === tab.firstRow.join('\u0001'))) await writeSheetHeader(spreadsheetId, sheetName, header);
+          } catch (error) { return sendJson(res, 400, { error: error?.message || '시트 제목 줄을 쓰지 못했어요.' }); }
+          const actor = requester.name || requester.email || '';
+          const saved = await pgPool.query(
+            `INSERT INTO meta_lead_sheet_syncs (tenant_id, advertiser_id, form_id, form_name, spreadsheet_id, spreadsheet_title, sheet_name, columns, start_date, enabled, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,true,$10)
+             ON CONFLICT (advertiser_id, form_id) DO UPDATE SET form_name=EXCLUDED.form_name, spreadsheet_id=EXCLUDED.spreadsheet_id, spreadsheet_title=EXCLUDED.spreadsheet_title,
+               sheet_name=EXCLUDED.sheet_name, columns=EXCLUDED.columns, start_date=EXCLUDED.start_date, enabled=true, last_error=NULL, updated_at=now()
+             RETURNING *`,
+            [tenantId, advertiserId, formId, form.name, spreadsheetId, tab.title, sheetName, JSON.stringify(columns), startDate, actor]
+          );
+          // 시트나 탭을 바꾸면 새 시트에는 처음부터 다시 쌓습니다.
+          if (prev && (prev.spreadsheet_id !== spreadsheetId || prev.sheet_name !== sheetName)) {
+            await pgPool.query('DELETE FROM meta_lead_sheet_sent WHERE sync_id=$1', [saved.rows[0].id]);
+            await pgPool.query('UPDATE meta_lead_sheet_syncs SET last_run_at=NULL, total_sent=0, last_sent=0 WHERE id=$1', [saved.rows[0].id]);
+          }
+          const result = await runMetaLeadSheetSync((await loadRow(saved.rows[0].id)) || saved.rows[0], 'setup', actor);
+          return sendJson(res, 200, { sync: leadSheetSyncView(await loadRow(saved.rows[0].id)), result });
+        }
+        if (req.method === 'POST' && pathname === '/api/meta-leads/sheet-syncs/run') {
+          const row = await loadRow(qs.get('id'));
+          if (!row) return sendJson(res, 404, { error: '설정을 찾지 못했어요.' });
+          if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정이 아직 설정되지 않았어요.' });
+          const result = await runMetaLeadSheetSync(row, 'manual', requester.name || requester.email || '');
+          return sendJson(res, 200, { sync: leadSheetSyncView(await loadRow(row.id)), result });
+        }
+        if (req.method === 'POST' && pathname === '/api/meta-leads/sheet-syncs/enabled') {
+          const row = await loadRow(qs.get('id'));
+          if (!row) return sendJson(res, 404, { error: '설정을 찾지 못했어요.' });
+          const body = await readJson(req);
+          await pgPool.query('UPDATE meta_lead_sheet_syncs SET enabled=$2, updated_at=now() WHERE id=$1', [row.id, body?.enabled === true]);
+          return sendJson(res, 200, { sync: leadSheetSyncView(await loadRow(row.id)) });
+        }
+        if (req.method === 'DELETE' && pathname === '/api/meta-leads/sheet-syncs') {
+          const row = await loadRow(qs.get('id'));
+          if (!row) return sendJson(res, 404, { error: '설정을 찾지 못했어요.' });
+          await pgPool.query('DELETE FROM meta_lead_sheet_syncs WHERE id=$1', [row.id]);
+          return sendJson(res, 200, { ok: true });
+        }
+        return sendJson(res, 404, { error: '없는 요청입니다.' });
       }
 
       if (req.method === 'GET' && (pathname === '/api/meta-leads/leads' || pathname === '/api/meta-leads/export')) {
@@ -8519,6 +8778,7 @@ function scheduleAutoSync() {
 if (pgPool) scheduleAutoSync();
 if (pgPool) scheduleAutomationRules();
 if (pgPool) scheduleNaverBizmoneyCheck();
+if (pgPool) scheduleMetaLeadSheetSync();
 
 http.createServer(async (req,res)=>{
   let pathname;

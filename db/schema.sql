@@ -857,3 +857,37 @@ ALTER TABLE references_store ADD COLUMN IF NOT EXISTS hook_types TEXT[] NOT NULL
 -- 같은 경쟁사 소재를 여러 번 관찰할 때 "언제 처음 봤는지/최근까지도 노출 중인지"를 추적합니다.
 ALTER TABLE references_store ADD COLUMN IF NOT EXISTS first_seen_at TIMESTAMPTZ;
 ALTER TABLE references_store ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+
+-- ────────────────────────────────────────────────────────────
+-- 메타 잠재고객 → 광고주 구글 시트 누적 (광고 운영 > DB 데이터 > 메타 잠재고객)
+-- 양식마다 시트 하나. 보낸 리드는 리드 ID만 기억해서 다시 보내지 않습니다(리드 내용은 저장하지 않음).
+-- ────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS meta_lead_sheet_syncs (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  form_id TEXT NOT NULL,
+  form_name TEXT NOT NULL DEFAULT '',
+  spreadsheet_id TEXT NOT NULL,
+  spreadsheet_title TEXT NOT NULL DEFAULT '',
+  sheet_name TEXT NOT NULL,
+  columns JSONB NOT NULL DEFAULT '[]'::jsonb,
+  start_date DATE NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  last_run_at TIMESTAMPTZ,
+  last_sent INTEGER NOT NULL DEFAULT 0,
+  total_sent INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (advertiser_id, form_id)
+);
+CREATE INDEX IF NOT EXISTS meta_lead_sheet_syncs_sheet_idx ON meta_lead_sheet_syncs (spreadsheet_id);
+
+CREATE TABLE IF NOT EXISTS meta_lead_sheet_sent (
+  sync_id BIGINT NOT NULL REFERENCES meta_lead_sheet_syncs(id) ON DELETE CASCADE,
+  lead_id TEXT NOT NULL,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (sync_id, lead_id)
+);

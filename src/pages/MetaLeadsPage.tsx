@@ -5,6 +5,7 @@ import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useOwnAdvertiser } from '../hooks/useOwnAdvertiser';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { advertiserForFilter } from '../utils/advertiserMatch';
+import { MetaLeadSheetSyncCard } from '../components/MetaLeadSheetSyncCard';
 import { metaLeadsApi, type MetaLeadDownload, type MetaLeadForm, type MetaLeadsResponse, type MetaLeadsStatus } from '../utils/metaLeadsApi';
 
 /**
@@ -155,6 +156,8 @@ export function MetaLeadsPage() {
         {formErrors.length > 0 && <div className="db-settings-message bad" style={{ marginTop: 8 }}>Meta에서 일부를 읽지 못했어요: {formErrors.slice(0, 3).join(' / ')}</div>}
         {error && <div className="db-settings-message bad" style={{ marginTop: 8 }}>{error}</div>}
       </section>
+
+      <MetaLeadSheetSyncCard advertiserId={advertiserId} form={selectedForm} forms={forms} />
 
       {result && (
         <section className="card ops-card" style={{ padding: 0, marginBottom: 16 }}>
