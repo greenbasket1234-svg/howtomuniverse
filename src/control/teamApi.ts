@@ -15,6 +15,20 @@ export type TeamUserRow = {
   updated_at: string;
   role_ids: string[] | null;
   advertiser_ids: string[] | null;
+  invited_at?: string | null;
+  invite_expires_at?: string | null;
+  invited_by?: string | null;
+};
+
+/** 초대를 만들거나 다시 만들었을 때 돌아오는 값. invitePath는 이 순간에만 받을 수 있습니다. */
+export type InviteResult = {
+  id: string;
+  email: string;
+  invitePath: string;
+  expiresAt: string;
+  emailSent: boolean;
+  emailConfigured: boolean;
+  validDays: number;
 };
 
 export type PasswordResetRequest = {
@@ -39,6 +53,14 @@ export type AppRole = {
 
 export const teamApi = {
   listUsers: () => apiFetch<{ items: TeamUserRow[] }>('/users').then(r => r.items),
+  listUsersWithMeta: () => apiFetch<{ items: TeamUserRow[]; inviteMail?: boolean }>('/users'),
+  // 팀원 초대: 계정을 '초대됨'으로 만들고 1회용 초대 링크를 받습니다(메일 설정이 있으면 메일도 발송).
+  inviteUser: (input: { email: string; name: string; title?: string; roleIds: string[]; advertiserIds: string[] | null }) =>
+    apiFetch<InviteResult>('/users/invite', { method: 'POST', body: JSON.stringify(input) }),
+  reissueInvite: (id: string, sendEmail = false) =>
+    apiFetch<InviteResult>(`/users/${id}/invite-link`, { method: 'POST', body: JSON.stringify({ sendEmail }) }),
+  // 계정은 그대로 두고, 지금 로그인돼 있는 모든 기기에서 로그아웃시킵니다.
+  signOutUser: (id: string) => apiFetch<{ ok: true }>(`/users/${id}/sign-out`, { method: 'POST' }),
   createUser: (input: { email: string; name: string; initialPassword: string; title?: string; department?: string; roleIds?: string[]; advertiserIds?: string[] | null }) =>
     apiFetch<TeamUserRow>('/users', { method: 'POST', body: JSON.stringify(input) }),
   patchUser: (id: string, patch: Partial<{ name: string; title: string; department: string; status: string; newPassword: string; roleIds: string[]; advertiserIds: string[] | null }>) =>
@@ -76,4 +98,18 @@ async function publicPost<T>(path: string, body: unknown): Promise<T> {
 export const publicAuthApi = {
   signup: (input: { email: string; name: string; password: string }) => publicPost<{ ok: true; message: string }>('/auth/signup', input),
   requestPasswordReset: (email: string) => publicPost<{ ok: true; message: string }>('/auth/password-reset-request', { email }),
+  checkInvite: (token: string) => publicPost<{ email: string; name: string; companyName: string; expiresAt: string }>('/auth/invite/check', { token }),
+  acceptInvite: (input: { token: string; password: string; name?: string }) => publicPost<{ ok: true; email: string }>('/auth/invite/accept', input),
 };
+
+/** 초대 링크(/invite#t=토큰)에서 토큰을 꺼냅니다. */
+export function inviteTokenFromLocation(loc: { pathname: string; hash: string }): string | null {
+  if (!/^\/invite\/?$/.test(loc.pathname)) return null;
+  const m = /(?:^#|&)t=([A-Za-z0-9_-]{40,64})(?:&|$)/.exec(loc.hash || '');
+  return m ? m[1] : null;
+}
+
+/** 관리자 화면에서 복사할 전체 초대 링크. */
+export function fullInviteUrl(invitePath: string, origin = typeof window !== 'undefined' ? window.location.origin : ''): string {
+  return `${origin.replace(/\/+$/, '')}${invitePath}`;
+}

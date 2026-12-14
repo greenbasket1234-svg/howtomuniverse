@@ -182,7 +182,6 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'settings-team', label: '회사·팀원·권한', path: '/settings/control/company', icon: 'advertisers', tabs: [
         { key: 'settings-company', label: '회사 정보', path: '/settings/control/company' },
         { key: 'settings-team', label: '팀원 관리', path: '/settings/control/team' },
-        { key: 'admin-users', label: '사용자 관리', path: '/admin/users' },
         { key: 'admin-roles', label: '권한 묶음', path: '/admin/roles' },
         { key: 'admin-feature-permissions', label: '기능별 이용 권한', path: '/admin/feature-permissions' },
         { key: 'advertiser-permission', label: '광고주 기능 권한', path: '/advertisers/permissions' },

@@ -26,7 +26,8 @@ import {
 } from '../control/controlStore';
 import type { FeatureFlagState } from '../control/controlTypes';
 import { UNIVERSE_MAIN_MENU_LABELS } from '../data/universeMenu';
-import { teamApi, passwordResetApi, type AppRole, type TeamUserRow, type PasswordResetRequest } from '../control/teamApi';
+import { teamApi, type AppRole } from '../control/teamApi';
+import { TeamMembersPanel } from '../control/TeamMembersPanel';
 import { subscriptionApi, type SubscriptionPlanRow } from '../utils/subscriptionApi';
 import { ChangelogPanel } from './ChangelogPanel';
 import { runSave, toastSaved, toastSaveError } from '../utils/saveToast';
@@ -50,140 +51,33 @@ export function AdminControlDashboardPage(){
     automationApi.runs.list().then(rows=>setFailedCount(rows.filter(r=>r.status==='failed').length)).catch(()=>setFailedCount(0)); },[]);
   return <div className="ctrl-page"><PageHeader title="관리자 대시보드" description="HOWTOM 서비스의 사용자·광고주·구독·AI·자동화·저장공간·보안 상태를 관리합니다."/><div className="ctrl-toolbar"><DemoBadge/><BackendBadge/><span className="ctrl-muted">현재 수치는 프론트 저장 데이터 기준이며 실제 회원·결제·서버 세션 통계가 아닙니다.</span></div><div className="ctrl-kpi-grid admin"><ControlKpi label="프론트 사용자" value={`${users.length}명`}/><ControlKpi label="광고주" value={`${advertisers.length}곳`}/><ControlKpi label="구독 설정" value={subCount==null?'확인 중':`${subCount}건`} sub="결제 미연동"/><ControlKpi label="AI/콘텐츠 사용 이벤트" value={usageCount==null?'확인 중':`${usageCount}건`}/><ControlKpi label="자동화 규칙" value={jobCount==null?'확인 중':`${jobCount}개`}/><ControlKpi label="자동화 실패 기록" value={failedCount==null?'확인 중':`${failedCount}건`}/><ControlKpi label="자산" value={`${assets.length}개`}/><ControlKpi label="감사 이벤트" value={`${audits.length}건`}/></div><div className="ctrl-admin-grid">{ADMIN_SECTIONS.map(([key,label])=><Link key={key} className="card ctrl-admin-card" to={`/admin/${key}`}><strong>{label}</strong><span>{adminDescription(key)}</span><em>관리 →</em></Link>)}</div></div>
 }
-function adminDescription(key:AdminSectionKey){const map:Record<AdminSectionKey,string>={users:'사용자 프로필과 상태를 관리합니다.',advertisers:'서비스 이용 광고주 현황을 확인합니다.',roles:'역할별 권한 묶음을 편집합니다.','feature-permissions':'기능을 역할 기준으로 비교합니다.',plans:'상품과 entitlement 설계안을 관리합니다.',payments:'PG 연결 후 결제·환불을 조회합니다.','ai-usage':'광고주·기능별 사용량과 원가 기록을 확인합니다.',storage:'자산과 브라우저 저장량을 확인합니다.',executions:'전체 자동화 실행 기록을 조회합니다.',security:'접속·권한·공유 변경 감사 이벤트를 확인합니다.',notices:'내부/광고주 공지사항을 관리합니다.',menu:'메뉴 노출 정책을 관리합니다.','feature-flags':'Internal·Beta·Public 공개 단계를 관리합니다.',backup:'프론트 데이터를 백업·복원합니다.',system:'서비스 공통 운영값을 관리합니다.',changelog:'기능 추가·변경 내역을 날짜별로 확인합니다.'};return map[key]}
+function adminDescription(key:AdminSectionKey){const map:Record<AdminSectionKey,string>={users:'팀원 초대, 역할·담당 광고주 범위, 사용 중지를 관리합니다.',advertisers:'서비스 이용 광고주 현황을 확인합니다.',roles:'역할별 권한 묶음을 편집합니다.','feature-permissions':'기능을 역할 기준으로 비교합니다.',plans:'상품과 entitlement 설계안을 관리합니다.',payments:'PG 연결 후 결제·환불을 조회합니다.','ai-usage':'광고주·기능별 사용량과 원가 기록을 확인합니다.',storage:'자산과 브라우저 저장량을 확인합니다.',executions:'전체 자동화 실행 기록을 조회합니다.',security:'접속·권한·공유 변경 감사 이벤트를 확인합니다.',notices:'내부/광고주 공지사항을 관리합니다.',menu:'메뉴 노출 정책을 관리합니다.','feature-flags':'Internal·Beta·Public 공개 단계를 관리합니다.',backup:'프론트 데이터를 백업·복원합니다.',system:'서비스 공통 운영값을 관리합니다.',changelog:'기능 추가·변경 내역을 날짜별로 확인합니다.'};return map[key]}
 
 export function AdminControlPage(){
   useRevision();const {sectionKey}=useParams<{sectionKey:AdminSectionKey}>();const meta=ADMIN_SECTIONS.find(x=>x[0]===sectionKey);if(!meta)return <Navigate to="/admin" replace/>;return <div className="ctrl-page"><div className="ctrl-back-row"><Link to="/admin">← 관리자 대시보드</Link></div><PageHeader title={meta[1]} description={adminDescription(meta[0])}/>{renderAdmin(meta[0])}</div>
 }
 function renderAdmin(key:AdminSectionKey){
-  if(key==='users')return <UsersAdmin/>;if(key==='advertisers')return <AdvertisersAdmin/>;if(key==='roles')return <RolesAdmin/>;if(key==='feature-permissions')return <FeaturePermissionAdmin/>;if(key==='plans')return <PlansAdmin/>;if(key==='payments')return <PaymentsAdmin/>;if(key==='ai-usage')return <AiUsageAdmin/>;if(key==='storage')return <StorageAdmin/>;if(key==='executions')return <ExecutionsAdmin/>;if(key==='security')return <SecurityAdmin/>;if(key==='notices')return <NoticesAdmin/>;if(key==='menu')return <MenuAdmin/>;if(key==='feature-flags')return <FlagsAdmin/>;if(key==='backup')return <BackupAdmin/>;if(key==='changelog')return <ChangelogPanel/>;return <SystemAdmin/>;
+  if(key==='users')return <Navigate to="/settings/control/team" replace/>;if(key==='advertisers')return <AdvertisersAdmin/>;if(key==='roles')return <RolesAdmin/>;if(key==='feature-permissions')return <FeaturePermissionAdmin/>;if(key==='plans')return <PlansAdmin/>;if(key==='payments')return <PaymentsAdmin/>;if(key==='ai-usage')return <AiUsageAdmin/>;if(key==='storage')return <StorageAdmin/>;if(key==='executions')return <ExecutionsAdmin/>;if(key==='security')return <SecurityAdmin/>;if(key==='notices')return <NoticesAdmin/>;if(key==='menu')return <MenuAdmin/>;if(key==='feature-flags')return <FlagsAdmin/>;if(key==='backup')return <BackupAdmin/>;if(key==='changelog')return <ChangelogPanel/>;return <SystemAdmin/>;
 }
 
+// 사용자 관리는 설정 > 회사·팀원·권한 > 팀원 관리로 합쳤습니다(같은 화면을 그대로 씁니다).
+function UsersAdmin(){ return <TeamMembersPanel/>; }
+
+// 권한 묶음·기능별 이용 권한 화면이 쓰는 역할 목록.
 function useTeamData(){
-  const [users,setUsers]=useState<TeamUserRow[]>([]);
   const [roles,setRoles]=useState<AppRole[]>([]);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
   const refresh=async()=>{
     setLoading(true);setError('');
-    try{ const [u,r]=await Promise.all([teamApi.listUsers(),teamApi.listRoles()]); setUsers(u);setRoles(r); }
+    try{ setRoles(await teamApi.listRoles()); }
     catch(e){ setError(e instanceof Error?e.message:'불러오기에 실패했습니다.'); }
     finally{ setLoading(false); }
   };
   useEffect(()=>{refresh()},[]);
-  return {users,roles,loading,error,refresh};
+  return {roles,loading,error,refresh};
 }
-function UsersAdmin(){
-  const {users,roles,loading,error,refresh}=useTeamData();
-  const [advertisers]=useAdvertisers();
-  const [email,setEmail]=useState('');const [name,setName]=useState('');const [initialPassword,setInitialPassword]=useState('');
-  const [newRoleId,setNewRoleId]=useState('');
-  const [editingUserId,setEditingUserId]=useState<string|null>(null);
-  const [formError,setFormError]=useState('');
-  useEffect(()=>{ if(!newRoleId&&roles.length)setNewRoleId(roles[0].id); },[roles,newRoleId]);
-  const addUser=async()=>{
-    setFormError('');
-    if(!email.trim()||!name.trim()){setFormError('이메일과 이름을 입력하세요.');return;}
-    if(initialPassword.length<8){setFormError('초기 비밀번호는 8자 이상이어야 합니다.');return;}
-    try{
-      await teamApi.createUser({email:email.trim(),name:name.trim(),initialPassword,roleIds:newRoleId?[newRoleId]:[]});
-      setEmail('');setName('');setInitialPassword('');refresh();
-    }catch(e){ setFormError(e instanceof Error?e.message:'추가에 실패했습니다.'); }
-  };
-  const toggleStatus=async(u:TeamUserRow)=>{ await teamApi.patchUser(u.id,{status:u.status==='disabled'?'active':'disabled'}); refresh(); };
-  const removeUser=async(u:TeamUserRow)=>{ if(!confirm(`${u.name}(${u.email}) 계정을 완전히 삭제할까요? 되돌릴 수 없습니다.`))return; await teamApi.deleteUser(u.id); refresh(); };
-  const approveUser=async(u:TeamUserRow,roleId?:string)=>{ await teamApi.approveUser(u.id,{roleIds:roleId?[roleId]:[]}); refresh(); };
-  const rejectUser=async(u:TeamUserRow)=>{ if(!confirm(`${u.name}(${u.email})의 가입 신청을 거절할까요?`))return; await teamApi.rejectUser(u.id); refresh(); };
-  const toggleRole=async(u:TeamUserRow,roleId:string)=>{
-    const has=(u.role_ids||[]).includes(roleId);
-    const next=has?(u.role_ids||[]).filter(r=>r!==roleId):[...(u.role_ids||[]),roleId];
-    await teamApi.patchUser(u.id,{roleIds:next}); refresh();
-  };
-  const setScopeAll=async(u:TeamUserRow)=>{ if(u.is_advertiser_account)return; await teamApi.patchUser(u.id,{advertiserIds:null}); refresh(); };
-  const toggleAdvertiserScope=async(u:TeamUserRow,advertiserId:string)=>{
-    // 광고주 계정은 광고주 1곳만: 다른 광고주를 누르면 그 1곳으로 바꿉니다(비우거나 여럿으로 넓히지 않음).
-    if(u.is_advertiser_account){
-      if((u.advertiser_ids||[])[0]===advertiserId)return;
-      if(!confirm('이 광고주 계정이 볼 광고주를 바꿀까요? 바꾸면 이전 광고주 정보는 더 이상 볼 수 없습니다.'))return;
-      try{ await teamApi.patchUser(u.id,{advertiserIds:[advertiserId]}); }catch(e){ alert(e instanceof Error?e.message:'바꾸지 못했습니다.'); }
-      refresh(); return;
-    }
-    const current=u.advertiser_ids||[];
-    const next=current.includes(advertiserId)?current.filter(a=>a!==advertiserId):[...current,advertiserId];
-    await teamApi.patchUser(u.id,{advertiserIds:next}); refresh();
-  };
-  const pendingUsers=users.filter(u=>u.status==='pending');
-  const activeUsers=users.filter(u=>u.status!=='pending');
-  const [resets,setResets]=useState<PasswordResetRequest[]>([]);
-  const refreshResets=async()=>{ try{ setResets(await passwordResetApi.list()); }catch{ setResets([]); } };
-  useEffect(()=>{ refreshResets(); },[]);
-  const resolveReset=async(r:PasswordResetRequest)=>{
-    const pw=prompt(`${r.email} 계정의 새 비밀번호를 입력하세요(8자 이상). 입력 후 이 비밀번호를 직접 전달해주세요(이메일 발송 안 됨).`);
-    if(pw===null)return;
-    if(pw.length<8){alert('비밀번호는 8자 이상이어야 합니다.');return;}
-    try{ await passwordResetApi.resolve(r.id,pw); alert('비밀번호가 재설정되었습니다. 전달해주세요.'); refreshResets(); }
-    catch(e){ alert(e instanceof Error?e.message:'재설정에 실패했습니다.'); }
-  };
-  return <>
-    {pendingUsers.length>0&&<ControlPanel title={`가입 승인 대기 (${pendingUsers.length}건)`} description="누구나 가입 신청을 할 수 있고, 승인해야 로그인이 가능합니다.">
-      <div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>이름</th><th>이메일</th><th>신청일</th><th>역할 지정 후 승인</th><th></th></tr></thead><tbody>
-        {pendingUsers.map(u=><tr key={u.id}>
-          <td><b>{u.name}</b></td><td>{u.email}</td><td>{new Date(u.created_at).toLocaleString('ko-KR')}</td>
-          <td><select id={`role-${u.id}`} defaultValue={roles[0]?.id||''}>{roles.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></td>
-          <td><button className="btn primary sm" onClick={()=>{ const sel=document.getElementById(`role-${u.id}`) as HTMLSelectElement|null; approveUser(u,sel?.value); }}>승인</button>{' '}<button className="btn secondary sm" onClick={()=>rejectUser(u)}>거절</button></td>
-        </tr>)}
-      </tbody></table></div>
-    </ControlPanel>}
-    {resets.filter(r=>r.status==='requested').length>0&&<ControlPanel title={`비밀번호 재설정 요청함 (${resets.filter(r=>r.status==='requested').length}건)`} description="이메일 발송이 연동되어 있지 않아, 새 비밀번호를 직접 정해서 별도로(전화·메신저 등) 전달해주세요.">
-      <div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>이메일</th><th>요청일</th><th></th></tr></thead><tbody>
-        {resets.filter(r=>r.status==='requested').map(r=><tr key={r.id}><td>{r.email}</td><td>{new Date(r.requested_at).toLocaleString('ko-KR')}</td><td><button className="btn primary sm" onClick={()=>resolveReset(r)}>새 비밀번호 설정</button></td></tr>)}
-      </tbody></table></div>
-    </ControlPanel>}
-    <ControlPanel title="사용자" description="실제 팀원 계정입니다 - 초기 비밀번호를 정해서 추가하면 그 계정으로 바로 로그인할 수 있습니다(팀원에게 별도로 전달해주세요). 역할·광고주 범위·계정 상태는 여기서 바로 관리합니다." actions={<BackendBadge/>}>
-    {error&&<div className="ctrl-form-error">{error}</div>}
-    <div className="ctrl-inline-form">
-      <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="이메일"/>
-      <input value={name} onChange={e=>setName(e.target.value)} placeholder="이름"/>
-      <input value={initialPassword} onChange={e=>setInitialPassword(e.target.value)} placeholder="초기 비밀번호(8자 이상)" type="text"/>
-      <select value={newRoleId} onChange={e=>setNewRoleId(e.target.value)}>{roles.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select>
-      <button className="btn primary" onClick={addUser}><Plus size={14}/> 추가</button>
-    </div>
-    {formError&&<div className="ctrl-form-error">{formError}</div>}
-    <div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>사용자</th><th>이메일</th><th>역할</th><th>광고주 범위</th><th>광고주명</th><th>상태</th><th>계정 제어</th></tr></thead><tbody>
-      {loading?<tr><td colSpan={7}>불러오는 중...</td></tr>:activeUsers.map(u=>{
-        const isEditing=editingUserId===u.id;
-        return <>
-          <tr key={u.id}>
-            <td><b>{u.name}</b>{u.is_owner&&<small className="ctrl-cell-sub">최초 관리자</small>}</td>
-            <td>{u.email}</td>
-            <td>{roles.filter(r=>(u.role_ids||[]).includes(r.id)).map(r=>r.name).join(', ')||'-'}</td>
-            <td>{u.is_advertiser_account?'광고주 계정':!u.advertiser_ids?.length?'전체':`${u.advertiser_ids.length}곳`}</td>
-            <td>{!u.advertiser_ids?.length?'-':u.advertiser_ids.map(id=>advertisers.find(a=>a.id===id)?.name||'삭제된 광고주').join(', ')}</td>
-            <td><ControlStatus tone={u.status==='active'?'success':u.status==='rejected'?'danger':'warning'}>{u.status==='active'?'활성':u.status==='invited'?'초대됨':u.status==='rejected'?'거절됨':'중지됨'}</ControlStatus></td>
-            <td>
-              {!u.is_owner&&<><button className="btn secondary sm" onClick={()=>setEditingUserId(isEditing?null:u.id)}>{isEditing?'닫기':'역할 범위 편집'}</button>
-              <button className="btn secondary sm" onClick={()=>toggleStatus(u)}>{u.status==='disabled'?'재활성화':'사용 중지'}</button>
-              <button className="btn secondary sm" onClick={()=>void removeUser(u)}><Trash2 size={13}/> 삭제</button></>}
-            </td>
-          </tr>
-          {isEditing&&<tr className="ctrl-user-edit-row"><td colSpan={7}>
-            <div className="ctrl-user-edit-panel">
-              <div><b>역할 (클릭해서 배정/해제)</b><div className="ctrl-chip-row">{roles.map(r=>{const has=(u.role_ids||[]).includes(r.id);return <button key={r.id} type="button" className={`ctrl-chip${has?' active':''}`} onClick={()=>toggleRole(u,r.id)}>{r.name}</button>})}</div></div>
-              <div><b>담당 광고주 범위</b>
-                <div className="ctrl-chip-row">
-                  {!u.is_advertiser_account&&<button type="button" className={`ctrl-chip${!u.advertiser_ids?.length?' active':''}`} onClick={()=>setScopeAll(u)}>전체 광고주</button>}
-                  {advertisers.map(a=>{const has=(u.advertiser_ids||[]).includes(a.id);return <button key={a.id} type="button" className={`ctrl-chip${has?' active':''}`} onClick={()=>toggleAdvertiserScope(u,a.id)}>{a.name}</button>})}
-                </div>
-                <small className="ctrl-cell-sub">{u.is_advertiser_account?'광고주 계정은 광고주 1곳만 볼 수 있어요. 다른 광고주를 누르면 그 광고주로 바뀝니다.':'개별 광고주를 하나라도 선택하면 "전체 광고주"에서 그 목록으로 범위가 좁혀집니다.'}</small>
-              </div>
-            </div>
-          </td></tr>}
-        </>;
-      })}
-      {!loading&&!activeUsers.length&&<tr><td colSpan={7}>등록된 팀원이 없습니다.</td></tr>}
-    </tbody></table></div>
-  </ControlPanel></>;
-}
+
 function AdvertisersAdmin(){
   const [advertisers]=useAdvertisers();const assets=loadAssets(true);
   const [subs,setSubs]=useState<{advertiser_id:string;plan_name:string}[]>([]);

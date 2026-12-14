@@ -19,6 +19,7 @@ import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTIO
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
 import XLSX from 'xlsx';
+import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
@@ -3267,11 +3268,13 @@ async function resolveRequestUser(req) {
   }
   if (!pgPool || typeof payload.sub !== 'string') return null;
   const result = await pgPool.query(
-    'SELECT u.id, u.email, u.name, u.status, u.is_advertiser_account, m.id AS membership_id, m.role_ids, m.advertiser_ids FROM app_users u LEFT JOIN app_memberships m ON m.user_id = u.id WHERE u.id = $1',
+    'SELECT u.id, u.email, u.name, u.status, u.is_advertiser_account, u.session_revoked_at, m.id AS membership_id, m.role_ids, m.advertiser_ids FROM app_users u LEFT JOIN app_memberships m ON m.user_id = u.id WHERE u.id = $1',
     [payload.sub]
   );
   const row = result.rows[0];
   if (!row || row.status !== 'active') return null;
+  // 관리자가 사용 중지·비밀번호 변경·"로그아웃시키기"로 로그인을 끊은 시각 이전에 발급된 토큰은 거부합니다.
+  if (sessionRevoked(payload, row.session_revoked_at)) return null;
   // 멤버십 레코드가 없는 활성 사용자는 접근 불허합니다.
   // LEFT JOIN 결과 membership_id가 null이면 광고주 범위 없이 전체 광고주 접근으로 오인되는
   // BOLA 취약점(advertiserIds=null → !user.advertiserIds=true → 전체 허용)을 방지합니다.
@@ -3648,6 +3651,44 @@ async function handleAuth(req, res, pathname) {
       if (String(error?.message || '').includes('duplicate')) { sendJson(res, 409, { error: '이미 등록된 이메일입니다.' }); return true; }
       throw error;
     }
+    return true;
+  }
+
+  // ── 팀원 초대 수락 (로그인 전 공개 API) ─────────────────────────────
+  // 초대 링크(/invite#t=토큰)를 연 사람이 먼저 초대 내용을 확인하고(check), 비밀번호를 정해
+  // 수락(accept)합니다. 토큰은 URL 경로가 아니라 요청 본문으로만 받습니다.
+  if (req.method === 'POST' && (pathname === '/api/auth/invite/check' || pathname === '/api/auth/invite/accept')) {
+    if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' }), true;
+    const ip = getClientIp(req);
+    if (!checkLoginRateLimit(ip)) { sendJson(res, 429, { error: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.' }); return true; }
+    let body;
+    try { body = await readJson(req); } catch (e) { sendJson(res, 400, { error: '요청 본문이 올바르지 않습니다.' }); return true; }
+    const token = String(body.token || '');
+    const invalidMsg = '초대 링크가 올바르지 않거나 이미 사용됐어요. 관리자에게 새 링크를 요청하세요.';
+    if (!looksLikeInviteToken(token)) { sendJson(res, 404, { error: invalidMsg }); return true; }
+    const found = await pgPool.query(
+      `SELECT u.id, u.email, u.name, u.status, u.invite_token_hash, u.invite_expires_at, t.name AS company_name
+         FROM app_users u LEFT JOIN tenants t ON t.id = u.tenant_id
+        WHERE u.invite_token_hash = $1`, [hashInviteToken(token)]);
+    const row = found.rows[0];
+    const state = inviteState(row);
+    if (state === 'invalid') { sendJson(res, 404, { error: invalidMsg }); return true; }
+    if (state === 'expired') { sendJson(res, 410, { error: '초대 링크가 만료됐어요. 관리자에게 새 링크를 요청하세요.' }); return true; }
+    if (pathname === '/api/auth/invite/check') {
+      sendJson(res, 200, { email: row.email, name: row.name, companyName: row.company_name || 'HOWTOM', expiresAt: row.invite_expires_at });
+      return true;
+    }
+    const password = String(body.password || '');
+    if (password.length < 8) { sendJson(res, 400, { error: '비밀번호는 8자 이상이어야 합니다.' }); return true; }
+    const name = cleanText(body.name || '', 100) || row.name;
+    // 같은 링크로 두 번 수락되지 않도록 토큰 해시와 상태를 조건으로 한 번에 바꿉니다.
+    const upd = await pgPool.query(
+      `UPDATE app_users SET password_hash=$2, name=$3, status='active', invite_token_hash=NULL, invite_expires_at=NULL, updated_at=now()
+        WHERE id=$1 AND status='invited' AND invite_token_hash=$4 RETURNING id, email`,
+      [row.id, hashUserPassword(password), name, hashInviteToken(token)]);
+    if (!upd.rows.length) { sendJson(res, 404, { error: invalidMsg }); return true; }
+    addLog({ action: 'invite_accepted', email: row.email, targetUserId: row.id, ip, result: 'success' });
+    sendJson(res, 200, { ok: true, email: row.email });
     return true;
   }
 
@@ -5819,10 +5860,100 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (denyUnlessPermitted(res, requester, 'admin.users.manage')) return true;
         const rows = await pgPool.query(
           `SELECT u.id, u.email, u.name, u.title, u.department, u.status, u.is_owner, u.is_advertiser_account, u.last_login_at, u.created_at, u.updated_at,
+             u.invited_at, u.invite_expires_at, u.invited_by,
              m.role_ids, m.advertiser_ids
            FROM app_users u LEFT JOIN app_memberships m ON m.user_id = u.id
            WHERE u.tenant_id = $1 ORDER BY u.created_at ASC`, [tenantId]);
-        return sendJson(res, 200, { items: rows.rows });
+        return sendJson(res, 200, { items: rows.rows, inviteMail: inviteMailConfigured() });
+      }
+
+      // ── 팀원 초대 ─────────────────────────────────────────────────────
+      // 계정을 status='invited'로 만들고 1회용 초대 링크를 돌려줍니다(RESEND_API_KEY·INVITE_MAIL_FROM이
+      // 있으면 메일도 보냄). 이미 초대만 된 이메일이면 역할·범위를 새로 맞추고 링크를 다시 만듭니다.
+      if (req.method === 'POST' && pathname === '/api/users/invite') {
+        if (denyUnlessPermitted(res, requester, 'admin.users.manage')) return true;
+        const body = await readJson(req);
+        const email = cleanText(body.email || '', 200).toLowerCase();
+        const name = cleanText(body.name || '', 100);
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: '올바른 이메일을 입력하세요.' });
+        if (!name) return sendJson(res, 400, { error: '이름을 입력하세요.' });
+        const title = cleanText(body.title || '', 100) || null;
+        const roleIdsIn = Array.isArray(body.roleIds) ? body.roleIds.map(String) : [];
+        const roleRows = roleIdsIn.length
+          ? await pgPool.query(`SELECT id::text AS id FROM app_roles WHERE tenant_id=$1 AND scope='internal' AND id::text = ANY($2::text[])`, [tenantId, roleIdsIn])
+          : { rows: [] };
+        const roleIds = roleRows.rows.map(r => r.id);
+        if (!roleIds.length) return sendJson(res, 400, { error: '역할을 하나 이상 골라 주세요.' });
+        let advertiserIds = normalizeInviteScope(body.advertiserIds);
+        // 범위가 좁혀진 관리자는 자기 범위 밖 광고주나 "전체 광고주"로 초대할 수 없습니다.
+        if (requester.advertiserIds && advertiserIds === null) return sendJson(res, 403, { error: '전체 광고주 범위로 초대할 권한이 없습니다. 담당 광고주를 골라 주세요.' });
+        if (advertiserIds) {
+          if (advertiserIds.some(id => !canAccessAdvertiser(requester, id))) return sendJson(res, 403, { error: '접근 권한이 없는 광고주가 포함되어 있습니다.' });
+          const adv = await pgPool.query(`SELECT id::text AS id FROM advertisers WHERE tenant_id=$1 AND id::text = ANY($2::text[])`, [tenantId, advertiserIds]);
+          if (adv.rows.length !== advertiserIds.length) return sendJson(res, 400, { error: '광고주를 찾을 수 없습니다.' });
+        }
+        const existing = await pgPool.query('SELECT id, status, is_advertiser_account FROM app_users WHERE tenant_id=$1 AND lower(email)=lower($2)', [tenantId, email]);
+        const prev = existing.rows[0];
+        if (prev && (prev.status !== 'invited' || prev.is_advertiser_account)) {
+          return sendJson(res, 409, { error: prev.is_advertiser_account ? '이 이메일은 광고주 포털 계정으로 이미 등록되어 있습니다.' : prev.status === 'pending' ? '이 이메일로 가입 신청이 들어와 있어요. 위의 가입 승인 대기에서 승인해 주세요.' : '이미 등록된 이메일입니다.' });
+        }
+        const { token, hash } = createInviteToken();
+        const expiresAt = inviteExpiresAt();
+        const inviter = requester.isOwner ? 'owner' : requester.id;
+        let userId;
+        if (prev) {
+          await pgPool.query(`UPDATE app_users SET name=$2, title=$3, invite_token_hash=$4, invite_expires_at=$5, invited_by=$6, invited_at=now(), updated_at=now() WHERE id=$1`,
+            [prev.id, name, title, hash, expiresAt, inviter]);
+          userId = prev.id;
+        } else {
+          const ins = await pgPool.query(
+            `INSERT INTO app_users (tenant_id, email, password_hash, name, title, status, invite_token_hash, invite_expires_at, invited_by, invited_at)
+             VALUES ($1,$2,NULL,$3,$4,'invited',$5,$6,$7,now()) RETURNING id`,
+            [tenantId, email, name, title, hash, expiresAt, inviter]);
+          userId = ins.rows[0].id;
+        }
+        await pgPool.query(
+          `INSERT INTO app_memberships (tenant_id, user_id, role_ids, advertiser_ids) VALUES ($1,$2,$3,$4)
+           ON CONFLICT (user_id) DO UPDATE SET role_ids = EXCLUDED.role_ids, advertiser_ids = EXCLUDED.advertiser_ids, updated_at = now()`,
+          [tenantId, userId, roleIds, advertiserIds]);
+        const company = (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
+        const mail = await sendInviteEmail({ to: email, name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
+        if (!mail.sent && mail.reason !== 'not_configured') console.warn('[팀원 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
+        addLog({ action: prev ? 'invite_reissued' : 'invite_created', email, targetUserId: userId, actorId: requester.id, emailSent: mail.sent });
+        return sendJson(res, prev ? 200 : 201, { id: userId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
+      }
+
+      // 초대 링크 다시 만들기(이전 링크는 바로 무효). 아직 수락 안 한 계정만.
+      const inviteLinkMatch = pathname.match(/^\/api\/users\/([^/]+)\/invite-link$/);
+      if (req.method === 'POST' && inviteLinkMatch) {
+        if (denyUnlessPermitted(res, requester, 'admin.users.manage')) return true;
+        const target = await pgPool.query(`SELECT id, email, name, status FROM app_users WHERE id::text=$1 AND tenant_id=$2`, [inviteLinkMatch[1], tenantId]);
+        const t = target.rows[0];
+        if (!t) return sendJson(res, 404, { error: '팀원 계정을 찾을 수 없습니다.' });
+        if (t.status !== 'invited') return sendJson(res, 409, { error: '이미 초대를 수락한 계정입니다.' });
+        const { token, hash } = createInviteToken();
+        const expiresAt = inviteExpiresAt();
+        await pgPool.query(`UPDATE app_users SET invite_token_hash=$2, invite_expires_at=$3, invited_at=now(), updated_at=now() WHERE id=$1`, [t.id, hash, expiresAt]);
+        const body = await readJson(req).catch(() => ({}));
+        let emailSent = false;
+        if (body.sendEmail) {
+          const company = (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
+          const mail = await sendInviteEmail({ to: t.email, name: t.name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
+          emailSent = mail.sent;
+        }
+        addLog({ action: 'invite_reissued', email: t.email, targetUserId: t.id, actorId: requester.id, emailSent });
+        return sendJson(res, 200, { id: t.id, email: t.email, invitePath: invitePath(token), expiresAt, emailSent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
+      }
+
+      // 이 계정의 모든 로그인을 지금 끊기(계정은 그대로 사용 가능, 다시 로그인하면 됨).
+      const signOutMatch = pathname.match(/^\/api\/users\/([^/]+)\/sign-out$/);
+      if (req.method === 'POST' && signOutMatch) {
+        if (denyUnlessPermitted(res, requester, 'admin.users.manage')) return true;
+        if (signOutMatch[1] === requester.id) return sendJson(res, 400, { error: '내 계정은 여기서 로그아웃시킬 수 없어요.' });
+        const upd = await pgPool.query(`UPDATE app_users SET session_revoked_at=now(), updated_at=now() WHERE id::text=$1 AND tenant_id=$2 AND is_owner=false RETURNING id, email`, [signOutMatch[1], tenantId]);
+        if (!upd.rows.length) return sendJson(res, 404, { error: '팀원 계정을 찾을 수 없습니다.' });
+        addLog({ action: 'sessions_revoked', email: upd.rows[0].email, targetUserId: upd.rows[0].id, actorId: requester.id });
+        return sendJson(res, 200, { ok: true });
       }
 
       if (req.method === 'POST' && pathname === '/api/users') {
@@ -5867,14 +5998,26 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (body.name !== undefined) set('name', cleanText(body.name, 100));
         if (body.title !== undefined) set('title', cleanText(body.title || '', 100) || null);
         if (body.department !== undefined) set('department', cleanText(body.department || '', 100) || null);
-        if (body.status !== undefined) set('status', body.status);
+        if (body.status !== undefined) {
+          // 관리 화면에서 바꿀 수 있는 상태는 활성/사용 중지뿐입니다(초대·가입 신청 상태는 각 흐름에서만 바뀜).
+          if (!MANAGEABLE_STATUSES.includes(body.status)) return sendJson(res, 400, { error: '바꿀 수 없는 상태입니다.' });
+          if (targetId === requester.id && body.status === 'disabled') return sendJson(res, 400, { error: '내 계정은 사용 중지할 수 없어요.' });
+          const cur = await pgPool.query('SELECT status FROM app_users WHERE id::text=$1 AND tenant_id=$2', [targetId, tenantId]);
+          if (!cur.rows.length) return sendJson(res, 404, { error: '팀원 계정을 찾을 수 없습니다.' });
+          if (!['active', 'disabled'].includes(cur.rows[0].status)) return sendJson(res, 409, { error: '초대 중이거나 가입 신청 중인 계정은 여기서 상태를 바꿀 수 없어요.' });
+          set('status', body.status);
+          // 사용 중지(퇴사 등)하면 그 순간까지 발급된 로그인을 모두 끊습니다.
+          if (body.status === 'disabled') sets.push('session_revoked_at = now()');
+        }
         if (body.newPassword) {
           if (String(body.newPassword).length < 8) return sendJson(res, 400, { error: '비밀번호는 8자 이상이어야 합니다.' });
           set('password_hash', hashUserPassword(String(body.newPassword)));
+          sets.push('session_revoked_at = now()');
         }
         if (sets.length) {
           const upd = await pgPool.query(`UPDATE app_users SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 AND tenant_id = $2 AND is_owner = false RETURNING id`, params);
           if (!upd.rows.length) return sendJson(res, 404, { error: '팀원 계정을 찾을 수 없거나 수정할 수 없는 계정입니다.' });
+          if (body.status !== undefined) addLog({ action: body.status === 'disabled' ? 'user_disabled' : 'user_enabled', targetUserId: targetId, actorId: requester.id });
         }
         if (body.roleIds !== undefined || body.advertiserIds !== undefined) {
           // 광고주 계정은 항상 자기 광고주 1곳만 봅니다. "전체 광고주"(null)나 빈 범위, 여러 광고주로
@@ -5938,7 +6081,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
 
       if (req.method === 'DELETE' && detailMatch) {
         if (denyUnlessPermitted(res, requester, 'admin.users.manage')) return true;
+        if (detailMatch[1] === requester.id) return sendJson(res, 400, { error: '내 계정은 삭제할 수 없어요.' });
         await pgPool.query('DELETE FROM app_users WHERE id = $1 AND tenant_id = $2 AND is_owner = false', [detailMatch[1], tenantId]);
+        addLog({ action: 'user_deleted', targetUserId: detailMatch[1], actorId: requester.id });
         return sendJson(res, 200, { ok: true });
       }
     }
@@ -5965,7 +6110,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (body.newPassword) {
           if (String(body.newPassword).length < 8) return sendJson(res, 400, { error: '비밀번호는 8자 이상이어야 합니다.' });
           if (!reqRow.rows[0].user_id) return sendJson(res, 400, { error: '이 요청에 연결된 계정을 찾을 수 없어 비밀번호를 바꿀 수 없습니다. 계정이 실제로 존재하는지 이메일을 다시 확인해주세요.' });
-          await pgPool.query('UPDATE app_users SET password_hash=$2, updated_at=now() WHERE id=$1 AND tenant_id=$3 AND is_owner=false', [reqRow.rows[0].user_id, hashUserPassword(String(body.newPassword)), tenantId]);
+          await pgPool.query('UPDATE app_users SET password_hash=$2, session_revoked_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$3 AND is_owner=false', [reqRow.rows[0].user_id, hashUserPassword(String(body.newPassword)), tenantId]);
         }
         await pgPool.query(`UPDATE password_reset_requests SET status='resolved', resolved_at=now() WHERE id=$1`, [requestId]);
         return sendJson(res, 200, { ok: true });
@@ -6147,11 +6292,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (!canAccessAdvertiser(requester, (existing.rows[0].advertiser_ids || [])[0])) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
         const body = await readJson(req);
         const sets = []; const params = [];
-        if (body.status && ['active', 'disabled'].includes(body.status)) { params.push(body.status); sets.push(`status = $${params.length}`); }
+        if (body.status && ['active', 'disabled'].includes(body.status)) {
+          params.push(body.status); sets.push(`status = $${params.length}`);
+          if (body.status === 'disabled') sets.push('session_revoked_at = now()');
+        }
         if (body.resetPassword) {
           const newPassword = String(body.resetPassword);
           if (newPassword.length < 8) return sendJson(res, 400, { error: '새 비밀번호는 8자 이상이어야 합니다.' });
           params.push(hashUserPassword(newPassword)); sets.push(`password_hash = $${params.length}`);
+          sets.push('session_revoked_at = now()');
         }
         if (!sets.length) return sendJson(res, 400, { error: '변경할 내용이 없습니다.' });
         params.push(accountId, tenantId);

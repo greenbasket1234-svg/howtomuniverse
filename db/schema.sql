@@ -718,6 +718,14 @@ CREATE TABLE IF NOT EXISTS password_reset_requests (
 CREATE INDEX IF NOT EXISTS idx_password_reset_requests_tenant ON password_reset_requests(tenant_id, status);
 
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS is_advertiser_account BOOLEAN NOT NULL DEFAULT false;
+-- 팀원 초대 링크(토큰 원문은 저장하지 않고 SHA-256 해시만)와 로그인 강제 종료 시각.
+-- session_revoked_at 이전에 발급된 로그인 토큰은 사용 중지 후 다시 켜도 쓸 수 없습니다.
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS invite_token_hash TEXT;
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS invite_expires_at TIMESTAMPTZ;
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS invited_by TEXT;
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS invited_at TIMESTAMPTZ;
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS session_revoked_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_app_users_invite_token ON app_users(invite_token_hash) WHERE invite_token_hash IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS app_roles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

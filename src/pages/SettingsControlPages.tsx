@@ -8,6 +8,7 @@ import { PageHeader } from '../components/PageHeader';
 import { loadAssets } from '../utils/assetStore';
 import { subscriptionApi } from '../utils/subscriptionApi';
 import { runSave, toastSaved, toastSaveError } from '../utils/saveToast';
+import { TeamMembersPanel } from '../control/TeamMembersPanel';
 import { ControlEmpty, ControlKpi, ControlPanel, ControlStatus, BackendBadge, DemoBadge } from '../control/ControlUi';
 import {
   loadControlUiSettings,
@@ -26,7 +27,7 @@ import {
 const SETTINGS_SECTIONS = [
   ['account','내 정보','프로필, 역할, 담당 광고주와 계정 상태를 확인합니다.',UserRound],
   ['company','회사 정보','회사 기본 정보와 보고서·포털 공통 표시 정보를 관리합니다.',Building2],
-  ['team','팀원 관리','팀원 프로필, 역할과 담당 광고주 범위를 관리합니다.',Users],
+  ['team','팀원 관리','팀원을 초대하고 역할·담당 광고주 범위를 정해요. 퇴사자는 사용 중지하면 바로 로그아웃돼요.',Users],
   ['display','화면 설정','시작 화면, 화면 밀도와 날짜 표시 방식을 설정합니다.',Monitor],
   ['notifications','알림 설정','내부 알림 수신과 자동화 알림 기본 동작을 관리합니다.',Bell],
   ['integrations','매체 계정 연동','광고 매체와 Google Sheets 연결 화면으로 이동합니다.',Database],
@@ -85,11 +86,7 @@ function CompanySettings(){
   const org=loadOrganization();const [form,setForm]=useState(org);const set=(k:keyof typeof form,v:any)=>setForm(prev=>({...prev,[k]:v}));return <ControlPanel title="회사 기본 정보" description="보고서·제안서·광고주 포털에서 공통으로 사용할 Source of Truth입니다."><div className="ctrl-form-grid"><label>회사명<input value={form.name} onChange={e=>set('name',e.target.value)}/></label><label>법인/사업자명<input value={form.legalName||''} onChange={e=>set('legalName',e.target.value)}/></label><label>사업자번호<input value={form.businessNumber||''} onChange={e=>set('businessNumber',e.target.value)}/></label><label>대표 전화<input value={form.phone||''} onChange={e=>set('phone',e.target.value)}/></label><label>홈페이지<input value={form.website||''} onChange={e=>set('website',e.target.value)}/></label><label>주소<input value={form.address||''} onChange={e=>set('address',e.target.value)}/></label></div><button className="btn primary" onClick={()=>void runSave(()=>saveOrganization(form),'회사 정보가 저장되었습니다.')}><Save size={14}/> 회사 정보 저장</button></ControlPanel>
 }
 
-function TeamSettings(){
-  const users=loadControlUsers();const memberships=loadMemberships();const roles=loadRoles().filter(r=>r.scope==='internal');const [name,setName]=useState('');const [roleId,setRoleId]=useState(roles[0]?.roleId||'');
-  const add=()=>{if(!name.trim()){toastSaveError(undefined,'팀원 이름을 입력해 주세요.');return;}void runSave(()=>{const u=upsertControlUser({name:name.trim(),title:'팀원',status:'active'});upsertMembership({userId:u.userId,roleIds:roleId?[roleId]:[]});setName('')},'팀원 프로필을 추가했습니다.')};
-  return <><ControlPanel title="팀원 관리" description="실제 이메일 초대·가입·퇴사자 세션 차단은 서버 회원 시스템 이후 연결합니다." actions={<BackendBadge/>}><div className="ctrl-inline-form"><input value={name} onChange={e=>setName(e.target.value)} placeholder="프론트 프로필 이름"/><select value={roleId} onChange={e=>setRoleId(e.target.value)}>{roles.map(r=><option value={r.roleId} key={r.roleId}>{r.name}</option>)}</select><button className="btn primary" onClick={add}>로컬 프로필 추가</button><button className="btn secondary" disabled>이메일 초대 (미구현)</button></div><div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>팀원</th><th>직책</th><th>역할</th><th>광고주 범위</th><th>상태</th></tr></thead><tbody>{users.map(u=>{const ms=memberships.filter(m=>m.userId===u.userId);return <tr key={u.userId}><td><b>{u.name}</b>{u.isDemo&&<small className="ctrl-cell-sub">데모 사용자</small>}</td><td>{u.title||'-'}</td><td>{roles.filter(r=>ms.some(m=>m.roleIds.includes(r.roleId))).map(r=>r.name).join(', ')||'-'}</td><td>{ms.some(m=>!m.advertiserIds?.length)?'전체':`${new Set(ms.flatMap(m=>m.advertiserIds||[])).size}곳`}</td><td><ControlStatus tone={u.status==='active'?'success':'warning'}>{u.status}</ControlStatus></td></tr>})}</tbody></table></div></ControlPanel></>
-}
+function TeamSettings(){ return <TeamMembersPanel/>; }
 
 function SimpleSettings({kind}:{kind:'display'|'notifications'|'content'|'ai'|'automation'}){
   const saved={...defaultUi,...loadControlUiSettings()} as typeof defaultUi;const [state,setState]=useState(saved);const patch=(key:keyof typeof state,value:any)=>setState(prev=>({...prev,[key]:value}));const save=()=>void runSave(()=>saveControlUiSettings(state as unknown as Record<string,unknown>));
