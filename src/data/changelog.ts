@@ -24,6 +24,14 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-16-plan-cards-hide-zero',
+    date: '2026-12-16', type: '개선', area: '내 계정 · 구독·플랜',
+    title: '구독·플랜 상품 카드에서 월 0건 항목 숨기기',
+    details: [
+      '광고주가 보는 상품 카드에서 월 한도가 0건인 기능은 보이지 않습니다. 무제한과 1건 이상인 기능은 그대로 보입니다.',
+    ],
+  },
+  {
     id: '2026-12-15-naver-bid-step-won',
     date: '2026-12-15', time: '15:55', type: '변경', area: '광고 운영 > AI 추천·조치 > 네이버 순위 입찰',
     title: '한 번에 바꿀 폭을 %가 아니라 금액(원)으로 정합니다',

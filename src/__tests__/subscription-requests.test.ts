@@ -32,6 +32,24 @@ describe('광고주에게 보여줄 상품', () => {
     expect(publicPlan(plan({ monthly_price: null }))?.monthlyPrice).toBeNull();
     expect(planFeatureList(null)).toEqual([]);
   });
+
+  it('월 한도가 0건인 기능은 상품 카드에서 뺀다(무제한·1건 이상은 그대로)', () => {
+    const list = planFeatureList([
+      { featureKey: 'automation', enabled: true },
+      { featureKey: 'content.blog', enabled: true, limit: 60 },
+      { featureKey: 'content.video-script', enabled: true, limit: 0 },
+      { featureKey: 'content.document', enabled: true, limit: '0' },
+      { featureKey: 'content.ad-creation', enabled: true, limit: 0 },
+      { featureKey: 'ai.content', enabled: true, limit: '5' },
+      { featureKey: 'content.blog-integration', enabled: true },
+    ]);
+    expect(list).toEqual([
+      { key: 'automation', label: 'AI 추천·조치와 자동화', limit: null },
+      { key: 'content.blog', label: '블로그', limit: 60 },
+      { key: 'ai.content', label: 'AI 생성 크레딧', limit: 5 },
+      { key: 'content.blog-integration', label: '블로그 외부 연동', limit: null },
+    ]);
+  });
 });
 
 describe('상품 적용 시 기능 권한 합치기', () => {
