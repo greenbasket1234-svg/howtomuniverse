@@ -258,13 +258,18 @@ CREATE TABLE IF NOT EXISTS naver_bid_targets (
   device TEXT NOT NULL DEFAULT 'PC', -- PC | MOBILE
   target_rank INTEGER NOT NULL,
   max_bid INTEGER NOT NULL,
-  max_change_pct INTEGER NOT NULL DEFAULT 30,
+  max_change_pct INTEGER NOT NULL DEFAULT 30, -- 예전 설정(%). 지금은 max_change_won을 씁니다.
+  max_change_won INTEGER, -- 한 번에 바꿀 금액(원)
   enabled BOOLEAN NOT NULL DEFAULT true,
   updated_by TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (advertiser_id, keyword_id, device)
 );
+ALTER TABLE naver_bid_targets ADD COLUMN IF NOT EXISTS max_change_won INTEGER;
+-- 예전에 %로 저장한 목표는 최대 입찰가 기준 금액으로 한 번만 바꿔 둡니다(10원 단위, 최소 10원).
+UPDATE naver_bid_targets SET max_change_won = GREATEST(10, ROUND(max_bid * max_change_pct / 100.0 / 10) * 10)
+ WHERE max_change_won IS NULL;
 
 CREATE TABLE IF NOT EXISTS naver_bizmoney_status (
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

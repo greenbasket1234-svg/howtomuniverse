@@ -6681,13 +6681,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           const exists = await pgPool.query(`SELECT 1 FROM naver_bid_targets WHERE advertiser_id=$1 AND keyword_id=$2 AND device=$3`, [advertiserId, t.keywordId, t.device]);
           if (!exists.rows.length && count.rows[0].n >= MAX_TARGETS_PER_ADVERTISER) return sendJson(res, 400, { error: `광고주마다 키워드 ${MAX_TARGETS_PER_ADVERTISER}개까지 설정할 수 있어요.` });
           const saved = await pgPool.query(
-            `INSERT INTO naver_bid_targets (tenant_id, advertiser_id, keyword_id, keyword, adgroup_id, adgroup_name, campaign_name, device, target_rank, max_bid, max_change_pct, enabled, updated_by, updated_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())
+            `INSERT INTO naver_bid_targets (tenant_id, advertiser_id, keyword_id, keyword, adgroup_id, adgroup_name, campaign_name, device, target_rank, max_bid, max_change_pct, max_change_won, enabled, updated_by, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())
              ON CONFLICT (advertiser_id, keyword_id, device) DO UPDATE SET keyword=EXCLUDED.keyword, adgroup_id=EXCLUDED.adgroup_id, adgroup_name=EXCLUDED.adgroup_name,
-               campaign_name=EXCLUDED.campaign_name, target_rank=EXCLUDED.target_rank, max_bid=EXCLUDED.max_bid, max_change_pct=EXCLUDED.max_change_pct,
+               campaign_name=EXCLUDED.campaign_name, target_rank=EXCLUDED.target_rank, max_bid=EXCLUDED.max_bid, max_change_pct=EXCLUDED.max_change_pct, max_change_won=EXCLUDED.max_change_won,
                enabled=EXCLUDED.enabled, updated_by=EXCLUDED.updated_by, updated_at=now()
              RETURNING *`,
-            [tenantId, advertiserId, t.keywordId, t.keyword, t.adgroupId, t.adgroupName, t.campaignName, t.device, t.targetRank, t.maxBid, t.maxChangePct, t.enabled, requester.name || requester.email || null]
+            [tenantId, advertiserId, t.keywordId, t.keyword, t.adgroupId, t.adgroupName, t.campaignName, t.device, t.targetRank, t.maxBid, t.maxChangePct, t.maxChangeWon, t.enabled, requester.name || requester.email || null]
           );
           return sendJson(res, 200, saved.rows[0]);
         }
@@ -8960,10 +8960,10 @@ async function loadNaverBidSuggestions({ tenantId, advertiserId }) {
     const currentBid = kw ? effectiveKeywordBid(kw, adgroupBid.get(kw.nccAdgroupId || t.adgroup_id)) : null;
     const estimateBid = estimateByDevice[t.device]?.get(t.keyword_id) ?? null;
     const avgRank = rankById.get(t.keyword_id) ?? null;
-    const s = computeBidSuggestion({ currentBid, estimateBid, avgRank, targetRank: Number(t.target_rank), maxBid: Number(t.max_bid), maxChangePct: Number(t.max_change_pct) });
+    const s = computeBidSuggestion({ currentBid, estimateBid, avgRank, targetRank: Number(t.target_rank), maxBid: Number(t.max_bid), maxChangePct: Number(t.max_change_pct), maxChangeWon: t.max_change_won == null ? null : Number(t.max_change_won) });
     return {
       keywordId: t.keyword_id, keyword: t.keyword || kw?.keyword || t.keyword_id, adgroupName: t.adgroup_name || '', campaignName: t.campaign_name || '',
-      device: t.device, targetRank: Number(t.target_rank), maxBid: Number(t.max_bid),
+      device: t.device, targetRank: Number(t.target_rank), maxBid: Number(t.max_bid), maxChangeWon: t.max_change_won == null ? null : Number(t.max_change_won),
       currentBid, usesGroupBid: Boolean(kw?.useGroupBidAmt), keywordOff: Boolean(kw?.userLock), found: Boolean(kw),
       estimateBid, avgRank, ...s,
     };

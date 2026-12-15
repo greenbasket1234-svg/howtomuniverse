@@ -13,7 +13,7 @@ describe('입찰가 단위', () => {
 describe('키워드 설정 정리', () => {
   it('정상 설정', () => {
     const t = normalizeBidTarget({ keywordId: 'nkw-1', device: 'pc', targetRank: 3, maxBid: 1234 });
-    expect(t).toMatchObject({ keywordId: 'nkw-1', device: 'PC', targetRank: 3, maxBid: 1230, maxChangePct: 30, enabled: true });
+    expect(t).toMatchObject({ keywordId: 'nkw-1', device: 'PC', targetRank: 3, maxBid: 1230, maxChangeWon: 100, enabled: true });
   });
   it('모바일은 5위까지만', () => {
     expect(normalizeBidTarget({ keywordId: 'k', device: 'MOBILE', targetRank: 6, maxBid: 500 })).toHaveProperty('error');
@@ -22,17 +22,38 @@ describe('키워드 설정 정리', () => {
     expect(normalizeBidTarget({ keywordId: 'k', targetRank: 1 })).toHaveProperty('error');
     expect(normalizeBidTarget({ keywordId: 'k', targetRank: 1, maxBid: 50 })).toHaveProperty('error');
   });
+  it('한 번에 바꿀 금액은 10원 단위로, 10원 이상', () => {
+    expect(normalizeBidTarget({ keywordId: 'k', targetRank: 1, maxBid: 500, maxChangeWon: 54 })).toMatchObject({ maxChangeWon: 50 });
+    expect(normalizeBidTarget({ keywordId: 'k', targetRank: 1, maxBid: 500, maxChangeWon: 3 })).toMatchObject({ maxChangeWon: 10 });
+    expect(normalizeBidTarget({ keywordId: 'k', targetRank: 1, maxBid: 500, maxChangeWon: 0 })).toMatchObject({ maxChangeWon: 100 });
+  });
   it('키워드가 없으면 거절', () => {
     expect(normalizeBidTarget({ targetRank: 1, maxBid: 500 })).toHaveProperty('error');
   });
 });
 
 describe('제안 입찰가 계산', () => {
-  it('예상가가 현재보다 높으면 올리되 한 번에 30%까지만', () => {
+  it('금액이 없는 예전 설정은 한 번에 30%까지만', () => {
     const r = computeBidSuggestion({ currentBid: 1000, estimateBid: 2000, avgRank: 5, targetRank: 3, maxBid: 5000 });
     expect(r.action).toBe('raise');
     expect(r.suggestedBid).toBe(1300);
     expect(r.limited).toBe(true);
+  });
+  it('금액으로 정하면 한 번에 그 금액까지만 올린다', () => {
+    const r = computeBidSuggestion({ currentBid: 1000, estimateBid: 2000, avgRank: 5, targetRank: 3, maxBid: 5000, maxChangeWon: 50 });
+    expect(r.suggestedBid).toBe(1050);
+    expect(r.limited).toBe(true);
+    expect(r.reasons.join(' ')).toContain('50원까지만 올림');
+  });
+  it('금액으로 정하면 한 번에 그 금액까지만 내린다', () => {
+    const r = computeBidSuggestion({ currentBid: 1000, estimateBid: 500, avgRank: 2, targetRank: 3, maxBid: 5000, maxChangeWon: 200 });
+    expect(r.action).toBe('lower');
+    expect(r.suggestedBid).toBe(800);
+  });
+  it('금액 안의 차이는 그대로 제안한다', () => {
+    const r = computeBidSuggestion({ currentBid: 1000, estimateBid: 1080, avgRank: 3, targetRank: 3, maxBid: 5000, maxChangeWon: 100 });
+    expect(r.suggestedBid).toBe(1080);
+    expect(r.limited).toBe(false);
   });
   it('최대 입찰가를 넘지 않는다', () => {
     const r = computeBidSuggestion({ currentBid: 1000, estimateBid: 1200, avgRank: 3, targetRank: 3, maxBid: 1100 });

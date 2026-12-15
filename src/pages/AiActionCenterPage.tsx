@@ -555,7 +555,7 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
   const [targets, setTargets] = useState<NaverBidTarget[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [form, setForm] = useState<{ keywordId: string; device: NaverBidDevice; targetRank: number; maxBid: number; maxChangePct: number }>({ keywordId: '', device: 'PC', targetRank: 3, maxBid: 1000, maxChangePct: 30 });
+  const [form, setForm] = useState<{ keywordId: string; device: NaverBidDevice; targetRank: number; maxBid: number; maxChangeWon: number }>({ keywordId: '', device: 'PC', targetRank: 3, maxBid: 1000, maxChangeWon: 100 });
   const [saving, setSaving] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [suggestions, setSuggestions] = useState<{ checkedAt: string; rankDate: string; items: NaverBidSuggestion[]; errors: string[] } | null>(null);
@@ -580,7 +580,7 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
     try {
       await aiActionsApi.saveNaverBidTarget({
         advertiserId, keywordId: kw.keyword_id, keyword: kw.keyword, adgroupId: kw.adgroup_id, adgroupName: kw.adgroup_name, campaignName: kw.campaign_name,
-        device: form.device, targetRank: form.targetRank, maxBid: form.maxBid, maxChangePct: form.maxChangePct, enabled: true,
+        device: form.device, targetRank: form.targetRank, maxBid: form.maxBid, maxChangeWon: form.maxChangeWon, enabled: true,
       });
       setForm(f => ({ ...f, keywordId: '' }));
       await load(advertiserId);
@@ -648,8 +648,8 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
               <label className="field-label">최대 입찰가(원)
                 <input type="number" min={70} step={10} value={form.maxBid} onChange={e => setForm(f => ({ ...f, maxBid: Number(e.target.value) }))} />
               </label>
-              <label className="field-label">한 번에 바꿀 폭(%)
-                <input type="number" min={5} max={100} value={form.maxChangePct} onChange={e => setForm(f => ({ ...f, maxChangePct: Number(e.target.value) }))} />
+              <label className="field-label">한 번에 바꿀 금액(원)
+                <input type="number" min={10} step={10} value={form.maxChangeWon} onChange={e => setForm(f => ({ ...f, maxChangeWon: Number(e.target.value) }))} />
               </label>
               <button className="btn primary" disabled={saving || !form.keywordId} onClick={() => void save()}>{saving ? '저장 중…' : '저장'}</button>
             </div>
@@ -662,13 +662,13 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
           <div className="table-scroll">
             <table className="ops-table">
               <thead><tr>
-                <th>키워드</th><th>기기</th><th>목표 순위</th><th>최대 입찰가</th>
+                <th>키워드</th><th>기기</th><th>목표 순위</th><th>최대 입찰가</th><th>한 번에 바꿀 금액</th>
                 {suggestions && <><th>어제 평균 순위</th><th>현재 입찰가</th><th>목표 순위 예상가</th><th>제안</th><th>이유</th></>}
                 {canManage && <th />}
               </tr></thead>
               <tbody>
                 {targets.length === 0 ? (
-                  <tr><td colSpan={10} style={{ textAlign: 'center', color: '#94a3b8', padding: 24 }}>아직 목표를 정한 키워드가 없어요.</td></tr>
+                  <tr><td colSpan={11} style={{ textAlign: 'center', color: '#94a3b8', padding: 24 }}>아직 목표를 정한 키워드가 없어요.</td></tr>
                 ) : targets.map(t => {
                   const s = suggestions?.items.find(i => i.keywordId === t.keyword_id && i.device === t.device);
                   return (
@@ -677,6 +677,7 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
                       <td>{deviceLabel(t.device)}</td>
                       <td>{t.target_rank}위</td>
                       <td>{won(t.max_bid)}</td>
+                      <td>{t.max_change_won == null ? `±${t.max_change_pct}%` : `±${won(t.max_change_won)}`}</td>
                       {suggestions && (s ? (
                         <>
                           <td>{s.avgRank == null ? '-' : `${s.avgRank.toFixed(1)}위`}</td>
