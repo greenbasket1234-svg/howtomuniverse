@@ -38,6 +38,8 @@ export type UniverseMenuGroup = {
   planet: 'earth' | 'jupiter' | 'neptune' | 'saturn' | 'mars' | 'uranus' | 'venus' | 'mercury' | 'pluto';
   items: UniverseMenuItem[];
   adminOnly?: boolean;
+  /** 관리자와 회사 직원(전체 광고주를 담당하는 내부 계정)에게 보이는 대메뉴입니다. */
+  staffOnly?: boolean;
 };
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
@@ -151,7 +153,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
     ],
   },
   {
-    key: 'advertisers', label: '광고주', path: '/advertisers', planet: 'venus', adminOnly: true,
+    key: 'advertisers', label: '광고주', path: '/advertisers', planet: 'venus', staffOnly: true,
     items: [
       { key: 'advertiser-management', label: '광고주 목록', path: '/advertisers', icon: 'advertisers', tabs: [
         { key: 'advertiser-management', label: '목록 등록', path: '/advertisers' },
@@ -173,7 +175,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
   },
   {
     // 예전 '관리자' 대메뉴는 성격이 같은 설정 메뉴 안의 탭으로 합쳤습니다.
-    key: 'settings', label: '설정', path: '/settings', planet: 'mercury', adminOnly: true,
+    key: 'settings', label: '설정', path: '/settings', planet: 'mercury', staffOnly: true,
     items: [
       { key: 'settings-account', label: '내 정보·보안', path: '/settings/control/account', icon: 'advertisers', tabs: [
         { key: 'settings-account', label: '내 정보', path: '/settings/control/account' },
@@ -289,6 +291,11 @@ const PAID_MENU_PATHS: string[] = universeMenuGroups.flatMap(group => group.item
 /** 이 주소가 유료(자동화) 메뉴 화면인지 */
 export function isPaidMenuPath(pathname: string): boolean {
   return PAID_MENU_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`));
+}
+
+/** /admin 아래 화면(시스템·권한 묶음·구독 상품 등)은 관리자만 엽니다. 직원 메뉴에서는 숨깁니다. */
+export function isAdminOnlyPath(path: string): boolean {
+  return path === '/admin' || path.startsWith('/admin/');
 }
 
 /** 지금 화면 상단에 보여줄 탭입니다(합쳐진 메뉴의 화면일 때만). */

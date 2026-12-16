@@ -7,7 +7,7 @@ import dns from 'node:dns';
 import { fileURLToPath } from 'node:url';
 import { buildReferenceConnectors } from './lib/referenceConnectors.mjs';
 import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
-import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser, advertiserScopeOf, scopedAdvertiserClause, normalizeAdvertiserIds, validAdvertiserAccountScope } from './lib/authHelpers.mjs';
+import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser, advertiserScopeOf, scopedAdvertiserClause, normalizeAdvertiserIds, validAdvertiserAccountScope, withStaffBasePermissions } from './lib/authHelpers.mjs';
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
@@ -3383,7 +3383,10 @@ async function resolveRequestUser(req) {
     tier = portalTierFromPlanName(sub.rows[0]?.plan_name || '미설정');
   }
   // 광고주 계정은 범위가 비어 있어도(null) 전체 광고주로 넓어지지 않게 빈 범위로 바꿉니다.
-  return { id: row.id, email: row.email, name: row.name, isOwner: false, permissionKeys, advertiserIds: normalizeAdvertiserIds(row.is_advertiser_account, row.advertiser_ids), status: row.status, isAdvertiserAccount: row.is_advertiser_account, tier };
+  const advertiserIds = normalizeAdvertiserIds(row.is_advertiser_account, row.advertiser_ids);
+  // 전체 광고주를 담당하는 회사 직원은 역할과 관계없이 광고주·설정 메뉴 권한을 갖습니다.
+  permissionKeys = withStaffBasePermissions(permissionKeys, row.is_advertiser_account, advertiserIds);
+  return { id: row.id, email: row.email, name: row.name, isOwner: false, permissionKeys, advertiserIds, status: row.status, isAdvertiserAccount: row.is_advertiser_account, tier };
 }
 
 function hasPermission(user, key) {

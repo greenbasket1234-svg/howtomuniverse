@@ -1,6 +1,7 @@
 import { ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { isFullScopeStaff } from '../utils/staffAccess';
 
 // Sidebar에서는 관리자 메뉴를 이미 숨기고 있지만(레이아웃 차원), 그동안 /admin 라우트
 // 자체에는 진입을 막는 장치가 없어서 non-admin 사용자가 주소를 직접 입력하면 화면이
@@ -9,5 +10,12 @@ import { useAuth } from '../context/AuthContext';
 export function AdminOnlyGate({ children }: { children: ReactNode }) {
   const { isAdmin } = useAuth();
   if (!isAdmin) return <Navigate to="/home" replace />;
+  return <>{children}</>;
+}
+
+/** 관리자와 회사 직원(전체 광고주를 담당하는 내부 계정)만 여는 화면입니다. 서버도 권한을 다시 확인합니다. */
+export function StaffOnlyGate({ children }: { children: ReactNode }) {
+  const { isAdmin, user } = useAuth();
+  if (!isAdmin && !isFullScopeStaff(user)) return <Navigate to="/home" replace />;
   return <>{children}</>;
 }

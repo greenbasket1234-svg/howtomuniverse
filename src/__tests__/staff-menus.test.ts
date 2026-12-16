@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { STAFF_BASE_PERMISSIONS, isFullScopeStaff as serverIsStaff, withStaffBasePermissions } from '../../lib/authHelpers.mjs';
+import { isFullScopeStaff } from '../utils/staffAccess';
+import { isAdminOnlyPath, universeMenuGroups } from '../data/universeMenu';
+
+describe('회사 직원 기본 권한', () => {
+  it('전체 광고주를 담당하는 내부 계정은 광고주·설정 권한을 늘 갖는다', () => {
+    const keys = withStaffBasePermissions(['dashboard.view', 'advertisers.view'], false, null);
+    for (const key of STAFF_BASE_PERMISSIONS) expect(keys).toContain(key);
+    expect(keys.filter((k: string) => k === 'advertisers.view')).toHaveLength(1);
+    expect(keys).not.toContain('admin.system.manage');
+    expect(keys).not.toContain('admin.users.manage');
+  });
+  it('광고주 일부만 담당하는 팀원·광고주 계정은 역할 권한만 쓴다', () => {
+    expect(withStaffBasePermissions(['dashboard.view'], false, ['adv-1'])).toEqual(['dashboard.view']);
+    expect(withStaffBasePermissions(['dashboard.view'], false, [])).toEqual(['dashboard.view']);
+    expect(withStaffBasePermissions(['dashboard.view'], true, ['adv-1'])).toEqual(['dashboard.view']);
+    expect(withStaffBasePermissions(null, true, null)).toEqual([]);
+  });
+  it('서버와 화면이 같은 기준으로 직원을 판단한다', () => {
+    const cases: Array<[boolean, string[] | null]> = [[false, null], [false, ['a']], [false, []], [true, ['a']], [true, null]];
+    for (const [isAdv, ids] of cases) {
+      expect(isFullScopeStaff({ isAdvertiserAccount: isAdv, advertiserIds: ids })).toBe(serverIsStaff(isAdv, ids));
+    }
+    expect(isFullScopeStaff(null)).toBe(false);
+  });
+});
+
+describe('직원 메뉴', () => {
+  it('광고주·설정 대메뉴는 관리자 전용이 아니라 직원에게도 보인다', () => {
+    for (const key of ['advertisers', 'settings'] as const) {
+      const group = universeMenuGroups.find(g => g.key === key)!;
+      expect(group.adminOnly).toBeFalsy();
+      expect(group.staffOnly).toBe(true);
+    }
+  });
+  it('/admin 화면만 관리자 전용 경로로 본다', () => {
+    expect(isAdminOnlyPath('/admin')).toBe(true);
+    expect(isAdminOnlyPath('/admin/roles')).toBe(true);
+    expect(isAdminOnlyPath('/advertisers')).toBe(false);
+    expect(isAdminOnlyPath('/settings/control/team')).toBe(false);
+    expect(isAdminOnlyPath('/administrator')).toBe(false);
+  });
+});

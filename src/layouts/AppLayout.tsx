@@ -7,19 +7,20 @@ import { GlobalAdvertiserFilterScope } from './GlobalAdvertiserFilterScope';
 import { UniversalTableFilterEnhancer } from '../components/UniversalTableFilterEnhancer';
 import { SectionTabs } from '../components/SectionTabs';
 import { useAuth } from '../context/AuthContext';
-import { isPaidMenuPath, isUniverseItemActive, universeMenuTabsFor } from '../data/universeMenu';
+import { isAdminOnlyPath, isPaidMenuPath, isUniverseItemActive, universeMenuTabsFor } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { useAutomationPlan } from '../utils/automationPlan';
 import { PaidPlanLockedPage } from '../features/paidPlan/PaidPlanNotice';
 
 /** 메뉴 하나로 합쳐진 화면들(universeMenu의 tabs)을 화면 상단 탭으로 오가게 합니다. */
 function MenuSectionTabs({ pathname }: { pathname: string }) {
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const groups = useVisibleMenuGroups();
   // 광고주 계정은 관리자와 같은 메뉴에서 열어준 탭만 봅니다(좌측 메뉴와 같은 목록).
+  // 직원은 /admin 화면 탭을 빼고 봅니다.
   const tabs = user?.isAdvertiserAccount
     ? groups.flatMap(group => group.items.filter(item => isUniverseItemActive(pathname, item, group.items)))[0]?.tabs ?? null
-    : universeMenuTabsFor(pathname);
+    : (universeMenuTabsFor(pathname)?.filter(tab => isAdmin || !isAdminOnlyPath(tab.path)) ?? null);
   if (!tabs || tabs.length < 2) return null;
   return <SectionTabs tabs={tabs.map(tab => ({ label: tab.label, to: tab.path, end: !tab.prefixPath }))} />;
 }

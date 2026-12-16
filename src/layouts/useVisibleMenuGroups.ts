@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu';
+import { isAdminOnlyPath, universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu';
+import { isFullScopeStaff } from '../utils/staffAccess';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
 import { subscriptionApi, SUBSCRIPTION_REQUESTS_CHANGED } from '../utils/subscriptionApi';
 import { loadMenuVisibility } from '../control/controlStore';
@@ -40,6 +41,7 @@ export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
  */
 export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   const { isAdmin, user, hasPermission } = useAuth();
+  const staff = isFullScopeStaff(user);
   const plan = useAutomationPlan();
   const paidLocked = plan.gated && !plan.allowed;
   const pendingRequests = usePendingSubscriptionRequests(Boolean(user && !plan.gated && !user.isAdvertiserAccount && hasPermission('admin.plans.manage')));
@@ -80,14 +82,18 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
       ? advertiserGroups
       : universeMenuGroups
         .filter(group => !group.adminOnly || isAdmin)
+        .filter(group => !group.staffOnly || isAdmin || staff)
         .filter(group => menuVisibility[group.label] !== false);
     const withPlan = plan.gated ? [...groups.filter(group => group.key !== MY_PLAN_GROUP.key), MY_PLAN_GROUP] : groups;
     return withPlan.map(group => ({
       ...group,
       items: group.items
         .filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key))
+        // 직원에게는 /admin 화면(시스템·권한 묶음·구독 상품 등)을 메뉴와 탭에서 뺍니다.
+        .filter(item => isAdmin || user?.isAdvertiserAccount || !isAdminOnlyPath(item.path))
+        .map(item => (isAdmin || user?.isAdvertiserAccount || !item.tabs ? item : { ...item, tabs: item.tabs.filter(tab => !isAdminOnlyPath(tab.path)) }))
         .map(item => (item.paid && paidLocked ? { ...item, locked: true } : item))
         .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item)),
     }));
-  }, [isAdmin, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, plan.gated, pendingRequests]);
+  }, [isAdmin, staff, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, plan.gated, pendingRequests]);
 }
