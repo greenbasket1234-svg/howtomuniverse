@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Play, RefreshCw, Settings2, Trash2, Zap } from 'lucide-react';
+import { Play, RefreshCw, Search, Settings2, Trash2, Zap } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { ChannelTag } from '../components/ChannelTag';
 import { Badge } from '../components/Badge';
@@ -14,7 +14,7 @@ import {
   aiActionsApi, isPlanRequiredError, DEFAULT_AI_THRESHOLDS, SIGNAL_LABEL, SIGNAL_HELP, UNIT_LABEL, NAVER_BIZMONEY_RUN_TYPE,
   type AiActionRun, type NaverBizmoneyStatus, type AiRecommendation, type AiRecommendationResponse, type AiSignalCode, type AiThresholds, type AiUnit,
   type PerformanceRule, type PerformanceRuleConfig,
-  type NaverBidDevice, type NaverBidKeyword, type NaverBidSuggestion, type NaverBidTarget,
+  type NaverBidDevice, type NaverBidKeyword, type NaverBidSuggestion, type NaverBidTarget, type NaverLiveRank, type NaverLiveRankSchedule,
 } from '../utils/aiActionsApi';
 
 /**
@@ -544,6 +544,27 @@ const BID_ACTION_LABEL: Record<NaverBidSuggestion['action'], { text: string; ton
   unknown: { text: '판단 어려움', tone: 'neutral' },
 };
 const deviceLabel = (d: NaverBidDevice) => (d === 'PC' ? 'PC' : '모바일');
+const LIVE_RANK_LABEL: Record<NaverLiveRank['status'], string> = {
+  found: '노출', not_shown: '안 보임', no_ads: '읽지 못함', no_site: '사이트 주소 없음', blocked: '네이버가 막음', error: '확인 실패',
+};
+
+/** 참고용 실시간 순위: 최근 확인값 + 지난번과 비교 */
+function LiveRankCell({ checks }: { checks: NaverLiveRank[] }) {
+  const [now, prev] = checks;
+  if (!now) return <span style={{ color: '#94a3b8' }}>아직 없음</span>;
+  let change: ReactNode = null;
+  if (now.status === 'found' && prev?.status === 'found' && now.rank != null && prev.rank != null && now.rank !== prev.rank) {
+    const up = now.rank < prev.rank; // 숫자가 작아지면 순위가 오른 것
+    change = <span style={{ color: up ? '#16a34a' : '#dc2626', fontSize: 12, marginLeft: 4 }}>{up ? '▲' : '▼'}{Math.abs(now.rank - prev.rank)}</span>;
+  }
+  return (
+    <span title={now.note ?? undefined}>
+      {now.status === 'found' ? <strong>{now.rank}위</strong> : <span style={{ color: now.status === 'not_shown' ? '#475569' : '#b45309' }}>{LIVE_RANK_LABEL[now.status]}</span>}
+      {change}
+      <div style={{ fontSize: 12, color: '#94a3b8' }}>{fmtTime(now.checked_at)}{now.ad_count ? ` · 광고 ${now.ad_count}개 중` : ''}</div>
+    </span>
+  );
+}
 
 function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
   const { hasPermission } = useAuth();
@@ -559,6 +580,10 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
   const [saving, setSaving] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [suggestions, setSuggestions] = useState<{ checkedAt: string; rankDate: string; items: NaverBidSuggestion[]; errors: string[] } | null>(null);
+  const [liveRanks, setLiveRanks] = useState<NaverLiveRank[]>([]);
+  const [liveSchedule, setLiveSchedule] = useState<NaverLiveRankSchedule | null>(null);
+  const [liveChecking, setLiveChecking] = useState(false);
+  const [liveMessage, setLiveMessage] = useState('');
 
   const load = useCallback(async (id: string) => {
     if (!id) { setKeywords([]); setTargets([]); return; }
@@ -566,6 +591,7 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
     try {
       const res = await aiActionsApi.naverBids(id);
       setKeywords(res.keywords); setTargets(res.targets);
+      setLiveRanks(res.liveRanks ?? []); setLiveSchedule(res.liveRankSchedule ?? null);
     } catch (err) {
       if (isPlanRequiredError(err)) { onPlanLocked(); return; }
       setError(err instanceof Error ? err.message : '키워드를 불러오지 못했어요.');
@@ -593,6 +619,18 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
     try { await aiActionsApi.deleteNaverBidTarget(advertiserId, t.keyword_id, t.device); await load(advertiserId); }
     catch (err) { setError(err instanceof Error ? err.message : '지우지 못했어요.'); }
   };
+  const checkLiveRank = async () => {
+    setLiveChecking(true); setError(''); setLiveMessage('');
+    try {
+      const r = await aiActionsApi.checkNaverLiveRank(advertiserId);
+      setLiveMessage(`키워드 ${r.count}개의 실시간 순위를 확인하고 있어요. 약 ${Math.max(1, Math.ceil(r.estimatedSeconds / 60))}분 뒤에 자동으로 새로고침돼요.`);
+      const id = advertiserId;
+      window.setTimeout(() => { void load(id); setLiveMessage(''); }, (r.estimatedSeconds + 10) * 1000);
+    } catch (err) {
+      if (isPlanRequiredError(err)) { onPlanLocked(); return; }
+      setError(err instanceof Error ? err.message : '실시간 순위를 확인하지 못했어요.');
+    } finally { setLiveChecking(false); }
+  };
   const suggest = async () => {
     setSuggesting(true); setError('');
     try { setSuggestions(await aiActionsApi.naverBidSuggestions(advertiserId)); }
@@ -619,7 +657,11 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
           {advertiserId && targets.length > 0 && (
             <button className="btn primary" onClick={() => void suggest()} disabled={suggesting}><Play size={15} /> {suggesting ? '계산 중…' : '제안 계산'}</button>
           )}
+          {advertiserId && canManage && targets.length > 0 && (
+            <button className="btn secondary" onClick={() => void checkLiveRank()} disabled={liveChecking}><Search size={15} /> {liveChecking ? '시작 중…' : '실시간 순위 확인(참고)'}</button>
+          )}
         </div>
+        {liveMessage && <div className="db-settings-message" style={{ marginTop: 8, color: '#475569' }}>{liveMessage}</div>}
         {error && <div className="db-settings-message" style={{ marginTop: 8, color: '#dc2626' }}>{error}</div>}
       </section>
 
@@ -662,13 +704,13 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
           <div className="table-scroll">
             <table className="ops-table naver-bid-table">
               <thead><tr>
-                <th>키워드</th><th>기기</th><th>목표 순위</th><th>최대 입찰가</th><th>한 번에 바꿀 금액</th>
+                <th>키워드</th><th>기기</th><th>목표 순위</th><th>실시간 순위(참고)</th><th>최대 입찰가</th><th>한 번에 바꿀 금액</th>
                 {suggestions && <><th>어제 평균 순위</th><th>현재 입찰가</th><th>목표 순위 예상가</th><th>제안</th><th>이유</th></>}
                 {canManage && <th />}
               </tr></thead>
               <tbody>
                 {targets.length === 0 ? (
-                  <tr className="naver-bid-empty"><td colSpan={11} style={{ textAlign: 'center', color: '#94a3b8', padding: 24 }}>아직 목표를 정한 키워드가 없어요.</td></tr>
+                  <tr className="naver-bid-empty"><td colSpan={12} style={{ textAlign: 'center', color: '#94a3b8', padding: 24 }}>아직 목표를 정한 키워드가 없어요.</td></tr>
                 ) : targets.map(t => {
                   const s = suggestions?.items.find(i => i.keywordId === t.keyword_id && i.device === t.device);
                   return (
@@ -676,6 +718,7 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
                       <td className="naver-bid-kw">{t.keyword ?? t.keyword_id}<div style={{ fontSize: 12, color: '#94a3b8' }}>{[t.campaign_name, t.adgroup_name].filter(Boolean).join(' · ')}</div></td>
                       <td data-label="기기">{deviceLabel(t.device)}</td>
                       <td data-label="목표 순위">{t.target_rank}위</td>
+                      <td data-label="실시간 순위(참고)"><LiveRankCell checks={liveRanks.filter(r => r.keyword_id === t.keyword_id && r.device === t.device)} /></td>
                       <td data-label="최대 입찰가">{won(t.max_bid)}</td>
                       <td data-label="한 번에 바꿀 금액">{t.max_change_won == null ? `±${t.max_change_pct}%` : `±${won(t.max_change_won)}`}</td>
                       {suggestions && (s ? (
@@ -701,6 +744,12 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
               </tbody>
             </table>
           </div>
+          {targets.length > 0 && (
+            <div style={{ padding: '10px 16px 0', fontSize: 12, color: '#64748b' }}>
+              실시간 순위는 매일 {(liveSchedule?.hoursKst ?? [10, 14, 18]).join('·')}시 {liveSchedule?.minute ?? 20}분에 네이버 파워링크 광고 목록 화면에서 본 참고값이에요.
+              서버 위치·시간·기기에 따라 실제로 보이는 순위와 다를 수 있고, 입찰가 계산이나 변경에는 쓰지 않아요.
+            </div>
+          )}
           {suggestions && (
             <div style={{ padding: '10px 16px', fontSize: 12, color: '#64748b' }}>
               {fmtTime(suggestions.checkedAt)}에 계산 · 평균 순위는 {suggestions.rankDate} 기준이에요. 입찰가는 바꾸지 않았어요.
