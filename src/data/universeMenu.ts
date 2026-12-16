@@ -293,8 +293,12 @@ export function isPaidMenuPath(pathname: string): boolean {
   return PAID_MENU_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`));
 }
 
-/** /admin 아래 화면(시스템·권한 묶음·구독 상품 등)은 관리자만 엽니다. 직원 메뉴에서는 숨깁니다. */
+/** /admin 아래에서 회사 직원에게도 여는 화면: 구독 상품, 결제 내역(2026-12-16 결정). */
+export const STAFF_OPEN_ADMIN_PATHS = ['/admin/plans', '/admin/payments'] as const;
+
+/** /admin 아래 화면(시스템·권한 묶음 등)은 관리자만 엽니다. 직원 메뉴에서는 숨깁니다. */
 export function isAdminOnlyPath(path: string): boolean {
+  if ((STAFF_OPEN_ADMIN_PATHS as readonly string[]).includes(path)) return false;
   return path === '/admin' || path.startsWith('/admin/');
 }
 

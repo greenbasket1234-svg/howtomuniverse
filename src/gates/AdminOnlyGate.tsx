@@ -2,6 +2,8 @@ import { ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { isFullScopeStaff } from '../utils/staffAccess';
+import { useParams } from 'react-router-dom';
+import { isAdminOnlyPath } from '../data/universeMenu';
 
 // Sidebar에서는 관리자 메뉴를 이미 숨기고 있지만(레이아웃 차원), 그동안 /admin 라우트
 // 자체에는 진입을 막는 장치가 없어서 non-admin 사용자가 주소를 직접 입력하면 화면이
@@ -18,4 +20,13 @@ export function StaffOnlyGate({ children }: { children: ReactNode }) {
   const { isAdmin, user } = useAuth();
   if (!isAdmin && !isFullScopeStaff(user)) return <Navigate to="/home" replace />;
   return <>{children}</>;
+}
+
+/** /admin/:sectionKey 화면: 관리자는 모두, 회사 직원은 직원에게 연 화면(구독 상품·결제 내역)만 엽니다. */
+export function AdminSectionGate({ children }: { children: ReactNode }) {
+  const { isAdmin, user } = useAuth();
+  const { sectionKey } = useParams<{ sectionKey: string }>();
+  if (isAdmin) return <>{children}</>;
+  if (isFullScopeStaff(user) && !isAdminOnlyPath(`/admin/${sectionKey ?? ''}`)) return <>{children}</>;
+  return <Navigate to="/home" replace />;
 }

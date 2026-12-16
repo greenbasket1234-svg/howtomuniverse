@@ -10,6 +10,7 @@ describe('회사 직원 기본 권한', () => {
     expect(keys.filter((k: string) => k === 'advertisers.view')).toHaveLength(1);
     expect(keys).not.toContain('admin.system.manage');
     expect(keys).not.toContain('admin.users.manage');
+    expect(keys).toContain('admin.plans.manage');
   });
   it('광고주 일부만 담당하는 팀원·광고주 계정은 역할 권한만 쓴다', () => {
     expect(withStaffBasePermissions(['dashboard.view'], false, ['adv-1'])).toEqual(['dashboard.view']);
@@ -40,5 +41,9 @@ describe('직원 메뉴', () => {
     expect(isAdminOnlyPath('/advertisers')).toBe(false);
     expect(isAdminOnlyPath('/settings/control/team')).toBe(false);
     expect(isAdminOnlyPath('/administrator')).toBe(false);
+    // 구독 상품·결제 내역은 직원에게도 엽니다.
+    expect(isAdminOnlyPath('/admin/plans')).toBe(false);
+    expect(isAdminOnlyPath('/admin/payments')).toBe(false);
+    expect(isAdminOnlyPath('/admin/plans/x')).toBe(true);
   });
 });

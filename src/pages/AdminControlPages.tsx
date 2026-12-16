@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { Download, Plus, Save, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
@@ -54,7 +55,7 @@ export function AdminControlDashboardPage(){
 function adminDescription(key:AdminSectionKey){const map:Record<AdminSectionKey,string>={users:'팀원 초대, 역할·담당 광고주 범위, 사용 중지를 관리합니다.',advertisers:'서비스 이용 광고주 현황을 확인합니다.',roles:'역할별 권한 묶음을 편집합니다.','feature-permissions':'기능을 역할 기준으로 비교합니다.',plans:'상품과 entitlement 설계안을 관리합니다.',payments:'PG 연결 후 결제·환불을 조회합니다.','ai-usage':'광고주·기능별 사용량과 원가 기록을 확인합니다.',storage:'자산과 브라우저 저장량을 확인합니다.',executions:'전체 자동화 실행 기록을 조회합니다.',security:'접속·권한·공유 변경 감사 이벤트를 확인합니다.',notices:'내부/광고주 공지사항을 관리합니다.',menu:'메뉴 노출 정책을 관리합니다.','feature-flags':'Internal·Beta·Public 공개 단계를 관리합니다.',backup:'프론트 데이터를 백업·복원합니다.',system:'서비스 공통 운영값을 관리합니다.',changelog:'기능 추가·변경 내역을 날짜별로 확인합니다.'};return map[key]}
 
 export function AdminControlPage(){
-  useRevision();const {sectionKey}=useParams<{sectionKey:AdminSectionKey}>();const meta=ADMIN_SECTIONS.find(x=>x[0]===sectionKey);if(!meta)return <Navigate to="/admin" replace/>;return <div className="ctrl-page"><div className="ctrl-back-row"><Link to="/admin">← 관리자 대시보드</Link></div><PageHeader title={meta[1]} description={adminDescription(meta[0])}/>{renderAdmin(meta[0])}</div>
+  useRevision();const {isAdmin}=useAuth();const {sectionKey}=useParams<{sectionKey:AdminSectionKey}>();const meta=ADMIN_SECTIONS.find(x=>x[0]===sectionKey);if(!meta)return <Navigate to={isAdmin?'/admin':'/settings'} replace/>;return <div className="ctrl-page">{isAdmin&&<div className="ctrl-back-row"><Link to="/admin">← 관리자 대시보드</Link></div>}<PageHeader title={meta[1]} description={adminDescription(meta[0])}/>{renderAdmin(meta[0])}</div>
 }
 function renderAdmin(key:AdminSectionKey){
   if(key==='users')return <Navigate to="/settings/control/team" replace/>;if(key==='advertisers')return <AdvertisersAdmin/>;if(key==='roles')return <RolesAdmin/>;if(key==='feature-permissions')return <FeaturePermissionAdmin/>;if(key==='plans')return <PlansAdmin/>;if(key==='payments')return <PaymentsAdmin/>;if(key==='ai-usage')return <AiUsageAdmin/>;if(key==='storage')return <StorageAdmin/>;if(key==='executions')return <ExecutionsAdmin/>;if(key==='security')return <SecurityAdmin/>;if(key==='notices')return <NoticesAdmin/>;if(key==='menu')return <MenuAdmin/>;if(key==='feature-flags')return <FlagsAdmin/>;if(key==='backup')return <BackupAdmin/>;if(key==='changelog')return <ChangelogPanel/>;return <SystemAdmin/>;
