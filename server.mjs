@@ -21,6 +21,7 @@ import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
 import XLSX from 'xlsx';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
+import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
@@ -6498,6 +6499,101 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
     }
     // ── 광고주 포털 계정 관리 (내부 직원이 광고주에게 발급) ──────────────
+    // ── 광고주별 HOWTOM 내부 담당자(팀원) - 서버 저장, 팀 전체 공유 ──────────
+    if (pathname === '/api/advertiser-managers') {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (requester.isAdvertiserAccount) return sendJson(res, 403, { error: '내부 담당자 정보는 HOWTOM 팀원만 볼 수 있습니다.' });
+      const tenantId = await getCurrentTenantId();
+      const q = new URL(req.url, 'http://x').searchParams;
+
+      if (req.method === 'GET') {
+        const advertiserId = cleanText(q.get('advertiserId') || '', 120);
+        if (advertiserId) {
+          if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+          const members = await pgPool.query(
+            `SELECT u.id, u.name, u.email, u.title, u.status, m.advertiser_ids,
+                    am.user_id IS NOT NULL AS assigned, COALESCE(am.is_primary, false) AS is_primary
+               FROM app_users u
+               JOIN app_memberships m ON m.user_id = u.id
+               LEFT JOIN advertiser_managers am ON am.user_id = u.id AND am.advertiser_id = $2
+              WHERE u.tenant_id = $1 AND u.is_advertiser_account = false AND u.status IN ('active','invited')
+              ORDER BY am.is_primary DESC NULLS LAST, (am.user_id IS NULL), u.name`,
+            [tenantId, advertiserId]
+          );
+          const items = members.rows.map(r => ({
+            id: r.id, name: r.name, email: r.email, title: r.title, status: r.status,
+            assigned: r.assigned, isPrimary: r.is_primary,
+            scope: r.advertiser_ids === null ? 'all' : 'some',
+            coversAdvertiser: memberCoversAdvertiser(r.advertiser_ids, advertiserId),
+          }));
+          return sendJson(res, 200, {
+            items,
+            canEdit: hasPermission(requester, 'advertisers.manage'),
+            canWidenScope: hasPermission(requester, 'admin.users.manage'),
+          });
+        }
+        // 광고주 목록 등에서 쓰는 전체 지정 요약(볼 수 있는 광고주만).
+        const all = await pgPool.query(
+          `SELECT am.advertiser_id, am.user_id, am.is_primary, u.name
+             FROM advertiser_managers am JOIN app_users u ON u.id = am.user_id
+            WHERE am.tenant_id = $1 AND u.status IN ('active','invited')
+            ORDER BY am.is_primary DESC, u.name`,
+          [tenantId]
+        );
+        return sendJson(res, 200, { items: all.rows.filter(r => canAccessAdvertiser(requester, r.advertiser_id)).map(r => ({ advertiserId: r.advertiser_id, userId: r.user_id, name: r.name, isPrimary: r.is_primary })) });
+      }
+
+      if (req.method === 'PUT') {
+        if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
+        const body = await readJson(req);
+        const advertiserId = cleanText(body.advertiserId || '', 120);
+        const userId = cleanText(body.userId || '', 120);
+        if (!advertiserId || !userId) return sendJson(res, 400, { error: 'advertiserId와 userId가 필요합니다.' });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        const adv = await pgPool.query('SELECT id FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [advertiserId, tenantId]);
+        if (!adv.rows[0]) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+        const assigned = body.assigned !== false;
+        if (!assigned) {
+          await pgPool.query('DELETE FROM advertiser_managers WHERE tenant_id=$1 AND advertiser_id=$2 AND user_id::text=$3', [tenantId, advertiserId, userId]);
+          addLog({ action: 'advertiser_manager_removed', advertiserId, targetUserId: userId, actorId: requester.id });
+          return sendJson(res, 200, { ok: true });
+        }
+        const targetRow = await pgPool.query(
+          `SELECT u.id, u.status, u.is_advertiser_account, m.advertiser_ids FROM app_users u JOIN app_memberships m ON m.user_id = u.id WHERE u.id::text = $1 AND u.tenant_id = $2`,
+          [userId, tenantId]
+        );
+        const target = targetRow.rows[0];
+        const plan = planManagerAssignment({ target, advertiserId, requesterCanManageUsers: hasPermission(requester, 'admin.users.manage') });
+        if (!plan.ok) return sendJson(res, plan.status, { error: plan.error });
+        const client = await pgPool.connect();
+        try {
+          await client.query('BEGIN');
+          if (plan.widenScope) {
+            await client.query('UPDATE app_memberships SET advertiser_ids = $2::uuid[], updated_at = now() WHERE user_id = $1', [target.id, addAdvertiserToScope(target.advertiser_ids, advertiserId)]);
+          }
+          if (body.isPrimary === true) {
+            await client.query('UPDATE advertiser_managers SET is_primary = false WHERE tenant_id=$1 AND advertiser_id=$2', [tenantId, advertiserId]);
+          }
+          await client.query(
+            `INSERT INTO advertiser_managers (tenant_id, advertiser_id, user_id, is_primary, assigned_by)
+             VALUES ($1,$2,$3,$4,$5)
+             ON CONFLICT (advertiser_id, user_id) DO UPDATE SET is_primary = CASE WHEN $6::boolean IS NULL THEN advertiser_managers.is_primary ELSE EXCLUDED.is_primary END`,
+            [tenantId, advertiserId, target.id, body.isPrimary === true, String(requester.id), typeof body.isPrimary === 'boolean' ? body.isPrimary : null]
+          );
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw error;
+        } finally {
+          client.release();
+        }
+        addLog({ action: 'advertiser_manager_assigned', advertiserId, targetUserId: target.id, actorId: requester.id, scopeWidened: plan.widenScope });
+        return sendJson(res, 200, { ok: true, scopeWidened: plan.widenScope });
+      }
+      return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
     // ── 광고주 회사 담당자(연락처) - 서버 저장, 팀 전체 공유 ──────────────
     if (pathname.startsWith('/api/advertiser-contacts')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
@@ -6517,6 +6613,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const accessible = rows.rows.filter(r => canAccessAdvertiser(requester, r.advertiser_id));
         return sendJson(res, 200, { items: accessible });
       }
+      // 고치기·지우기는 광고주 관리 권한이 있는 내부 계정만(광고주 계정은 보기만) 합니다.
+      if (req.method !== 'GET' && (requester.isAdvertiserAccount || !hasPermission(requester, 'advertisers.manage'))) {
+        return sendJson(res, 403, { error: '광고주 담당자를 고칠 권한이 없습니다.' });
+      }
       if (req.method === 'POST' && pathname === '/api/advertiser-contacts') {
         const body = await readJson(req);
         const advertiserId = cleanText(body.advertiserId || '', 120);
@@ -6524,6 +6624,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (!advertiserId) return sendJson(res, 400, { error: 'advertiserId가 필요합니다.' });
         if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
         if (!name) return sendJson(res, 400, { error: '이름을 입력하세요.' });
+        const contactError = validateContactInput({ email: cleanText(body.email || '', 200), phone: cleanText(body.phone || '', 50) });
+        if (contactError) return sendJson(res, 400, { error: contactError });
         const insert = await pgPool.query(
           `INSERT INTO advertiser_contacts (tenant_id, advertiser_id, name, title, email, phone, note)
            VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, advertiser_id, name, title, email, phone, note, created_at, updated_at`,
@@ -6532,6 +6634,25 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         return sendJson(res, 201, insert.rows[0]);
       }
       const contactMatch = pathname.match(/^\/api\/advertiser-contacts\/([^/]+)$/);
+      if (req.method === 'PATCH' && contactMatch) {
+        const contactId = contactMatch[1];
+        const existing = await pgPool.query('SELECT advertiser_id FROM advertiser_contacts WHERE id=$1 AND tenant_id=$2', [contactId, tenantId]);
+        if (!existing.rows[0]) return sendJson(res, 404, { error: '담당자를 찾을 수 없습니다.' });
+        if (!canAccessAdvertiser(requester, existing.rows[0].advertiser_id)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        const body = await readJson(req);
+        const name = cleanText(body.name || '', 100);
+        if (!name) return sendJson(res, 400, { error: '이름을 입력하세요.' });
+        const email = cleanText(body.email || '', 200);
+        const phone = cleanText(body.phone || '', 50);
+        const contactError = validateContactInput({ email, phone });
+        if (contactError) return sendJson(res, 400, { error: contactError });
+        const upd = await pgPool.query(
+          `UPDATE advertiser_contacts SET name=$3, title=$4, email=$5, phone=$6, note=$7, updated_at=now()
+           WHERE id=$1 AND tenant_id=$2 RETURNING id, advertiser_id, name, title, email, phone, note, created_at, updated_at`,
+          [contactId, tenantId, name, cleanText(body.title || '', 100) || null, email || null, phone || null, cleanText(body.note || '', 500) || null]
+        );
+        return sendJson(res, 200, upd.rows[0]);
+      }
       if (req.method === 'DELETE' && contactMatch) {
         const contactId = contactMatch[1];
         const existing = await pgPool.query('SELECT advertiser_id FROM advertiser_contacts WHERE id=$1 AND tenant_id=$2', [contactId, tenantId]);

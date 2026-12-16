@@ -27,6 +27,7 @@ import {
   unshareAsset,
   upsertMembership,
 } from '../control/controlStore';
+import { AdvertiserContactsPanel } from '../control/AdvertiserContactsPanel';
 import { BackendBadge, ControlEmpty, ControlKpi, ControlPanel, ControlStatus, DemoBadge } from '../control/ControlUi';
 
 function useControlRevision(){
@@ -84,30 +85,8 @@ export function AdvertiserWorkspaceDashboardPage(){
   </div>
 }
 
-export function AdvertiserContactsPage(){
-  useControlRevision();const [rows]=useAdvertisers();const [advertiserId,setAdvertiserId]=useState(rows[0]?.id||'');const [name,setName]=useState('');const [title,setTitle]=useState('');const users=loadControlUsers();const memberships=loadMemberships();const workspace=ensureAdvertiserWorkspaces().find(w=>w.advertiserId===advertiserId);const managers=users.filter(u=>workspace?.internalManagerIds.includes(u.userId));
-  const [contacts,setContacts]=useState<{id:string;name:string;title?:string;email?:string}[]>([]);
-  const [loading,setLoading]=useState(true);
-  const reloadContacts=async(id:string)=>{
-    if(!id){setContacts([]);setLoading(false);return;}
-    setLoading(true);
-    try{const r=await apiFetch<{items:{id:string;name:string;title?:string;email?:string}[]}>(`/advertiser-contacts?advertiserId=${encodeURIComponent(id)}`);setContacts(r.items);}
-    catch{setContacts([]);}
-    finally{setLoading(false);}
-  };
-  useEffect(()=>{void reloadContacts(advertiserId);},[advertiserId]);
-  const addContact=async()=>{
-    if(!name.trim()||!advertiserId)return;
-    await apiFetch('/advertiser-contacts',{method:'POST',body:JSON.stringify({advertiserId,name:name.trim(),title:title.trim()})});
-    setName('');setTitle('');void reloadContacts(advertiserId);
-  };
-  const removeContact=async(id:string)=>{await apiFetch(`/advertiser-contacts/${id}`,{method:'DELETE'});void reloadContacts(advertiserId);};
-  const toggleManager=(userId:string)=>{if(!workspace)return;const set=new Set(workspace.internalManagerIds);set.has(userId)?set.delete(userId):set.add(userId);patchAdvertiserWorkspace(advertiserId,{internalManagerIds:[...set]});const m=memberships.find(x=>x.userId===userId);if(m){const a=new Set(m.advertiserIds||[]);a.add(advertiserId);upsertMembership({...m,advertiserIds:[...a]});}};
-  return <div className="ctrl-page"><PageHeader title="담당자" description="HOWTOM 내부 담당자와 광고주 회사 담당자를 분리해 관리합니다."/><div className="ctrl-toolbar"><AdvertiserSelect value={advertiserId} onChange={setAdvertiserId}/><BackendBadge/><span className="ctrl-muted">광고주 회사 담당자는 서버에 저장되어 팀 전체가 공유합니다. 내부 담당자 지정은 아직 프론트 Workspace 설정입니다.</span></div><div className="ctrl-grid-2">
-    <ControlPanel title="HOWTOM 내부 담당자" description="팀원 계정 연결 전에는 프론트 프로필 기준으로 담당 범위를 관리합니다."><div className="ctrl-check-list">{users.map(u=><label key={u.userId}><input type="checkbox" checked={workspace?.internalManagerIds.includes(u.userId)||false} onChange={()=>toggleManager(u.userId)}/><span><b>{u.name}</b><small>{u.title||'직책 미설정'} {u.isDemo?'· 데모 사용자':''}</small></span></label>)}</div>{!users.length&&<ControlEmpty>등록된 팀원이 없습니다.</ControlEmpty>}</ControlPanel>
-    <ControlPanel title="광고주 회사 담당자" description="외부 담당자는 아직 로그인 계정이 아닌 연락처 정보입니다."><form className="ctrl-inline-form" onSubmit={e=>{e.preventDefault();void addContact();}}><input value={name} onChange={e=>setName(e.target.value)} placeholder="이름"/><input value={title} onChange={e=>setTitle(e.target.value)} placeholder="직책"/><button className="btn primary" type="submit"><Plus size={14}/> 추가</button></form><div className="ctrl-list">{loading?<p className="ctrl-muted">불러오는 중...</p>:contacts.map(c=><div className="ctrl-list-row" key={c.id}><div><b>{c.name}</b><small>{c.title||'직책 미설정'} {c.email?`· ${c.email}`:''}</small></div><button className="icon-btn danger" onClick={()=>void removeContact(c.id)}><Trash2 size={15}/></button></div>)}{!loading&&!contacts.length&&<ControlEmpty>등록된 광고주 담당자가 없습니다.</ControlEmpty>}</div></ControlPanel>
-  </div></div>
-}
+/** 담당자 화면: 내부 담당자(실제 팀원)·광고주 회사 담당자 모두 서버 저장입니다. */
+export function AdvertiserContactsPage(){ return <AdvertiserContactsPanel/>; }
 
 export function AdvertiserPermissionsPage(){
   useControlRevision();const [rows]=useAdvertisers();const [advertiserId,setAdvertiserId]=useState(rows[0]?.id||'');const all=loadAdvertiserFeatureAccess();const existing=new Map(all.filter(x=>x.advertiserId===advertiserId).map(x=>[x.featureKey,x]));const features=advertiserVisibleFeatures();

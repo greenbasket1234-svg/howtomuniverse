@@ -802,6 +802,18 @@ CREATE TABLE IF NOT EXISTS advertiser_contacts (
 );
 CREATE INDEX IF NOT EXISTS idx_advertiser_contacts_advertiser ON advertiser_contacts(advertiser_id);
 
+-- 광고주별 HOWTOM 내부 담당자(팀원) 지정. 팀 전체가 같은 지정을 봅니다.
+CREATE TABLE IF NOT EXISTS advertiser_managers (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  is_primary BOOLEAN NOT NULL DEFAULT false,
+  assigned_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (advertiser_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_advertiser_managers_user ON advertiser_managers(user_id);
+
 -- ============================================================
 -- 날씨 시즌 광고 캘린더 - 시즌 일정 + 날씨별 소재 추천 룰
 -- ------------------------------------------------------------
