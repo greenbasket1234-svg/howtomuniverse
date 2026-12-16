@@ -10,7 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import { isAdminOnlyPath, isPaidMenuPath, isUniverseItemActive, universeMenuTabsFor } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { useAutomationPlan } from '../utils/automationPlan';
-import { PaidPlanLockedPage } from '../features/paidPlan/PaidPlanNotice';
+import { LEADS_PLAN_NOTICE, PaidPlanLockedPage } from '../features/paidPlan/PaidPlanNotice';
 
 /** 메뉴 하나로 합쳐진 화면들(universeMenu의 tabs)을 화면 상단 탭으로 오가게 합니다. */
 function MenuSectionTabs({ pathname }: { pathname: string }) {
@@ -36,7 +36,10 @@ function MenuSectionTabs({ pathname }: { pathname: string }) {
 /** 유료(자동화) 메뉴 화면은 유료 플랜이 없는 광고주 쪽 계정에게 화면 대신 안내를 보여줍니다(서버도 402로 막습니다). */
 function PageOutlet({ pathname }: { pathname: string }) {
   const plan = useAutomationPlan();
+  const { user } = useAuth();
   if (plan.gated && !plan.allowed && isPaidMenuPath(pathname)) return <PaidPlanLockedPage />;
+  // 광고주 계정: 유료 플랜이 없으면 DB 데이터(메타 잠재고객) 화면 대신 구독 안내를 보여줍니다.
+  if (user?.isAdvertiserAccount && !plan.leadsAllowed && pathname.startsWith('/db-management')) return <PaidPlanLockedPage title={LEADS_PLAN_NOTICE.title} body={LEADS_PLAN_NOTICE.body} />;
   return <Outlet />;
 }
 

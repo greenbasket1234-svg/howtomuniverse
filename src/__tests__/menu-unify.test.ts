@@ -15,7 +15,7 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     const groups = advertiserGroupsFromKeys(['dashboard', 'campaigns', 'keywords', 'creatives', 'report-center']);
     expect(groups.map(g => g.label)).toEqual(['광고 운영', '보고서', '자동화']);
     const ops = groups[0].items;
-    expect(ops.map(i => i.label)).toEqual(['대시보드', 'AI 추천·조치', '매체별 광고 관리', '소재 관리']);
+    expect(ops.map(i => i.label)).toEqual(['대시보드', 'AI 추천·조치', '매체별 광고 관리', '소재 관리', '광고 캘린더', 'DB 데이터']);
     // 대시보드는 '전체' 탭만 열려 있어 탭 줄이 없다
     expect(ops[0].tabs).toBeUndefined();
     expect(ops[0].path).toBe('/dashboard');
@@ -47,7 +47,15 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     expect(items.find(i => i.key === 'automation-overview')?.paid).toBe(true);
   });
 
-  it('메타 잠재고객(개인정보)은 등급 기본 메뉴에 없고, 직접 체크해야 열린다', () => {
+  it('광고 캘린더와 DB 데이터는 체크하지 않아도 광고주 계정에서 KPI·예산 아래에 보인다', () => {
+    const items = advertiserGroupsFromKeys(['dashboard', 'kpi-goals']).flatMap(g => g.items);
+    const keys = items.map(i => i.key);
+    expect(keys.indexOf('operations-calendar')).toBe(keys.indexOf('kpi-goals') + 1);
+    expect(keys.indexOf('db-data')).toBe(keys.indexOf('kpi-goals') + 2);
+    expect(items.find(i => i.key === 'db-data')?.path).toBe('/db-management/meta-leads');
+  });
+
+  it('메타 잠재고객(개인정보) 체크는 등급 기본값에 들어가지 않는다(플랜 없이 열기는 직원이 직접)', () => {
     for (const tier of [0, 1, 2, 3]) expect(defaultAdvertiserMenuKeys(tier)).not.toContain('meta-leads');
     expect(readMenuKeys({ menuKeys: ['meta-leads'] })).toEqual(['meta-leads']);
     const items = advertiserGroupsFromKeys(['meta-leads']).flatMap(g => g.items);

@@ -22,6 +22,7 @@ describe('광고주에게 보여줄 상품', () => {
       id: '11111111-1111-1111-1111-111111111111', name: 'INSIGHT', description: '분석까지', monthlyPrice: 290000, vatIncluded: false,
       features: [
         { key: 'automation', label: 'AI 추천·조치와 자동화', limit: null },
+      { key: 'automation.leads', label: '잠재고객 양식 자동 연동', limit: null },
         { key: 'content.blog', label: '블로그', limit: 10 },
         { key: 'ai.content', label: 'AI 생성 크레딧', limit: null },
       ],
@@ -45,6 +46,7 @@ describe('광고주에게 보여줄 상품', () => {
     ]);
     expect(list).toEqual([
       { key: 'automation', label: 'AI 추천·조치와 자동화', limit: null },
+      { key: 'automation.leads', label: '잠재고객 양식 자동 연동', limit: null },
       { key: 'content.blog', label: '블로그', limit: 60 },
       { key: 'ai.content', label: 'AI 생성 크레딧', limit: 5 },
       { key: 'content.blog-integration', label: '블로그 외부 연동', limit: null },

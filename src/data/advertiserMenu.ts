@@ -21,6 +21,8 @@ export type AdvertiserMenuItem = {
   paid?: boolean;
   /** 등급 기본 메뉴에 넣지 않고, 관리자가 직접 체크해야만 열리는 메뉴(개인정보 등). 서버도 같은 체크를 확인합니다. */
   optIn?: boolean;
+  /** 광고주 계정에 체크와 상관없이 항상 보이는 메뉴(광고 캘린더, DB 데이터). DB 데이터는 유료 플랜이 없으면 잠깁니다. */
+  always?: boolean;
 };
 export type AdvertiserMenuGroup = { key: UniverseMenuGroup['key']; label: string; items: AdvertiserMenuItem[] };
 
@@ -36,7 +38,11 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'creatives', label: '소재 관리', minTier: 1, menuKey: 'creative-library' },
       { key: 'kpi-goals', label: 'KPI·예산 · KPI 관리', minTier: 1 },
       { key: 'budget-recommendations', label: 'KPI·예산 · 예산 추천', minTier: 2 },
-      { key: 'meta-leads', label: 'DB 데이터 · 메타 잠재고객 (개인정보, 직접 체크할 때만)', minTier: 1, optIn: true },
+      // 2026-12-16: 광고주 계정에 광고 캘린더(일정 이벤트)와 DB 데이터를 항상 보여줍니다.
+      { key: 'operations-calendar', label: '광고 캘린더 · 일정 이벤트', minTier: 1, always: true },
+      // 메타 잠재고객: 유료 플랜(자동화 사용)이면 열리고, 없으면 잠겨서 '구독하면 쓸 수 있어요' 안내가 뜹니다.
+      // 계약·구독의 '메타 잠재고객' 스위치는 플랜 없이도 직원이 직접 열어주는 예외로 남깁니다(optIn).
+      { key: 'meta-leads', label: 'DB 데이터 · 메타 잠재고객 (유료, 잠재고객 양식 자동 연동)', minTier: 1, optIn: true, always: true },
     ],
   },
   {
@@ -73,6 +79,8 @@ const CATALOG_ITEMS = ADVERTISER_MENU_CATALOG.flatMap(group => group.items);
 const ALL_KEYS = new Set(CATALOG_ITEMS.map(item => item.key));
 /** 유료 메뉴 key: 광고주 계정에는 체크와 상관없이 항상 보입니다(없으면 잠김). */
 export const ADVERTISER_PAID_MENU_KEYS = CATALOG_ITEMS.filter(item => item.paid).map(item => item.key);
+/** 광고주 계정에 체크와 상관없이 항상 넣는 메뉴 key(유료 메뉴 + 광고 캘린더·DB 데이터) */
+export const ADVERTISER_ALWAYS_MENU_KEYS = CATALOG_ITEMS.filter(item => item.paid || item.always).map(item => item.key);
 
 /** 구독 등급의 기본 메뉴. 등급 미설정(0)도 VIEW 수준의 기본 메뉴는 봅니다. */
 export function defaultAdvertiserMenuKeys(tier: number | null | undefined): string[] {
@@ -90,11 +98,11 @@ export function readMenuKeys(entitlements: unknown): string[] | null {
 /**
  * 고른 메뉴 key로 광고주 계정의 좌측 메뉴를 만듭니다.
  * 관리자 메뉴와 같은 대메뉴·메뉴·탭 이름과 순서를 쓰고, 열어준 메뉴(탭)만 남깁니다(비어 있는 대메뉴는 뺍니다).
- * 유료 메뉴는 체크와 상관없이 항상 넣습니다(잠금은 useVisibleMenuGroups가 정합니다).
+ * 유료 메뉴와 광고 캘린더·DB 데이터는 체크와 상관없이 항상 넣습니다(잠금은 useVisibleMenuGroups가 정합니다).
  */
 export function advertiserGroupsFromKeys(keys: string[], menu: UniverseMenuGroup[] = universeMenuGroups): UniverseMenuGroup[] {
   const allowed = new Set<string>();
-  for (const key of [...keys, ...ADVERTISER_PAID_MENU_KEYS]) {
+  for (const key of [...keys, ...ADVERTISER_ALWAYS_MENU_KEYS]) {
     const item = CATALOG_ITEMS.find(entry => entry.key === key);
     if (item) allowed.add(item.menuKey ?? item.key);
   }

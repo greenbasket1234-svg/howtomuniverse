@@ -6,6 +6,7 @@ import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } fro
 import { subscriptionApi, SUBSCRIPTION_REQUESTS_CHANGED } from '../utils/subscriptionApi';
 import { loadMenuVisibility } from '../control/controlStore';
 import { useAutomationPlan } from '../utils/automationPlan';
+import { LEADS_PLAN_NOTICE } from '../features/paidPlan/PaidPlanNotice';
 
 /** 광고주 계정(유료 플랜 확인 대상)에게만 보이는 '내 계정 > 구독·플랜' 메뉴. 구독 상품을 비교하고 신청합니다. */
 export const MY_PLAN_GROUP: UniverseMenuGroup = {
@@ -44,6 +45,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   const staff = isFullScopeStaff(user);
   const plan = useAutomationPlan();
   const paidLocked = plan.gated && !plan.allowed;
+  // 광고주 계정의 DB 데이터(메타 잠재고객): 유료 플랜이 없으면 잠그고 '구독해야 쓸 수 있어요' 안내를 띄웁니다.
+  const leadsLocked = Boolean(user?.isAdvertiserAccount) && !plan.leadsAllowed;
   const pendingRequests = usePendingSubscriptionRequests(Boolean(user && !plan.gated && !user.isAdvertiserAccount && hasPermission('admin.plans.manage')));
 
   // 관리자 > 메뉴 노출 설정을 실제로 반영합니다. 라우트 자체는 지우지 않고 사이드바
@@ -93,7 +96,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .filter(item => isAdmin || user?.isAdvertiserAccount || !isAdminOnlyPath(item.path))
         .map(item => (isAdmin || user?.isAdvertiserAccount || !item.tabs ? item : { ...item, tabs: item.tabs.filter(tab => !isAdminOnlyPath(tab.path)) }))
         .map(item => (item.paid && paidLocked ? { ...item, locked: true } : item))
+        .map(item => (item.key === 'db-data' && leadsLocked ? { ...item, locked: true, lockNotice: LEADS_PLAN_NOTICE } : item))
         .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item)),
     }));
-  }, [isAdmin, staff, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, plan.gated, pendingRequests]);
+  }, [isAdmin, staff, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, plan.gated, pendingRequests]);
 }

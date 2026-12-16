@@ -254,14 +254,14 @@ export function AdvertiserSubscriptionsPage() {
             <article className="card hx-sub26-panel">
               <h3><Bot size={16} /> 자동화 <em className="hx-sub26-chip">유료</em></h3>
               <label className="hx-sub26-row">
-                <span><b>자동화 사용</b><small>광고 운영 &gt; AI 추천·조치와 자동화 메뉴를 이 광고주 계정에 열어요. 꺼져 있으면 메뉴가 잠기고 구독 안내가 떠요.</small></span>
+                <span><b>자동화 사용</b><small>광고 운영 &gt; AI 추천·조치와 자동화 메뉴, DB 데이터(메타 잠재고객, 잠재고객 양식 자동 연동)를 이 광고주 계정에 열어요. 꺼져 있으면 메뉴가 잠기고 구독 안내가 떠요.</small></span>
                 <Toggle label="자동화 사용" checked={Boolean(ent?.automationEnabled)} disabled={saving} onChange={v => setEntitlement('automationEnabled', v)} />
               </label>
             </article>
             <article className="card hx-sub26-panel">
               <h3><Database size={16} /> 데이터·개인정보</h3>
               <label className="hx-sub26-row">
-                <span><b>메타 잠재고객 보기·내려받기</b><small>광고주 계정에서 광고 운영 &gt; DB 데이터 &gt; 메타 잠재고객(이름·연락처)을 보고 엑셀로 받을 수 있어요. 직원 계정은 이 설정과 상관없어요.</small></span>
+                <span><b>메타 잠재고객 보기·내려받기 (플랜 없이 열기)</b><small>'자동화 사용'이 켜져 있으면 저절로 열려요. 유료 플랜 없이도 이 광고주에게 DB 데이터 &gt; 메타 잠재고객(이름·연락처)을 열어줄 때 켜요. 직원 계정은 이 설정과 상관없어요.</small></span>
                 <Toggle label="메타 잠재고객 보기·내려받기" checked={metaLeadsOpen(ent)} disabled={saving}
                   onChange={v => patch({ entitlements: { menuKeys: menuKeysWithMetaLeads(ent, subscription.plan_name, v) } }, v ? '메타 잠재고객 메뉴를 열었어요.' : '메타 잠재고객 메뉴를 닫았어요.')} />
               </label>
@@ -411,7 +411,7 @@ export function MyPlanPage() {
                   {plan.description && <p className="pro26-muted">{plan.description}</p>}
                   <ul>
                     {plan.features.length === 0 && <li className="pro26-muted">기본 기능</li>}
-                    {plan.features.map(f => <li key={f.key}><Check size={14} /> {f.label}{f.key !== 'automation' && <small>{f.limit == null ? ' 무제한' : ` 월 ${f.limit}건`}</small>}</li>)}
+                    {plan.features.map(f => <li key={f.key}><Check size={14} /> {f.label}{!f.key.startsWith('automation') && <small>{f.limit == null ? ' 무제한' : ` 월 ${f.limit}건`}</small>}</li>)}
                   </ul>
                   <button type="button" className="btn primary" disabled={Boolean(current || pendingRequest || busy)} onClick={() => { setChoosing(plan); setNote(''); }}>
                     {current ? '사용 중인 상품' : pendingRequest ? '신청 확인 중' : '이 상품 신청'}

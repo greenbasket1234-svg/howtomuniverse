@@ -190,7 +190,7 @@ export function Sidebar() {
   };
 
   // 잠긴 유료(자동화) 메뉴를 누르면 화면을 옮기지 않고 유료 플랜 안내 창을 띄웁니다.
-  const [paidNotice, setPaidNotice] = useState<string | null>(null);
+  const [paidNotice, setPaidNotice] = useState<{ label: string; notice?: { title: string; body: string } } | null>(null);
 
   const rail = collapsed && !mobileOpen;
   const operateGroups = groups.filter(group => !MANAGE_GROUP_KEYS.has(group.key));
@@ -237,8 +237,8 @@ export function Sidebar() {
                     <button
                       type="button"
                       className="hx-sub-item is-locked"
-                      onClick={() => setPaidNotice(cleanLabel(item.label))}
-                      title="유료 플랜에서 쓸 수 있어요"
+                      onClick={() => setPaidNotice({ label: cleanLabel(item.label), notice: item.lockNotice })}
+                      title={item.lockNotice ? '구독하면 쓸 수 있어요' : '유료 플랜에서 쓸 수 있어요'}
                     >
                       <ItemIcon size={16} strokeWidth={1.9} aria-hidden="true" className="hx-sub-icon" />
                       <span>{label}</span>
@@ -311,7 +311,7 @@ export function Sidebar() {
 
         <SidebarFooter collapsed={rail} />
       </aside>
-      {paidNotice !== null && <PaidPlanModal menuLabel={paidNotice} onClose={() => setPaidNotice(null)} />}
+      {paidNotice !== null && <PaidPlanModal menuLabel={paidNotice.label} title={paidNotice.notice?.title} body={paidNotice.notice?.body} onClose={() => setPaidNotice(null)} />}
     </Fragment>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ADVERTISER_MENU_CATALOG, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
+import { ADVERTISER_MENU_CATALOG, defaultAdvertiserMenuKeys, readMenuKeys, type AdvertiserMenuItem } from '../data/advertiserMenu';
 import { subscriptionApi, type AdvertiserSubscriptionRow } from '../utils/subscriptionApi';
 
 const TIER_LABEL: Record<number, string> = { 0: '미설정', 1: 'VIEW', 2: 'INSIGHT', 3: 'CONTENT PRO' };
@@ -18,6 +18,16 @@ export function tierFromPlanName(planName: string | null | undefined): number {
  * 체크한 메뉴만 그 광고주 계정의 좌측 메뉴에 보입니다(entitlements.menuKeys에 저장).
  * 한 번도 저장하지 않았으면 구독 등급별 기본 메뉴를 씁니다.
  */
+/** 체크와 상관없이 광고주 계정에 항상 보이는 메뉴(유료 메뉴, 광고 캘린더). 메타 잠재고객은 직원이 직접 열 수 있어 체크로 둡니다. */
+function fixedItem(item: AdvertiserMenuItem): boolean {
+  return Boolean(item.paid || (item.always && !item.optIn));
+}
+function fixedItemTitle(item: AdvertiserMenuItem): string | undefined {
+  if (item.paid) return "유료 메뉴는 항상 보이고, 구독에 '자동화 사용'이 꺼져 있으면 잠겨서 안내가 떠요.";
+  if (item.always && !item.optIn) return '광고주 계정에 항상 보이는 메뉴예요.';
+  return undefined;
+}
+
 export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved, hideOptIn = false }: {
   advertiserId: string;
   subscription: AdvertiserSubscriptionRow;
@@ -87,14 +97,14 @@ export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved, 
 
       <div className="hx-menu-access-grid">
         {ADVERTISER_MENU_CATALOG.map(fullGroup => ({ ...fullGroup, items: hideOptIn ? fullGroup.items.filter(item => !item.optIn) : fullGroup.items })).map(group => {
-          // 유료 메뉴는 체크와 상관없이 항상 보이므로(플랜이 없으면 잠김) 묶음 체크에서 뺍니다.
-          const keys = group.items.filter(item => !item.paid).map(item => item.key);
+          // 유료 메뉴와 광고 캘린더는 체크와 상관없이 항상 보이므로(유료는 플랜이 없으면 잠김) 묶음 체크에서 뺍니다.
+          const keys = group.items.filter(item => !fixedItem(item)).map(item => item.key);
           if (!keys.length) {
             return (
               <fieldset key={group.key} className="hx-menu-access-group">
                 <legend><label><span>{group.label}</span></label></legend>
                 {group.items.map(item => (
-                  <label key={item.key} className="hx-menu-access-item" title="유료 메뉴는 항상 보이고, 구독에 '자동화 사용'이 꺼져 있으면 잠겨서 안내가 떠요.">
+                  <label key={item.key} className="hx-menu-access-item" title={fixedItemTitle(item)}>
                     <input type="checkbox" checked disabled />
                     <span>{item.label}</span>
                   </label>
@@ -118,8 +128,8 @@ export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved, 
                 </label>
               </legend>
               {group.items.map(item => (
-                <label key={item.key} className="hx-menu-access-item" title={item.paid ? "유료 메뉴는 항상 보이고, 구독에 '자동화 사용'이 꺼져 있으면 잠겨서 안내가 떠요." : undefined}>
-                  <input type="checkbox" checked={item.paid || selected.has(item.key)} disabled={item.paid} onChange={e => toggle(item.key, e.target.checked)} />
+                <label key={item.key} className="hx-menu-access-item" title={fixedItemTitle(item)}>
+                  <input type="checkbox" checked={fixedItem(item) || selected.has(item.key)} disabled={fixedItem(item)} onChange={e => toggle(item.key, e.target.checked)} />
                   <span>{item.label.replace(/\s*↗\s*$/, '')}</span>
                   {item.minTier > Math.max(tier, 1) && <em title="이 등급보다 낮은 구독에서는 일부 데이터가 보이지 않을 수 있습니다.">{item.minTier >= 3 ? 'PRO' : TIER_LABEL[item.minTier]} 이상</em>}
                 </label>

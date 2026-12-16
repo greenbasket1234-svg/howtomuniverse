@@ -18,6 +18,8 @@ export type UniverseMenuItem = {
   paid?: boolean;
   /** 지금 계정에서 잠긴 유료 메뉴(useVisibleMenuGroups가 채움). 누르면 유료 플랜 안내가 뜹니다. */
   locked?: boolean;
+  /** 잠긴 메뉴를 눌렀을 때 기본 유료 플랜 안내 대신 띄울 제목·설명(예: DB 데이터). */
+  lockNotice?: { title: string; body: string };
 };
 
 export type UniverseMenuTab = { key: string; label: string; path: string; prefixPath?: string };

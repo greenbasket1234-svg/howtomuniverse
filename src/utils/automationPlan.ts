@@ -8,10 +8,12 @@ export type AutomationPlanStatus = {
   gated: boolean;
   /** 자동화 메뉴를 쓸 수 있는지(확인 대상이 아니면 항상 true) */
   allowed: boolean;
+  /** 광고주 계정이 DB 데이터(메타 잠재고객)를 쓸 수 있는지. 유료 플랜이거나 직원이 직접 열어준 경우 true */
+  leadsAllowed: boolean;
 };
 
 /** 대표·관리자처럼 확인 대상이 아닌 계정, 또는 아직 모를 때 쓰는 값(잠그지 않음) */
-const OPEN: AutomationPlanStatus = { gated: false, allowed: true };
+const OPEN: AutomationPlanStatus = { gated: false, allowed: true, leadsAllowed: true };
 const CACHE_MS = 60_000;
 
 let cache: { userKey: string; at: number; value: AutomationPlanStatus } | null = null;
@@ -20,9 +22,9 @@ let inflight: { userKey: string; promise: Promise<AutomationPlanStatus> } | null
 function load(userKey: string, force = false): Promise<AutomationPlanStatus> {
   if (!force && cache && cache.userKey === userKey && Date.now() - cache.at < CACHE_MS) return Promise.resolve(cache.value);
   if (inflight && inflight.userKey === userKey) return inflight.promise;
-  const promise = apiFetch<{ gated?: boolean; allowed?: boolean }>('/me/automation-plan')
+  const promise = apiFetch<{ gated?: boolean; allowed?: boolean; leadsAllowed?: boolean }>('/me/automation-plan')
     .then(r => {
-      const value = { gated: Boolean(r.gated), allowed: r.allowed !== false };
+      const value = { gated: Boolean(r.gated), allowed: r.allowed !== false, leadsAllowed: r.leadsAllowed !== false };
       cache = { userKey, at: Date.now(), value };
       return value;
     })

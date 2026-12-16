@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   missingLeadPermissions, normalizeLeadRange, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, safeCell, toLeadCsv,
-  safeFileName, portalLeadsMenuOpen, actId, pageIdsFromAds, kstToday,
+  safeFileName, portalLeadsMenuOpen, portalLeadsAllowed, actId, pageIdsFromAds, kstToday,
 } from '../../lib/metaLeads.mjs';
 
 describe('메타 리드 권한 확인', () => {
@@ -76,6 +76,14 @@ describe('기타', () => {
     expect(portalLeadsMenuOpen({ menuKeys: ['dashboard', 'meta-leads'] })).toBe(true);
     expect(portalLeadsMenuOpen({ menuKeys: ['dashboard'] })).toBe(false);
     expect(portalLeadsMenuOpen(null)).toBe(false);
+  });
+  it('광고주 계정 DB 데이터: 유료 플랜(자동화 사용)이면 열리고, 플랜이 없어도 직원이 직접 연 경우는 열린다', () => {
+    expect(portalLeadsAllowed({ entitlements: { automationEnabled: true }, status: 'active' })).toBe(true);
+    expect(portalLeadsAllowed({ entitlements: { automationEnabled: true }, status: 'paused' })).toBe(false);
+    expect(portalLeadsAllowed({ entitlements: { automationEnabled: true }, status: 'cancelled' })).toBe(false);
+    expect(portalLeadsAllowed({ entitlements: { menuKeys: ['meta-leads'] }, status: 'active' })).toBe(true);
+    expect(portalLeadsAllowed({ entitlements: { automationEnabled: false }, status: 'active' })).toBe(false);
+    expect(portalLeadsAllowed(undefined)).toBe(false);
   });
   it('파일 이름과 광고 계정 ID', () => {
     expect(safeFileName('a/b:c*?')).toBe('a b c');

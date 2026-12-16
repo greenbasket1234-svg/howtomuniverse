@@ -15,7 +15,7 @@ import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCamp
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL } from './lib/naverBidding.mjs';
-import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
+import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, portalLeadsAllowed, PORTAL_LEADS_PLAN_REQUIRED, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
@@ -1254,7 +1254,7 @@ async function metaFetchLeads(form, range) {
 /**
  * 리드 메뉴 접근 확인. 통과하면 null, 막으면 { status, error }.
  * - 광고주 ID 필수, 요청자가 그 광고주를 볼 수 있어야 함(광고주 계정·광고주 1곳 팀원은 자기 광고주만).
- * - 광고주 계정(포털)은 관리자가 계약·구독에서 '메타 잠재고객' 메뉴를 열어준 경우만.
+ * - 광고주 계정(포털)은 유료 플랜(자동화 사용)이 있거나, 관리자가 계약·구독에서 '메타 잠재고객'을 직접 열어준 경우만.
  * - 팀원은 광고 보기 권한(ads.view)이 있어야 함(디자이너 등은 개인정보를 보지 않게).
  */
 async function metaLeadsAccessDenied(requester, advertiserId) {
@@ -1263,8 +1263,8 @@ async function metaLeadsAccessDenied(requester, advertiserId) {
   if (!advertiserId) return { status: 400, error: '광고주를 골라 주세요.' };
   if (!canAccessAdvertiser(requester, advertiserId)) return { status: 403, error: CAMPAIGN_ACCESS_DENIED };
   if (requester.isAdvertiserAccount) {
-    const sub = await pgPool.query('SELECT entitlements FROM advertiser_subscriptions WHERE advertiser_id::text = $1', [String(advertiserId)]);
-    if (!portalLeadsMenuOpen(sub.rows[0]?.entitlements)) return { status: 403, error: '메타 잠재고객 메뉴가 아직 열려 있지 않아요. 담당 매니저에게 문의해 주세요.' };
+    const sub = await pgPool.query('SELECT entitlements, status FROM advertiser_subscriptions WHERE advertiser_id::text = $1', [String(advertiserId)]);
+    if (!portalLeadsAllowed(sub.rows[0])) return { status: 402, error: PORTAL_LEADS_PLAN_REQUIRED, code: 'LEADS_PLAN_REQUIRED' };
     return null;
   }
   if (!hasPermission(requester, 'ads.view')) return { status: 403, error: '잠재고객 정보를 볼 권한이 없습니다(광고 보기 권한 필요).' };
@@ -6923,7 +6923,21 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const requester = req.requester;
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
       const status = await automationPlanStatus(requester);
-      return sendJson(res, 200, { ...status, message: status.allowed ? null : AUTOMATION_PLAN_REQUIRED });
+      // 광고주 계정: DB 데이터(메타 잠재고객) 메뉴를 열지. 유료 플랜이거나 직원이 계약·구독에서 직접 열어준 경우만.
+      let leadsAllowed = true;
+      if (requester.isAdvertiserAccount) {
+        const own = Array.isArray(requester.advertiserIds) && requester.advertiserIds.length === 1 ? requester.advertiserIds[0] : null;
+        leadsAllowed = false;
+        if (own && pgPool) {
+          try {
+            const sub = await pgPool.query('SELECT entitlements, status FROM advertiser_subscriptions WHERE advertiser_id::text = $1', [String(own)]);
+            leadsAllowed = portalLeadsAllowed(sub.rows[0]);
+          } catch (error) {
+            console.error('[메타 잠재고객] 구독 확인 실패:', error?.message || error);
+          }
+        }
+      }
+      return sendJson(res, 200, { ...status, leadsAllowed, message: status.allowed ? null : AUTOMATION_PLAN_REQUIRED });
     }
     if (pathname.startsWith('/api/ai-actions/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
@@ -7427,6 +7441,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     if (pathname.startsWith('/api/weather-rules')) {
       const requester = req.requester;
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      // 날씨·시즌 규칙은 회사 전체가 같이 쓰는 데이터라 광고주 계정은 보지도 고치지도 않습니다(광고주 계정은 '일정 이벤트'만).
+      if (requester.isAdvertiserAccount) return sendJson(res, 403, { error: '광고주 계정에서는 쓸 수 없는 메뉴예요.' });
       const tenantId = await getCurrentTenantId();
       if (req.method === 'GET' && pathname === '/api/weather-rules') {
         const rows = await pgPool.query('SELECT * FROM weather_creative_rules WHERE tenant_id=$1 ORDER BY created_at DESC', [tenantId]);
@@ -7459,6 +7475,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     if (pathname.startsWith('/api/season-events')) {
       const requester = req.requester;
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      // 날씨·시즌 규칙은 회사 전체가 같이 쓰는 데이터라 광고주 계정은 보지도 고치지도 않습니다(광고주 계정은 '일정 이벤트'만).
+      if (requester.isAdvertiserAccount) return sendJson(res, 403, { error: '광고주 계정에서는 쓸 수 없는 메뉴예요.' });
       const tenantId = await getCurrentTenantId();
       if (req.method === 'GET' && pathname === '/api/season-events') {
         const rows = await pgPool.query('SELECT * FROM season_events WHERE tenant_id=$1 ORDER BY date ASC', [tenantId]);
