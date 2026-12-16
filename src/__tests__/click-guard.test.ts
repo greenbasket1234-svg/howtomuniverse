@@ -128,8 +128,8 @@ describe('구독 상품 부정클릭차단', () => {
 });
 
 describe('메뉴', () => {
-  it('광고 운영에 네이버·구글 로고가 붙은 부정클릭차단 메뉴', () => {
-    const item = universeMenuGroups.find(g => g.key === 'operations')?.items.find(i => i.key === 'click-guard');
+  it('플러스 서비스에 네이버·구글 로고가 붙은 부정클릭차단 메뉴', () => {
+    const item = universeMenuGroups.find(g => g.key === 'plus')?.items.find(i => i.key === 'click-guard');
     expect(item).toMatchObject({ label: '부정클릭차단', path: '/click-guard', brandIcons: ['naver', 'google'] });
   });
   it('광고주 계정에는 항상 보인다(구독 없으면 잠김)', () => {

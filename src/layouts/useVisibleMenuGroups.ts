@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { isAdminOnlyPath, universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu';
+import { isAdminOnlyPath, isFullyPaidItem, isMainMenuVisible, universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu';
 import { isFullScopeStaff } from '../utils/staffAccess';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
 import { subscriptionApi, SUBSCRIPTION_REQUESTS_CHANGED } from '../utils/subscriptionApi';
@@ -38,7 +38,7 @@ export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
  * 지금 로그인한 계정이 볼 수 있는 대메뉴 목록입니다. 사이드바와 상단 메뉴 검색이 같이 씁니다.
  * - 광고주 계정: 관리자와 같은 메뉴에서 관리자가 열어준 메뉴만(없으면 구독 등급별 기본 메뉴)
  * - 내부 계정: universeMenuGroups 중 관리자 전용·메뉴 노출 설정을 반영한 것
- * 유료(자동화) 메뉴는 유료 플랜이 없는 광고주 계정·광고주 한 곳만 보는 팀원 계정에서 locked로 표시합니다.
+ * 유료(자동화) 메뉴·탭은 유료 플랜이 없는 광고주 계정·광고주 한 곳만 보는 팀원 계정에서 locked로 표시합니다.
  */
 export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   const { isAdmin, user, hasPermission } = useAuth();
@@ -88,7 +88,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
       : universeMenuGroups
         .filter(group => !group.adminOnly || isAdmin)
         .filter(group => !group.staffOnly || isAdmin || staff)
-        .filter(group => menuVisibility[group.label] !== false);
+        // 새 대메뉴 이름으로 저장한 적이 없으면 예전 이름(광고 운영·자동화 등)의 노출 설정을 이어받습니다.
+        .filter(group => isMainMenuVisible(menuVisibility, group.label));
     const withPlan = plan.gated ? [...groups.filter(group => group.key !== MY_PLAN_GROUP.key), MY_PLAN_GROUP] : groups;
     return withPlan.map(group => ({
       ...group,
@@ -97,7 +98,9 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         // 직원에게는 /admin 화면(시스템·권한 묶음·구독 상품 등)을 메뉴와 탭에서 뺍니다.
         .filter(item => isAdmin || user?.isAdvertiserAccount || !isAdminOnlyPath(item.path))
         .map(item => (isAdmin || user?.isAdvertiserAccount || !item.tabs ? item : { ...item, tabs: item.tabs.filter(tab => !isAdminOnlyPath(tab.path)) }))
-        .map(item => (item.paid && paidLocked ? { ...item, locked: true } : item))
+        .map(item => (paidLocked && isFullyPaidItem(item) ? { ...item, locked: true } : item))
+        // 메뉴 안 일부 탭만 유료면(AI 추천의 조치·규칙 등) 그 탭에 자물쇠를 붙입니다. 화면은 안내로 바뀝니다.
+        .map(item => (paidLocked && !item.locked && item.tabs?.some(tab => tab.paid) ? { ...item, tabs: item.tabs.map(tab => (tab.paid ? { ...tab, locked: true } : tab)) } : item))
         .map(item => (item.key === 'db-data' && leadsLocked ? { ...item, locked: true, lockNotice: LEADS_PLAN_NOTICE } : item))
         .map(item => (item.key === 'click-guard' && clickGuardLocked ? { ...item, locked: true, lockNotice: CLICK_GUARD_PLAN_NOTICE } : item))
         .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item)),

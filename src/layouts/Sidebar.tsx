@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
-  CalendarDays, ChevronDown, Database, ExternalLink, FileText, FolderOpen, History, Image as ImageIcon, Images,
+  CalendarDays, ChevronDown, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images,
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
   Receipt, Settings, ShieldCheck, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
 } from 'lucide-react';
@@ -22,6 +22,7 @@ const GROUP_ICONS: Record<UniverseMenuGroup['key'], LucideIcon> = {
   content: ImageIcon,
   assets: ImageIcon,
   automation: Zap,
+  plus: Gem,
   advertisers: Users,
   settings: Settings,
   admin: Settings,

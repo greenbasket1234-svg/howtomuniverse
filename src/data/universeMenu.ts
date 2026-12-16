@@ -24,7 +24,13 @@ export type UniverseMenuItem = {
   lockNotice?: { title: string; body: string };
 };
 
-export type UniverseMenuTab = { key: string; label: string; path: string; prefixPath?: string };
+export type UniverseMenuTab = {
+  key: string; label: string; path: string; prefixPath?: string;
+  /** 유료(자동화) 탭입니다. 메뉴 안에서 일부 탭만 유료일 때 씁니다(예: AI 추천의 조치·규칙 탭). */
+  paid?: boolean;
+  /** 지금 계정에서 잠긴 유료 탭(useVisibleMenuGroups가 채움). 탭 옆에 자물쇠가 붙습니다. */
+  locked?: boolean;
+};
 
 /** 콘텐츠 제작소(별도 배포 서비스)의 실제 주소입니다. 빌드 시점에 VITE_CONTENT_STUDIO_URL로
  * 재지정할 수 있습니다. 끝에 슬래시가 있든 없든 항상 슬래시 없는 형태로 정규화합니다 - 안
@@ -36,7 +42,7 @@ export function contentStudioPath(path: string) {
 }
 
 export type UniverseMenuGroup = {
-  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'assets' | 'advertisers' | 'settings' | 'admin';
+  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'settings' | 'admin';
   label: string;
   path: string;
   planet: 'earth' | 'jupiter' | 'neptune' | 'saturn' | 'mars' | 'uranus' | 'venus' | 'mercury' | 'pluto';
@@ -47,38 +53,69 @@ export type UniverseMenuGroup = {
 };
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
-export const UNIVERSE_MAIN_MENU_LABELS = ['광고 운영', '분석·AI', '보고서', '콘텐츠·자산', '자동화', '광고주', '설정'] as const;
+export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '설정'] as const;
+
+/**
+ * 2026-12-17 메뉴 간소화 전의 대메뉴 이름. 메뉴 노출 설정은 대메뉴 이름으로 저장돼 있어서,
+ * 새 이름으로 저장한 적이 없으면 예전 이름의 설정을 이어받습니다(예전 이름이 모두 꺼져 있으면 꺼짐).
+ */
+export const LEGACY_MAIN_MENU_LABELS: Record<string, string[]> = {
+  '성과 보기': ['분석·AI', '보고서'],
+  '광고 관리': ['광고 운영'],
+  'AI·자동화': ['자동화'],
+  '플러스 서비스': ['광고 운영'],
+  '콘텐츠·인사이트': ['콘텐츠·자산'],
+};
+
+/** 저장된 메뉴 노출 설정에서 이 대메뉴를 보여줄지. 새 이름 설정이 우선이고, 없으면 예전 이름 설정을 씁니다. */
+export function isMainMenuVisible(saved: Record<string, boolean>, label: string): boolean {
+  if (typeof saved[label] === 'boolean') return saved[label];
+  const legacy = (LEGACY_MAIN_MENU_LABELS[label] ?? []).filter(old => typeof saved[old] === 'boolean');
+  if (!legacy.length) return true;
+  return legacy.some(old => saved[old] !== false);
+}
 
 /**
  * 사이드바에서는 한 기능을 한 위치에만 노출합니다.
  * 성격이 같은 화면은 메뉴 하나로 묶고, 화면 상단 탭(tabs)으로 오가게 합니다.
- * (2026-12 메뉴 통합: 대메뉴 9개·하위 89개 → 대메뉴 7개·하위 31개. 홈은 로고로 이동. 화면과 주소는 그대로 둡니다.)
+ * (2026-12 메뉴 통합: 대메뉴 9개·하위 89개 → 대메뉴 7개·하위 31개. 홈은 로고로 이동. 2026-12-17 간소화: 하위 메뉴 27개. 화면과 주소는 그대로 둡니다.)
  */
 export const universeMenuGroups: UniverseMenuGroup[] = [
   // 홈은 대메뉴에 두지 않습니다. 사이드바 좌측 상단 HOWTOM 로고가 통합 홈(/home)으로 갑니다.
+  // 2026-12-17 메뉴 간소화: 광고주가 "무엇을 하려는지" 기준으로 성과 보기 · 광고 관리 · AI·자동화 · 플러스 서비스로 나눕니다.
+  // 관리자·직원·광고주 모두 같은 대메뉴를 쓰고, 직원·관리자에게는 탭과 관리 메뉴가 더 보입니다. 화면 주소와 key는 그대로입니다.
   {
-    key: 'operations', label: '광고 운영', path: '/dashboard', planet: 'jupiter',
+    key: 'insights', label: '성과 보기', path: '/dashboard', planet: 'neptune',
     items: [
       { key: 'dashboard', label: '대시보드', path: '/dashboard', icon: 'dashboard', tabs: [
         { key: 'dashboard', label: '전체', path: '/dashboard', prefixPath: '/dashboard' },
         { key: 'media-analysis', label: '매체별', path: '/insights/media' },
         { key: 'advertiser-analysis', label: '광고주별', path: '/insights/advertisers' },
       ] },
-      { key: 'ai-actions', label: 'AI 추천·조치', path: '/ai-actions', icon: 'automation-rules', paid: true, tabs: [
-        { key: 'ai-actions', label: '오늘의 추천', path: '/ai-actions' },
-        { key: 'ai-actions-rules', label: '성과 규칙', path: '/ai-actions/rules' },
-        { key: 'ai-actions-history', label: '처리 기록', path: '/ai-actions/history' },
-        { key: 'ai-actions-naver-bids', label: '네이버 순위 입찰', path: '/ai-actions/naver-bids' },
+      { key: 'integrated-performance', label: '성과 분석', path: '/insights/performance', icon: 'trend', tabs: [
+        { key: 'integrated-performance', label: '통합', path: '/insights/performance' },
+        { key: 'campaign-analysis', label: '캠페인 분석', path: '/insights/campaigns' },
+        { key: 'creative-analysis', label: '소재 분석', path: '/insights/creatives' },
       ] },
-      { key: 'campaigns', label: '매체별 광고 관리', path: '/campaigns', icon: 'campaigns', tabs: [
+      { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center', icon: 'reports', tabs: [
+        { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center' },
+        { key: 'ad-data', label: '일간 광고 데이터', path: '/reports' },
+        { key: 'sheet-report', label: '시트 데일리 보고', path: '/sheet-report' },
+        { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
+        { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
+      ] },
+    ],
+  },
+  {
+    key: 'operations', label: '광고 관리', path: '/campaigns', planet: 'jupiter',
+    items: [
+      { key: 'campaigns', label: '캠페인·키워드', path: '/campaigns', icon: 'campaigns', tabs: [
         { key: 'campaigns', label: '캠페인 전체', path: '/campaigns' },
         { key: 'meta-ads', label: '메타', path: '/meta-ads', prefixPath: '/meta-ads' },
         { key: 'search-ads', label: '네이버 검색광고', path: '/search-ads/naver', prefixPath: '/search-ads' },
         { key: 'keywords', label: '키워드', path: '/keywords', prefixPath: '/keywords' },
       ] },
       // 소재 관리는 화면 자체에 라이브러리/성과/피로도/재등록 탭이 있습니다(CreativeHubLayout).
-      // 부정클릭차단(2026-12-16): 네이버 검색광고·구글 광고의 의심 IP 자동 차단. 광고주 계정은 '부정클릭차단' 구독이 있어야 씁니다.
-      { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'approval', brandIcons: ['naver', 'google'] },
       { key: 'creative-library', label: '소재 관리', path: '/creatives/library', prefixPath: '/creatives', icon: 'creative-library' },
       { key: 'kpi-goals', label: 'KPI·예산', path: '/kpi-goals', icon: 'target', tabs: [
         { key: 'kpi-goals', label: 'KPI 관리', path: '/kpi-goals' },
@@ -86,47 +123,48 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'budget-recommendations', label: '예산 추천', path: '/budget-recommendations' },
       ] },
       { key: 'operations-calendar', label: '광고 캘린더', path: '/operations-calendar/schedule', prefixPath: '/operations-calendar', icon: 'schedule-slots' },
-      { key: 'db-data', label: 'DB 데이터', path: '/db-management/meta-leads', icon: 'activity', tabs: [
+    ],
+  },
+  {
+    key: 'automation', label: 'AI·자동화', path: '/insights/ai-recommendations', planet: 'mars',
+    items: [
+      // AI 추천: 첫 탭(점검 후보)은 무료로 보고, 끄기·규칙·처리 기록·네이버 순위 입찰은 유료 플랜이 있어야 씁니다.
+      { key: 'ai-recommendations', label: 'AI 추천', path: '/insights/ai-recommendations', icon: 'automation-rules', tabs: [
+        { key: 'ai-recommendations', label: '점검 후보', path: '/insights/ai-recommendations', prefixPath: '/insights/ai-recommendations' },
+        { key: 'ai-actions', label: '오늘의 조치', path: '/ai-actions', paid: true },
+        { key: 'ai-actions-rules', label: '성과 규칙', path: '/ai-actions/rules', paid: true },
+        { key: 'ai-actions-history', label: '처리 기록', path: '/ai-actions/history', paid: true },
+        { key: 'ai-actions-naver-bids', label: '네이버 순위 입찰', path: '/ai-actions/naver-bids', paid: true },
+      ] },
+      // 예전 자동화 현황·작업 흐름·실행 기록·보고서 자동화 메뉴를 한 메뉴의 탭으로 합쳤습니다(모두 유료).
+      { key: 'automation-overview', label: '자동화', path: '/automation/overview', icon: 'history', paid: true, tabs: [
+        { key: 'automation-overview', label: '현황', path: '/automation/overview' },
+        { key: 'scheduled-jobs', label: '예약 작업', path: '/automation/scheduled-jobs' },
+        { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows' },
+        { key: 'notification-automation', label: '알림', path: '/automation/notifications' },
+        { key: 'copy-automation', label: '광고 문구', path: '/automation/ad-copy' },
+        { key: 'report-automation', label: '보고서 자동화', path: '/automation/report-generation' },
+        { key: 'automation-history', label: '실행 기록', path: '/automation/execution-logs' },
+      ] },
+    ],
+  },
+  {
+    key: 'plus', label: '플러스 서비스', path: '/db-management/meta-leads', planet: 'uranus',
+    items: [
+      { key: 'db-data', label: '고객 DB', path: '/db-management/meta-leads', icon: 'activity', tabs: [
         // 메타 잠재고객 양식 응답(개인정보). 서버가 자기 광고주 리드만 돌려줍니다(/api/meta-leads).
         { key: 'meta-leads', label: '메타 잠재고객', path: '/db-management/meta-leads' },
         { key: 'db-data', label: '집계 DB', path: '/db-management' },
       ] },
-    ],
-  },
-  {
-    key: 'insights', label: '분석·AI', path: '/insights/performance', planet: 'neptune',
-    items: [
-      { key: 'integrated-performance', label: '통합 성과 분석', path: '/insights/performance', icon: 'trend', tabs: [
-        { key: 'integrated-performance', label: '통합', path: '/insights/performance' },
-        { key: 'campaign-analysis', label: '캠페인 분석', path: '/insights/campaigns' },
-        { key: 'creative-analysis', label: '소재 분석', path: '/insights/creatives' },
-      ] },
-      { key: 'ai-recommendations', label: 'AI 추천', path: '/insights/ai-recommendations', prefixPath: '/insights/ai-recommendations', icon: 'automation-rules' },
-      { key: 'market-insights', label: '시장 인사이트', path: '/insights/competitors', icon: 'trend', tabs: [
-        { key: 'competitor-analysis', label: '경쟁사 분석', path: '/insights/competitors' },
-        { key: 'ad-trends', label: '광고 트렌드', path: '/insights/trends' },
-        { key: 'hook-cta', label: '후킹 CTA 분석', path: '/insights/hook-cta' },
-      ] },
-    ],
-  },
-  {
-    key: 'reports', label: '보고서', path: '/report-center', planet: 'pluto',
-    items: [
-      { key: 'report-center', label: '보고서 센터', path: '/report-center', prefixPath: '/report-center', icon: 'reports', tabs: [
-        { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center' },
-        { key: 'ad-data', label: '일간 광고 데이터', path: '/reports' },
-        { key: 'sheet-report', label: '시트 데일리 보고', path: '/sheet-report' },
-        { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
-        { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
-      ] },
-      { key: 'report-automation', label: '보고서 자동화', path: '/automation/report-generation', icon: 'reports', paid: true },
-    ],
-  },
-  {
-    key: 'content', label: '콘텐츠·자산', path: '/content', planet: 'saturn',
-    items: [
+      // 부정클릭차단(2026-12-16): 네이버 검색광고·구글 광고의 의심 IP 자동 차단. 광고주 계정은 '부정클릭차단' 구독이 있어야 씁니다.
+      { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'approval', brandIcons: ['naver', 'google'] },
       // 광고 제작·영상 대본·문서 작성·블로그·제작물 보관함은 모두 콘텐츠 제작소(별도 서비스) 안에 있습니다.
       { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: CONTENT_STUDIO_URL, icon: 'palette', external: true },
+    ],
+  },
+  {
+    key: 'content', label: '콘텐츠·인사이트', path: '/content', planet: 'saturn',
+    items: [
       { key: 'content-image-creation', label: '이미지 제작', path: '/content/image-creation', icon: 'palette' },
       { key: 'assets-home', label: '자산 보관함', path: '/assets', icon: 'folder', tabs: [
         { key: 'assets-home', label: '전체', path: '/assets' },
@@ -141,21 +179,11 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'content-references', label: '레퍼런스', path: '/content/references' },
         { key: 'content-templates', label: '템플릿', path: '/content/templates' },
       ] },
-    ],
-  },
-  {
-    key: 'automation', label: '자동화', path: '/automation/overview', planet: 'mars',
-    items: [
-      { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview', icon: 'automation-rules', paid: true, tabs: [
-        { key: 'automation-overview', label: '자동화 현황', path: '/automation/overview' },
-        { key: 'scheduled-jobs', label: '예약 작업', path: '/automation/scheduled-jobs' },
+      { key: 'market-insights', label: '시장 인사이트', path: '/insights/competitors', icon: 'trend', tabs: [
+        { key: 'competitor-analysis', label: '경쟁사 분석', path: '/insights/competitors' },
+        { key: 'ad-trends', label: '광고 트렌드', path: '/insights/trends' },
+        { key: 'hook-cta', label: '후킹 CTA 분석', path: '/insights/hook-cta' },
       ] },
-      { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows', icon: 'folder', paid: true, tabs: [
-        { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows' },
-        { key: 'notification-automation', label: '알림 자동화', path: '/automation/notifications' },
-        { key: 'copy-automation', label: '광고 문구 자동 생성', path: '/automation/ad-copy' },
-      ] },
-      { key: 'automation-history', label: '실행 기록', path: '/automation/execution-logs', icon: 'history', paid: true },
     ],
   },
   {
@@ -291,8 +319,15 @@ export function findUniverseMenuLocation(pathname: string): MenuLocation | null 
 
 /** 유료(자동화) 메뉴의 화면 주소 목록(메뉴와 그 탭). 잠긴 계정이 주소로 들어와도 안내를 보여줍니다. */
 const PAID_MENU_PATHS: string[] = universeMenuGroups.flatMap(group => group.items
-  .filter(item => item.paid)
-  .flatMap(item => [item.path, ...(item.tabs ?? []).map(tab => tab.path)]));
+  .flatMap(item => (item.paid
+    ? [item.path, ...(item.tabs ?? []).map(tab => tab.path)]
+    : (item.tabs ?? []).filter(tab => tab.paid).map(tab => tab.path))));
+
+/** 이 메뉴 전체가 유료인지(메뉴가 유료이거나, 보이는 탭이 모두 유료). 그러면 메뉴 자체를 잠급니다. */
+export function isFullyPaidItem(item: UniverseMenuItem): boolean {
+  if (item.paid) return true;
+  return Boolean(item.tabs?.length && item.tabs.every(tab => tab.paid));
+}
 
 /** 이 주소가 유료(자동화) 메뉴 화면인지 */
 export function isPaidMenuPath(pathname: string): boolean {

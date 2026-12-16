@@ -7133,6 +7133,28 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       }
       return sendJson(res, 404, { error: '없는 주소입니다.' });
     }
+    // 홈 화면 네이버 비즈머니 잔액(무료, 2026-12-17): 유료 플랜과 상관없이 볼 수 있는 광고주의 마지막 확인 잔액만 돌려줍니다.
+    // 잔액 확인 자체는 서버가 30분마다 돌고, 여기서는 저장된 값만 읽습니다(네이버 API를 부르지 않음).
+    if (req.method === 'GET' && pathname === '/api/naver-bizmoney') {
+      if (!pgPool) return sendJson(res, 200, { items: [] });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const tenantId = await getCurrentTenantId();
+      const scope = aiActionAdvertiserScope(requester);
+      const clauses = ['s.tenant_id=$1']; const params = [tenantId];
+      if (scope !== null) { params.push(scope); clauses.push(`s.advertiser_id::text = ANY($${params.length}::text[])`); }
+      try {
+        const rows = await pgPool.query(
+          `SELECT s.advertiser_id::text AS advertiser_id, a.name AS advertiser_name, s.account_id, s.balance, s.budget_lock, s.exhausted, s.exhausted_since, s.checked_at
+             FROM naver_bizmoney_status s JOIN advertisers a ON a.id = s.advertiser_id
+            WHERE ${clauses.join(' AND ')} ORDER BY s.exhausted DESC, a.name`, params);
+        return sendJson(res, 200, { items: rows.rows });
+      } catch (error) {
+        // 표가 아직 없으면(첫 확인 전) 빈 목록으로 둡니다.
+        if (error?.code === '42P01') return sendJson(res, 200, { items: [] });
+        throw error;
+      }
+    }
     if (pathname.startsWith('/api/ai-actions/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;

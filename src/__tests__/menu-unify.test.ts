@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, ADVERTISER_MENU_CATALOG, readMenuKeys } from '../data/advertiserMenu';
-import { isPaidMenuPath, universeMenuGroups } from '../data/universeMenu';
+import { isFullyPaidItem, isMainMenuVisible, isPaidMenuPath, universeMenuGroups, universePermissionItems, UNIVERSE_MAIN_MENU_LABELS } from '../data/universeMenu';
 
 const allMenuKeys = new Set(universeMenuGroups.flatMap(g => g.items.flatMap(i => [i.key, ...(i.tabs ?? []).map(t => t.key)])));
 
@@ -13,17 +13,21 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
 
   it('열어준 메뉴만 관리자 메뉴의 대메뉴·메뉴 이름으로 보여준다', () => {
     const groups = advertiserGroupsFromKeys(['dashboard', 'campaigns', 'keywords', 'creatives', 'report-center']);
-    expect(groups.map(g => g.label)).toEqual(['광고 운영', '보고서', '자동화']);
-    const ops = groups[0].items;
-    expect(ops.map(i => i.label)).toEqual(['대시보드', 'AI 추천·조치', '매체별 광고 관리', '부정클릭차단', '소재 관리', '광고 캘린더', 'DB 데이터']);
+    expect(groups.map(g => g.label)).toEqual(['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스']);
+    const perf = groups[0].items;
+    expect(perf.map(i => i.label)).toEqual(['대시보드', '보고서']);
     // 대시보드는 '전체' 탭만 열려 있어 탭 줄이 없다
-    expect(ops[0].tabs).toBeUndefined();
-    expect(ops[0].path).toBe('/dashboard');
-    // 매체별 광고 관리는 캠페인 전체·키워드 탭만 (메타·네이버 검색광고 탭은 빠짐)
-    expect(ops[2].tabs?.map(t => t.key)).toEqual(['campaigns', 'keywords']);
-    // 보고서 센터 탭 하나만이면 그 화면으로 바로
-    expect(groups[1].items[0].path).toBe('/report-center');
-    expect(groups[1].items[0].tabs).toBeUndefined();
+    expect(perf[0].tabs).toBeUndefined();
+    expect(perf[0].path).toBe('/dashboard');
+    // 보고서 탭 하나만이면 그 화면으로 바로
+    expect(perf[1].path).toBe('/report-center');
+    expect(perf[1].tabs).toBeUndefined();
+    const manage = groups[1].items;
+    expect(manage.map(i => i.label)).toEqual(['캠페인·키워드', '소재 관리', '광고 캘린더']);
+    // 캠페인·키워드는 캠페인 전체·키워드 탭만 (메타·네이버 검색광고 탭은 빠짐)
+    expect(manage[0].tabs?.map(t => t.key)).toEqual(['campaigns', 'keywords']);
+    expect(groups[2].items.map(i => i.label)).toEqual(['AI 추천', '자동화']);
+    expect(groups[3].items.map(i => i.label)).toEqual(['고객 DB', '부정클릭차단']);
   });
 
   it('직원 전용 메뉴(광고주·설정, 광고주별 대시보드, DB 데이터)는 광고주 계정에 나오지 않는다', () => {
@@ -43,23 +47,34 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
   it('유료 메뉴는 체크하지 않아도 광고주 계정에 보인다(잠금은 플랜으로 정함)', () => {
     const groups = advertiserGroupsFromKeys(defaultAdvertiserMenuKeys(1));
     const items = groups.flatMap(g => g.items);
-    expect(items.find(i => i.key === 'ai-actions')?.paid).toBe(true);
+    // VIEW 등급은 AI 추천 중 유료 탭(오늘의 조치)만 남아 메뉴 전체가 유료로 잠긴다
+    const ai = items.find(i => i.key === 'ai-recommendations');
+    expect(ai?.path).toBe('/ai-actions');
+    expect(ai && isFullyPaidItem(ai)).toBe(true);
     expect(items.find(i => i.key === 'automation-overview')?.paid).toBe(true);
   });
 
-  it('광고 캘린더와 DB 데이터는 체크하지 않아도 광고주 계정에서 KPI·예산 아래에 보인다', () => {
-    const items = advertiserGroupsFromKeys(['dashboard', 'kpi-goals']).flatMap(g => g.items);
-    const keys = items.map(i => i.key);
-    expect(keys.indexOf('operations-calendar')).toBe(keys.indexOf('kpi-goals') + 1);
-    expect(keys.indexOf('db-data')).toBe(keys.indexOf('kpi-goals') + 2);
-    expect(items.find(i => i.key === 'db-data')?.path).toBe('/db-management/meta-leads');
+  it('INSIGHT 등급은 AI 추천의 점검 후보(무료)와 오늘의 조치(유료) 탭을 같이 보고, 메뉴 자체는 잠기지 않는다', () => {
+    const items = advertiserGroupsFromKeys(defaultAdvertiserMenuKeys(2)).flatMap(g => g.items);
+    const ai = items.find(i => i.key === 'ai-recommendations');
+    expect(ai?.path).toBe('/insights/ai-recommendations');
+    expect(ai?.tabs?.map(t => [t.key, Boolean(t.paid)])).toEqual([['ai-recommendations', false], ['ai-actions', true]]);
+    expect(ai && isFullyPaidItem(ai)).toBe(false);
+  });
+
+  it('광고 캘린더는 광고 관리에, 고객 DB는 플러스 서비스에 체크 없이 보인다', () => {
+    const groups = advertiserGroupsFromKeys(['dashboard', 'kpi-goals']);
+    const manage = groups.find(g => g.key === 'operations')!.items.map(i => i.key);
+    expect(manage.indexOf('operations-calendar')).toBe(manage.indexOf('kpi-goals') + 1);
+    const plus = groups.find(g => g.key === 'plus')!.items;
+    expect(plus.find(i => i.key === 'db-data')?.path).toBe('/db-management/meta-leads');
   });
 
   it('메타 잠재고객(개인정보) 체크는 등급 기본값에 들어가지 않는다(플랜 없이 열기는 직원이 직접)', () => {
     for (const tier of [0, 1, 2, 3]) expect(defaultAdvertiserMenuKeys(tier)).not.toContain('meta-leads');
     expect(readMenuKeys({ menuKeys: ['meta-leads'] })).toEqual(['meta-leads']);
     const items = advertiserGroupsFromKeys(['meta-leads']).flatMap(g => g.items);
-    expect(items.find(i => i.key === 'db-data')?.label).toBe('DB 데이터');
+    expect(items.find(i => i.key === 'db-data')?.label).toBe('고객 DB');
   });
 
   it('예전에 저장한 menuKeys(creatives 등)를 그대로 읽는다', () => {
@@ -81,5 +96,42 @@ describe('유료(자동화) 메뉴 주소', () => {
     expect(isPaidMenuPath('/automation/data-collection')).toBe(false);
     expect(isPaidMenuPath('/dashboard')).toBe(false);
     expect(isPaidMenuPath('/insights/ai-recommendations')).toBe(false);
+  });
+});
+
+describe('2026-12-17 메뉴 간소화', () => {
+  it('관리자·직원·광고주가 같은 대메뉴를 같은 순서로 쓴다', () => {
+    expect(universeMenuGroups.map(g => g.label)).toEqual([...UNIVERSE_MAIN_MENU_LABELS]);
+    const advertiserLabels = advertiserGroupsFromKeys(ADVERTISER_MENU_CATALOG.flatMap(g => g.items.map(i => i.key))).map(g => g.label);
+    expect(advertiserLabels).toEqual(['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스']);
+  });
+
+  it('AI 추천의 점검 후보는 무료, 조치·규칙·처리 기록·네이버 순위 입찰은 유료', () => {
+    expect(isPaidMenuPath('/insights/ai-recommendations')).toBe(false);
+    expect(isPaidMenuPath('/insights/ai-recommendations/abc')).toBe(false);
+    expect(isPaidMenuPath('/ai-actions')).toBe(true);
+    expect(isPaidMenuPath('/ai-actions/history')).toBe(true);
+    expect(isPaidMenuPath('/ai-actions/naver-bids')).toBe(true);
+  });
+
+  it('예전 메뉴 key(권한 설정에 저장된 값)가 하나도 빠지지 않는다', () => {
+    const keys = new Set(universePermissionItems.map(item => item.key));
+    for (const key of ['ai-actions', 'ai-actions-rules', 'ai-actions-history', 'ai-actions-naver-bids', 'ai-recommendations',
+      'automation-overview', 'scheduled-jobs', 'automation-workflows', 'notification-automation', 'copy-automation',
+      'report-automation', 'automation-history', 'click-guard', 'meta-leads', 'db-data', 'content-studio', 'competitor-analysis']) {
+      expect(keys.has(key), key).toBe(true);
+    }
+  });
+
+  it('메뉴 노출 설정: 새 이름 설정이 없으면 예전 이름 설정을 이어받는다', () => {
+    expect(isMainMenuVisible({}, '성과 보기')).toBe(true);
+    expect(isMainMenuVisible({ '자동화': false }, 'AI·자동화')).toBe(false);
+    expect(isMainMenuVisible({ '콘텐츠·자산': false }, '콘텐츠·인사이트')).toBe(false);
+    // 예전 두 메뉴 중 하나라도 켜져 있으면 보인다
+    expect(isMainMenuVisible({ '분석·AI': false, '보고서': true }, '성과 보기')).toBe(true);
+    expect(isMainMenuVisible({ '분석·AI': false, '보고서': false }, '성과 보기')).toBe(false);
+    // 새 이름으로 저장한 값이 우선
+    expect(isMainMenuVisible({ '자동화': false, 'AI·자동화': true }, 'AI·자동화')).toBe(true);
+    expect(isMainMenuVisible({ '광고주': false }, '광고주')).toBe(false);
   });
 });

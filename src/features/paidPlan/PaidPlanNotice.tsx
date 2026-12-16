@@ -4,12 +4,12 @@ import { ModalPortal } from '../../components/ModalPortal';
 
 /** 유료(자동화) 메뉴 안내 문구. 서버 402 응답(AUTOMATION_PLAN_REQUIRED)과 같은 말입니다. */
 export const PAID_PLAN_TITLE = '자동화 규칙을 사용하려면 유료 플랜 가입이 필요해요';
-export const PAID_PLAN_BODY = 'AI 추천·조치와 자동화 메뉴는 유료 플랜에서 쓸 수 있어요. 담당 매니저에게 문의해 주세요.';
+export const PAID_PLAN_BODY = 'AI 추천의 조치·규칙·네이버 순위 입찰과 자동화 메뉴는 유료 플랜에서 쓸 수 있어요. 담당 매니저에게 문의해 주세요.';
 
 /** DB 데이터(메타 잠재고객) 잠금 안내. 서버 응답(PORTAL_LEADS_PLAN_REQUIRED)과 뜻을 맞춥니다. */
 export const LEADS_PLAN_NOTICE = {
   title: '잠재고객 양식 자동 연동은 구독해야 쓸 수 있어요',
-  body: 'DB 데이터(메타 잠재고객) 메뉴는 유니버스(AI 자동화) 플랜을 구독하면 열려요. 구독 상품을 확인하거나 담당 매니저에게 문의해 주세요.',
+  body: '고객 DB(메타 잠재고객) 메뉴는 유니버스(AI 자동화) 플랜을 구독하면 열려요. 구독 상품을 확인하거나 담당 매니저에게 문의해 주세요.',
 };
 
 /** 부정클릭차단 잠금 안내. 서버 응답(CLICK_GUARD_PLAN_REQUIRED)과 뜻을 맞춥니다. */

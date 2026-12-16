@@ -18,11 +18,14 @@ function MenuSectionTabs({ pathname }: { pathname: string }) {
   const groups = useVisibleMenuGroups();
   // 광고주 계정은 관리자와 같은 메뉴에서 열어준 탭만 봅니다(좌측 메뉴와 같은 목록).
   // 직원은 /admin 화면 탭을 빼고 봅니다.
+  // 탭 목록은 좌측 메뉴와 같은 곳(useVisibleMenuGroups)에서 가져와 잠긴 유료 탭에 자물쇠를 붙입니다.
+  const visibleTabs = groups.flatMap(group => group.items.filter(item => isUniverseItemActive(pathname, item, group.items)))[0]?.tabs ?? null;
   const tabs = user?.isAdvertiserAccount
-    ? groups.flatMap(group => group.items.filter(item => isUniverseItemActive(pathname, item, group.items)))[0]?.tabs ?? null
-    : (universeMenuTabsFor(pathname)?.filter(tab => isAdmin || !isAdminOnlyPath(tab.path)) ?? null);
+    ? visibleTabs
+    : (universeMenuTabsFor(pathname)?.filter(tab => isAdmin || !isAdminOnlyPath(tab.path))
+      .map(tab => ({ ...tab, locked: Boolean(visibleTabs?.find(other => other.key === tab.key)?.locked) })) ?? null);
   if (!tabs || tabs.length < 2) return null;
-  return <SectionTabs tabs={tabs.map(tab => ({ label: tab.label, to: tab.path, end: !tab.prefixPath }))} />;
+  return <SectionTabs tabs={tabs.map(tab => ({ label: tab.label, to: tab.path, end: !tab.prefixPath, locked: tab.locked }))} />;
 }
 
 // AppErrorBoundary

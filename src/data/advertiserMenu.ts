@@ -21,58 +21,55 @@ export type AdvertiserMenuItem = {
   paid?: boolean;
   /** 등급 기본 메뉴에 넣지 않고, 관리자가 직접 체크해야만 열리는 메뉴(개인정보 등). 서버도 같은 체크를 확인합니다. */
   optIn?: boolean;
-  /** 광고주 계정에 체크와 상관없이 항상 보이는 메뉴(광고 캘린더, DB 데이터). DB 데이터는 유료 플랜이 없으면 잠깁니다. */
+  /** 광고주 계정에 체크와 상관없이 항상 보이는 메뉴(광고 캘린더, 고객 DB, 부정클릭차단). 고객 DB는 유료 플랜이 없으면 잠깁니다. */
   always?: boolean;
 };
 export type AdvertiserMenuGroup = { key: UniverseMenuGroup['key']; label: string; items: AdvertiserMenuItem[] };
 
 export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
+  // 2026-12-17 메뉴 간소화: 관리자 메뉴와 같은 대메뉴(성과 보기 · 광고 관리 · AI·자동화 · 플러스 서비스) 순서로 묶습니다.
+  // key는 저장된 menuKeys와 맞추려고 예전 그대로 둡니다.
   {
-    key: 'operations', label: '광고 운영',
+    key: 'insights', label: '성과 보기',
     items: [
       { key: 'dashboard', label: '대시보드 · 전체', minTier: 1 },
       { key: 'media-analysis', label: '대시보드 · 매체별', minTier: 2 },
-      { key: 'ai-actions', label: 'AI 추천·조치 (유료)', minTier: 2, paid: true },
-      { key: 'campaigns', label: '매체별 광고 관리 · 캠페인 전체', minTier: 1 },
-      { key: 'keywords', label: '매체별 광고 관리 · 키워드', minTier: 1 },
-      // 부정클릭차단: 광고주 계정에 항상 보이고, '부정클릭차단' 구독이 없으면 잠겨서 구독 안내가 뜹니다.
-      { key: 'click-guard', label: '부정클릭차단 (구독)', minTier: 1, always: true },
+      { key: 'integrated-performance', label: '성과 분석 · 통합', minTier: 2 },
+      { key: 'campaign-analysis', label: '성과 분석 · 캠페인 분석', minTier: 2 },
+      { key: 'creative-analysis', label: '성과 분석 · 소재 분석', minTier: 2 },
+      { key: 'report-center', label: '보고서 · 보고서', minTier: 1 },
+      { key: 'ad-data', label: '보고서 · 일간 광고 데이터', minTier: 1 },
+    ],
+  },
+  {
+    key: 'operations', label: '광고 관리',
+    items: [
+      { key: 'campaigns', label: '캠페인·키워드 · 캠페인 전체', minTier: 1 },
+      { key: 'keywords', label: '캠페인·키워드 · 키워드', minTier: 1 },
       { key: 'creatives', label: '소재 관리', minTier: 1, menuKey: 'creative-library' },
       { key: 'kpi-goals', label: 'KPI·예산 · KPI 관리', minTier: 1 },
       { key: 'budget-recommendations', label: 'KPI·예산 · 예산 추천', minTier: 2 },
-      // 2026-12-16: 광고주 계정에 광고 캘린더(일정 이벤트)와 DB 데이터를 항상 보여줍니다.
+      // 2026-12-16: 광고주 계정에 광고 캘린더(일정 이벤트)를 항상 보여줍니다.
       { key: 'operations-calendar', label: '광고 캘린더 · 일정 이벤트', minTier: 1, always: true },
+    ],
+  },
+  {
+    key: 'automation', label: 'AI·자동화',
+    items: [
+      { key: 'ai-recommendations', label: 'AI 추천 · 점검 후보', minTier: 2 },
+      { key: 'ai-actions', label: 'AI 추천 · 오늘의 조치 (유료)', minTier: 2, paid: true },
+      { key: 'automation-overview', label: '자동화 · 현황 (유료)', minTier: 2, paid: true },
+    ],
+  },
+  {
+    key: 'plus', label: '플러스 서비스',
+    items: [
       // 메타 잠재고객: 유료 플랜(자동화 사용)이면 열리고, 없으면 잠겨서 '구독하면 쓸 수 있어요' 안내가 뜹니다.
       // 계약·구독의 '메타 잠재고객' 스위치는 플랜 없이도 직원이 직접 열어주는 예외로 남깁니다(optIn).
-      { key: 'meta-leads', label: 'DB 데이터 · 메타 잠재고객 (유료, 잠재고객 양식 자동 연동)', minTier: 1, optIn: true, always: true },
-    ],
-  },
-  {
-    key: 'insights', label: '분석·AI',
-    items: [
-      { key: 'integrated-performance', label: '통합 성과 분석 · 통합', minTier: 2 },
-      { key: 'campaign-analysis', label: '통합 성과 분석 · 캠페인 분석', minTier: 2 },
-      { key: 'creative-analysis', label: '통합 성과 분석 · 소재 분석', minTier: 2 },
-      { key: 'ai-recommendations', label: 'AI 추천', minTier: 2 },
-    ],
-  },
-  {
-    key: 'reports', label: '보고서',
-    items: [
-      { key: 'report-center', label: '보고서 센터 · 보고서', minTier: 1 },
-      { key: 'ad-data', label: '보고서 센터 · 일간 광고 데이터', minTier: 1 },
-    ],
-  },
-  {
-    key: 'content', label: '콘텐츠·자산',
-    items: [
+      { key: 'meta-leads', label: '고객 DB · 메타 잠재고객 (유료, 잠재고객 양식 자동 연동)', minTier: 1, optIn: true, always: true },
+      // 부정클릭차단: 광고주 계정에 항상 보이고, '부정클릭차단' 구독이 없으면 잠겨서 구독 안내가 뜹니다.
+      { key: 'click-guard', label: '부정클릭차단 (구독)', minTier: 1, always: true },
       { key: 'content-studio', label: '콘텐츠 제작소', minTier: 3 },
-    ],
-  },
-  {
-    key: 'automation', label: '자동화',
-    items: [
-      { key: 'automation-overview', label: '자동화 현황 (유료)', minTier: 2, paid: true },
     ],
   },
 ];
@@ -116,7 +113,9 @@ export function advertiserGroupsFromKeys(keys: string[], menu: UniverseMenuGroup
         const tabs = item.tabs.filter(tab => allowed.has(tab.key));
         if (!tabs.length) return [];
         // 열어준 탭이 하나뿐이면 탭 줄 없이 그 화면으로 바로 갑니다.
-        return [{ ...item, path: tabs[0].path, prefixPath: tabs.length === 1 ? tabs[0].prefixPath : item.prefixPath, tabs: tabs.length > 1 ? tabs : undefined }];
+        // 남은 탭이 모두 유료면 메뉴 자체를 유료로 봅니다(예: AI 추천 중 '오늘의 조치'만 열린 VIEW 등급).
+        const paid = Boolean(item.paid) || tabs.every(tab => tab.paid);
+        return [{ ...item, path: tabs[0].path, prefixPath: tabs.length === 1 ? tabs[0].prefixPath : item.prefixPath, tabs: tabs.length > 1 ? tabs : undefined, paid: paid || undefined }];
       }),
     }))
     .filter(group => group.items.length > 0);
