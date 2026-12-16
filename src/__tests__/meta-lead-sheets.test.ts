@@ -62,3 +62,54 @@ describe('metaLeadSheets', () => {
     expect(sheetErrorMessage(403, 'x', 'bot@p')).toContain('bot@p');
   });
 });
+
+import {
+  suggestSheetMapping, detectMatchFormats, matchedSheetRow, formatPhoneAs, formatCreatedAs, createdKey, cellCreatedKey, nextEmptyRow,
+  normalizeSheetMapping, trimHeader,
+} from '../../lib/metaLeadSheets.mjs';
+
+describe('이미 쓰는 시트에 맞춰 넣기', () => {
+  const qs = [
+    { key: '원하는_오토바이_모델은?', label: '원하는 오토바이 모델은?', type: 'CUSTOM' },
+    { key: 'full_name', label: 'Full name', type: 'FULL_NAME' },
+    { key: 'phone_number', label: 'Phone number', type: 'PHONE' },
+    { key: 'city', label: 'City', type: 'CITY' },
+  ];
+  const header = ['날짜', '플랫폼', '원하는 오토바이 모델', '이름', '전화번호', '도시', '기타 참고사항', '상담 결과', '계약 현황'];
+  it('제목 줄 이름으로 짝짓기, 사람이 쓰는 열은 비워 둠', () => {
+    expect(suggestSheetMapping(header, qs)).toEqual(['created', 'platform', 'q:원하는_오토바이_모델은?', 'q:full_name', 'q:phone_number', 'q:city', null, null, null]);
+  });
+  it('시트 마지막 줄 값 모양을 따라감', () => {
+    const rows = [header, ['2026-12-16 9:25:13', 'fb', '혼다 pcx125', '가', '821021181342', '합천', '', '기존고객']];
+    expect(detectMatchFormats(rows, suggestSheetMapping(header, qs), qs)).toEqual({ created: 'h', platform: 'code', phone: 'digits' });
+  });
+  it('한 줄 만들기: 짝 없는 열은 null, 끝 null은 뺌, 수식처럼 보이는 글자는 글자로', () => {
+    const mapping = suggestSheetMapping(header, qs);
+    const lead = { id: '1', createdTime: '2026-12-15T15:01:46+0000', platform: 'ig', answers: { '원하는_오토바이_모델은?': '혼다 pcx125', full_name: '=SUM(1)', phone_number: '+821071074315', city: '서울' } };
+    expect(matchedSheetRow(lead, mapping, { created: 'h', platform: 'code', phone: 'digits' }, qs)).toEqual(['2026-12-16 0:01:46', 'ig', '혼다 pcx125', "'=SUM(1)", '821071074315', '서울']);
+    const gap = [null, 'q:full_name', null, 'q:city', null];
+    expect(matchedSheetRow(lead, gap, {}, qs)).toEqual([null, "'=SUM(1)", null, '서울']);
+  });
+  it('전화번호 모양', () => {
+    expect(formatPhoneAs('+821071074315', 'digits')).toBe('821071074315');
+    expect(formatPhoneAs('+821071074315', 'local-dash')).toBe('010-7107-4315');
+    expect(formatPhoneAs('010-7107-4315', 'plus')).toBe('+821071074315');
+    expect(formatPhoneAs('01071074315', 'local')).toBe('01071074315');
+    expect(formatPhoneAs('+12025550100', 'digits')).toBe('+12025550100');
+  });
+  it('0으로 시작하는 번호는 글자로 넣어 0이 사라지지 않게', () => {
+    const lead = { id: '1', createdTime: '', answers: { phone_number: '+821071074315' } };
+    expect(matchedSheetRow(lead, ['q:phone_number'], { phone: 'local' }, qs)).toEqual(["'01071074315"]);
+  });
+  it('날짜 비교와 다음 줄', () => {
+    expect(formatCreatedAs('2026-12-15T15:01:46+0000', 'hh')).toBe('2026-12-16 00:01:46');
+    expect(createdKey('2026-12-16 0:01:46')).toBe('2026-12-16 00:01:46');
+    expect(cellCreatedKey(46372.00123842593)).toBe('2026-12-16 00:01:47');
+    expect(nextEmptyRow([header, ['a'], [], ['', '', 'x']])).toBe(5);
+    expect(nextEmptyRow([header])).toBe(2);
+  });
+  it('짝 정리: 없는 항목·중복은 비움, 열 개수는 제목 줄과 같게', () => {
+    expect(normalizeSheetMapping(['created', 'created', 'evil'], ['a', 'b', 'c', 'd'], qs)).toEqual(['created', null, null, null]);
+    expect(trimHeader(['a', ' b ', '', ''])).toEqual(['a', 'b']);
+  });
+});

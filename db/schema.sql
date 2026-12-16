@@ -971,3 +971,8 @@ CREATE TABLE IF NOT EXISTS report_daily_edits (
   PRIMARY KEY (advertiser_id, date, row_key)
 );
 CREATE INDEX IF NOT EXISTS report_daily_edits_tenant_idx ON report_daily_edits (tenant_id, advertiser_id, date);
+-- 이미 쓰는 시트에 맞춰 넣기: mode='match'면 시트 제목 줄 열마다 넣을 항목(match_mapping)과 값 모양(match_formats)을 씁니다.
+ALTER TABLE meta_lead_sheet_syncs ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'columns';
+ALTER TABLE meta_lead_sheet_syncs ADD COLUMN IF NOT EXISTS match_header JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE meta_lead_sheet_syncs ADD COLUMN IF NOT EXISTS match_mapping JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE meta_lead_sheet_syncs ADD COLUMN IF NOT EXISTS match_formats JSONB NOT NULL DEFAULT '{}'::jsonb;

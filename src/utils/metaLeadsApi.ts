@@ -34,10 +34,19 @@ export type MetaLeadDownload = { id: string; createdAt: string; actor: string; f
 export type MetaLeadSheetSync = {
   id: string; formId: string; formName: string; spreadsheetId: string; spreadsheetTitle: string; sheetName: string; columns: string[];
   startDate: string; enabled: boolean; lastRunAt: string | null; lastTriedAt: string | null; lastSent: number; totalSent: number; lastError: string | null;
+  mode: 'columns' | 'match'; matchHeader: string[]; matchMapping: (string | null)[]; matchFormats: MetaLeadMatchFormats;
+};
+export type MetaLeadMatchFormats = { created: 'h' | 'hh' | 'date'; platform: 'code' | 'ko'; phone: 'digits' | 'plus' | 'local' | 'local-dash' };
+export type MetaLeadSheetHeaderResponse = {
+  title: string; tabs: string[]; tabFound: boolean; sheetName?: string; header?: string[]; mapping?: (string | null)[];
+  formats?: MetaLeadMatchFormats; nextRow?: number; filledRows?: number; error?: string;
 };
 export type MetaLeadSheetSyncsResponse = { configured: boolean; serviceAccountEmail: string; canManage: boolean; syncs: MetaLeadSheetSync[] };
-export type MetaLeadSheetRunResult = { sent: number; error: string | null };
-export type MetaLeadSheetSyncInput = { formId: string; sheetUrl: string; sheetName: string; columns: string[]; startDate: string };
+export type MetaLeadSheetRunResult = { sent: number; error: string | null; skipped?: boolean };
+export type MetaLeadSheetSyncInput = {
+  formId: string; sheetUrl: string; sheetName: string; columns: string[]; startDate: string;
+  mode?: 'columns' | 'match'; mapping?: (string | null)[]; formats?: MetaLeadMatchFormats; sendNow?: boolean;
+};
 
 /** 시트에 보낼 수 있는 열(서버 lib/metaLeadSheets.mjs의 sheetColumnOptions와 같은 순서·key) */
 export function sheetColumnOptions(questions: MetaLeadForm['questions']): { key: string; label: string }[] {
@@ -58,6 +67,8 @@ export const metaLeadsApi = {
   sheetSyncs: (advertiserId: string) => apiFetch<MetaLeadSheetSyncsResponse>(`/meta-leads/sheet-syncs?${q({ advertiserId })}`),
   saveSheetSync: (advertiserId: string, input: MetaLeadSheetSyncInput) =>
     apiFetch<{ sync: MetaLeadSheetSync; result: MetaLeadSheetRunResult }>(`/meta-leads/sheet-syncs?${q({ advertiserId })}`, { method: 'POST', body: JSON.stringify(input) }),
+  readSheetHeader: (advertiserId: string, input: { formId: string; sheetUrl: string; sheetName: string }) =>
+    apiFetch<MetaLeadSheetHeaderResponse>(`/meta-leads/sheet-syncs/header?${q({ advertiserId })}`, { method: 'POST', body: JSON.stringify(input) }),
   runSheetSync: (advertiserId: string, id: string) =>
     apiFetch<{ sync: MetaLeadSheetSync; result: MetaLeadSheetRunResult }>(`/meta-leads/sheet-syncs/run?${q({ advertiserId, id })}`, { method: 'POST' }),
   setSheetSyncEnabled: (advertiserId: string, id: string, enabled: boolean) =>

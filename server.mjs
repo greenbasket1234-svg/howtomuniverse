@@ -17,7 +17,7 @@ import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse,
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL } from './lib/naverBidding.mjs';
 import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
-import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate } from './lib/metaLeadSheets.mjs';
+import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
 import XLSX from 'xlsx';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
@@ -1426,6 +1426,37 @@ async function buildReportSheetState(tenantId, advertiserId, month) {
   return { linkRow, link: reportSheetLinkView(linkRow), tabName, sheetError, layout, grid, edits };
 }
 
+/** 탭 전체 값(제목 줄 포함). formatted=true면 시트에 보이는 모양, 아니면 날짜는 일련번호로. */
+async function readSheetRows(spreadsheetId, sheetName, formatted = false) {
+  const opt = formatted ? 'valueRenderOption=FORMATTED_VALUE' : 'valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER';
+  const data = await sheetsApi('GET', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(a1Range(sheetName, 'A1:ZZ'))}?${opt}`);
+  return Array.isArray(data?.values) ? data.values : [];
+}
+
+/** 이미 쓰는 시트에 넣기: 정해진 줄(startRow)부터 정확히 씁니다. 시트가 값을 해석해서(USER_ENTERED) 날짜·숫자 모양을 기존 줄과 맞추고, null 칸은 건드리지 않습니다. 시트 줄 수가 모자라면 빈 줄만 덧붙입니다. */
+async function writeMatchedRows(spreadsheetId, sheetName, startRow, rows) {
+  if (!rows.length) return;
+  const width = Math.max(1, ...rows.map(r => r.length));
+  const endRow = startRow + rows.length - 1;
+  const meta = await sheetsApi('GET', `${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title,gridProperties.rowCount,gridProperties.columnCount)`);
+  const tab = (meta?.sheets || []).map(x => x?.properties || {}).find(p => String(p.title || '') === sheetName);
+  if (!tab) throw new Error('시트 탭을 찾지 못했어요.');
+  const requests = [];
+  const rowCount = Number(tab.gridProperties?.rowCount || 0);
+  const colCount = Number(tab.gridProperties?.columnCount || 0);
+  if (rowCount && endRow > rowCount) requests.push({ appendDimension: { sheetId: tab.sheetId, dimension: 'ROWS', length: endRow - rowCount } });
+  if (colCount && width > colCount) requests.push({ appendDimension: { sheetId: tab.sheetId, dimension: 'COLUMNS', length: width - colCount } });
+  if (requests.length) await sheetsApi('POST', `${encodeURIComponent(spreadsheetId)}:batchUpdate`, { requests });
+  const range = a1Range(sheetName, `A${startRow}:${colLetterOf(width)}${endRow}`);
+  await sheetsApi('PUT', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`, { range, majorDimension: 'ROWS', values: rows });
+}
+
+function colLetterOf(n) {
+  let s = '';
+  for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
+  return s;
+}
+
 /** 설정을 고칠 수 있는 사람: 전체 광고주를 보는 팀원·관리자 중 광고주 관리 권한이 있는 사람(광고주 계정·광고주 1곳 팀원은 보기만). */
 function canManageLeadSheets(requester) {
   return Boolean(requester && !requester.isAdvertiserAccount && aiActionAdvertiserScope(requester) === null && hasPermission(requester, 'advertisers.manage'));
@@ -1436,7 +1467,9 @@ function leadSheetSyncView(row) {
     id: String(row.id), formId: row.form_id, formName: row.form_name, spreadsheetId: row.spreadsheet_id, spreadsheetTitle: row.spreadsheet_title,
     sheetName: row.sheet_name, columns: Array.isArray(row.columns) ? row.columns : [],
     startDate: row.start_date instanceof Date ? row.start_date.toISOString().slice(0, 10) : String(row.start_date || '').slice(0, 10),
-    enabled: row.enabled, lastRunAt: row.last_run_at, lastTriedAt: row.updated_at, lastSent: row.last_sent, totalSent: row.total_sent, lastError: row.last_error || null,
+    enabled: row.enabled, lastRunAt: row.last_run_at, lastTriedAt: row.updated_at,
+    mode: row.mode === 'match' ? 'match' : 'columns', matchHeader: Array.isArray(row.match_header) ? row.match_header : [],
+    matchMapping: Array.isArray(row.match_mapping) ? row.match_mapping : [], matchFormats: normalizeMatchFormats(row.match_formats), lastSent: row.last_sent, totalSent: row.total_sent, lastError: row.last_error || null,
   };
 }
 
@@ -1458,7 +1491,7 @@ async function runMetaLeadSheetSync(row, trigger, actor = '') {
     const form = list.forms.find(f => f.id === row.form_id);
     if (!form) throw new Error('이 광고주의 리드 양식을 찾지 못했어요(양식이 지워졌거나 권한이 바뀌었을 수 있어요).');
     const columns = normalizeSheetColumns(row.columns, form.questions);
-    if (!columns.length) throw new Error('보낼 항목이 없어요.');
+    if (row.mode !== 'match' && !columns.length) throw new Error('보낼 항목이 없어요.');
     const win = syncWindow(row.start_date instanceof Date ? row.start_date.toISOString().slice(0, 10) : String(row.start_date).slice(0, 10), row.last_run_at);
     const range = normalizeLeadRange(win.from, win.to);
     if ('error' in range) throw new Error(range.error);
@@ -1466,14 +1499,39 @@ async function runMetaLeadSheetSync(row, trigger, actor = '') {
     const ids = leads.map(l => l.id).filter(Boolean);
     const sentRes = ids.length ? await pgPool.query('SELECT lead_id FROM meta_lead_sheet_sent WHERE sync_id=$1 AND lead_id = ANY($2::text[])', [id, ids]) : { rows: [] };
     const fresh = newLeadsInOrder(leads, new Set(sentRes.rows.map(r => r.lead_id)));
-    const tab = await prepareSheetTab(row.spreadsheet_id, row.sheet_name);
-    if (!tab.firstRow.some(v => v.trim())) await writeSheetHeader(row.spreadsheet_id, row.sheet_name, sheetHeader(columns, form.questions));
-    if (tab.title && tab.title !== row.spreadsheet_title) await pgPool.query('UPDATE meta_lead_sheet_syncs SET spreadsheet_title=$2 WHERE id=$1', [id, tab.title]);
-    for (let i = 0; i < fresh.length; i += 500) {
-      const part = fresh.slice(i, i + 500);
-      await appendSheetRows(row.spreadsheet_id, row.sheet_name, part.map(l => leadSheetRow(l, columns)));
-      await pgPool.query('INSERT INTO meta_lead_sheet_sent (sync_id, lead_id) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING', [id, part.map(l => l.id)]);
-      sent += part.length;
+    if (row.mode === 'match') {
+      // 이미 쓰는 시트: 제목 줄이 저장할 때와 같은지 확인하고, 짝지은 열에만 시트 모양대로 넣습니다.
+      const savedHeader = Array.isArray(row.match_header) ? row.match_header.map(String) : [];
+      const mapping = normalizeSheetMapping(row.match_mapping, savedHeader, form.questions);
+      if (!mapping.some(Boolean)) throw new Error('시트 열과 짝지은 항목이 없어요.');
+      const all = await readSheetRows(row.spreadsheet_id, row.sheet_name);
+      const header = trimHeader(all[0]);
+      if (mapping.some((key, i) => key && header[i] !== savedHeader[i])) throw new Error('시트 제목 줄이 설정할 때와 달라졌어요. 시트 설정에서 열을 다시 맞춰 주세요.');
+      const createdIdx = mapping.indexOf('created');
+      const existing = new Set(createdIdx >= 0 ? all.slice(1).map(r => cellCreatedKey(r?.[createdIdx])).filter(Boolean) : []);
+      // 시트에 같은 접수 시각 줄이 이미 있으면(직접 넣었거나 다른 도구가 넣은 리드) 건너뜁니다.
+      const already = createdIdx >= 0 ? fresh.filter(l => existing.has(formatCreatedAs(l.createdTime, 'hh'))) : [];
+      if (already.length) await pgPool.query('INSERT INTO meta_lead_sheet_sent (sync_id, lead_id) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING', [id, already.map(l => l.id)]);
+      const toWrite = fresh.filter(l => !already.includes(l));
+      let next = nextEmptyRow(all);
+      const formats = normalizeMatchFormats(row.match_formats);
+      for (let i = 0; i < toWrite.length; i += 500) {
+        const part = toWrite.slice(i, i + 500);
+        await writeMatchedRows(row.spreadsheet_id, row.sheet_name, next, part.map(l => matchedSheetRow(l, mapping, formats, form.questions)));
+        await pgPool.query('INSERT INTO meta_lead_sheet_sent (sync_id, lead_id) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING', [id, part.map(l => l.id)]);
+        next += part.length;
+        sent += part.length;
+      }
+    } else {
+      const tab = await prepareSheetTab(row.spreadsheet_id, row.sheet_name);
+      if (!tab.firstRow.some(v => v.trim())) await writeSheetHeader(row.spreadsheet_id, row.sheet_name, sheetHeader(columns, form.questions));
+      if (tab.title && tab.title !== row.spreadsheet_title) await pgPool.query('UPDATE meta_lead_sheet_syncs SET spreadsheet_title=$2 WHERE id=$1', [id, tab.title]);
+      for (let i = 0; i < fresh.length; i += 500) {
+        const part = fresh.slice(i, i + 500);
+        await appendSheetRows(row.spreadsheet_id, row.sheet_name, part.map(l => leadSheetRow(l, columns)));
+        await pgPool.query('INSERT INTO meta_lead_sheet_sent (sync_id, lead_id) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING', [id, part.map(l => l.id)]);
+        sent += part.length;
+      }
     }
   } catch (e) {
     error = String(e?.message || e).slice(0, 300);
@@ -4712,9 +4770,45 @@ async function handleApi(req, res, pathname) {
           return sendJson(res, 200, { configured: Boolean(sa), serviceAccountEmail: canManage ? (sa?.clientEmail || '') : '', canManage, syncs: r.rows.map(leadSheetSyncView) });
         }
         if (!canManage) return sendJson(res, 403, { error: '시트 보내기 설정은 광고주 관리 권한이 있는 팀원만 바꿀 수 있어요.' });
+        const findForm = async (formId) => {
+          let list = await metaLeadFormsForAdvertiser(tenantId, advertiserId);
+          let form = list.forms.find(f => f.id === formId);
+          if (!form) { list = await metaLeadFormsForAdvertiser(tenantId, advertiserId, { fresh: true }); form = list.forms.find(f => f.id === formId); }
+          return form || null;
+        };
+        // 이미 쓰는 시트의 제목 줄을 읽어 항목 짝짓기를 제안합니다(읽기만 하고 시트는 바꾸지 않음).
+        if (req.method === 'POST' && pathname === '/api/meta-leads/sheet-syncs/header') {
+          if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+          const body = await readJson(req);
+          const formId = cleanText(body?.formId, 60);
+          if (!/^\d+$/.test(formId)) return sendJson(res, 400, { error: '양식을 골라 주세요.' });
+          const spreadsheetId = parseSpreadsheetId(body?.sheetUrl);
+          if (!spreadsheetId) return sendJson(res, 400, { error: '구글 시트 주소를 확인해 주세요.' });
+          const other = await pgPool.query('SELECT 1 FROM meta_lead_sheet_syncs WHERE spreadsheet_id=$1 AND advertiser_id::text<>$2 LIMIT 1', [spreadsheetId, advertiserId]);
+          if (other.rows.length) return sendJson(res, 409, { error: '이 시트는 다른 광고주가 쓰고 있어요. 광고주마다 다른 시트를 써 주세요.' });
+          let form;
+          try { form = await findForm(formId); } catch { return sendJson(res, 502, { error: '리드 양식을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.' }); }
+          if (!form) return sendJson(res, 404, { error: '이 광고주의 리드 양식이 아니에요.' });
+          let info;
+          try { info = await sheetInfo(spreadsheetId); } catch (error) { return sendJson(res, 400, { error: error?.message || '시트를 열지 못했어요.' }); }
+          const wanted = String(body?.sheetName ?? '').trim();
+          const sheetName = wanted && info.tabs.includes(wanted) ? wanted : (wanted ? '' : info.tabs[0] || '');
+          if (!sheetName) return sendJson(res, 200, { title: info.title, tabs: info.tabs, tabFound: false });
+          let rows;
+          try { rows = await readSheetRows(spreadsheetId, sheetName, true); } catch (error) { return sendJson(res, 400, { error: error?.message || '시트를 읽지 못했어요.' }); }
+          const header = trimHeader(rows[0]);
+          if (!header.length) return sendJson(res, 200, { title: info.title, tabs: info.tabs, tabFound: true, sheetName, header: [], error: '이 탭 첫 줄에 제목이 없어요. 제목 줄이 있는 탭을 고르거나, "새 탭에 항목 골라 쌓기"를 써 주세요.' });
+          const prev = (await pgPool.query('SELECT * FROM meta_lead_sheet_syncs WHERE advertiser_id::text=$1 AND form_id=$2', [advertiserId, formId])).rows[0];
+          const samePrev = prev && prev.mode === 'match' && prev.spreadsheet_id === spreadsheetId && prev.sheet_name === sheetName
+            && JSON.stringify(prev.match_header) === JSON.stringify(header);
+          const mapping = samePrev ? normalizeSheetMapping(prev.match_mapping, header, form.questions) : suggestSheetMapping(header, form.questions);
+          const formats = samePrev ? normalizeMatchFormats(prev.match_formats) : detectMatchFormats(rows, mapping, form.questions);
+          return sendJson(res, 200, { title: info.title, tabs: info.tabs, tabFound: true, sheetName, header, mapping, formats, nextRow: nextEmptyRow(rows), filledRows: Math.max(0, nextEmptyRow(rows) - 2) });
+        }
         if (req.method === 'POST' && pathname === '/api/meta-leads/sheet-syncs') {
           if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
           const body = await readJson(req);
+          const mode = body?.mode === 'match' ? 'match' : 'columns';
           const formId = cleanText(body?.formId, 60);
           if (!/^\d+$/.test(formId)) return sendJson(res, 400, { error: '양식을 골라 주세요.' });
           const spreadsheetId = parseSpreadsheetId(body?.sheetUrl);
@@ -4722,50 +4816,66 @@ async function handleApi(req, res, pathname) {
           const sheetName = normalizeSheetName(body?.sheetName);
           const startDate = isKstDate(body?.startDate) ? body.startDate : kstToday();
           let form;
-          try {
-            let list = await metaLeadFormsForAdvertiser(tenantId, advertiserId);
-            form = list.forms.find(f => f.id === formId);
-            if (!form) { list = await metaLeadFormsForAdvertiser(tenantId, advertiserId, { fresh: true }); form = list.forms.find(f => f.id === formId); }
-          } catch (error) {
-            return sendJson(res, 502, { error: '리드 양식을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.' });
-          }
+          try { form = await findForm(formId); } catch { return sendJson(res, 502, { error: '리드 양식을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.' }); }
           if (!form) return sendJson(res, 404, { error: '이 광고주의 리드 양식이 아니에요.' });
-          const columns = normalizeSheetColumns(body?.columns, form.questions);
-          if (!columns.length) return sendJson(res, 400, { error: '시트에 보낼 항목을 하나 이상 골라 주세요.' });
           // 개인정보라 한 시트는 한 광고주만 씁니다.
           const other = await pgPool.query('SELECT 1 FROM meta_lead_sheet_syncs WHERE spreadsheet_id=$1 AND advertiser_id::text<>$2 LIMIT 1', [spreadsheetId, advertiserId]);
           if (other.rows.length) return sendJson(res, 409, { error: '이 시트는 다른 광고주가 쓰고 있어요. 광고주마다 다른 시트를 써 주세요.' });
-          let tab;
-          try { tab = await prepareSheetTab(spreadsheetId, sheetName); }
-          catch (error) { return sendJson(res, 400, { error: error?.message || '시트를 열지 못했어요.' }); }
           const prev = (await pgPool.query('SELECT columns, spreadsheet_id, sheet_name FROM meta_lead_sheet_syncs WHERE advertiser_id::text=$1 AND form_id=$2', [advertiserId, formId])).rows[0];
-          const header = sheetHeader(columns, form.questions);
-          // 이미 리드가 쌓인 탭에서 항목을 바꾸면 위아래 열이 어긋나니 새 탭을 쓰게 합니다.
-          const sameTab = prev && prev.spreadsheet_id === spreadsheetId && prev.sheet_name === sheetName;
-          if (sameTab && tab.hasRows && JSON.stringify(prev.columns || []) !== JSON.stringify(columns)) {
-            return sendJson(res, 409, { error: '이미 리드가 쌓인 탭이라 항목을 바꾸면 열이 어긋나요. 항목을 바꾸려면 새 탭 이름을 적어 주세요.' });
+          let columns; let title = ''; let matchHeader = []; let matchMapping = []; let matchFormats = {};
+          if (mode === 'match') {
+            // 이미 쓰는 시트: 탭이 있어야 하고, 시트 제목 줄은 그대로 둡니다.
+            let info; let rows;
+            try {
+              info = await sheetInfo(spreadsheetId);
+              if (!info.tabs.includes(sheetName)) return sendJson(res, 400, { error: `시트에 '${sheetName}' 탭이 없어요.` });
+              rows = await readSheetRows(spreadsheetId, sheetName, true);
+            } catch (error) { return sendJson(res, 400, { error: error?.message || '시트를 열지 못했어요.' }); }
+            title = info.title;
+            matchHeader = trimHeader(rows[0]);
+            if (!matchHeader.length) return sendJson(res, 400, { error: '이 탭 첫 줄에 제목이 없어요.' });
+            matchMapping = normalizeSheetMapping(body?.mapping, matchHeader, form.questions);
+            if (!matchMapping.some(Boolean)) return sendJson(res, 400, { error: '시트 열에 넣을 항목을 하나 이상 골라 주세요.' });
+            matchFormats = normalizeMatchFormats(body?.formats);
+            columns = matchMapping.filter(Boolean);
+          } else {
+            columns = normalizeSheetColumns(body?.columns, form.questions);
+            if (!columns.length) return sendJson(res, 400, { error: '시트에 보낼 항목을 하나 이상 골라 주세요.' });
+            let tab;
+            try { tab = await prepareSheetTab(spreadsheetId, sheetName); }
+            catch (error) { return sendJson(res, 400, { error: error?.message || '시트를 열지 못했어요.' }); }
+            title = tab.title;
+            const header = sheetHeader(columns, form.questions);
+            // 이미 리드가 쌓인 탭에서 항목을 바꾸면 위아래 열이 어긋나니 새 탭을 쓰게 합니다.
+            const sameTab = prev && prev.spreadsheet_id === spreadsheetId && prev.sheet_name === sheetName;
+            if (sameTab && tab.hasRows && JSON.stringify(prev.columns || []) !== JSON.stringify(columns)) {
+              return sendJson(res, 409, { error: '이미 리드가 쌓인 탭이라 항목을 바꾸면 열이 어긋나요. 항목을 바꾸려면 새 탭 이름을 적어 주세요.' });
+            }
+            try {
+              const empty = !tab.firstRow.some(v => v.trim());
+              const prevHeader = sameTab ? sheetHeader(prev.columns || [], form.questions) : null;
+              // 제목 줄이 비어 있거나, 예전 설정의 제목 줄 그대로면 새 항목에 맞춰 바꿉니다(사람이 고친 제목 줄은 건드리지 않음).
+              if (empty || (prevHeader && prevHeader.join('\u0001') === tab.firstRow.join('\u0001'))) await writeSheetHeader(spreadsheetId, sheetName, header);
+            } catch (error) { return sendJson(res, 400, { error: error?.message || '시트 제목 줄을 쓰지 못했어요.' }); }
           }
-          try {
-            const empty = !tab.firstRow.some(v => v.trim());
-            const prevHeader = prev && prev.spreadsheet_id === spreadsheetId && prev.sheet_name === sheetName ? sheetHeader(prev.columns || [], form.questions) : null;
-            // 제목 줄이 비어 있거나, 예전 설정의 제목 줄 그대로면 새 항목에 맞춰 바꿉니다(사람이 고친 제목 줄은 건드리지 않음).
-            if (empty || (prevHeader && prevHeader.join('\u0001') === tab.firstRow.join('\u0001'))) await writeSheetHeader(spreadsheetId, sheetName, header);
-          } catch (error) { return sendJson(res, 400, { error: error?.message || '시트 제목 줄을 쓰지 못했어요.' }); }
           const actor = requester.name || requester.email || '';
           const saved = await pgPool.query(
-            `INSERT INTO meta_lead_sheet_syncs (tenant_id, advertiser_id, form_id, form_name, spreadsheet_id, spreadsheet_title, sheet_name, columns, start_date, enabled, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,true,$10)
+            `INSERT INTO meta_lead_sheet_syncs (tenant_id, advertiser_id, form_id, form_name, spreadsheet_id, spreadsheet_title, sheet_name, columns, start_date, enabled, created_by, mode, match_header, match_mapping, match_formats)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,true,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb)
              ON CONFLICT (advertiser_id, form_id) DO UPDATE SET form_name=EXCLUDED.form_name, spreadsheet_id=EXCLUDED.spreadsheet_id, spreadsheet_title=EXCLUDED.spreadsheet_title,
-               sheet_name=EXCLUDED.sheet_name, columns=EXCLUDED.columns, start_date=EXCLUDED.start_date, enabled=true, last_error=NULL, updated_at=now()
+               sheet_name=EXCLUDED.sheet_name, columns=EXCLUDED.columns, start_date=EXCLUDED.start_date, enabled=true, last_error=NULL, updated_at=now(),
+               mode=EXCLUDED.mode, match_header=EXCLUDED.match_header, match_mapping=EXCLUDED.match_mapping, match_formats=EXCLUDED.match_formats
              RETURNING *`,
-            [tenantId, advertiserId, formId, form.name, spreadsheetId, tab.title, sheetName, JSON.stringify(columns), startDate, actor]
+            [tenantId, advertiserId, formId, form.name, spreadsheetId, title, sheetName, JSON.stringify(columns), startDate, actor, mode,
+              JSON.stringify(matchHeader), JSON.stringify(matchMapping), JSON.stringify(matchFormats)]
           );
           // 시트나 탭을 바꾸면 새 시트에는 처음부터 다시 쌓습니다.
           if (prev && (prev.spreadsheet_id !== spreadsheetId || prev.sheet_name !== sheetName)) {
             await pgPool.query('DELETE FROM meta_lead_sheet_sent WHERE sync_id=$1', [saved.rows[0].id]);
             await pgPool.query('UPDATE meta_lead_sheet_syncs SET last_run_at=NULL, total_sent=0, last_sent=0 WHERE id=$1', [saved.rows[0].id]);
           }
-          const result = await runMetaLeadSheetSync((await loadRow(saved.rows[0].id)) || saved.rows[0], 'setup', actor);
+          // 저장만 하고 보내기는 다음 차례(또는 '지금 보내기')에 할 수도 있습니다.
+          const result = body?.sendNow === false ? { sent: 0, error: null, skipped: true } : await runMetaLeadSheetSync((await loadRow(saved.rows[0].id)) || saved.rows[0], 'setup', actor);
           return sendJson(res, 200, { sync: leadSheetSyncView(await loadRow(saved.rows[0].id)), result });
         }
         if (req.method === 'POST' && pathname === '/api/meta-leads/sheet-syncs/run') {
