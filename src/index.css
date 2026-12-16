@@ -3253,3 +3253,25 @@ body{font-size:15.5px;line-height:1.55}
 .capability-strip-help{flex-basis:100%;font-size:12.5px}
 .capability-strip-help summary{cursor:pointer;color:var(--text-muted);width:max-content}
 .capability-strip-help .footnote{margin-top:6px}
+
+/* 네이버 순위 입찰: 입력창·표 (휴대폰에서는 2칸 입력 + 카드형 목록) */
+.form-grid.naver-bid-form{grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr)) auto;align-items:end;gap:10px;margin-top:10px}
+.naver-bid-form .field-label{margin:0;min-width:0;font-size:14px}
+.naver-bid-form select,.naver-bid-form input{width:100%;min-width:0;box-sizing:border-box}
+.naver-bid-form .naver-bid-save{white-space:nowrap;min-height:42px}
+@media(max-width:1100px){
+  .form-grid.naver-bid-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .naver-bid-form .naver-bid-keyword,.naver-bid-form .naver-bid-save{grid-column:1/-1}
+}
+@media(max-width:700px){
+  .naver-bid-table thead{display:none}
+  .naver-bid-table,.naver-bid-table tbody{display:block;width:100%}
+  .naver-bid-table tr{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;padding:14px 16px;border-bottom:1px solid #edf0f4}
+  .naver-bid-table tr.naver-bid-empty{display:block}
+  .naver-bid-table td{display:flex;flex-direction:column;gap:2px;padding:0;border:0;white-space:normal;min-width:0}
+  .naver-bid-table td[data-label]::before{content:attr(data-label);font-size:12px;color:#8a93a5;font-weight:600}
+  .naver-bid-table td.naver-bid-kw{grid-column:1/-1;font-weight:700;font-size:15px;padding-right:44px}
+  .naver-bid-table td.naver-bid-reasons,.naver-bid-table td.naver-bid-note{grid-column:1/-1;min-width:0 !important}
+  .naver-bid-table tr{position:relative}
+  .naver-bid-table td.naver-bid-actions{position:absolute;top:10px;right:12px}
+}

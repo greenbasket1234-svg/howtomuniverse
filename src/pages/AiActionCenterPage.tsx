@@ -630,8 +630,8 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
           {loading ? <div style={{ marginTop: 8, fontSize: 13, color: '#94a3b8' }}>불러오는 중…</div> : keywords.length === 0 ? (
             <div style={{ marginTop: 8, fontSize: 13, color: '#94a3b8' }}>최근 14일 수집된 네이버 키워드가 없어요. 네이버 검색광고 계정 연결과 수집을 확인해 주세요.</div>
           ) : (
-            <div className="form-grid" style={{ gridTemplateColumns: '2fr repeat(4, minmax(0, 1fr)) auto', alignItems: 'end', marginTop: 8 }}>
-              <label className="field-label">키워드
+            <div className="form-grid naver-bid-form">
+              <label className="field-label naver-bid-keyword">키워드
                 <select value={form.keywordId} onChange={e => setForm(f => ({ ...f, keywordId: e.target.value }))}>
                   <option value="">골라 주세요</option>
                   {keywords.map(k => <option key={k.keyword_id} value={k.keyword_id}>{k.keyword}{k.adgroup_name ? ` · ${k.adgroup_name}` : ''} ({won(Number(k.spend))})</option>)}
@@ -651,7 +651,7 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
               <label className="field-label">한 번에 바꿀 금액(원)
                 <input type="number" min={10} step={10} value={form.maxChangeWon} onChange={e => setForm(f => ({ ...f, maxChangeWon: Number(e.target.value) }))} />
               </label>
-              <button className="btn primary" disabled={saving || !form.keywordId} onClick={() => void save()}>{saving ? '저장 중…' : '저장'}</button>
+              <button className="btn primary naver-bid-save" disabled={saving || !form.keywordId} onClick={() => void save()}>{saving ? '저장 중…' : '저장'}</button>
             </div>
           )}
         </section>
@@ -660,7 +660,7 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
       {advertiserId && (
         <section className="card ops-card" style={{ padding: 0 }}>
           <div className="table-scroll">
-            <table className="ops-table">
+            <table className="ops-table naver-bid-table">
               <thead><tr>
                 <th>키워드</th><th>기기</th><th>목표 순위</th><th>최대 입찰가</th><th>한 번에 바꿀 금액</th>
                 {suggestions && <><th>어제 평균 순위</th><th>현재 입찰가</th><th>목표 순위 예상가</th><th>제안</th><th>이유</th></>}
@@ -668,33 +668,33 @@ function NaverBidsTab({ onPlanLocked }: { onPlanLocked: () => void }) {
               </tr></thead>
               <tbody>
                 {targets.length === 0 ? (
-                  <tr><td colSpan={11} style={{ textAlign: 'center', color: '#94a3b8', padding: 24 }}>아직 목표를 정한 키워드가 없어요.</td></tr>
+                  <tr className="naver-bid-empty"><td colSpan={11} style={{ textAlign: 'center', color: '#94a3b8', padding: 24 }}>아직 목표를 정한 키워드가 없어요.</td></tr>
                 ) : targets.map(t => {
                   const s = suggestions?.items.find(i => i.keywordId === t.keyword_id && i.device === t.device);
                   return (
                     <tr key={`${t.keyword_id}-${t.device}`}>
-                      <td>{t.keyword ?? t.keyword_id}<div style={{ fontSize: 12, color: '#94a3b8' }}>{[t.campaign_name, t.adgroup_name].filter(Boolean).join(' · ')}</div></td>
-                      <td>{deviceLabel(t.device)}</td>
-                      <td>{t.target_rank}위</td>
-                      <td>{won(t.max_bid)}</td>
-                      <td>{t.max_change_won == null ? `±${t.max_change_pct}%` : `±${won(t.max_change_won)}`}</td>
+                      <td className="naver-bid-kw">{t.keyword ?? t.keyword_id}<div style={{ fontSize: 12, color: '#94a3b8' }}>{[t.campaign_name, t.adgroup_name].filter(Boolean).join(' · ')}</div></td>
+                      <td data-label="기기">{deviceLabel(t.device)}</td>
+                      <td data-label="목표 순위">{t.target_rank}위</td>
+                      <td data-label="최대 입찰가">{won(t.max_bid)}</td>
+                      <td data-label="한 번에 바꿀 금액">{t.max_change_won == null ? `±${t.max_change_pct}%` : `±${won(t.max_change_won)}`}</td>
                       {suggestions && (s ? (
                         <>
-                          <td>{s.avgRank == null ? '-' : `${s.avgRank.toFixed(1)}위`}</td>
-                          <td>{won(s.currentBid)}{s.usesGroupBid && <div style={{ fontSize: 12, color: '#94a3b8' }}>광고그룹 입찰가 사용</div>}</td>
-                          <td>{won(s.estimateBid)}</td>
-                          <td>
+                          <td data-label="어제 평균 순위">{s.avgRank == null ? '-' : `${s.avgRank.toFixed(1)}위`}</td>
+                          <td data-label="현재 입찰가">{won(s.currentBid)}{s.usesGroupBid && <div style={{ fontSize: 12, color: '#94a3b8' }}>광고그룹 입찰가 사용</div>}</td>
+                          <td data-label="목표 순위 예상가">{won(s.estimateBid)}</td>
+                          <td data-label="제안">
                             <Badge tone={BID_ACTION_LABEL[s.action].tone}>{BID_ACTION_LABEL[s.action].text}</Badge>
                             <div style={{ fontWeight: 600, marginTop: 2 }}>{won(s.suggestedBid)}</div>
                           </td>
-                          <td style={{ whiteSpace: 'normal', fontSize: 12, color: '#475569', minWidth: 220 }}>
+                          <td className="naver-bid-reasons" data-label="이유" style={{ whiteSpace: 'normal', fontSize: 12, color: '#475569', minWidth: 220 }}>
                             {!s.found && <div style={{ color: '#dc2626' }}>네이버에서 이 키워드를 찾지 못했어요.</div>}
                             {s.keywordOff && <div>지금 꺼져 있는 키워드예요.</div>}
                             {s.reasons.map((r, i) => <div key={i}>{r}</div>)}
                           </td>
                         </>
-                      ) : <td colSpan={5} style={{ color: '#94a3b8' }}>꺼 둔 목표라 계산하지 않았어요.</td>)}
-                      {canManage && <td><button className="btn sm secondary" aria-label="목표 지우기" onClick={() => void remove(t)}><Trash2 size={14} /></button></td>}
+                      ) : <td className="naver-bid-note" colSpan={5} style={{ color: '#94a3b8' }}>꺼 둔 목표라 계산하지 않았어요.</td>)}
+                      {canManage && <td className="naver-bid-actions"><button className="btn sm secondary" aria-label="목표 지우기" onClick={() => void remove(t)}><Trash2 size={14} /></button></td>}
                     </tr>
                   );
                 })}
