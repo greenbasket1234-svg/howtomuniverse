@@ -152,7 +152,7 @@ export function MetaLeadsPage() {
           {selectedForm?.questions.length ? ` 질문 ${selectedForm.questions.length}개.` : ''}
         </div>
         {noAccount && advertiserId && <div className="db-settings-message" style={{ marginTop: 8 }}>이 광고주에 연결된 Meta 광고 계정이 없어요. 광고주 관리에서 Meta 계정을 먼저 연결해 주세요.</div>}
-        {!loadingForms && advertiserId && !noAccount && !forms.length && !formErrors.length && <div className="db-settings-message" style={{ marginTop: 8 }}>이 광고주의 광고 계정이 홍보하는 페이지에서 잠재고객 양식을 찾지 못했어요.</div>}
+        {!loadingForms && advertiserId && !noAccount && !error && !forms.length && !formErrors.length && <div className="db-settings-message" style={{ marginTop: 8 }}>이 광고주의 광고 계정이 홍보하는 페이지에서 잠재고객 양식을 찾지 못했어요.</div>}
         {formErrors.length > 0 && <div className="db-settings-message bad" style={{ marginTop: 8 }}>Meta에서 일부를 읽지 못했어요: {formErrors.slice(0, 3).join(' / ')}</div>}
         {error && <div className="db-settings-message bad" style={{ marginTop: 8 }}>{error}</div>}
       </section>

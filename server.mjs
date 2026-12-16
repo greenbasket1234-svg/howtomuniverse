@@ -1257,7 +1257,8 @@ async function metaFetchLeads(form, range) {
  * 리드 메뉴 접근 확인. 통과하면 null, 막으면 { status, error }.
  * - 광고주 ID 필수, 요청자가 그 광고주를 볼 수 있어야 함(광고주 계정·광고주 1곳 팀원은 자기 광고주만).
  * - 광고주 계정(포털)은 유료 플랜(자동화 사용)이 있거나, 관리자가 계약·구독에서 '메타 잠재고객'을 직접 열어준 경우만.
- * - 팀원은 광고 보기 권한(ads.view)이 있어야 함(디자이너 등은 개인정보를 보지 않게).
+ * - 회사 팀원(내부 계정)은 담당 광고주라면 역할과 관계없이 볼 수 있음(2026-12-16 결정: 팀원도 이 화면을 써야 함).
+ *   광고 운영의 다른 화면과 같은 기준이며, 범위는 canAccessAdvertiser가 지킵니다.
  */
 async function metaLeadsAccessDenied(requester, advertiserId) {
   if (!requester) return { status: 401, error: '인증이 필요합니다.' };
@@ -1269,7 +1270,6 @@ async function metaLeadsAccessDenied(requester, advertiserId) {
     if (!portalLeadsAllowed(sub.rows[0])) return { status: 402, error: PORTAL_LEADS_PLAN_REQUIRED, code: 'LEADS_PLAN_REQUIRED' };
     return null;
   }
-  if (!hasPermission(requester, 'ads.view')) return { status: 403, error: '잠재고객 정보를 볼 권한이 없습니다(광고 보기 권한 필요).' };
   return null;
 }
 
