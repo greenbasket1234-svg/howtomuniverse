@@ -988,3 +988,73 @@ ALTER TABLE meta_lead_sheet_syncs ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DE
 ALTER TABLE meta_lead_sheet_syncs ADD COLUMN IF NOT EXISTS match_header JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE meta_lead_sheet_syncs ADD COLUMN IF NOT EXISTS match_mapping JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE meta_lead_sheet_syncs ADD COLUMN IF NOT EXISTS match_formats JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- ────────────────────────────────────────────────────────────
+-- 부정클릭차단 (2026-12-16). 광고주 랜딩 페이지에 넣은 추적 스크립트가 광고로 들어온 방문(URL에
+-- 광고 파라미터가 있는 경우)만 1건씩 기록하고, 5분마다 묶어서 의심 IP를 판정해 네이버 검색광고·
+-- 구글 광고의 IP 노출 제외에 등록합니다. Meta는 IP 차단을 지원하지 않아 대상이 아닙니다.
+-- ────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS click_guard_sites (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  site_key TEXT NOT NULL UNIQUE,          -- 추적 스크립트에 넣는 공개 키(광고주 구분용)
+  enabled BOOLEAN NOT NULL DEFAULT true,  -- 클릭 수집
+  auto_block BOOLEAN NOT NULL DEFAULT true, -- 의심 IP 자동 차단 등록
+  block_naver BOOLEAN NOT NULL DEFAULT true,
+  block_google BOOLEAN NOT NULL DEFAULT true,
+  threshold_clicks INTEGER NOT NULL DEFAULT 3, -- 기간 안에 이 횟수 이상 광고 클릭하면 의심
+  window_hours INTEGER NOT NULL DEFAULT 24,
+  block_days INTEGER NOT NULL DEFAULT 30,      -- 차단 유지 기간(지나면 자동 해제)
+  retention_days INTEGER NOT NULL DEFAULT 60,  -- 클릭 기록 보관 기간
+  whitelist_ips TEXT[] NOT NULL DEFAULT '{}',  -- 사무실 등 차단하지 않을 IP
+  last_run_at TIMESTAMPTZ,
+  last_run_result JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(advertiser_id)
+);
+CREATE TABLE IF NOT EXISTS click_guard_clicks (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  ip TEXT NOT NULL,
+  device_id TEXT,
+  media TEXT NOT NULL,        -- naver | google | other
+  keyword TEXT,
+  is_mobile BOOLEAN NOT NULL DEFAULT false,
+  user_agent TEXT,
+  page_url TEXT,
+  clicked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_click_guard_clicks_adv_time ON click_guard_clicks(advertiser_id, clicked_at DESC);
+CREATE INDEX IF NOT EXISTS idx_click_guard_clicks_adv_ip ON click_guard_clicks(advertiser_id, ip, clicked_at DESC);
+CREATE TABLE IF NOT EXISTS click_guard_blocks (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  ip TEXT NOT NULL,
+  reason TEXT,
+  click_count INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'auto', -- auto | manual
+  status TEXT NOT NULL DEFAULT 'active', -- active(차단 중) | failed(등록 실패, 다음 확인 때 재시도) | released(해제)
+  naver_status TEXT,     -- blocked | failed | skipped | released
+  naver_filter_id TEXT,
+  google_status TEXT,    -- blocked | partial | failed | skipped | released
+  google_criteria JSONB NOT NULL DEFAULT '[]'::jsonb, -- 등록한 캠페인 제외 기준 resourceName 목록
+  last_error TEXT,
+  expires_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  released_at TIMESTAMPTZ,
+  UNIQUE(advertiser_id, ip)
+);
+CREATE INDEX IF NOT EXISTS idx_click_guard_blocks_adv ON click_guard_blocks(advertiser_id, status, created_at DESC);
+
+-- 구독 상품 '부정클릭차단'(월 10,000원, 판매중)을 테넌트마다 한 번 만들어 둡니다. 'clickguard' 기능이 든 상품이
+-- 이미 있으면(이름·가격을 바꿨거나 보관한 경우 포함) 그대로 둡니다. 지우지 말고 '보관'하면 다시 생기지 않습니다.
+INSERT INTO subscription_plans (tenant_id, name, description, monthly_price, vat_included, status, entitlements)
+SELECT t.id, '부정클릭차단',
+  '네이버 검색광고·구글 광고의 부정클릭을 감시해 의심 IP를 자동으로 노출 제외에 등록합니다. 다른 구독과 함께 쓰는 추가 상품입니다.',
+  10000, true, 'active', '[{"featureKey":"clickguard","enabled":true}]'::jsonb
+FROM tenants t
+WHERE NOT EXISTS (SELECT 1 FROM subscription_plans p WHERE p.tenant_id = t.id AND p.entitlements @> '[{"featureKey":"clickguard"}]'::jsonb);

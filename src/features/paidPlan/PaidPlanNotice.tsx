@@ -12,6 +12,12 @@ export const LEADS_PLAN_NOTICE = {
   body: 'DB 데이터(메타 잠재고객) 메뉴는 유니버스(AI 자동화) 플랜을 구독하면 열려요. 구독 상품을 확인하거나 담당 매니저에게 문의해 주세요.',
 };
 
+/** 부정클릭차단 잠금 안내. 서버 응답(CLICK_GUARD_PLAN_REQUIRED)과 뜻을 맞춥니다. */
+export const CLICK_GUARD_PLAN_NOTICE = {
+  title: '부정클릭차단은 구독해야 쓸 수 있어요',
+  body: "구독 상품 '부정클릭차단'(월 10,000원)을 신청하면 네이버·구글 광고의 의심 IP를 자동으로 차단해요. 지금 쓰는 구독과 함께 쓸 수 있어요.",
+};
+
 /** 잠긴 유료 메뉴를 눌렀을 때 뜨는 안내 창 */
 export function PaidPlanModal({ menuLabel, title = PAID_PLAN_TITLE, body = PAID_PLAN_BODY, onClose }: { menuLabel?: string; title?: string; body?: string; onClose: () => void }) {
   return (

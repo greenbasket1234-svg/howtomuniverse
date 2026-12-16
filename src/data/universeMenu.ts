@@ -18,6 +18,8 @@ export type UniverseMenuItem = {
   paid?: boolean;
   /** 지금 계정에서 잠긴 유료 메뉴(useVisibleMenuGroups가 채움). 누르면 유료 플랜 안내가 뜹니다. */
   locked?: boolean;
+  /** 아이콘 자리에 매체 로고(MediaLogo)를 나란히 보여줍니다(예: 부정클릭차단 = 네이버·구글). */
+  brandIcons?: string[];
   /** 잠긴 메뉴를 눌렀을 때 기본 유료 플랜 안내 대신 띄울 제목·설명(예: DB 데이터). */
   lockNotice?: { title: string; body: string };
 };
@@ -75,6 +77,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'keywords', label: '키워드', path: '/keywords', prefixPath: '/keywords' },
       ] },
       // 소재 관리는 화면 자체에 라이브러리/성과/피로도/재등록 탭이 있습니다(CreativeHubLayout).
+      // 부정클릭차단(2026-12-16): 네이버 검색광고·구글 광고의 의심 IP 자동 차단. 광고주 계정은 '부정클릭차단' 구독이 있어야 씁니다.
+      { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'approval', brandIcons: ['naver', 'google'] },
       { key: 'creative-library', label: '소재 관리', path: '/creatives/library', prefixPath: '/creatives', icon: 'creative-library' },
       { key: 'kpi-goals', label: 'KPI·예산', path: '/kpi-goals', icon: 'target', tabs: [
         { key: 'kpi-goals', label: 'KPI 관리', path: '/kpi-goals' },

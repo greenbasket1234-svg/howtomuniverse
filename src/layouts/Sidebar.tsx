@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { activeUniverseGroup, isUniverseItemActive, type UniverseMenuGroup } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { PaidPlanModal } from '../features/paidPlan/PaidPlanNotice';
+import { MediaLogo } from '../components/MediaLogo';
 
 const SIDEBAR_COLLAPSED_KEY = 'howtom-universe-v09-sidebar-collapsed';
 const OPEN_GROUPS_KEY = 'howtom-universe-v09-open-groups';
@@ -48,6 +49,19 @@ const ITEM_ICONS: Record<string, LucideIcon> = {
   settings: Settings,
 };
 const itemIcon = (key?: string): LucideIcon => (key && ITEM_ICONS[key]) || FileText;
+
+/** 메뉴 아이콘. brandIcons가 있으면 매체 로고를 나란히(예: 부정클릭차단 = 네이버·구글), 없으면 선 아이콘. */
+function MenuItemIcon({ icon, brandIcons }: { icon?: string; brandIcons?: string[] }) {
+  if (brandIcons?.length) {
+    return (
+      <span className="hx-sub-icon hx-sub-brand-icons" aria-hidden="true">
+        {brandIcons.map(name => <MediaLogo key={name} name={name} size={14} />)}
+      </span>
+    );
+  }
+  const ItemIcon = itemIcon(icon);
+  return <ItemIcon size={16} strokeWidth={1.9} aria-hidden="true" className="hx-sub-icon" />;
+}
 
 /** '광고주'·'설정'은 운영 메뉴와 성격이 달라 사이드바 아래쪽 "관리" 묶음으로 나눠 보여줍니다. */
 const MANAGE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['advertisers', 'settings', 'admin']);
@@ -219,12 +233,11 @@ export function Sidebar() {
           <ul className="hx-sub" id={subId}>
             {group.items.map(item => {
               const label = `${cleanLabel(item.label)}${item.planned ? ' (준비 중)' : ''}`;
-              const ItemIcon = itemIcon(item.icon);
               if (item.external) {
                 return (
                   <li key={item.key}>
                     <a href={item.path} target="_blank" rel="noreferrer" className="hx-sub-item">
-                      <ItemIcon size={16} strokeWidth={1.9} aria-hidden="true" className="hx-sub-icon" />
+                      <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
                       <span>{label}</span>
                       <ExternalLink size={13} aria-hidden="true" className="hx-sub-ext" />
                     </a>
@@ -240,7 +253,7 @@ export function Sidebar() {
                       onClick={() => setPaidNotice({ label: cleanLabel(item.label), notice: item.lockNotice })}
                       title={item.lockNotice ? '구독하면 쓸 수 있어요' : '유료 플랜에서 쓸 수 있어요'}
                     >
-                      <ItemIcon size={16} strokeWidth={1.9} aria-hidden="true" className="hx-sub-icon" />
+                      <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
                       <span>{label}</span>
                       <Lock size={13} aria-label="유료" className="hx-sub-lock" />
                     </button>
@@ -255,7 +268,7 @@ export function Sidebar() {
                     className={`hx-sub-item ${active ? 'is-active' : ''} ${item.planned ? 'is-planned' : ''}`}
                     aria-current={active ? 'page' : undefined}
                   >
-                    <ItemIcon size={16} strokeWidth={1.9} aria-hidden="true" className="hx-sub-icon" />
+                    <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
                     <span>{label}</span>
                     {item.badge && <em className="hx-sub-badge" aria-label={item.key === 'advertiser-subscription' ? `처리할 구독 신청 ${item.badge}건` : undefined}>{item.badge}</em>}
                   </Link>

@@ -110,6 +110,8 @@ body{font-family:var(--hx-font);color:var(--hx-text);-webkit-font-smoothing:anti
 .hx-sub-item.is-active .hx-sub-icon{color:#B3AEFF}
 .hx-sub-item.is-planned{opacity:.6}
 .hx-sub-ext{flex-shrink:0;opacity:.6}
+/* 부정클릭차단처럼 아이콘 자리에 매체 로고 두 개를 나란히 보여주는 메뉴 */
+.hx-sub-item .hx-sub-brand-icons{display:inline-flex;align-items:center;gap:2px;flex-shrink:0;overflow:visible}
 
 .hx-footer{display:flex;align-items:center;gap:4px;border-top:1px solid var(--hx-sb-line);padding-top:12px;margin-top:12px}
 .hx-account{

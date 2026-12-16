@@ -15,7 +15,7 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     const groups = advertiserGroupsFromKeys(['dashboard', 'campaigns', 'keywords', 'creatives', 'report-center']);
     expect(groups.map(g => g.label)).toEqual(['광고 운영', '보고서', '자동화']);
     const ops = groups[0].items;
-    expect(ops.map(i => i.label)).toEqual(['대시보드', 'AI 추천·조치', '매체별 광고 관리', '소재 관리', '광고 캘린더', 'DB 데이터']);
+    expect(ops.map(i => i.label)).toEqual(['대시보드', 'AI 추천·조치', '매체별 광고 관리', '부정클릭차단', '소재 관리', '광고 캘린더', 'DB 데이터']);
     // 대시보드는 '전체' 탭만 열려 있어 탭 줄이 없다
     expect(ops[0].tabs).toBeUndefined();
     expect(ops[0].path).toBe('/dashboard');

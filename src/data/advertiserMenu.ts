@@ -35,6 +35,8 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'ai-actions', label: 'AI 추천·조치 (유료)', minTier: 2, paid: true },
       { key: 'campaigns', label: '매체별 광고 관리 · 캠페인 전체', minTier: 1 },
       { key: 'keywords', label: '매체별 광고 관리 · 키워드', minTier: 1 },
+      // 부정클릭차단: 광고주 계정에 항상 보이고, '부정클릭차단' 구독이 없으면 잠겨서 구독 안내가 뜹니다.
+      { key: 'click-guard', label: '부정클릭차단 (구독)', minTier: 1, always: true },
       { key: 'creatives', label: '소재 관리', minTier: 1, menuKey: 'creative-library' },
       { key: 'kpi-goals', label: 'KPI·예산 · KPI 관리', minTier: 1 },
       { key: 'budget-recommendations', label: 'KPI·예산 · 예산 추천', minTier: 2 },

@@ -19,6 +19,7 @@ import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTIO
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
+import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
 import XLSX from 'xlsx';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
@@ -3504,6 +3505,8 @@ function deriveEntitlementsFromPlan(entitlements) {
     blogIntegrations: blogIntegration?.limit ?? null,
     // 자동화(AI 추천·조치·자동화 규칙) - 상품에 'automation'이 켜져 있을 때만(유료)
     automationEnabled: Boolean(find('automation')?.enabled),
+    // 부정클릭차단(추가 상품) - 상품에 'clickguard'가 있을 때만 켭니다. 없는 상품을 적용해도 기존 값은 그대로 둡니다.
+    ...(find(CLICK_GUARD_FEATURE_KEY)?.enabled ? { clickGuardEnabled: true } : {}),
   };
 }
 /**
@@ -3512,6 +3515,15 @@ function deriveEntitlementsFromPlan(entitlements) {
  */
 async function applyPlanToAdvertiser(tenantId, advertiserId, plan, { activate = false } = {}) {
   const current = await ensureAdvertiserSubscription(tenantId, advertiserId);
+  // 부정클릭차단처럼 기능 하나만 든 추가 상품은 기존 구독 상품(이름·다른 기능)을 바꾸지 않고 그 기능만 켭니다.
+  if (isClickGuardOnlyPlan(plan.entitlements)) {
+    const merged = { ...(current.entitlements || {}), clickGuardEnabled: true };
+    const upd = await pgPool.query(
+      `UPDATE advertiser_subscriptions SET entitlements=$3${activate ? ", status='active'" : ''}, updated_at=now() WHERE advertiser_id=$1 AND tenant_id=$2 RETURNING *`,
+      [advertiserId, tenantId, JSON.stringify(merged)]
+    );
+    return upd.rows[0];
+  }
   const entitlements = mergePlanEntitlements(current.entitlements, deriveEntitlementsFromPlan(plan.entitlements));
   const upd = await pgPool.query(
     `UPDATE advertiser_subscriptions SET plan_id=$3, plan_name=$4, entitlements=$5${activate ? ", status='active'" : ''}, updated_at=now() WHERE advertiser_id=$1 AND tenant_id=$2 RETURNING *`,
@@ -4210,6 +4222,9 @@ async function handleApi(req, res, pathname) {
       res.end();
       return;
     }
+
+    // 부정클릭차단 추적 스크립트·클릭 수집(광고주 랜딩 페이지에서 로그인 없이 호출)
+    if (pathname.startsWith('/api/cg/') && await handleClickGuardPublic(req, res, pathname)) return;
 
     if (await handleAuth(req, res, pathname)) return;
 
@@ -7058,7 +7073,65 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           }
         }
       }
-      return sendJson(res, 200, { ...status, leadsAllowed, message: status.allowed ? null : AUTOMATION_PLAN_REQUIRED });
+      const clickGuard = await clickGuardPlanStatus(requester);
+      return sendJson(res, 200, { ...status, leadsAllowed, clickGuardAllowed: clickGuard.allowed, message: status.allowed ? null : AUTOMATION_PLAN_REQUIRED });
+    }
+    // ── 광고 운영 > 부정클릭차단 ────────────────────────────────────────
+    // 광고주별 추적 스크립트 키·설정, 의심 클릭 현황, 차단 내역, 지금 확인, 직접 차단·해제.
+    if (pathname === '/api/click-guard' || pathname.startsWith('/api/click-guard/')) {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const plan = await clickGuardPlanStatus(requester);
+      if (!plan.allowed) return sendJson(res, 402, { error: CLICK_GUARD_PLAN_REQUIRED, code: 'clickguard_plan_required' });
+      const tenantId = await getCurrentTenantId();
+      const q = new URL(req.url, 'http://x').searchParams;
+      const body = req.method === 'GET' ? {} : await readJson(req);
+      const advertiserId = cleanText(q.get('advertiserId') || body.advertiserId || '', 120);
+      if (!advertiserId) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+      const adv = await pgPool.query('SELECT 1 FROM advertisers WHERE id::text=$1 AND tenant_id=$2', [advertiserId, tenantId]);
+      if (!adv.rows.length) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      // 광고주 계정은 자기 광고주의 설정을 바꿀 수 있고, 내부 직원은 캠페인 편집 권한이 있어야 바꿉니다.
+      const canManage = requester.isAdvertiserAccount || hasPermission(requester, 'campaign.edit');
+
+      if (req.method === 'GET' && pathname === '/api/click-guard') {
+        const overview = await loadClickGuardOverview(tenantId, advertiserId);
+        return sendJson(res, 200, { ...overview, canManage });
+      }
+      if (!canManage) return sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다.' });
+      const site = await ensureClickGuardSite(tenantId, advertiserId);
+
+      if (req.method === 'PUT' && pathname === '/api/click-guard/settings') {
+        const next = normalizeClickGuardSettings(body.settings || body, siteSettingsFromRow(site));
+        const upd = await pgPool.query(
+          `UPDATE click_guard_sites SET enabled=$2, auto_block=$3, block_naver=$4, block_google=$5, threshold_clicks=$6, window_hours=$7,
+             block_days=$8, retention_days=$9, whitelist_ips=$10, updated_at=now() WHERE id=$1 RETURNING *`,
+          [site.id, next.enabled, next.autoBlock, next.blockNaver, next.blockGoogle, next.thresholdClicks, next.windowHours, next.blockDays, next.retentionDays, next.whitelistIps]
+        );
+        clickGuardSiteCache.delete(site.site_key);
+        return sendJson(res, 200, { settings: siteSettingsFromRow(upd.rows[0]) });
+      }
+      if (req.method === 'POST' && pathname === '/api/click-guard/run') {
+        const result = await runClickGuardForSite(site);
+        return sendJson(res, 200, { result });
+      }
+      if (req.method === 'POST' && pathname === '/api/click-guard/blocks') {
+        const ip = normalizeIp(body.ip);
+        if (!ip || isPrivateOrLocalIp(ip)) return sendJson(res, 400, { error: '차단할 공인 IP 주소를 정확히 입력해 주세요.' });
+        if (siteSettingsFromRow(site).whitelistIps.includes(ip)) return sendJson(res, 400, { error: '차단하지 않을 IP(예외 목록)에 있는 주소예요.' });
+        const count = await pgPool.query(`SELECT COUNT(*)::int AS n FROM click_guard_clicks WHERE advertiser_id=$1 AND ip=$2`, [advertiserId, ip]);
+        const summary = await clickGuardBlockIps(site, [{ ip, clicks: count.rows[0]?.n || 0, reason: `직접 차단 (${requester.name || requester.email || '담당자'})` }], 'manual');
+        return sendJson(res, 200, { summary });
+      }
+      const releaseMatch = pathname.match(/^\/api\/click-guard\/blocks\/([0-9a-f-]{36})\/release$/i);
+      if (req.method === 'POST' && releaseMatch) {
+        const row = await pgPool.query(`SELECT * FROM click_guard_blocks WHERE id=$1 AND advertiser_id=$2 AND tenant_id=$3`, [releaseMatch[1], advertiserId, tenantId]);
+        if (!row.rows.length) return sendJson(res, 404, { error: '차단 기록을 찾을 수 없습니다.' });
+        if (row.rows[0].status !== 'active') return sendJson(res, 200, { errors: [] });
+        const errors = await clickGuardReleaseBlock(row.rows[0]);
+        return sendJson(res, 200, { errors });
+      }
+      return sendJson(res, 404, { error: '없는 주소입니다.' });
     }
     if (pathname.startsWith('/api/ai-actions/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
@@ -9346,6 +9419,391 @@ function scheduleAutomationRules() {
 }
 
 /* ========================================================================
+   부정클릭차단 (lib/clickGuard.mjs)
+   -----------------------------------------------------------------------
+   추적 스크립트가 광고 클릭만 1건씩 기록하고(click_guard_clicks), 5분마다 광고주별로 묶어
+   의심 IP를 판정해 네이버 검색광고 IP 노출 제외(/tool/ip-exclusions)와 구글 광고 캠페인 제외
+   기준(ipBlock)에 등록합니다. 차단은 block_days 뒤 자동 해제, 클릭 기록은 retention_days 뒤 삭제.
+   ======================================================================== */
+let clickGuardTablesReady = false;
+/** 서버 시작 때 schema.sql 적용이 잠금 경합으로 건너뛰어졌어도 부정클릭차단 테이블은 있게 합니다. */
+async function ensureClickGuardTables() {
+  if (clickGuardTablesReady || !pgPool) return;
+  const schemaSql = fs.readFileSync(path.join(baseDir, 'db', 'schema.sql'), 'utf8');
+  const start = schemaSql.indexOf('CREATE TABLE IF NOT EXISTS click_guard_sites');
+  const end = schemaSql.indexOf('-- 구독 상품 \'부정클릭차단\'');
+  if (start >= 0 && end > start) await pgPool.query(schemaSql.slice(start, end));
+  clickGuardTablesReady = true;
+}
+
+/** 사이트 키 → 사이트 행 캐시(수집 요청마다 DB를 읽지 않으려고 5분 보관) */
+const clickGuardSiteCache = new Map();
+async function clickGuardSiteByKey(siteKey) {
+  const hit = clickGuardSiteCache.get(siteKey);
+  if (hit && hit.expiresAt > Date.now()) return hit.site;
+  await ensureClickGuardTables();
+  const r = await pgPool.query('SELECT id, tenant_id, advertiser_id, enabled FROM click_guard_sites WHERE site_key = $1', [siteKey]);
+  const site = r.rows[0] || null;
+  if (clickGuardSiteCache.size > 5000) clickGuardSiteCache.clear();
+  clickGuardSiteCache.set(siteKey, { site, expiresAt: Date.now() + 5 * 60_000 });
+  return site;
+}
+
+/** 수집 요청 제한: IP당 1분에 20건(스크립트 남용·DB 쓰기 폭주 방지) */
+const clickGuardCollectHits = new Map();
+function clickGuardCollectAllowed(ip) {
+  const now = Date.now();
+  const e = clickGuardCollectHits.get(ip);
+  if (!e || e.resetAt < now) { clickGuardCollectHits.set(ip, { count: 1, resetAt: now + 60_000 }); return true; }
+  if (e.count >= 20) return false;
+  e.count++;
+  return true;
+}
+setInterval(() => { const now = Date.now(); for (const [k, v] of clickGuardCollectHits) if (v.resetAt < now) clickGuardCollectHits.delete(k); }, 10 * 60_000).unref?.();
+
+function readSmallBody(req, limit = 4096) {
+  return new Promise((resolve) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; if (raw.length > limit) { req.destroy(); resolve(null); } });
+    req.on('end', () => resolve(raw));
+    req.on('error', () => resolve(null));
+  });
+}
+
+/** 로그인 없이 열리는 주소: 추적 스크립트(GET /api/cg/t.js)와 클릭 수집(POST /api/cg/c). 처리했으면 true. */
+async function handleClickGuardPublic(req, res, pathname) {
+  if (pathname === '/api/cg/t.js' && req.method === 'GET') {
+    res.writeHead(200, {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600',
+      'Access-Control-Allow-Origin': '*',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(CLICK_GUARD_TRACKER_JS);
+    return true;
+  }
+  if (pathname === '/api/cg/c') {
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return true; }
+    if (req.method !== 'POST') { res.writeHead(405, cors); res.end(); return true; }
+    // 결과와 상관없이 항상 204로 답합니다(어떤 키가 유효한지 밖에서 알 수 없게).
+    const done = () => { if (!res.headersSent) { res.writeHead(204, cors); res.end(); } return true; };
+    try {
+      if (!pgPool) return done();
+      const ip = clientIpFromRequest(req);
+      if (!ip || isPrivateOrLocalIp(ip) || !clickGuardCollectAllowed(ip)) return done();
+      const ua = String(req.headers['user-agent'] || '');
+      if (isBotUserAgent(ua)) return done();
+      const raw = await readSmallBody(req);
+      let body = null;
+      try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
+      const payload = parseCollectPayload(body, ua);
+      if (!payload) return done();
+      const site = await clickGuardSiteByKey(payload.siteKey);
+      if (!site || !site.enabled) return done();
+      await pgPool.query(
+        `INSERT INTO click_guard_clicks (tenant_id, advertiser_id, ip, device_id, media, keyword, is_mobile, user_agent, page_url)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [site.tenant_id, site.advertiser_id, ip, payload.deviceId, payload.media, payload.keyword, payload.isMobile, payload.userAgent, payload.pageUrl]
+      );
+    } catch (error) {
+      console.error('[부정클릭차단] 클릭 수집 실패:', error?.message || error);
+    }
+    return done();
+  }
+  return false;
+}
+
+async function clickGuardNaverCredentials(tenantId, advertiserId) {
+  const account = await pgGetMediaAccountForSync(tenantId, advertiserId, 'naver').catch(() => null);
+  if (!account || account.status !== 'connected' || !account.api_key || !account.secret_key || !account.account_id) return null;
+  return { customerId: account.account_id, apiKey: account.api_key, secretKey: account.secret_key };
+}
+async function clickGuardGoogleCustomerId(tenantId, advertiserId) {
+  if (!googleAdsConfigured()) return null;
+  const account = await pgGetMediaAccountForSync(tenantId, advertiserId, 'google').catch(() => null);
+  if (!account || account.status !== 'connected' || !account.account_id) return null;
+  try { return normalizeGoogleCustomerId(account.account_id); } catch { return null; }
+}
+
+/** 네이버: IP 노출 제외 등록. 이미 등록된 IP면 그 ID를 씁니다. */
+async function clickGuardNaverBlock(credentials, ips, existingMap) {
+  const out = new Map();
+  for (const ip of ips) {
+    if (existingMap.has(ip)) { out.set(ip, { status: 'blocked', filterId: existingMap.get(ip) }); continue; }
+    try {
+      const row = await naverApiRequest('POST', '/tool/ip-exclusions', {}, credentials, { filterIp: ip, memo: 'HOWTOM 부정클릭차단' });
+      out.set(ip, { status: 'blocked', filterId: row?.ipFilterId != null ? String(row.ipFilterId) : null });
+    } catch (error) {
+      out.set(ip, { status: 'failed', error: `네이버: ${String(error?.message || error).slice(0, 200)}` });
+    }
+  }
+  return out;
+}
+
+/** 구글: 켜져 있는 캠페인마다 IP 제외 기준을 넣습니다(구글은 계정 단위 IP 제외를 API로 지원하지 않음). */
+async function clickGuardGoogleBlock(customerId, ips) {
+  const out = new Map(ips.map(ip => [ip, { ok: 0, fail: 0, criteria: [], error: null }]));
+  const campaigns = (await googleAdsListCampaigns(customerId, { activeOnly: true })).filter(c => GOOGLE_IP_BLOCK_CHANNELS.has(c.channelType));
+  if (!campaigns.length) return { results: out, campaigns: 0 };
+  const ops = [];
+  for (const ip of ips) for (const c of campaigns) ops.push({ ip, create: { campaign: `customers/${customerId}/campaigns/${c.id}`, negative: true, ipBlock: { ipAddress: ip } } });
+  for (let i = 0; i < ops.length; i += 1000) {
+    const part = ops.slice(i, i + 1000);
+    try {
+      const resp = await fetch(`${GOOGLE_ADS_BASE}/customers/${customerId}/campaignCriteria:mutate`, {
+        method: 'POST', headers: await googleAdsHeaders(),
+        body: JSON.stringify({ operations: part.map(o => ({ create: o.create })), partialFailure: true }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) throw new Error(googleAdsErrorMessage(data, resp.status));
+      const results = Array.isArray(data?.results) ? data.results : [];
+      part.forEach((o, idx) => {
+        const r = out.get(o.ip);
+        const name = results[idx]?.resourceName;
+        if (name) { r.ok++; r.criteria.push(name); } else { r.fail++; r.error = r.error || '일부 캠페인에 등록하지 못했어요(이미 등록됐거나 캠페인 제한 500개 초과).'; }
+      });
+    } catch (error) {
+      for (const o of part) { const r = out.get(o.ip); r.fail++; r.error = `구글: ${String(error?.message || error).slice(0, 200)}`; }
+    }
+  }
+  return { results: out, campaigns: campaigns.length };
+}
+
+async function clickGuardGoogleRemove(customerId, resourceNames) {
+  for (let i = 0; i < resourceNames.length; i += 1000) {
+    const part = resourceNames.slice(i, i + 1000);
+    const resp = await fetch(`${GOOGLE_ADS_BASE}/customers/${customerId}/campaignCriteria:mutate`, {
+      method: 'POST', headers: await googleAdsHeaders(),
+      body: JSON.stringify({ operations: part.map(name => ({ remove: name })), partialFailure: true }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok) throw new Error(googleAdsErrorMessage(data, resp.status));
+  }
+}
+
+/**
+ * IP 여러 개를 차단 등록하고 click_guard_blocks에 기록합니다.
+ * @param {{ip:string, clicks:number, reason:string}[]} candidates
+ */
+async function clickGuardBlockIps(site, candidates, source = 'auto') {
+  const tenantId = site.tenant_id; const advertiserId = site.advertiser_id;
+  const settings = siteSettingsFromRow(site);
+  const ips = candidates.map(c => c.ip);
+  const summary = { blocked: 0, failed: 0, naver: 'skipped', google: 'skipped', errors: [] };
+  if (!ips.length) return summary;
+
+  let naverResults = new Map();
+  if (settings.blockNaver) {
+    const credentials = await clickGuardNaverCredentials(tenantId, advertiserId);
+    if (credentials) {
+      try {
+        const existing = naverExclusionMap(await naverApiRequest('GET', '/tool/ip-exclusions', {}, credentials));
+        naverResults = await clickGuardNaverBlock(credentials, ips, existing);
+        summary.naver = 'done';
+      } catch (error) {
+        summary.naver = 'failed'; summary.errors.push(`네이버 IP 제외 목록 조회 실패: ${error?.message || error}`);
+        for (const ip of ips) naverResults.set(ip, { status: 'failed', error: `네이버: ${String(error?.message || error).slice(0, 200)}` });
+      }
+    }
+  }
+  let googleResults = new Map();
+  if (settings.blockGoogle) {
+    const customerId = await clickGuardGoogleCustomerId(tenantId, advertiserId);
+    if (customerId) {
+      try {
+        const g = await clickGuardGoogleBlock(customerId, ips);
+        googleResults = g.results; summary.google = g.campaigns ? 'done' : 'no_campaigns';
+      } catch (error) {
+        summary.google = 'failed'; summary.errors.push(`구글 캠페인 조회 실패: ${error?.message || error}`);
+      }
+    }
+  }
+
+  const expiresAt = new Date(Date.now() + settings.blockDays * 86_400_000).toISOString();
+  for (const c of candidates) {
+    const n = naverResults.get(c.ip);
+    const g = googleResults.get(c.ip);
+    const naverStatus = n ? n.status : 'skipped';
+    const googleStatus = g ? googleBlockStatus(g.ok, g.fail) : 'skipped';
+    const lastError = [n?.error, g?.error].filter(Boolean).join(' / ') || null;
+    const anyBlocked = naverStatus === 'blocked' || googleStatus === 'blocked' || googleStatus === 'partial';
+    if (anyBlocked) summary.blocked++; else summary.failed++;
+    await pgPool.query(
+      `INSERT INTO click_guard_blocks (tenant_id, advertiser_id, ip, reason, click_count, source, status, naver_status, naver_filter_id, google_status, google_criteria, last_error, expires_at, created_at, released_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$13,$7,$8,$9,$10,$11,$12, now(), NULL)
+       ON CONFLICT (advertiser_id, ip) DO UPDATE SET reason=EXCLUDED.reason, click_count=EXCLUDED.click_count, source=EXCLUDED.source, status=EXCLUDED.status,
+         naver_status=EXCLUDED.naver_status, naver_filter_id=COALESCE(EXCLUDED.naver_filter_id, click_guard_blocks.naver_filter_id),
+         google_status=EXCLUDED.google_status, google_criteria=EXCLUDED.google_criteria, last_error=EXCLUDED.last_error,
+         expires_at=EXCLUDED.expires_at, created_at=now(), released_at=NULL`,
+      // 네이버·구글 어디에도 등록하지 못했으면 'failed'로 남겨 다음 확인 때 다시 시도합니다.
+      [tenantId, advertiserId, c.ip, c.reason, c.clicks || 0, source, naverStatus, n?.filterId || null, googleStatus, JSON.stringify(g?.criteria || []), lastError || (anyBlocked ? null : '네이버·구글 광고 계정이 연결되어 있지 않아 등록하지 못했어요.'), expiresAt, anyBlocked ? 'active' : 'failed']
+    );
+  }
+  return summary;
+}
+
+/** 차단 해제: 네이버 제외 목록과 구글 캠페인 제외 기준에서 지웁니다. */
+async function clickGuardReleaseBlock(block) {
+  const errors = [];
+  if (block.naver_filter_id && block.naver_status === 'blocked') {
+    const credentials = await clickGuardNaverCredentials(block.tenant_id, block.advertiser_id);
+    if (credentials) {
+      try { await naverApiRequest('DELETE', `/tool/ip-exclusions/${encodeURIComponent(block.naver_filter_id)}`, {}, credentials); }
+      catch (error) { if (error?.httpStatus !== 404) errors.push(`네이버: ${error?.message || error}`); }
+    }
+  }
+  const criteria = Array.isArray(block.google_criteria) ? block.google_criteria : [];
+  if (criteria.length) {
+    const customerId = await clickGuardGoogleCustomerId(block.tenant_id, block.advertiser_id);
+    if (customerId) {
+      try { await clickGuardGoogleRemove(customerId, criteria); }
+      catch (error) { errors.push(`구글: ${error?.message || error}`); }
+    }
+  }
+  await pgPool.query(
+    `UPDATE click_guard_blocks SET status='released', released_at=now(), naver_status=CASE WHEN naver_status='blocked' THEN 'released' ELSE naver_status END,
+       google_status=CASE WHEN google_status IN ('blocked','partial') THEN 'released' ELSE google_status END, google_criteria='[]'::jsonb, last_error=$2 WHERE id=$1`,
+    [block.id, errors.length ? errors.join(' / ').slice(0, 500) : null]
+  );
+  return errors;
+}
+
+/** 광고주 한 곳: 의심 IP 판정 → 차단 등록. 결과를 사이트 행에 남깁니다. */
+async function runClickGuardForSite(site) {
+  const settings = siteSettingsFromRow(site);
+  const since = new Date(Date.now() - settings.windowHours * 3_600_000).toISOString();
+  const [ipRows, deviceRows, active] = await Promise.all([
+    pgPool.query(
+      `SELECT ip, COUNT(*)::int AS clicks, MAX(clicked_at) AS last_at FROM click_guard_clicks
+       WHERE advertiser_id=$1 AND clicked_at >= $2 GROUP BY ip HAVING COUNT(*) >= $3 ORDER BY clicks DESC LIMIT 200`,
+      [site.advertiser_id, since, settings.thresholdClicks]),
+    pgPool.query(
+      `SELECT device_id, COUNT(*)::int AS clicks, ARRAY_AGG(DISTINCT ip) AS ips FROM click_guard_clicks
+       WHERE advertiser_id=$1 AND clicked_at >= $2 AND device_id IS NOT NULL GROUP BY device_id HAVING COUNT(*) >= $3 ORDER BY clicks DESC LIMIT 100`,
+      [site.advertiser_id, since, settings.thresholdClicks]),
+    pgPool.query(`SELECT ip FROM click_guard_blocks WHERE advertiser_id=$1 AND status='active'`, [site.advertiser_id]),
+  ]);
+  const suspicious = findSuspiciousIps({ ipRows: ipRows.rows, deviceRows: deviceRows.rows, settings, activeIps: active.rows.map(r => r.ip) });
+  const result = { checkedAt: new Date().toISOString(), suspicious: suspicious.length, blocked: 0, failed: 0, errors: [] };
+  if (settings.autoBlock && suspicious.length && (settings.blockNaver || settings.blockGoogle)) {
+    const take = suspicious.slice(0, blockCapacity(active.rows.length));
+    if (take.length < suspicious.length) result.errors.push(`차단 한도 때문에 ${suspicious.length - take.length}개 IP는 다음 확인 때 처리해요.`);
+    const s = await clickGuardBlockIps(site, take, 'auto');
+    result.blocked = s.blocked; result.failed = s.failed; result.errors.push(...s.errors);
+  }
+  await pgPool.query(`UPDATE click_guard_sites SET last_run_at=now(), last_run_result=$2 WHERE id=$1`, [site.id, JSON.stringify(result)]);
+  return result;
+}
+
+let clickGuardRunning = false;
+let clickGuardLastCleanupDay = '';
+async function runClickGuardForAllSites() {
+  if (!pgPool || clickGuardRunning) return;
+  clickGuardRunning = true;
+  try {
+    await ensureClickGuardTables();
+    // 최근 판정 기간 안에 클릭이 있었던 광고주만 봅니다(클릭이 없으면 DB 읽기도 하지 않음).
+    const sites = await pgPool.query(
+      `SELECT s.* FROM click_guard_sites s WHERE s.enabled = true AND EXISTS (
+         SELECT 1 FROM click_guard_clicks c WHERE c.advertiser_id = s.advertiser_id AND c.clicked_at >= now() - make_interval(mins => $1))`,
+      [CLICK_GUARD_RUN_MINUTES + 1]);
+    for (const site of sites.rows) {
+      try { await runClickGuardForSite(site); }
+      catch (error) { console.error('[부정클릭차단] 판정 실패:', site.advertiser_id, error?.message || error); }
+    }
+    // 기간이 지난 차단 해제(한 번에 50개까지)
+    const expired = await pgPool.query(`SELECT * FROM click_guard_blocks WHERE status='active' AND expires_at IS NOT NULL AND expires_at < now() ORDER BY expires_at LIMIT 50`);
+    for (const block of expired.rows) {
+      try { await clickGuardReleaseBlock(block); } catch (error) { console.error('[부정클릭차단] 자동 해제 실패:', block.ip, error?.message || error); }
+    }
+    // 하루 한 번: 보관 기간이 지난 클릭 기록 삭제
+    const day = new Date().toISOString().slice(0, 10);
+    if (clickGuardLastCleanupDay !== day) {
+      clickGuardLastCleanupDay = day;
+      const del = await pgPool.query(
+        `DELETE FROM click_guard_clicks c USING click_guard_sites s
+         WHERE c.advertiser_id = s.advertiser_id AND c.clicked_at < now() - make_interval(days => s.retention_days)`);
+      // 사이트 설정이 지워진 광고주의 기록은 90일 뒤 삭제
+      const orphan = await pgPool.query(
+        `DELETE FROM click_guard_clicks c WHERE c.clicked_at < now() - interval '90 days'
+         AND NOT EXISTS (SELECT 1 FROM click_guard_sites s WHERE s.advertiser_id = c.advertiser_id)`);
+      if (del.rowCount || orphan.rowCount) console.log(`[부정클릭차단] 오래된 클릭 기록 ${del.rowCount + orphan.rowCount}건 삭제`);
+    }
+  } catch (error) {
+    console.error('[부정클릭차단] 처리 오류:', error?.message || error);
+  } finally {
+    clickGuardRunning = false;
+  }
+}
+function scheduleClickGuard() {
+  setInterval(() => { void runClickGuardForAllSites(); }, CLICK_GUARD_RUN_MINUTES * 60_000);
+  console.log(`[부정클릭차단] 스케줄러 시작 - ${CLICK_GUARD_RUN_MINUTES}분마다 의심 IP를 확인합니다.`);
+}
+
+/** 이 계정이 부정클릭차단을 쓸 수 있는지(광고주 계정·광고주 1곳 팀원은 구독 확인, 내부 직원은 항상) */
+async function clickGuardPlanStatus(requester) {
+  const { gated, advertiserId } = automationPlanScope(requester);
+  if (!gated) return { gated: false, allowed: true };
+  if (!advertiserId || !pgPool) return { gated: true, allowed: false };
+  try {
+    const sub = await pgPool.query('SELECT entitlements, status FROM advertiser_subscriptions WHERE advertiser_id = $1', [advertiserId]);
+    return { gated: true, allowed: clickGuardAllowedFor(sub.rows[0]) };
+  } catch (error) {
+    console.error('[부정클릭차단] 구독 확인 실패:', error?.message || error);
+    return { gated: true, allowed: false };
+  }
+}
+
+async function ensureClickGuardSite(tenantId, advertiserId) {
+  await ensureClickGuardTables();
+  const existing = await pgPool.query('SELECT * FROM click_guard_sites WHERE advertiser_id=$1 AND tenant_id=$2', [advertiserId, tenantId]);
+  if (existing.rows.length) return existing.rows[0];
+  const insert = await pgPool.query(
+    `INSERT INTO click_guard_sites (tenant_id, advertiser_id, site_key) VALUES ($1,$2,$3)
+     ON CONFLICT (advertiser_id) DO UPDATE SET updated_at = click_guard_sites.updated_at RETURNING *`,
+    [tenantId, advertiserId, makeSiteKey(crypto.randomBytes)]
+  );
+  return insert.rows[0];
+}
+
+/** 부정클릭차단 화면 데이터 */
+async function loadClickGuardOverview(tenantId, advertiserId) {
+  const site = await ensureClickGuardSite(tenantId, advertiserId);
+  const settings = siteSettingsFromRow(site);
+  const since = new Date(Date.now() - settings.windowHours * 3_600_000).toISOString();
+  const [daily, top, blocks, media, sub] = await Promise.all([
+    pgPool.query(
+      `SELECT to_char(clicked_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') AS day, media, COUNT(*)::int AS clicks, COUNT(DISTINCT ip)::int AS ips
+       FROM click_guard_clicks WHERE advertiser_id=$1 AND clicked_at >= now() - interval '14 days' GROUP BY 1, 2 ORDER BY 1`, [advertiserId]),
+    pgPool.query(
+      `SELECT ip, COUNT(*)::int AS clicks, COUNT(DISTINCT device_id)::int AS devices, BOOL_OR(is_mobile) AS mobile,
+              ARRAY_AGG(DISTINCT media) AS media, MAX(clicked_at) AS last_at,
+              (ARRAY_AGG(keyword ORDER BY clicked_at DESC) FILTER (WHERE keyword IS NOT NULL))[1] AS keyword
+       FROM click_guard_clicks WHERE advertiser_id=$1 AND clicked_at >= $2 GROUP BY ip HAVING COUNT(*) >= 2 ORDER BY clicks DESC, last_at DESC LIMIT 50`,
+      [advertiserId, since]),
+    pgPool.query(`SELECT id, ip, reason, click_count, source, status, naver_status, google_status, last_error, expires_at, created_at, released_at
+                  FROM click_guard_blocks WHERE advertiser_id=$1 ORDER BY created_at DESC LIMIT 200`, [advertiserId]),
+    pgPool.query(`SELECT channel, status FROM media_accounts WHERE tenant_id=$1 AND advertiser_id=$2 AND channel IN ('naver','google')`, [tenantId, advertiserId]),
+    pgPool.query('SELECT entitlements, status FROM advertiser_subscriptions WHERE advertiser_id = $1', [advertiserId]),
+  ]);
+  const activeIps = new Set(blocks.rows.filter(b => b.status === 'active').map(b => b.ip));
+  const connected = ch => media.rows.some(r => r.channel === ch && r.status === 'connected');
+  return {
+    siteKey: site.site_key,
+    settings,
+    lastRunAt: site.last_run_at,
+    lastRunResult: site.last_run_result,
+    subscribed: clickGuardAllowedFor(sub.rows[0]),
+    connections: { naver: connected('naver'), google: connected('google') && googleAdsConfigured() },
+    daily: daily.rows,
+    suspects: top.rows.map(r => ({ ...r, blocked: activeIps.has(r.ip), overThreshold: Number(r.clicks) >= settings.thresholdClicks })),
+    blocks: blocks.rows,
+  };
+}
+
+/* ========================================================================
    네이버 순위 입찰 - 제안만 (lib/naverBidding.mjs)
    -----------------------------------------------------------------------
    설정한 키워드마다 현재 입찰가(GET /ncc/keywords, /ncc/adgroups), 목표 순위의 예상 입찰가
@@ -9542,6 +10000,7 @@ if (pgPool) scheduleAutoSync();
 if (pgPool) scheduleAutomationRules();
 if (pgPool) scheduleNaverBizmoneyCheck();
 if (pgPool) scheduleMetaLeadSheetSync();
+if (pgPool) scheduleClickGuard();
 
 http.createServer(async (req,res)=>{
   let pathname;
