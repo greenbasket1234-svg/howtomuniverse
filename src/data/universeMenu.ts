@@ -107,6 +107,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'report-center', label: '보고서 센터', path: '/report-center', prefixPath: '/report-center', icon: 'reports', tabs: [
         { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center' },
         { key: 'ad-data', label: '일간 광고 데이터', path: '/reports' },
+        { key: 'sheet-report', label: '시트 데일리 보고', path: '/sheet-report' },
         { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
         { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
       ] },

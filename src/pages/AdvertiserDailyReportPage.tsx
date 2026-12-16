@@ -813,6 +813,39 @@ export function AdvertiserDailyReportPage() {
     }
   };
 
+  // 실제 광고주를 열면 유니버스에 쌓인 매체 데이터(메타·네이버·구글 등)를 자동으로 불러옵니다.
+  // 예전에는 'API 자동수집'을 눌러야만 불러와서, 처음 열면 모든 값이 0으로 보였습니다.
+  // 이미 불러왔거나 직접 고친 표(rowsOverride)가 있으면 건드리지 않습니다.
+  const autoLoadedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (currentIsSample) return;
+    if (!realAdvertisers.some(a => a.name === advertiserName)) return;
+    if (rowsOverride[storageKey]) return;
+    if (profile.reportType === 'integrated' && integratedSavedSource) return;
+    if (autoLoadedRef.current.has(storageKey)) return;
+    autoLoadedRef.current.add(storageKey);
+    let cancelled = false;
+    const key = storageKey;
+    const loadProfile = profile;
+    (async () => {
+      try {
+        const result = await apiFetch<{ ok?: boolean; source?: SourceMap; collectedAt?: string }>('/reports/daily-performance', {
+          method: 'POST',
+          body: JSON.stringify({ advertiserName, month, reportType: loadProfile.reportType, platforms: loadProfile.platforms, metrics: loadProfile.metrics }),
+        });
+        if (cancelled || !result.source || !Object.keys(result.source).length) return;
+        const apiSource = normalizeApiSource(result.source, {});
+        setRowsOverride(prev => (prev[key] ? prev : { ...prev, [key]: buildRows(loadProfile, month, apiSource) }));
+        setApiSourceLabel(`유니버스 데이터 자동 불러옴 ${result.collectedAt ? new Date(result.collectedAt).toLocaleString('ko-KR') : ''}`);
+        setReportSource('api');
+      } catch {
+        // 자동 불러오기 실패는 조용히 넘어갑니다('API 자동수집' 버튼으로 다시 시도할 수 있음).
+      }
+    })();
+    return () => { if (cancelled === false) { cancelled = true; autoLoadedRef.current.delete(key); } };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [advertiserName, month, profile.reportType, storageKey, currentIsSample, realAdvertisers, integratedSavedSource]);
+
   // "열기": 저장 당시의 advertiserName·month·reportType·profile·period 설정을 모두 함께 복원합니다.
   // profile을 먼저 복원해야 storageKey(advertiserName-month-reportType)가
   // 저장된 rows의 키와 일치해서, 화면에 정확히 그 보고서가 다시 보입니다.

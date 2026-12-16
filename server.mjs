@@ -16,6 +16,7 @@ import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, norm
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL } from './lib/naverBidding.mjs';
 import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
+import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
 import XLSX from 'xlsx';
@@ -1334,6 +1335,95 @@ async function writeSheetHeader(spreadsheetId, sheetName, header) {
 /** 모든 칸을 글자 그대로(RAW) 붙여 수식이 만들어지지 않습니다. */
 async function appendSheetRows(spreadsheetId, sheetName, rows) {
   await sheetsApi('POST', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(a1Range(sheetName, 'A1'))}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: rows });
+}
+
+// ============================================================
+// 광고주 데일리 보고 시트 (보고서 센터 > 시트 데일리 보고)
+// ------------------------------------------------------------
+// 광고주가 이미 쓰는 보고 시트(월별 탭)를 읽어, 유니버스 매체 데이터(자동값)와 마케터 수정값을 맞춘 뒤
+// '시트에 반영'을 누를 때만 입력 칸에 씁니다. 수식 칸은 절대 쓰지 않습니다. 쓰기 전 미리보기를 먼저 보여줍니다.
+// ============================================================
+/** 보기: 직원(광고주 계정 아님) 중 보고서 보기 권한. 고치기·반영: 보고서 생성 권한. */
+function canViewReportSheets(requester) {
+  return Boolean(requester && !requester.isAdvertiserAccount && (hasPermission(requester, 'reports.view') || hasPermission(requester, 'reports.generate')));
+}
+function canEditReportSheets(requester) {
+  return Boolean(requester && !requester.isAdvertiserAccount && hasPermission(requester, 'reports.generate'));
+}
+
+/** 탭 하나를 값·수식 두 번 읽습니다. 탭이 없으면 null. */
+async function readReportSheetTab(spreadsheetId, tabName) {
+  const info = await sheetInfo(spreadsheetId);
+  if (!info.tabs.includes(tabName)) return { title: info.title, tabs: info.tabs, values: null, formulas: null };
+  const range = encodeURIComponent(a1Range(tabName, SHEET_READ_RANGE));
+  const base = `${encodeURIComponent(spreadsheetId)}/values/${range}`;
+  const [v, f] = await Promise.all([
+    sheetsApi('GET', `${base}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`),
+    sheetsApi('GET', `${base}?valueRenderOption=FORMULA&dateTimeRenderOption=SERIAL_NUMBER`),
+  ]);
+  return { title: info.title, tabs: info.tabs, values: Array.isArray(v?.values) ? v.values : [], formulas: Array.isArray(f?.values) ? f.values : [] };
+}
+
+/** 이 광고주·월의 유니버스 자동값 */
+async function reportSheetAutoValues(tenantId, advertiserId, month) {
+  const [y, m] = month.split('-').map(Number);
+  const from = `${month}-01`;
+  const to = `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+  const r = await pgQueryWithRetry(
+    `SELECT channel, to_char(date,'YYYY-MM-DD') AS date, spend, revenue, purchases, db_count AS "dbCount"
+       FROM daily_metrics
+      WHERE tenant_id=$1 AND advertiser_id=$2 AND channel = ANY($3::text[]) AND date BETWEEN $4::date AND $5::date`,
+    [tenantId, advertiserId, REPORT_SHEET_CHANNELS, from, to]
+  );
+  return autoValuesFromMetrics(r.rows);
+}
+
+async function reportSheetEdits(tenantId, advertiserId, month) {
+  const r = await pgPool.query(
+    `SELECT to_char(date,'YYYY-MM-DD') AS date, row_key AS "rowKey", value::float8 AS value, edited_by_name AS "editedBy", edited_at AS "editedAt"
+       FROM report_daily_edits WHERE tenant_id=$1 AND advertiser_id=$2 AND to_char(date,'YYYY-MM')=$3`,
+    [tenantId, advertiserId, month]
+  );
+  return r.rows;
+}
+
+function reportSheetLinkView(row) {
+  if (!row) return null;
+  return {
+    spreadsheetId: row.spreadsheet_id, spreadsheetTitle: row.spreadsheet_title, tabPattern: row.tab_pattern,
+    rowMap: row.row_map && typeof row.row_map === 'object' ? row.row_map : {},
+    lastPushedAt: row.last_pushed_at, lastPushedBy: row.last_pushed_by || '', lastPushCount: row.last_push_count || 0, lastError: row.last_error || null,
+  };
+}
+
+/**
+ * 화면용 표와(시트가 연결돼 있으면) 시트 구조를 함께 만듭니다.
+ * @returns {Promise<{ link: any, tabName: string|null, sheetError: string|null, layout: any, grid: any, edits: any[] }>}
+ */
+async function buildReportSheetState(tenantId, advertiserId, month) {
+  const linkRow = (await pgPool.query('SELECT * FROM report_sheet_links WHERE tenant_id=$1 AND advertiser_id=$2', [tenantId, advertiserId])).rows[0] || null;
+  const [auto, edits] = await Promise.all([reportSheetAutoValues(tenantId, advertiserId, month), reportSheetEdits(tenantId, advertiserId, month)]);
+  let layout = null;
+  let sheetError = null;
+  let tabName = null;
+  if (linkRow) {
+    tabName = tabNameFor(linkRow.tab_pattern, month);
+    if (!googleServiceAccount()) sheetError = '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않아 시트를 읽지 못했어요.';
+    else {
+      try {
+        const tab = await readReportSheetTab(linkRow.spreadsheet_id, tabName);
+        if (!tab.values) sheetError = `시트에 '${tabName}' 탭이 없어요. 탭을 먼저 만들어 주세요(지난달 탭을 복사해 날짜만 바꾸면 돼요).`;
+        else {
+          layout = parseSheetLayout(tab.values, tab.formulas, month);
+          if (!layout.found) { sheetError = `'${tabName}' 탭에서 ${layout.reason}`; layout = null; }
+        }
+      } catch (error) {
+        sheetError = error?.message || '시트를 읽지 못했어요.';
+      }
+    }
+  }
+  const grid = buildReportGrid(layout, linkRow?.row_map || {}, auto, edits, month);
+  return { linkRow, link: reportSheetLinkView(linkRow), tabName, sheetError, layout, grid, edits };
 }
 
 /** 설정을 고칠 수 있는 사람: 전체 광고주를 보는 팀원·관리자 중 광고주 관리 권한이 있는 사람(광고주 계정·광고주 1곳 팀원은 보기만). */
@@ -4425,6 +4515,136 @@ async function handleApi(req, res, pathname) {
       // 광고주 범위가 정해진 계정은 자기 광고주에 대한 기록만 봅니다(로그인 기록 등 광고주 없는 기록은 제외).
       const scope = aiActionAdvertiserScope(req.requester);
       return sendJson(res, 200, scope === null ? logs : logs.filter(l => l.advertiserId && inAdvertiserScope(scope, l.advertiserId)));
+    }
+
+    // ---- 보고서 센터 > 시트 데일리 보고: 유니버스 데이터 + 마케터 수정값 → 광고주 보고 시트 ----
+    if (pathname.startsWith('/api/report-sheets/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!canViewReportSheets(requester)) return sendJson(res, 403, { error: '시트 데일리 보고는 보고서 권한이 있는 팀원만 쓸 수 있어요.' });
+      const tenantId = await getCurrentTenantId();
+      const qs = new URL(req.url, 'http://x').searchParams;
+      const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req);
+      const advertiserId = cleanText(qs.get('advertiserId') || body?.advertiserId || '', 60);
+      if (!/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      const adv = (await pgPool.query('SELECT id, name FROM advertisers WHERE id=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
+      if (!adv) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      const canEdit = canEditReportSheets(requester);
+      const sa = googleServiceAccount();
+      const month = cleanText(qs.get('month') || body?.month || '', 7);
+      const actorName = requester.name || requester.email || '';
+
+      // 표: 시트 항목 × 날짜, 칸마다 유니버스 자동값·수정값·지금 시트 값
+      if (req.method === 'GET' && pathname === '/api/report-sheets/grid') {
+        if (!isMonth(month)) return sendJson(res, 400, { error: '월을 골라 주세요.' });
+        const state = await buildReportSheetState(tenantId, advertiserId, month);
+        return sendJson(res, 200, {
+          advertiser: { id: adv.id, name: adv.name }, month, canEdit, configured: Boolean(sa), serviceAccountEmail: canEdit ? (sa?.clientEmail || '') : '',
+          link: state.link, tabName: state.tabName, sheetError: state.sheetError, sources: REPORT_SHEET_SOURCES.map(({ key, label }) => ({ key, label })),
+          dates: state.grid.dates, rows: state.grid.rows.map(r => ({ label: r.label, key: r.key, source: r.source, formulaRow: r.formulaRow, inSheet: r.sheetRow !== null, cells: r.cells })),
+          edits: state.edits,
+        });
+      }
+      if (!canEdit) return sendJson(res, 403, { error: '값 수정과 시트 반영은 보고서 생성 권한이 있는 팀원만 할 수 있어요.' });
+
+      // 시트 연결(광고주당 하나)
+      if (pathname === '/api/report-sheets/link') {
+        if (req.method === 'DELETE') {
+          await pgPool.query('DELETE FROM report_sheet_links WHERE tenant_id=$1 AND advertiser_id=$2', [tenantId, advertiserId]);
+          return sendJson(res, 200, { ok: true });
+        }
+        if (req.method !== 'PUT') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+        if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+        const spreadsheetId = parseSpreadsheetId(body?.sheetUrl);
+        if (!spreadsheetId) return sendJson(res, 400, { error: '구글 시트 주소를 확인해 주세요.' });
+        const tabPattern = normalizeTabPattern(body?.tabPattern || DEFAULT_TAB_PATTERN);
+        // 광고주 자료가 섞이지 않게 한 시트는 한 광고주만 씁니다.
+        const other = await pgPool.query('SELECT 1 FROM report_sheet_links WHERE spreadsheet_id=$1 AND advertiser_id<>$2 LIMIT 1', [spreadsheetId, advertiserId]);
+        if (other.rows.length) return sendJson(res, 409, { error: '이 시트는 다른 광고주 보고에 연결돼 있어요. 광고주마다 다른 시트를 써 주세요.' });
+        let info;
+        try { info = await sheetInfo(spreadsheetId); }
+        catch (error) { return sendJson(res, 400, { error: error?.message || '시트를 열지 못했어요.' }); }
+        await pgPool.query(
+          `INSERT INTO report_sheet_links (tenant_id, advertiser_id, spreadsheet_id, spreadsheet_title, tab_pattern, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6)
+           ON CONFLICT (advertiser_id) DO UPDATE SET spreadsheet_id=EXCLUDED.spreadsheet_id, spreadsheet_title=EXCLUDED.spreadsheet_title,
+             tab_pattern=EXCLUDED.tab_pattern, last_error=NULL, updated_at=now()`,
+          [tenantId, advertiserId, spreadsheetId, info.title.slice(0, 200), tabPattern, actorName]
+        );
+        return sendJson(res, 200, { ok: true, spreadsheetTitle: info.title, tabs: info.tabs.slice(0, 50) });
+      }
+
+      // 항목(시트 한 줄)을 유니버스의 어떤 값으로 채울지
+      if (req.method === 'PUT' && pathname === '/api/report-sheets/row-source') {
+        const rowKey = normalizeLabel(body?.label);
+        const source = String(body?.source || '');
+        if (!rowKey || !isSourceKey(source)) return sendJson(res, 400, { error: '항목과 값을 확인해 주세요.' });
+        const r = await pgPool.query(
+          `UPDATE report_sheet_links SET row_map = row_map || jsonb_build_object($3::text, $4::text), updated_at=now()
+            WHERE tenant_id=$1 AND advertiser_id=$2 RETURNING id`,
+          [tenantId, advertiserId, rowKey, source]
+        );
+        if (!r.rows.length) return sendJson(res, 400, { error: '먼저 보고 시트를 연결해 주세요.' });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // 마케터 수정값 저장·지우기(value가 비어 있으면 지우고 자동값으로 돌아갑니다)
+      if (req.method === 'PUT' && pathname === '/api/report-sheets/edits') {
+        const items = Array.isArray(body?.items) ? body.items.slice(0, 500) : [body];
+        let saved = 0;
+        for (const it of items) {
+          const rowKey = normalizeLabel(it?.label);
+          const date = String(it?.date || '');
+          if (!rowKey || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(`${date}T00:00:00Z`))) continue;
+          const value = normalizeEditValue(it?.value);
+          if (value === null) {
+            await pgPool.query('DELETE FROM report_daily_edits WHERE tenant_id=$1 AND advertiser_id=$2 AND date=$3 AND row_key=$4', [tenantId, advertiserId, date, rowKey]);
+          } else {
+            await pgPool.query(
+              `INSERT INTO report_daily_edits (tenant_id, advertiser_id, date, row_key, row_label, value, edited_by, edited_by_name)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+               ON CONFLICT (advertiser_id, date, row_key) DO UPDATE SET value=EXCLUDED.value, row_label=EXCLUDED.row_label,
+                 edited_by=EXCLUDED.edited_by, edited_by_name=EXCLUDED.edited_by_name, edited_at=now()`,
+              [tenantId, advertiserId, date, rowKey, cleanText(it?.label, 120), value, String(requester.id || ''), actorName]
+            );
+          }
+          saved++;
+        }
+        return sendJson(res, 200, { ok: true, saved });
+      }
+
+      // 시트에 반영. dryRun이면 바뀔 칸만 돌려주고 쓰지 않습니다.
+      if (req.method === 'POST' && pathname === '/api/report-sheets/push') {
+        if (!isMonth(month)) return sendJson(res, 400, { error: '월을 골라 주세요.' });
+        if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+        const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.from || '')) ? body.from : `${month}-01`;
+        const to = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.to || '')) ? body.to : `${month}-31`;
+        const state = await buildReportSheetState(tenantId, advertiserId, month);
+        if (!state.linkRow) return sendJson(res, 400, { error: '먼저 보고 시트를 연결해 주세요.' });
+        if (state.sheetError || !state.layout) return sendJson(res, 400, { error: state.sheetError || '시트 구조를 읽지 못했어요.' });
+        const writes = planSheetWrites(state.grid, state.layout, state.tabName, { from, to });
+        if (body?.dryRun !== false) return sendJson(res, 200, { dryRun: true, tabName: state.tabName, changes: writes });
+        if (!writes.length) return sendJson(res, 200, { dryRun: false, written: 0, tabName: state.tabName, changes: [] });
+        try {
+          await sheetsApi('POST', `${encodeURIComponent(state.linkRow.spreadsheet_id)}/values:batchUpdate`, {
+            valueInputOption: 'RAW',
+            data: writes.map(w => ({ range: w.range, values: [[w.after]] })),
+          });
+        } catch (error) {
+          const message = error?.message || '시트에 쓰지 못했어요.';
+          await pgPool.query('UPDATE report_sheet_links SET last_error=$2, updated_at=now() WHERE id=$1', [state.linkRow.id, message.slice(0, 500)]);
+          return sendJson(res, 502, { error: message });
+        }
+        await pgPool.query(
+          'UPDATE report_sheet_links SET last_pushed_at=now(), last_pushed_by=$2, last_push_count=$3, last_error=NULL, updated_at=now() WHERE id=$1',
+          [state.linkRow.id, actorName, writes.length]
+        );
+        await addLog({ action: REPORT_SHEET_PUSH_ACTION, advertiserId, advertiserName: adv.name, actor: actorName, month, tabName: state.tabName, from, to, cellCount: writes.length });
+        return sendJson(res, 200, { dryRun: false, written: writes.length, tabName: state.tabName, changes: writes });
+      }
+      return sendJson(res, 404, { error: '찾을 수 없습니다.' });
     }
 
     // ---- 메타 잠재고객(리드) 양식 응답: 광고 운영 > DB 데이터 > 메타 잠재고객 ----

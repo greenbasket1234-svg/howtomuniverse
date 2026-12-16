@@ -932,3 +932,42 @@ CREATE TABLE IF NOT EXISTS subscription_requests (
 CREATE INDEX IF NOT EXISTS idx_subscription_requests_tenant ON subscription_requests(tenant_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_subscription_requests_advertiser ON subscription_requests(advertiser_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_subscription_requests_pending ON subscription_requests(advertiser_id) WHERE status = 'pending';
+
+-- ============================================================
+-- 광고주 데일리 보고 구글 시트 연결 (보고서 센터 > 시트 데일리 보고)
+-- 광고주마다 이미 쓰는 보고 시트 하나. 월별 탭(예: '2026년 12월'), A열 항목 이름, 날짜마다 한 열.
+-- row_map: 항목 이름(띄어쓰기 뺀 소문자) → 유니버스 값 key(meta.spend 등, manual, skip)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS report_sheet_links (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  spreadsheet_id TEXT NOT NULL,
+  spreadsheet_title TEXT NOT NULL DEFAULT '',
+  tab_pattern TEXT NOT NULL DEFAULT '{YYYY}년 {M}월',
+  row_map JSONB NOT NULL DEFAULT '{}'::jsonb,
+  last_pushed_at TIMESTAMPTZ,
+  last_pushed_by TEXT,
+  last_push_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (advertiser_id)
+);
+CREATE INDEX IF NOT EXISTS report_sheet_links_sheet_idx ON report_sheet_links (spreadsheet_id);
+
+-- 마케터가 고친 값. 유니버스 자동값과 따로 두어 다음 수집이 덮어쓰지 않습니다(보이는 값 = 수정값 우선).
+CREATE TABLE IF NOT EXISTS report_daily_edits (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  date DATE NOT NULL,
+  row_key TEXT NOT NULL,
+  row_label TEXT NOT NULL DEFAULT '',
+  value NUMERIC NOT NULL,
+  edited_by TEXT,
+  edited_by_name TEXT,
+  edited_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (advertiser_id, date, row_key)
+);
+CREATE INDEX IF NOT EXISTS report_daily_edits_tenant_idx ON report_daily_edits (tenant_id, advertiser_id, date);

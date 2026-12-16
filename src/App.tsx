@@ -40,6 +40,7 @@ import { CampaignAnalysisPage } from './pages/CampaignAnalysisPage';
 import { CreativeAnalysisPage } from './pages/CreativeAnalysisPage';
 import { DbDataPage } from './pages/DbDataPage';
 import { MetaLeadsPage } from './pages/MetaLeadsPage';
+import { SheetDailyReportPage } from './pages/SheetDailyReportPage';
 import { NaverSearchAdBrandListPage, NaverSearchAdDetailPage, GoogleSearchAdBrandListPage, GoogleSearchAdDetailPage, DaangnSearchAdBrandListPage, DaangnSearchAdDetailPage, KakaoSearchAdBrandListPage, KakaoSearchAdDetailPage } from './pages/SearchAdManagementPages';
 import { MetaAdBrandListPage, MetaAdDetailPage } from './pages/MetaAdManagementPage';
 import { SettingsDetailPage } from './pages/SettingsPage';
@@ -92,6 +93,7 @@ export default function App(){
 
     <Route path="reports" element={<AdvertiserDailyReportPage/>}/>
     <Route path="report-center" element={<ReportsHubPage/>}/>
+    <Route path="sheet-report" element={<SheetDailyReportPage/>}/>
     <Route path="monthly-reports" element={<MonthlyReportManagementPage/>}/>
     <Route path="next-month-proposal" element={<NextMonthProposalManagementPage/>}/>
     <Route path="advertiser-daily-report" element={<Navigate to="/reports" replace/>}/>
