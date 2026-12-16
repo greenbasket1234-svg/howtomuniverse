@@ -24,6 +24,15 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-16-campaign-capability-strip',
+    date: '2026-12-16', type: '개선', area: '광고 운영 · 캠페인 관리',
+    title: '매체별 연동 범위를 로고·아이콘 한 줄로 간소화',
+    details: [
+      '매체마다 큰 카드로 보이던 "매체별 연동 범위"를 "매체별 가능 작업" 한 줄로 바꿨습니다. 매체 로고 옆 ON/OFF·예약 아이콘이 초록이면 가능, 회색이면 아직 안 됩니다.',
+      '늘 "제한"으로만 보이던 업로드 항목은 뺐고, 주요 매체(Meta·네이버·구글·당근)와 지금 캠페인이 있는 매체만 보입니다. 긴 설명은 "안내"를 눌러 볼 수 있습니다.',
+    ],
+  },
+  {
     id: '2026-12-16-plan-cards-hide-zero',
     date: '2026-12-16', type: '개선', area: '내 계정 · 구독·플랜',
     title: '구독·플랜 상품 카드에서 월 0건 항목 숨기기',

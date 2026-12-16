@@ -4,6 +4,7 @@ import { Upload, Power, CalendarClock, RefreshCw, Search, Plus, FileSpreadsheet,
 import { PageHeader } from '../components/PageHeader';
 import { Badge } from '../components/Badge';
 import { ChannelTag } from '../components/ChannelTag';
+import { MediaLogo } from '../components/MediaLogo';
 import { CampaignTypeTag } from '../components/ChannelTag';
 import { MetricsDateBar } from '../components/MetricsDateBar';
 import { useMetricsQuery } from '../context/MetricsQueryContext';
@@ -24,6 +25,8 @@ import { CampaignAdsView } from './CampaignAdsView';
 import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CpaText, kpiHeaders, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
+/** 매체별 가능 작업 줄에 기본으로 보여줄 매체(캠페인이 있는 매체는 따로 더해집니다). */
+const CORE_CAPABILITY_PLATFORMS: PlatformKey[] = ['meta','naver','google','karrot'];
 const SHOW_OFF_KEY='howtom-campaigns-show-off';
 const KPI_VIEW_KEY='howtom-campaigns-kpi-view';
 const SALES_CHANNEL_KEY='howtom-campaigns-sales-channel';
@@ -61,6 +64,9 @@ export function CampaignManagementPage() {
   const advertiserNameById = useMemo(()=>{const m=new Map<string,string>();for(const a of advertisers)m.set(String(a.id),a.name);return m;},[advertisers]);
   // 같은 광고계정이 광고주 여러 곳에 연결돼 있어도, 상단에서 고른 광고주 쪽으로 캠페인을 보여줍니다.
   const rows = useMemo(()=>scopeCampaignsToAdvertiserFilter(rawRows,id=>advertiserNameById.get(id),filterValue),[rawRows,advertiserNameById,filterValue]);
+  // 매체별 가능 작업 줄: 주요 매체 + 지금 캠페인이 있는 매체만. 값은 캠페인 행의 실제 권한을 따릅니다.
+  const capabilityPlatforms = useMemo(()=>{const used=new Set<PlatformKey>(rows.map(r=>r.platform)); return platforms.filter(([k])=>CORE_CAPABILITY_PLATFORMS.includes(k)||used.has(k));},[rows]);
+  const capabilityOf=(key:PlatformKey)=>rows.find(r=>r.platform===key)?.capability ?? {toggle:key!=='karrot',schedule:key!=='karrot'};
   // "동기화" 버튼: 예전엔 캠페인 목록(상태·예산)만 다시 불러오고 소진·매출은 DB(아침 9시 자동 동기화 값)를
   // 그대로 보여줬습니다. 이제 지금 화면에 보이는 광고주의 "오늘" 캠페인 성과를 매체에서 바로 가져온 뒤 다시 그립니다.
   const [syncingToday,setSyncingToday]=useState(false);
@@ -366,9 +372,18 @@ export function CampaignManagementPage() {
       </tbody></table></div>
     </div>
 
-    <div className="card capability-card"><div className="card-title">매체별 연동 범위</div><div className="capability-grid">
-      {platforms.map(([key,label])=>{const sample=rows.find(r=>r.platform===key); const c=sample?.capability ?? {upload:key!=='karrot',toggle:key!=='karrot',schedule:key!=='karrot'}; return <div className="capability-item" key={key}><strong>{label}</strong><span>{c.upload?'업로드 가능':'업로드 제한'}</span><span>{c.toggle?'ON/OFF 가능':'ON/OFF 제한'}</span><span>{c.schedule?'예약 가능':'예약 제한'}</span></div>})}
-    </div><div className="footnote">Instagram은 Meta, YouTube는 Google Ads 계정 체계를 공유합니다. Karrot은 공식 권한 확보 전까지 보고서·수동 상태 관리 GATE로 동작합니다. 네이버 캠페인은 "네이버 검색광고 관리" 메뉴에서도 같은 ON/OFF·예산 데이터를 확인·수정할 수 있습니다(행의 바로가기 버튼). Meta·네이버·구글 캠페인은 이름을 누르면 세트(광고그룹) 단위로 관리할 수 있습니다.</div></div>
+    {/* 매체별로 이 화면에서 할 수 있는 작업을 로고와 아이콘 한 줄로 보여줍니다. 회색 아이콘은 그 매체에서 아직 안 되는 작업입니다. */}
+    <div className="card capability-strip">
+      <span className="capability-strip-title">매체별 가능 작업</span>
+      <div className="capability-strip-items">
+        {capabilityPlatforms.map(([key,label])=>{const c=capabilityOf(key); return <span className="capability-chip" key={key} title={`${label}: ON/OFF ${c.toggle?'가능':'제한'} · 예약 ${c.schedule?'가능':'제한'}`}>
+          <MediaLogo name={key} size={16}/><b>{label}</b>
+          <Power size={13} className={c.toggle?'on':'off'} aria-label={`ON/OFF ${c.toggle?'가능':'제한'}`}/>
+          <CalendarClock size={13} className={c.schedule?'on':'off'} aria-label={`예약 ${c.schedule?'가능':'제한'}`}/>
+        </span>;})}
+      </div>
+      <details className="capability-strip-help"><summary>안내</summary><div className="footnote">회색 아이콘은 그 매체에서 아직 안 되는 작업이에요. Instagram은 Meta, YouTube는 Google Ads 계정 체계를 공유합니다. Karrot은 공식 권한 확보 전까지 보고서·수동 상태 관리로 동작합니다. 네이버 캠페인은 "네이버 검색광고 관리" 메뉴에서도 같은 ON/OFF·예산 데이터를 확인·수정할 수 있습니다(행의 바로가기 버튼). Meta·네이버·구글 캠페인은 이름을 누르면 세트(광고그룹) 단위로 관리할 수 있습니다.</div></details>
+    </div>
 
     <div className="keyword-analysis-cards">
       <div className="card"><div className="card-title">고성과 캠페인</div>{highPerf.length?highPerf.map(r=><p key={r.id} className="analysis-item analysis-item-high"><span className="analysis-name-block"><small className="analysis-advertiser">{r.advertiserName}</small><b className="analysis-target analysis-target-high">{r.name}</b></span><span className="analysis-metrics">ROAS {r.roas.toFixed(0)}% · CVR {r.cvr.toFixed(1)}% · DB {r.dbCount}건 · 구매 {r.purchases}건 · 클릭 {r.clicks.toLocaleString()}</span></p>):<p className="muted-text">선택 기간에 확실한 고성과 캠페인이 없습니다.</p>}</div>
