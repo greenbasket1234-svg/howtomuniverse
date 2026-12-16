@@ -16,7 +16,7 @@ const colLetter = (i: number) => { let n = i + 1; let out = ''; while (n > 0) { 
 const isPhoneKey = (key: string, form: MetaLeadForm) => key.startsWith('q:') && (form.questions.find(q => q.key === key.slice(2))?.type === 'PHONE' || /phone/.test(key));
 const CREATED_LABEL: Record<MetaLeadMatchFormats['created'], string> = { h: '2026-12-10 0:01:46', hh: '2026-12-10 00:01:46', date: '2026-12-10' };
 const PLATFORM_LABEL: Record<MetaLeadMatchFormats['platform'], string> = { code: 'fb · ig · an', ko: '페이스북 · 인스타그램' };
-const PHONE_LABEL: Record<MetaLeadMatchFormats['phone'], string> = { digits: '821012345678', plus: '+821012345678', local: '01012345678', 'local-dash': '010-1234-5678' };
+const PHONE_LABEL: Record<MetaLeadMatchFormats['phone'], string> = { local: '01012345678', 'local-dash': '010-1234-5678', digits: '821012345678', plus: '+821012345678' };
 
 type Props = { advertiserId: string; form: MetaLeadForm | undefined; forms: MetaLeadForm[] };
 
@@ -33,7 +33,7 @@ export function MetaLeadSheetSyncCard({ advertiserId, form, forms }: Props) {
   const [mode, setMode] = useState<'match' | 'columns'>('match');
   const [headerInfo, setHeaderInfo] = useState<MetaLeadSheetHeaderResponse | null>(null);
   const [mapping, setMapping] = useState<(string | null)[]>([]);
-  const [formats, setFormats] = useState<MetaLeadMatchFormats>({ created: 'hh', platform: 'ko', phone: 'local-dash' });
+  const [formats, setFormats] = useState<MetaLeadMatchFormats>({ created: 'hh', platform: 'ko', phone: 'local' });
 
   const load = useCallback(async () => {
     if (!advertiserId) { setData(null); return; }

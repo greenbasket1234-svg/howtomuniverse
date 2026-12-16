@@ -81,7 +81,7 @@ describe('이미 쓰는 시트에 맞춰 넣기', () => {
   });
   it('시트 마지막 줄 값 모양을 따라감', () => {
     const rows = [header, ['2026-12-16 9:25:13', 'fb', '혼다 pcx125', '가', '821021181342', '합천', '', '기존고객']];
-    expect(detectMatchFormats(rows, suggestSheetMapping(header, qs), qs)).toEqual({ created: 'h', platform: 'code', phone: 'digits' });
+    expect(detectMatchFormats(rows, suggestSheetMapping(header, qs), qs)).toEqual({ created: 'h', platform: 'code', phone: 'local' });
   });
   it('한 줄 만들기: 짝 없는 열은 null, 끝 null은 뺌, 수식처럼 보이는 글자는 글자로', () => {
     const mapping = suggestSheetMapping(header, qs);
@@ -96,6 +96,7 @@ describe('이미 쓰는 시트에 맞춰 넣기', () => {
     expect(formatPhoneAs('010-7107-4315', 'plus')).toBe('+821071074315');
     expect(formatPhoneAs('01071074315', 'local')).toBe('01071074315');
     expect(formatPhoneAs('+12025550100', 'digits')).toBe('+12025550100');
+    expect(formatPhoneAs('821021181342', 'local')).toBe('01021181342');
   });
   it('0으로 시작하는 번호는 글자로 넣어 0이 사라지지 않게', () => {
     const lead = { id: '1', createdTime: '', answers: { phone_number: '+821071074315' } };
