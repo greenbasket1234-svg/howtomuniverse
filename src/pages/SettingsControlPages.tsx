@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { apiFetch } from '../hooks/useApi';
+import { DEFAULT_CAMPAIGN_TYPE_RULES, isUncustomizedCampaignTypeRules, missingDefaultCampaignTypeRules, resolveCampaignTypeRules } from '../ai/campaignTypeRules';
 import {
   Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, HardDrive, KeyRound, MessageSquare, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, UserRound, Users, WalletCards, Workflow,
 } from 'lucide-react';
@@ -56,7 +57,7 @@ export function PlatformSettingsSectionPage(){
   const meta=SETTINGS_SECTIONS.find(x=>x[0]===sectionKey);
   if(!meta)return <Navigate to="/settings" replace/>;
   const [,title,desc,Icon]=meta;
-  return <div className="ctrl-page"><div className="ctrl-back-row"><Link to="/settings"><ChevronLeft size={15}/> 설정</Link></div><PageHeader title={title} description={desc}/><div className="ctrl-toolbar"><Icon size={18}/>{sectionKey==='account'&&<DemoBadge/>}{['subscription','security','integrations','ai'].includes(sectionKey||'')&&<BackendBadge/>}</div>{renderSection(sectionKey!)}</div>
+  return <div className="ctrl-page"><div className="ctrl-back-row"><Link to="/settings"><ChevronLeft size={15}/> 설정</Link></div><PageHeader title={title} description={desc}/><div className="ctrl-toolbar"><Icon size={18}/>{sectionKey==='account'&&<DemoBadge/>}{['subscription','security','integrations'].includes(sectionKey||'')&&<BackendBadge/>}</div>{renderSection(sectionKey!)}</div>
 }
 
 function renderSection(key:ControlSettingsKey){
@@ -121,14 +122,11 @@ function SecuritySettings(){const original=loadSecurityPolicy();const [p,setP]=u
 
 // ── AI 분석 지침 편집기 ───────────────────────────────────────────────────────
 type AIGuidelines = { customRules?: string[]; campaignTypeRules?: Record<string,string>; };
-const DEFAULT_CAMPAIGN_TYPE_RULES: Record<string,string> = {
-  '트래픽·도달·인지도 캠페인': 'CPC·CTR 기준으로 판단합니다. 전환이 KPI가 아니므로 전환 없음 경고를 내지 않습니다. CPC가 높거나 CTR이 낮으면 소재/타깃을 점검하세요.',
-  '전환·구매·리드 캠페인': 'CPA·ROAS·전환수 기준으로 판단합니다. 클릭이 10회 이상 발생했으나 전환이 없으면 랜딩·타깃·전환 추적을 점검하세요.',
-  '쇼핑 캠페인': 'ROAS·구매전환수 기준으로 판단합니다. 상품 피드 상태와 가격 경쟁력도 함께 검토하세요.',
-};
 
 function AISettingsPanel() {
-  const [guidelines, setGuidelines] = useState<AIGuidelines>({ customRules: [], campaignTypeRules: DEFAULT_CAMPAIGN_TYPE_RULES });
+  const [guidelines, setGuidelines] = useState<AIGuidelines>({ customRules: [], campaignTypeRules: resolveCampaignTypeRules(null) });
+  // 저장된 기준이 없거나 예전 기본값 그대로라서 지금 새 기본 기준을 보여 주는 중인지
+  const [usingDefaults, setUsingDefaults] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [newRule, setNewRule] = useState('');
@@ -137,9 +135,10 @@ function AISettingsPanel() {
 
   useEffect(() => {
     apiFetch<AIGuidelines>('/ai-guidelines').then(g => {
+      setUsingDefaults(isUncustomizedCampaignTypeRules(g?.campaignTypeRules));
       setGuidelines({
-        customRules: g.customRules?.length ? g.customRules : [],
-        campaignTypeRules: Object.keys(g.campaignTypeRules || {}).length ? g.campaignTypeRules : DEFAULT_CAMPAIGN_TYPE_RULES,
+        customRules: g?.customRules?.length ? g.customRules : [],
+        campaignTypeRules: resolveCampaignTypeRules(g?.campaignTypeRules),
       });
     }).catch(() => {});
   }, []);
@@ -148,6 +147,7 @@ function AISettingsPanel() {
     setSaving(true);
     try {
       await apiFetch('/ai-guidelines', { method: 'PUT', body: JSON.stringify(guidelines) });
+      setUsingDefaults(isUncustomizedCampaignTypeRules(guidelines.campaignTypeRules));
       setNotice('저장됐습니다.');
       toastSaved('AI 분석 지침이 저장되었습니다.');
       setTimeout(() => setNotice(''), 3000);
@@ -168,6 +168,9 @@ function AISettingsPanel() {
     setNewTypeName(''); setNewTypeRule('');
   };
   const removeTypeRule = (key: string) => setGuidelines(prev => { const next = { ...(prev.campaignTypeRules || {}) }; delete next[key]; return { ...prev, campaignTypeRules: next }; });
+  const missingDefaults = missingDefaultCampaignTypeRules(guidelines.campaignTypeRules || {});
+  const addMissingDefaults = () => setGuidelines(prev => ({ ...prev, campaignTypeRules: { ...(prev.campaignTypeRules || {}), ...missingDefaultCampaignTypeRules(prev.campaignTypeRules || {}) } }));
+  const resetTypeRule = (key: string) => setGuidelines(prev => ({ ...prev, campaignTypeRules: { ...(prev.campaignTypeRules || {}), [key]: DEFAULT_CAMPAIGN_TYPE_RULES[key] } }));
 
   return (
     <div className="ctrl-page">
@@ -176,19 +179,24 @@ function AISettingsPanel() {
       {/* 캠페인 유형별 분석 기준 */}
       <ControlPanel
         title="캠페인 유형별 분석 기준"
-        description="유형별로 다른 KPI를 적용합니다. AI 심층 분석 시 이 기준을 프롬프트에 자동으로 포함합니다. 코드에도 트래픽·전환 구분이 반영되어 있습니다."
+        description="AI 추천 화면에서 'AI 심층 분석'을 누르면 이 기준을 AI 지시문에 넣어요. AI는 각 항목의 캠페인 유형과 이름을 보고 가장 가까운 기준을 골라 적용해요. 기준 속 숫자는 팀이 정한 시작값이라 자유롭게 고쳐 쓰면 되고, 광고주 목표(CPA·ROAS·DB 단가)가 있으면 그 값이 먼저 쓰여요."
+        actions={missingDefaults && Object.keys(missingDefaults).length ? <button className="btn secondary sm" onClick={addMissingDefaults}><Plus size={14} /> 빠진 기본 기준 {Object.keys(missingDefaults).length}개 추가</button> : undefined}
       >
+        {usingDefaults && <p className="ctrl-muted" style={{ marginTop: 0 }}>지금은 HOWTOM 기본 기준이 적용되고 있어요. 고친 뒤 저장하면 회사 기준으로 바뀌어요.</p>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
           {Object.entries(guidelines.campaignTypeRules || {}).map(([typeName, rule]) => (
             <div key={typeName} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                 <b style={{ fontSize: 13 }}>{typeName}</b>
-                <button className="btn secondary sm" onClick={() => removeTypeRule(typeName)}>삭제</button>
+                <span style={{ display: 'flex', gap: 6 }}>
+                  {DEFAULT_CAMPAIGN_TYPE_RULES[typeName] && DEFAULT_CAMPAIGN_TYPE_RULES[typeName].trim() !== String(rule).trim() && <button className="btn secondary sm" onClick={() => resetTypeRule(typeName)}>기본값으로</button>}
+                  <button className="btn secondary sm" onClick={() => removeTypeRule(typeName)}>삭제</button>
+                </span>
               </div>
               <textarea
                 value={rule}
                 onChange={e => setGuidelines(prev => ({ ...prev, campaignTypeRules: { ...(prev.campaignTypeRules || {}), [typeName]: e.target.value } }))}
-                rows={2}
+                rows={Math.min(12, Math.max(4, String(rule).split('\n').length + 1))}
                 style={{ width: '100%', fontSize: 13, resize: 'vertical', border: '1px solid #e2e8f0', borderRadius: 6, padding: '6px 10px' }}
               />
             </div>
@@ -196,7 +204,7 @@ function AISettingsPanel() {
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr auto', gap: 8, alignItems: 'end' }}>
           <label className="field-label" style={{ margin: 0 }}>유형 이름<input value={newTypeName} onChange={e => setNewTypeName(e.target.value)} placeholder="예: 트래픽 캠페인" /></label>
-          <label className="field-label" style={{ margin: 0 }}>분석 기준<input value={newTypeRule} onChange={e => setNewTypeRule(e.target.value)} placeholder="CPC·CTR 기준으로 판단합니다..." /></label>
+          <label className="field-label" style={{ margin: 0 }}>분석 기준<input value={newTypeRule} onChange={e => setNewTypeRule(e.target.value)} placeholder="핵심 지표: ... / 판단 시작값: ... (추가 후 줄바꿈해 다듬을 수 있어요)" /></label>
           <button className="btn primary" onClick={addTypeRule} style={{ alignSelf: 'flex-end' }}><Plus size={14} /> 추가</button>
         </div>
       </ControlPanel>

@@ -61,6 +61,8 @@ function metricEvidence(row:{spend:number;impressions:number;clicks:number;dbCou
   const items=[
     {label:'광고비',detail:`₩${Math.round(row.spend).toLocaleString()}`},
     {label:'CTR',detail:`${(row.ctr||0).toFixed(2)}%`},
+    // 트래픽·검색광고 기준은 CPC를 봐야 해서 클릭이 있으면 CPC도 함께 넘깁니다.
+    ...(row.clicks?[{label:'CPC',detail:`₩${Math.round(row.spend/row.clicks).toLocaleString()}`}]:[]),
     {label:'DB 전환',detail:`${row.dbCount.toLocaleString()}건`},
     {label:'구매 전환',detail:`${(row.purchases||0).toLocaleString()}건`},
   ];

@@ -1,4 +1,5 @@
 import type { Recommendation } from '../analytics/recommendations/recommendationTypes';
+import { guessCampaignTypeGroup, resolveCampaignTypeRules } from './campaignTypeRules';
 
 // AI 심층 분석은 광고 RAW 데이터를 통째로 보내지 않습니다. HOWTOM 추천 엔진이 이미
 // 정리한 신호·근거·현재 추천만 구조화해서 전달합니다 - 토큰 비용을 줄이고, 모델이
@@ -10,7 +11,7 @@ import type { Recommendation } from '../analytics/recommendations/recommendation
 export type AIRecommendationContext = {
   advertiser: string;
   period: string;
-  recommendations: Pick<Recommendation, 'title' | 'summary' | 'type' | 'priorityLabel' | 'evidence' | 'confidence' | 'advertiserName' | 'targetLabel' | 'targetType' | 'mediaName' | 'metrics'>[];
+  recommendations: Pick<Recommendation, 'title' | 'summary' | 'type' | 'priorityLabel' | 'evidence' | 'confidence' | 'advertiserName' | 'targetLabel' | 'targetType' | 'mediaName' | 'metrics' | 'campaignType' | 'campaignName' | 'adgroupName'>[];
 };
 
 export function buildAIRecommendationContext(
@@ -52,10 +53,13 @@ export type AIGuidelinesConfig = {
   campaignTypeRules?: Record<string, string>;
 };
 
-export function buildAIRecommendationPrompt(context: AIRecommendationContext, guidelines?: AIGuidelinesConfig): string {
-  const customRules = guidelines?.customRules?.filter(Boolean) ?? [];
-  const campaignTypeRules = guidelines?.campaignTypeRules ?? {};
-  const hasCampaignTypeRules = Object.keys(campaignTypeRules).length > 0;
+/** 서버가 사용자 프롬프트를 이 길이에서 자르므로(server.mjs), 넘치면 우선순위 낮은 항목부터 덜어냅니다. */
+export const AI_PROMPT_MAX_CHARS = 19000;
+
+export function buildAIRecommendationPrompt(context: AIRecommendationContext, guidelines?: AIGuidelinesConfig, maxChars = AI_PROMPT_MAX_CHARS): string {
+  const customRules = guidelines?.customRules?.map(r => String(r || '').trim()).filter(Boolean) ?? [];
+  // 저장된 기준이 없거나 예전 기본값 그대로면 새 기본 기준을 씁니다(설정 화면과 같은 규칙).
+  const campaignTypeRules = resolveCampaignTypeRules(guidelines?.campaignTypeRules);
 
   const lines = [
     `광고주: ${context.advertiser}`,
@@ -69,11 +73,17 @@ export function buildAIRecommendationPrompt(context: AIRecommendationContext, gu
   ];
 
   // 캠페인 유형별 분석 기준 (관리자 설정)
-  if (hasCampaignTypeRules) {
-    lines.push('', '[캠페인 유형별 분석 기준 — 아래 기준을 우선 적용하세요]');
-    for (const [type, rule] of Object.entries(campaignTypeRules)) {
-      lines.push(`- ${type}: ${rule}`);
-    }
+  lines.push(
+    '',
+    '[캠페인 유형별 분석 기준 — 아래 기준을 우선 적용하세요]',
+    '- 각 항목의 "캠페인 유형"과 캠페인명을 보고 아래 기준 중 가장 가까운 것을 골라 적용하세요. "추정 분류"는 참고용 추정입니다.',
+    '- 어느 기준에 해당하는지 분명하지 않으면 그렇다고 적고, 전환 목적 기준으로 단정해 평가하지 마세요.',
+    '- 기준에 적힌 숫자는 팀이 정한 시작값입니다. 광고주 목표(CPA·ROAS·DB 단가)가 제공되면 그 값을 먼저 쓰세요.',
+    '- 기준에 나온 지표가 목록에 없으면 그 지표로 판단하지 말고 "데이터 없음"으로 적으세요.',
+  );
+  for (const [type, rule] of Object.entries(campaignTypeRules)) {
+    lines.push(`■ ${type}`);
+    for (const ruleLine of String(rule).split(/\r?\n/).map(l => l.trim()).filter(Boolean)) lines.push(`  - ${ruleLine.replace(/^[-•·]\s*/, '')}`);
   }
 
   // 관리자 커스텀 규칙
@@ -82,18 +92,41 @@ export function buildAIRecommendationPrompt(context: AIRecommendationContext, gu
     customRules.forEach((rule, i) => lines.push(`${i + 1}. ${rule}`));
   }
 
-  lines.push('', ...context.recommendations.map(rec => {
-    const targetKind = rec.targetType ? TARGET_TYPE_LABEL[rec.targetType] || rec.targetType : '';
-    const target = rec.targetLabel ? `${targetKind ? `${targetKind} "` : ''}${rec.targetLabel}${targetKind ? '"' : ''}` : '';
-    const media = rec.mediaName ? ` (${rec.mediaName})` : '';
-    const metricsText = rec.metrics?.length ? rec.metrics.map(m => `${m.label}=${m.detail}`).join(', ') : '';
-    return [
-      `- [${rec.priorityLabel}] 광고주 "${rec.advertiserName}"${target ? ` / ${target}${media}` : media}`,
-      `  ${rec.title}: ${rec.summary}`,
-      metricsText ? `  지표: ${metricsText}` : '',
-      `  근거: ${rec.evidence.join(' / ')}`,
-    ].filter(Boolean).join('\n');
-  }));
+  lines.push('', '[추천 목록 — 우선순위 높은 순]');
+  const header = lines.join('\n');
+  const items = context.recommendations.map(formatRecommendation);
+  // 서버가 일정 길이에서 프롬프트를 자르면 뒤쪽 항목이 소리 없이 사라집니다. 그래서 여기서
+  // 우선순위 낮은 항목부터 덜어내고, 몇 건을 뺐는지 AI에게 알려 줍니다.
+  const kept: string[] = [];
+  let length = header.length;
+  const reserve = 120;
+  for (const item of items) {
+    if (length + item.length + 1 + reserve > maxChars) break;
+    kept.push(item); length += item.length + 1;
+  }
+  const omitted = items.length - kept.length;
+  const tail = omitted > 0 ? [`(우선순위가 낮은 추천 ${omitted}건은 길이 제한으로 생략했습니다. 생략된 항목은 언급하지 마세요.)`] : [];
+  return [header, ...kept, ...tail].join('\n');
+}
 
-  return lines.join('\n');
+function formatRecommendation(rec: AIRecommendationContext['recommendations'][number]): string {
+  const targetKind = rec.targetType ? TARGET_TYPE_LABEL[rec.targetType] || rec.targetType : '';
+  const target = rec.targetLabel ? `${targetKind ? `${targetKind} "` : ''}${rec.targetLabel}${targetKind ? '"' : ''}` : '';
+  const media = rec.mediaName ? ` (${rec.mediaName})` : '';
+  const metricsText = rec.metrics?.length ? rec.metrics.map(m => `${m.label}=${m.detail}`).join(', ') : '';
+  const campaignName = rec.campaignName || (rec.targetType === 'campaign' ? rec.targetLabel : '');
+  const guess = guessCampaignTypeGroup(rec.campaignType, campaignName, rec.mediaName);
+  const typeParts = [
+    rec.targetType !== 'campaign' && rec.campaignName ? `소속 캠페인 "${rec.campaignName}"` : '',
+    `캠페인 유형: ${rec.campaignType || '정보 없음'}`,
+    guess ? `추정 분류: ${guess}` : '',
+    rec.confidence?.label ? `신뢰도: ${rec.confidence.label}` : '',
+  ].filter(Boolean).join(' / ');
+  return [
+    `- [${rec.priorityLabel}] 광고주 "${rec.advertiserName}"${target ? ` / ${target}${media}` : media}`,
+    `  ${rec.title}: ${rec.summary}`,
+    `  ${typeParts}`,
+    metricsText ? `  지표: ${metricsText}` : '',
+    `  근거: ${rec.evidence.join(' / ')}`,
+  ].filter(Boolean).join('\n');
 }

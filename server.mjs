@@ -5320,7 +5320,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       // campaignTypeRules: Record<string, string> — 캠페인 유형별 분석 기준
       const guidelines = {
         customRules: Array.isArray(body.customRules) ? body.customRules.map(r => String(r).slice(0, 500)).filter(Boolean) : [],
-        campaignTypeRules: body.campaignTypeRules && typeof body.campaignTypeRules === 'object' ? Object.fromEntries(Object.entries(body.campaignTypeRules).map(([k,v]) => [String(k).slice(0,100), String(v).slice(0,1000)])) : {},
+        campaignTypeRules: body.campaignTypeRules && typeof body.campaignTypeRules === 'object' ? Object.fromEntries(Object.entries(body.campaignTypeRules).map(([k,v]) => [String(k).slice(0,100), String(v).slice(0,2000)])) : {},
         updatedAt: new Date().toISOString(),
       };
       await pgPool.query(`UPDATE tenants SET ai_guidelines=$1 WHERE id=$2`, [JSON.stringify(guidelines), tenantId]);
@@ -7569,7 +7569,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     if (req.method === 'POST' && pathname === '/api/ai/recommendations') {
       if (!aiInsightsConfigured()) return sendJson(res, 400, { error: `AI 추천이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const body = await readJson(req);
-      const userPrompt = cleanText(body.prompt || '', 8000);
+      // 유형별 분석 기준이 길어져도 추천 목록이 잘리지 않도록 20000자까지 받습니다(프론트가 19000자 안으로 맞춰 보냄).
+      const userPrompt = cleanText(body.prompt || '', 20000);
       if (!userPrompt) return sendJson(res, 400, { error: 'prompt가 필요합니다.' });
       // 안전 규칙은 클라이언트가 조작할 수 없도록 반드시 서버가 시스템 프롬프트로 강제합니다.
       const systemPrompt = [
