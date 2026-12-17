@@ -18,6 +18,7 @@ import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse,
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL, normalizeRankRows, RANK_HISTORY_DAYS } from './lib/naverBidding.mjs';
 import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, portalLeadsAllowed, PORTAL_LEADS_PLAN_REQUIRED, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
 import { GA4_SCOPE, GA4_NOTE, GA4_REFRESH_MS, normalizeGa4PropertyId, ga4MonthRange, ga4ReportBody, parseGa4DailyRows, ga4ErrorMessage } from './lib/ga4.mjs';
+import { normalizeRevenueBasis, monthsBetween, storeRevenueFromGrid, mergeStoreRevenue, KPI_REVENUE_BASIS_LABEL, STORE_REVENUE_CACHE_MS } from './lib/kpiRevenueBasis.mjs';
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
@@ -1696,6 +1697,37 @@ function reportSheetLinkView(row) {
     rowMap: row.row_map && typeof row.row_map === 'object' ? row.row_map : {},
     lastPushedAt: row.last_pushed_at, lastPushedBy: row.last_pushed_by || '', lastPushCount: row.last_push_count || 0, lastError: row.last_error || null,
   };
+}
+
+// ---- KPI 매출 기준: 자사몰 매출(시트 데일리 보고 입력값 → GA4 → 보고 시트 순) ----
+const storeRevenueCache = new Map(); // `${advertiserId}:${month}` → { at, data }
+
+/** 이 광고주의 from~to 자사몰 매출 { date: { value, source } }. 달마다 10분 동안 다시 읽지 않습니다. */
+async function storeRevenueFor(tenantId, advertiserId, from, to) {
+  const months = monthsBetween(from, to) || [];
+  const parts = [];
+  for (const month of months) {
+    const key = `${advertiserId}:${month}`;
+    const hit = storeRevenueCache.get(key);
+    if (hit && hit.at > Date.now() - STORE_REVENUE_CACHE_MS) { parts.push(hit.data); continue; }
+    try {
+      const state = await buildReportSheetState(tenantId, advertiserId, month);
+      // 자사몰 API(FLEXG 등)가 연동되면 여기서 날짜별 값을 두 번째 인자로 넘기면 됩니다.
+      const data = storeRevenueFromGrid(state.grid);
+      storeRevenueCache.set(key, { at: Date.now(), data });
+      parts.push(data);
+    } catch (error) {
+      console.warn('[KPI 자사몰 매출] 읽기 실패', advertiserId, month, error?.message || error);
+    }
+  }
+  return mergeStoreRevenue(parts, from, to);
+}
+function clearStoreRevenueCache(advertiserId) {
+  for (const key of storeRevenueCache.keys()) if (key.startsWith(`${advertiserId}:`)) storeRevenueCache.delete(key);
+}
+/** KPI 매출 기준을 바꿀 수 있는 사람: 광고주 계정이 아닌 회사 직원 중 광고주 관리 권한이 있는 사람 */
+function canEditKpiRevenueBasis(requester) {
+  return Boolean(requester && !requester.isAdvertiserAccount && hasPermission(requester, 'advertisers.manage'));
 }
 
 /**
@@ -4976,6 +5008,47 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 200, scope === null ? logs : logs.filter(l => l.advertiserId && inAdvertiserScope(scope, l.advertiserId)));
     }
 
+    // ---- 광고 관리 > KPI·예산: 광고주별 KPI 매출 기준(매체 전환 매출 / 자사몰 매출) ----
+    if (pathname === '/api/kpi/revenue-basis') {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const tenantId = await getCurrentTenantId();
+      if (req.method === 'GET') {
+        const qs = new URL(req.url, 'http://x').searchParams;
+        const today = kstToday();
+        const defaultFrom = new Date(Date.parse(`${today}T00:00:00Z`) - 89 * 86400000).toISOString().slice(0, 10);
+        const from = cleanText(qs.get('from') || defaultFrom, 10);
+        const to = cleanText(qs.get('to') || today, 10);
+        if (!monthsBetween(from, to)) return sendJson(res, 400, { error: '기간은 92일 이내로 골라 주세요.' });
+        const list = (await pgPool.query('SELECT id::text AS id, name, kpi_revenue_basis FROM advertisers WHERE tenant_id=$1 ORDER BY name', [tenantId])).rows
+          .filter(a => canAccessAdvertiser(requester, a.id));
+        const advertisers = [];
+        for (const a of list) {
+          const basis = normalizeRevenueBasis(a.kpi_revenue_basis);
+          const item = { id: a.id, name: a.name, basis, basisLabel: KPI_REVENUE_BASIS_LABEL[basis] };
+          if (basis === 'store') item.storeRevenue = await storeRevenueFor(tenantId, a.id, from, to);
+          advertisers.push(item);
+        }
+        return sendJson(res, 200, { from, to, canEdit: canEditKpiRevenueBasis(requester), advertisers });
+      }
+      if (req.method === 'PUT') {
+        if (!canEditKpiRevenueBasis(requester)) return sendJson(res, 403, { error: 'KPI 매출 기준은 광고주 관리 권한이 있는 팀원만 바꿀 수 있어요.' });
+        const body = await readJson(req);
+        const advertiserId = cleanText(body?.advertiserId || '', 60);
+        if (!/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+        const raw = String(body?.basis ?? '');
+        if (raw !== 'media' && raw !== 'store') return sendJson(res, 400, { error: 'KPI 매출 기준이 올바르지 않아요.' });
+        const r = await pgPool.query('UPDATE advertisers SET kpi_revenue_basis=$3 WHERE id=$1 AND tenant_id=$2 RETURNING id::text AS id, name', [advertiserId, tenantId, raw]);
+        if (!r.rows[0]) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+        clearStoreRevenueCache(advertiserId);
+        await addLog({ action: 'kpi_revenue_basis', advertiserId, advertiserName: r.rows[0].name, basis: raw, by: requester.name || requester.email || '' });
+        return sendJson(res, 200, { ok: true, id: advertiserId, basis: raw, basisLabel: KPI_REVENUE_BASIS_LABEL[raw] });
+      }
+      return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
+
     // ---- 보고서 센터 > 시트 데일리 보고: 유니버스 데이터 + 마케터 수정값 → 광고주 보고 시트 ----
     if (pathname.startsWith('/api/report-sheets/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
@@ -5007,6 +5080,8 @@ async function handleApi(req, res, pathname) {
         });
       }
       if (!canEdit) return sendJson(res, 403, { error: '값 수정과 시트 반영은 보고서 생성 권한이 있는 팀원만 할 수 있어요.' });
+      // 값·연결이 바뀌면 KPI 자사몰 매출도 다음 조회 때 새로 읽습니다.
+      clearStoreRevenueCache(advertiserId);
 
       // 시트 연결(광고주당 하나)
       if (pathname === '/api/report-sheets/link') {

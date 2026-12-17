@@ -1101,3 +1101,7 @@ CREATE TABLE IF NOT EXISTS kakao_moment_auth (
   last_used_at TIMESTAMPTZ,
   last_error TEXT
 );
+
+-- KPI(매출성장 ROAS) 매출 기준: media = 매체 전환 매출(기본), store = 자사몰 매출 ÷ 전체 광고비
+-- 자사몰만 운영하는 광고주(예: 땡큐파머스)는 store로 둡니다. 자사몰 매출은 시트 데일리 보고 입력값·GA4·보고 시트에서 읽습니다.
+ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS kpi_revenue_basis TEXT NOT NULL DEFAULT 'media';

@@ -613,6 +613,19 @@ table.data-table.campaign-table th,table.data-table.campaign-table td{padding:6p
 .kpi-daily-table th,.kpi-daily-table td{padding-top:10px;padding-bottom:10px}.kpi-attainment-cell{display:flex;align-items:center;gap:12px}.kpi-attainment-cell b{font-size: 14px;min-width:38px}
 .kpi-modal .modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}.kpi-modal .modal-head h3{margin:0 0 5px;font-size: 20px}.kpi-modal .modal-head p{margin:0;color:#7b8497;font-size: 15px;line-height:1.5}
 @media(max-width:1200px){.kpi-summary-grid{grid-template-columns:1fr 1fr}.kpi-mini-grid{grid-column:1/-1}}
+/* KPI 매출 기준(매체 전환 매출 / 자사몰 매출) */
+.kpi-basis-field{grid-column:1/-1}
+.kpi-basis-toggle{display:grid;grid-template-columns:1fr 1fr;gap:0;margin-top:6px;border:1px solid #d8dde8;border-radius:10px;overflow:hidden;background:#fff}
+.kpi-basis-toggle button{min-height:40px;border:0;background:transparent;font:inherit;font-size:14px;font-weight:600;color:#475569;cursor:pointer;padding:8px 10px}
+.kpi-basis-toggle button+button{border-left:1px solid #d8dde8}
+.kpi-basis-toggle button.active{background:#4f46e5;color:#fff}
+.kpi-basis-toggle button:disabled{cursor:not-allowed;opacity:.55}
+.kpi-basis-help{display:block;margin-top:6px;font-size:12.5px;font-weight:400;color:#64748b;line-height:1.5}
+.kpi-basis-pill{background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe}
+.kpi-highlight-card small.kpi-basis-note{font-size:12.5px;color:#4338ca;line-height:1.45}
+.kpi-missing{display:inline-block;padding:1px 8px;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:12.5px;font-weight:600}
+.kpi-row-missing td{color:#94a3b8}
+.form-error{margin:10px 0 0;color:#dc2626;font-size:13px}
 @media(max-width:760px){.kpi-section-head{align-items:flex-start;flex-direction:column}.kpi-summary-grid{grid-template-columns:1fr}.kpi-mini-grid{grid-template-columns:1fr 1fr}.kpi-page-note{display:none}.kpi-attainment-cell{min-width:180px}}
 @media(max-width:560px){.kpi-range-group{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}.kpi-range-button,.kpi-range-button:first-child,.kpi-range-button:last-child{border-radius:8px;margin:0}.kpi-range-button + .kpi-range-button{margin-left:0}.kpi-mini-grid{grid-template-columns:1fr}.kpi-progress-track.compact{width:80px;min-width:80px}}
 

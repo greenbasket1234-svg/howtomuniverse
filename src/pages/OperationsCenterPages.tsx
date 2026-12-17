@@ -27,7 +27,17 @@ type KpiDailyRow = {
   conversions?: number;
   sales?: number;
   clicks?: number;
+  /** 자사몰 매출 기준일 때 그날 자사몰 매출이 아직 입력되지 않음 */
+  salesMissing?: boolean;
+  /** 자사몰 매출을 어디서 읽었는지(api·edit·ga4·sheet) */
+  salesSource?: string;
 };
+
+/** KPI 매출 기준(광고주별, 서버 저장): media = 매체 전환 매출, store = 자사몰 매출 ÷ 전체 광고비 */
+type KpiRevenueBasis = 'media' | 'store';
+type KpiBasisAdvertiser = { id: string; name: string; basis: KpiRevenueBasis; storeRevenue?: Record<string, { value: number; source: string }> };
+type KpiBasisInfo = { canEdit: boolean; advertisers: KpiBasisAdvertiser[] };
+const STORE_SOURCE_LABEL: Record<string, string> = { api: '자사몰 연동', edit: '직접 입력', ga4: 'GA4', sheet: '보고 시트' };
 
 type KpiBrandConfig = {
   id: string;
@@ -44,7 +54,38 @@ type KpiBrandConfig = {
   rows: KpiDailyRow[];
   /** 어드민이 추가한 KPI인지 여부: 'admin' = 어드민 추가, 'advertiser' = 광고주(비어드민) 추가, undefined = 레거시 */
   createdByRole?: 'admin' | 'advertiser';
+  /** 화면 계산용(저장하지 않음): 이 목표의 매출 기준 */
+  revenueBasis?: KpiRevenueBasis;
 };
+
+/** KPI 목표 이름과 같은 광고주(이름이 같으면 먼저, 아니면 이름 일부 일치) */
+function findBasisAdvertiser(info: KpiBasisInfo | null, brandName: string): KpiBasisAdvertiser | null {
+  const list = info?.advertisers ?? [];
+  return list.find(a => a.name === brandName) || list.find(a => matchesAdvertiserFilter(a.name, brandName)) || null;
+}
+
+function saveKpiRevenueBasis(advertiserId: string, basis: KpiRevenueBasis) {
+  return apiFetch<{ ok: boolean; basis: KpiRevenueBasis }>('/kpi/revenue-basis', { method: 'PUT', body: JSON.stringify({ advertiserId, basis }) });
+}
+
+/** 목표 추가·수정 창의 매출 기준 고르기(매출성장 ROAS 목표만) */
+function RevenueBasisField({ value, onChange, disabledReason }: { value: KpiRevenueBasis; onChange: (v: KpiRevenueBasis) => void; disabledReason?: string }) {
+  return (
+    <div className="field-label kpi-basis-field">
+      매출 기준
+      <div className="kpi-basis-toggle" role="radiogroup" aria-label="매출 기준">
+        {([['media', '매체 전환 매출'], ['store', '자사몰 매출']] as const).map(([key, label]) => (
+          <button key={key} type="button" role="radio" aria-checked={value === key} className={value === key ? 'active' : ''} disabled={Boolean(disabledReason)} onClick={() => onChange(key)} data-no-action-modal>{label}</button>
+        ))}
+      </div>
+      <small className="kpi-basis-help">
+        {disabledReason || (value === 'store'
+          ? '자사몰 매출 ÷ 연동된 매체 전체 광고비로 ROAS를 계산해요. 자사몰 매출은 시트 데일리 보고에 입력한 값을 쓰고, 없으면 GA4·보고 시트 값을 써요. 아직 입력되지 않은 날은 계산에서 빼요.'
+          : '메타·구글·네이버가 알려 준 전환 매출 ÷ 광고비로 ROAS를 계산해요.')}
+      </small>
+    </div>
+  );
+}
 
 const KPI_RANGE_OPTIONS: { key: KpiRangeKey; label: string; limit: number; offset?: number }[] = [
   { key: 'today', label: '오늘', limit: 1 },
@@ -95,20 +136,35 @@ function computeKpiSummary(config: KpiBrandConfig, range: KpiRangeKey) {
       actualMetric,
       attainment,
       dailyAverage: totalPrimary / dayCount,
+      enteredDays: visibleRows.length,
+      totalDays: visibleRows.length,
       monthlyProgress: config.monthlyTargetValue > 0 ? (config.monthlyCurrentValue / config.monthlyTargetValue) * 100 : 0,
       status: actualMetric > 0 && attainment >= 100 ? '목표 달성' : '추가 개선 필요',
     };
   }
 
-  const actualMetric = spend > 0 ? (totalSales / spend) * 100 : 0;
+  // 자사몰 매출 기준: 매출이 입력된 날만 셉니다(그날 광고비만 분모에). 입력 안 된 날이 ROAS를 끌어내리지 않게.
+  const isStore = config.revenueBasis === 'store';
+  const enteredRows = isStore ? visibleRows.filter(row => !row.salesMissing) : visibleRows;
+  const roasSpend = isStore ? enteredRows.reduce((acc, row) => acc + row.spend, 0) : spend;
+  const actualMetric = roasSpend > 0 ? (totalSales / roasSpend) * 100 : 0;
   const attainment = config.goalTarget > 0 ? (actualMetric / config.goalTarget) * 100 : 0;
+  if (isStore && enteredRows.length === 0) {
+    return {
+      rows: visibleRows, spend, primaryValue: 0, actualMetric: 0, attainment: 0, dailyAverage: 0,
+      monthlyProgress: config.monthlyTargetValue > 0 ? (config.monthlyCurrentValue / config.monthlyTargetValue) * 100 : 0,
+      status: '자사몰 매출 미입력', enteredDays: 0, totalDays: visibleRows.length,
+    };
+  }
   return {
     rows: visibleRows,
     spend,
     primaryValue: totalSales,
     actualMetric,
     attainment,
-    dailyAverage: totalSales / dayCount,
+    dailyAverage: totalSales / (isStore ? enteredRows.length || 1 : dayCount),
+    enteredDays: enteredRows.length,
+    totalDays: visibleRows.length,
     monthlyProgress: config.monthlyTargetValue > 0 ? (config.monthlyCurrentValue / config.monthlyTargetValue) * 100 : 0,
     status: actualMetric >= config.goalTarget ? '목표 달성' : '추가 개선 필요',
   };
@@ -138,12 +194,25 @@ function GoalEditModal({
   onClose,
   onSave,
   onDelete,
+  basisAdvertiser,
+  canEditBasis,
+  onSaveBasis,
 }: {
   brand: KpiBrandConfig;
   onClose: () => void;
   onSave: (patch: Partial<KpiBrandConfig>) => void;
   onDelete: () => void;
+  basisAdvertiser: KpiBasisAdvertiser | null;
+  canEditBasis: boolean;
+  onSaveBasis: (advertiserId: string, basis: KpiRevenueBasis) => Promise<void>;
 }) {
+  const initialBasis: KpiRevenueBasis = basisAdvertiser?.basis ?? 'media';
+  const [basis, setBasis] = useState<KpiRevenueBasis>(initialBasis);
+  const [basisError, setBasisError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const basisDisabledReason = !basisAdvertiser
+    ? '이 목표의 광고주 이름이 등록된 광고주와 맞지 않아 매출 기준을 바꿀 수 없어요.'
+    : !canEditBasis ? '매출 기준은 광고주 관리 권한이 있는 팀원만 바꿀 수 있어요.' : undefined;
   const [goalTarget, setGoalTarget] = useState(String(brand.goalTarget));
   const [monthlyTargetValue, setMonthlyTargetValue] = useState(String(brand.monthlyTargetValue));
   const [monthlyCurrentValue, setMonthlyCurrentValue] = useState(String(brand.monthlyCurrentValue));
@@ -173,17 +242,26 @@ function GoalEditModal({
             {brand.goalType === 'ROAS' ? '월 목표 매출 (원)' : brand.goalType === 'CPC' ? '월 목표 클릭 수' : '월 목표 전환/예약 수'}
             <input value={monthlyTargetValue} onChange={(e) => setMonthlyTargetValue(e.target.value.replace(/[^0-9]/g, ''))} />
           </label>
+          {brand.goalType === 'ROAS' && <RevenueBasisField value={basis} onChange={setBasis} disabledReason={basisDisabledReason} />}
           <div className="field-label">
             이번 달 누적 실적
-            <div className="api-help" style={{marginTop:4}}>실제 매체 API 데이터에서 자동으로 계산됩니다 (직접 입력하지 않습니다).</div>
+            <div className="api-help" style={{marginTop:4}}>{brand.goalType === 'ROAS' && basis === 'store' ? '자사몰 매출(시트 데일리 보고 입력값 → GA4 → 보고 시트)에서 자동으로 계산됩니다.' : '실제 매체 API 데이터에서 자동으로 계산됩니다 (직접 입력하지 않습니다).'}</div>
           </div>
         </div>
+        {basisError && <p className="form-error" role="alert">{basisError}</p>}
         <div className="modal-actions">
           <button className="btn danger" onClick={() => { if (window.confirm(`"${brand.name}"의 KPI 목표를 삭제할까요? 이 작업은 되돌릴 수 없습니다.`)) onDelete(); }}><Trash2 size={15} /> 삭제</button>
           <button className="btn secondary" onClick={onClose}>취소</button>
           <button
             className="btn primary"
-            onClick={() => {
+            disabled={saving}
+            onClick={async () => {
+              if (brand.goalType === 'ROAS' && basisAdvertiser && canEditBasis && basis !== initialBasis) {
+                setSaving(true); setBasisError('');
+                try { await onSaveBasis(basisAdvertiser.id, basis); }
+                catch (error) { setBasisError(error instanceof Error ? error.message : '매출 기준을 저장하지 못했어요.'); setSaving(false); return; }
+                setSaving(false);
+              }
               onSave({
                 goalTarget: Number(goalTarget) || brand.goalTarget,
                 monthlyTargetValue: Number(monthlyTargetValue) || brand.monthlyTargetValue,
@@ -202,15 +280,28 @@ function GoalEditModal({
 
 const KPI_GOAL_COLORS = ['#f59e0b','#10b981','#3b82f6','#8b5cf6','#ec4899','#14b8a6','#f43f5e','#6366f1'];
 
-function NewGoalModal({ onClose, onCreate, existingCount, advertiserOptions, createdByRole }: { onClose: () => void; onCreate: (brand: KpiBrandConfig) => void; existingCount: number; advertiserOptions?: string[]; createdByRole?: 'admin' | 'advertiser' }) {
+function NewGoalModal({ onClose, onCreate, existingCount, advertiserOptions, createdByRole, basisInfo, onSaveBasis }: { onClose: () => void; onCreate: (brand: KpiBrandConfig) => void; existingCount: number; advertiserOptions?: string[]; createdByRole?: 'admin' | 'advertiser'; basisInfo: KpiBasisInfo | null; onSaveBasis: (advertiserId: string, basis: KpiRevenueBasis) => Promise<void> }) {
   const [name, setName] = useState(advertiserOptions?.length === 1 ? advertiserOptions[0] : '');
   const [goalType, setGoalType] = useState<KpiGoalType>('CPA');
   const [goalTarget, setGoalTarget] = useState('');
   const [monthlyTargetValue, setMonthlyTargetValue] = useState('');
   const [monthlyCurrentValue, setMonthlyCurrentValue] = useState('0');
+  const basisAdvertiser = name.trim() ? findBasisAdvertiser(basisInfo, name.trim()) : null;
+  const [basisChoice, setBasisChoice] = useState<KpiRevenueBasis | null>(null);
+  const basis: KpiRevenueBasis = basisChoice ?? basisAdvertiser?.basis ?? 'media';
+  const canEditBasis = Boolean(basisInfo?.canEdit);
+  const basisDisabledReason = !name.trim() ? '광고주를 먼저 정해 주세요.'
+    : !basisAdvertiser ? '등록된 광고주 이름과 맞지 않아 매출 기준을 고를 수 없어요(매체 전환 매출로 계산해요).'
+    : !canEditBasis ? '매출 기준은 광고주 관리 권한이 있는 팀원만 바꿀 수 있어요.' : undefined;
+  const [basisError, setBasisError] = useState('');
 
-  const create = () => {
+  const create = async () => {
     if (!name.trim()) return;
+    if (goalType === 'ROAS' && basisAdvertiser && canEditBasis && basis !== basisAdvertiser.basis) {
+      setBasisError('');
+      try { await onSaveBasis(basisAdvertiser.id, basis); }
+      catch (error) { setBasisError(error instanceof Error ? error.message : '매출 기준을 저장하지 못했어요.'); return; }
+    }
     const color = KPI_GOAL_COLORS[existingCount % KPI_GOAL_COLORS.length];
     const goalLabel = goalType === 'ROAS' ? '매출성장 (ROAS)' : goalType === 'CPC' ? '트래픽 확보 (CPC)' : '잠재고객 확보 (CPA)';
     const defaultTarget = goalType === 'ROAS' ? 300 : goalType === 'CPC' ? 500 : 20000;
@@ -262,7 +353,9 @@ function NewGoalModal({ onClose, onCreate, existingCount, advertiserOptions, cre
           </label>
           <label className="field-label">{goalType === 'ROAS' ? '목표 ROAS (%)' : goalType === 'CPC' ? '목표 CPC (원)' : '목표 CPA (원)'}<input value={goalTarget} onChange={(e) => setGoalTarget(e.target.value.replace(/[^0-9]/g, ''))} placeholder={goalType === 'ROAS' ? '예: 400' : goalType === 'CPC' ? '예: 500' : '예: 18000'}/></label>
           <label className="field-label">{goalType === 'ROAS' ? '월 목표 매출 (원)' : goalType === 'CPC' ? '월 목표 클릭 수' : '월 목표 전환/예약 수'}<input value={monthlyTargetValue} onChange={(e) => setMonthlyTargetValue(e.target.value.replace(/[^0-9]/g, ''))}/></label>
+          {goalType === 'ROAS' && <RevenueBasisField value={basis} onChange={setBasisChoice} disabledReason={basisDisabledReason} />}
         </div>
+        {basisError && <p className="form-error" role="alert">{basisError}</p>}
         <div className="modal-actions">
           <button className="btn secondary" onClick={onClose}>취소</button>
           <button className="btn primary" onClick={create} disabled={!name.trim()}><Plus size={15} /> 추가</button>
@@ -289,6 +382,7 @@ function KpiBrandSection({
   const sortArrow=(key:DailySortKey)=>sortKey===key?(sortDir==='asc'?' ▲':' ▼'):'';
   const isRoas = brand.goalType === 'ROAS';
   const isClick = brand.goalType === 'CPC';
+  const isStore = isRoas && brand.revenueBasis === 'store';
   const unitWord = isClick ? '회' : '건';
   const sortedRows = useMemo(() => [...summary.rows].sort((a, b) => {
     const valueOf = (row: typeof a) => {
@@ -304,9 +398,14 @@ function KpiBrandSection({
     if (typeof av === 'string' || typeof bv === 'string') return sortDir === 'asc' ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av));
     return sortDir === 'asc' ? (av as number) - (bv as number) : (bv as number) - (av as number);
   }), [summary.rows, sortKey, sortDir, brand.goalType, brand.goalTarget, isRoas, isClick]);
-  const metricLabel = isRoas ? '평균 ROAS 달성률' : isClick ? 'CPC 달성률 (낮을수록 좋음)' : 'CPA 달성률 (낮을수록 좋음)';
-  const actualMetricLabel = isRoas ? '평균 ROAS' : isClick ? '평균 CPC' : '평균 CPA';
-  const monthlyProgressLabel = brand.monthlyTargetLabel;
+  const metricLabel = isStore ? '자사몰 ROAS 달성률' : isRoas ? '평균 ROAS 달성률' : isClick ? 'CPC 달성률 (낮을수록 좋음)' : 'CPA 달성률 (낮을수록 좋음)';
+  const actualMetricLabel = isStore ? '자사몰 ROAS' : isRoas ? '평균 ROAS' : isClick ? '평균 CPC' : '평균 CPA';
+  const monthlyProgressLabel = isStore ? brand.monthlyTargetLabel.replace('매출', '자사몰 매출') : brand.monthlyTargetLabel;
+  const storeNote = isStore
+    ? summary.enteredDays === 0
+      ? '이 기간 자사몰 매출이 아직 입력되지 않았어요. 시트 데일리 보고에서 자사몰 매출을 입력하면 계산돼요.'
+      : `자사몰 매출 ÷ 전체 광고비 · 매출 입력된 ${summary.enteredDays}/${summary.totalDays}일 기준`
+    : '';
   const periodPrimaryValue = isRoas ? formatWon(summary.primaryValue) : `${summary.primaryValue}${unitWord}`;
   const dailyAverageValue = isRoas ? formatWon(summary.dailyAverage) : `${summary.dailyAverage.toFixed(1)}${unitWord}`;
   const actualMetricValue = isRoas ? formatPercent(summary.actualMetric) : formatWon(summary.actualMetric);
@@ -321,6 +420,7 @@ function KpiBrandSection({
           <span className="kpi-brand-dot" style={{ background: brand.color }} />
           <b>{brand.name}</b>
           <span className="status-pill warning">{brand.goalLabel}</span>
+          {isStore && <span className="status-pill kpi-basis-pill" title="매출 기준: 자사몰 매출 ÷ 전체 광고비">자사몰 매출 기준</span>}
         </div>
         <button className="btn secondary" onClick={onEdit}>
           <PencilLine size={15} /> 목표 수정
@@ -334,7 +434,8 @@ function KpiBrandSection({
           <div className="kpi-progress-track">
             <div className="kpi-progress-fill positive" style={{ width: `${clampProgress(summary.attainment)}%` }} />
           </div>
-          <small>{actualMetricLabel} {actualMetricValue} / 목표 {goalTargetValue}</small>
+          <small>{actualMetricLabel} {isStore && summary.enteredDays === 0 ? '-' : actualMetricValue} / 목표 {goalTargetValue}</small>
+          {storeNote && <small className="kpi-basis-note">{storeNote}</small>}
         </div>
 
         <div className="kpi-highlight-card">
@@ -352,7 +453,7 @@ function KpiBrandSection({
             <strong>{formatWon(summary.spend)}</strong>
           </div>
           <div className="kpi-mini-card">
-            <span>{brand.periodPrimaryLabel}</span>
+            <span>{isStore ? '기간 자사몰 매출' : brand.periodPrimaryLabel}</span>
             <strong>{periodPrimaryValue}</strong>
           </div>
           <div className="kpi-mini-card">
@@ -372,7 +473,7 @@ function KpiBrandSection({
             <tr>
               <th style={{cursor:'pointer'}} onClick={()=>toggleSort('date')}>날짜{sortArrow('date')}</th>
               <th style={{cursor:'pointer'}} onClick={()=>toggleSort('spend')}>광고비{sortArrow('spend')}</th>
-              <th style={{cursor:'pointer'}} onClick={()=>toggleSort('primary')}>{isRoas ? '매출' : isClick ? '클릭 수' : '전환/예약'}{sortArrow('primary')}</th>
+              <th style={{cursor:'pointer'}} onClick={()=>toggleSort('primary')}>{isStore ? '자사몰 매출' : isRoas ? '매출' : isClick ? '클릭 수' : '전환/예약'}{sortArrow('primary')}</th>
               <th style={{cursor:'pointer'}} onClick={()=>toggleSort('metric')}>{isRoas ? 'ROAS' : isClick ? 'CPC' : 'CPA'}{sortArrow('metric')}</th>
               <th style={{cursor:'pointer'}} onClick={()=>toggleSort('attainment')}>일 달성률{sortArrow('attainment')}</th>
             </tr>
@@ -395,11 +496,22 @@ function KpiBrandSection({
                   ? (brand.goalTarget / metric) * 100
                   : 0;
               const toneClass = attainment >= 100 ? 'positive' : attainment >= 70 ? 'warning-bar' : 'negative';
+              if (isStore && row.salesMissing) {
+                return (
+                  <tr key={`${brand.id}-${row.date}`} className="kpi-row-missing">
+                    <td>{row.date}</td>
+                    <td>{formatWon(row.spend)}</td>
+                    <td><span className="kpi-missing">미입력</span></td>
+                    <td>-</td>
+                    <td>-</td>
+                  </tr>
+                );
+              }
               return (
                 <tr key={`${brand.id}-${row.date}`}>
                   <td>{row.date}</td>
                   <td>{formatWon(row.spend)}</td>
-                  <td>{isRoas ? formatWon(primary) : `${primary}${unitWord}`}</td>
+                  <td title={isStore && row.salesSource ? `자사몰 매출 출처: ${STORE_SOURCE_LABEL[row.salesSource] ?? row.salesSource}` : undefined}>{isRoas ? formatWon(primary) : `${primary}${unitWord}`}</td>
                   <td>{isRoas ? (row.spend > 0 ? formatPercent(metric) : '0%') : (primary > 0 ? formatWon(metric) : '-')}</td>
                   <td>
                     <div className="kpi-attainment-cell">
@@ -457,6 +569,21 @@ export function KpiGoalsPage(){
    apiFetch<{rows:{advertiserName:string;date:string;spend:number;dbCount:number;purchases?:number;unconfirmed?:number;revenue:number;clicks:number}[]}>(`/metrics/daily?from=${since}&to=${until}`)
      .then(r=>setLiveRows(r.rows||[])).catch(()=>setLiveRows([]));
  },[]);
+ // 광고주별 KPI 매출 기준(매체 전환 매출 / 자사몰 매출)과, 자사몰 기준 광고주의 날짜별 자사몰 매출
+ const [basisInfo,setBasisInfo]=useState<KpiBasisInfo|null>(null);
+ const [basisVersion,setBasisVersion]=useState(0);
+ useEffect(()=>{
+   const until=new Date().toISOString().slice(0,10);
+   const sinceDate=new Date(); sinceDate.setDate(sinceDate.getDate()-89);
+   const since=sinceDate.toISOString().slice(0,10);
+   apiFetch<KpiBasisInfo>(`/kpi/revenue-basis?from=${since}&to=${until}`)
+     .then(r=>setBasisInfo({canEdit:Boolean(r.canEdit),advertisers:Array.isArray(r.advertisers)?r.advertisers:[]}))
+     .catch(()=>setBasisInfo(null));
+ },[basisVersion]);
+ const saveBasis=async(advertiserId:string,basis:KpiRevenueBasis)=>{
+   await saveKpiRevenueBasis(advertiserId,basis);
+   setBasisVersion(v=>v+1);
+ };
  /** 광고주명이 일치하는 실제 매체 데이터를, 최근 90일치 "일별 행" 배열로 만듭니다 (index 0 = 오늘, getRowsForRange가 이 순서를 전제로 합니다). */
  const buildLiveRowsFor=(brandName:string):KpiDailyRow[]=>{
    const matched=liveRows.filter(r=>matchesAdvertiserFilter(r.advertiserName,brandName));
@@ -487,10 +614,17 @@ export function KpiGoalsPage(){
    return monthRows.reduce((a,r)=>a+(r.conversions??0),0);
  };
  // 화면에 쓸 "실데이터가 채워진" 브랜드 목록. 목표값은 그대로 두고, rows·monthlyCurrentValue만 실제 데이터로 덮어씁니다.
+ // 자사몰 매출 기준 광고주의 ROAS 목표는 날짜별 매출을 자사몰 매출로 바꿉니다(입력 안 된 날은 salesMissing).
  const liveBrands=useMemo(()=>brands.map(b=>{
-   const rows=buildLiveRowsFor(b.name);
-   return {...b, rows, monthlyCurrentValue: computeMonthlyCurrent(b, rows)};
- }),[brands,liveRows]);
+   const mediaRows=buildLiveRowsFor(b.name);
+   const basisAdv=b.goalType==='ROAS'?findBasisAdvertiser(basisInfo,b.name):null;
+   if(basisAdv?.basis==='store'){
+     const store=basisAdv.storeRevenue||{};
+     const rows=mediaRows.map(r=>{const v=store[r.date];return {...r,sales:v?v.value:0,salesMissing:!v,salesSource:v?.source};});
+     return {...b, rows, revenueBasis:'store' as const, monthlyCurrentValue: computeMonthlyCurrent(b, rows)};
+   }
+   return {...b, rows: mediaRows, revenueBasis:'media' as const, monthlyCurrentValue: computeMonthlyCurrent(b, mediaRows)};
+ }),[brands,liveRows,basisInfo]);
 
  // 비어드민: API로 가져온 본인 광고주 목록 기준으로 KPI 브랜드 필터링 → 타 광고주 완전 차단
  // 어드민: createdByRole === 'admin' (또는 레거시 undefined) 인 KPI만 표시
@@ -608,9 +742,10 @@ export function KpiGoalsPage(){
          })}
    </div>
    {editingBrand && <GoalEditModal brand={editingBrand} onClose={()=>setEditingId(null)}
+     basisAdvertiser={findBasisAdvertiser(basisInfo, editingBrand.name)} canEditBasis={Boolean(basisInfo?.canEdit)} onSaveBasis={saveBasis}
      onSave={(patch)=>{const next=brands.map(brand=>brand.id===editingBrand.id?{...brand,...patch}:brand);updateBrands(next); setSavedToast(`${editingBrand.name} 목표가 저장되었습니다.`); setTimeout(()=>setSavedToast(''),2500);}}
      onDelete={()=>{const next=brands.filter(brand=>brand.id!==editingBrand.id);updateBrands(next);setEditingId(null);setSavedToast(`${editingBrand.name} 목표를 삭제했습니다.`);setTimeout(()=>setSavedToast(''),2500);}} />}
-   {addingGoal && <NewGoalModal existingCount={brands.length} advertiserOptions={isAdmin ? undefined : myAdvertiserNames} createdByRole={isAdmin ? 'admin' : 'advertiser'} onClose={()=>setAddingGoal(false)} onCreate={(brand)=>{updateBrands([...brands,brand]);setSavedToast(`${brand.name} 목표를 추가했습니다.`);setTimeout(()=>setSavedToast(''),2500);}} />}
+   {addingGoal && <NewGoalModal existingCount={brands.length} basisInfo={basisInfo} onSaveBasis={saveBasis} advertiserOptions={isAdmin ? undefined : myAdvertiserNames} createdByRole={isAdmin ? 'admin' : 'advertiser'} onClose={()=>setAddingGoal(false)} onCreate={(brand)=>{updateBrands([...brands,brand]);setSavedToast(`${brand.name} 목표를 추가했습니다.`);setTimeout(()=>setSavedToast(''),2500);}} />}
  </>
 }
 
