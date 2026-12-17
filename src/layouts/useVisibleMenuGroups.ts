@@ -95,6 +95,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
       ...group,
       items: group.items
         .filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key))
+        // 백링크 자동화는 회사 직원(전체 광고주 담당) 전용입니다.
+        .filter(item => item.key !== 'backlinks' || isAdmin || staff)
         // 직원에게는 /admin 화면(시스템·권한 묶음·구독 상품 등)을 메뉴와 탭에서 뺍니다.
         .filter(item => isAdmin || user?.isAdvertiserAccount || !isAdminOnlyPath(item.path))
         .map(item => (isAdmin || user?.isAdvertiserAccount || !item.tabs ? item : { ...item, tabs: item.tabs.filter(tab => !isAdminOnlyPath(tab.path)) }))

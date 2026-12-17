@@ -29,6 +29,7 @@ import { TODAY_SYNC_MINUTES, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRe
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
+import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
@@ -7758,6 +7759,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const clickGuard = await clickGuardPlanStatus(requester);
       return sendJson(res, 200, { ...status, leadsAllowed, clickGuardAllowed: clickGuard.allowed, message: status.allowed ? null : AUTOMATION_PLAN_REQUIRED });
     }
+    // ── 플러스 서비스 > 백링크 자동화 (회사 직원 전용) ─────────────────────
+    if (pathname.startsWith('/api/backlinks/') && await handleBacklinkApi(req, res, pathname)) return;
     // ── 광고 운영 > 부정클릭차단 ────────────────────────────────────────
     // 광고주별 추적 스크립트 키·설정, 의심 클릭 현황, 차단 내역, 지금 확인, 직접 차단·해제.
     if (pathname === '/api/click-guard' || pathname.startsWith('/api/click-guard/')) {
@@ -10545,6 +10548,425 @@ function scheduleClickGuard() {
   console.log(`[부정클릭차단] 스케줄러 시작 - ${CLICK_GUARD_RUN_MINUTES}분마다 의심 IP를 확인합니다.`);
 }
 
+/* ========================================================================
+   소규모 백링크 자동화 (플러스 서비스 > 백링크 자동화, lib/backlinks.mjs)
+   -----------------------------------------------------------------------
+   회사 직원 전용. 채널(워드프레스 자동 발행 / 수동 채널) 등록 → 작업 신청(광고주 URL·키워드·이미지·채널)
+   → 5분마다 도는 작업자가 글을 쓰고(Claude), 검토·승인된 글을 예약 시각에 워드프레스에 올리고,
+   발행된 글에 광고주 링크가 살아 있는지 7일마다 확인합니다. 수동 채널은 글만 만들어 두고, 담당자가
+   직접 올린 뒤 주소를 입력합니다.
+   ======================================================================== */
+let backlinkTablesReady = false;
+async function ensureBacklinkTables() {
+  if (backlinkTablesReady || !pgPool) return;
+  const schemaSql = fs.readFileSync(path.join(baseDir, 'db', 'schema.sql'), 'utf8');
+  const start = schemaSql.indexOf('CREATE TABLE IF NOT EXISTS backlink_channels');
+  const end = schemaSql.indexOf('-- 백링크 자동화 끝');
+  if (start >= 0 && end > start) await pgPool.query(schemaSql.slice(start, end));
+  backlinkTablesReady = true;
+}
+
+function backlinkChannelView(row) {
+  return {
+    id: row.id, name: row.name, kind: row.kind, platform: row.platform, siteUrl: row.site_url,
+    wpUsername: row.wp_username, hasPassword: Boolean(row.wp_app_password_encrypted), wpCategoryId: row.wp_category_id,
+    enabled: row.enabled, notes: row.notes, lastTestAt: row.last_test_at, lastTestOk: row.last_test_ok, lastTestError: row.last_test_error,
+    createdAt: row.created_at,
+  };
+}
+function backlinkPostView(row, withHtml = false) {
+  return {
+    id: row.id, jobId: row.job_id, channelId: row.channel_id, channelName: row.channel_name || '(삭제된 채널)', channelKind: row.channel_kind || 'manual',
+    channelPlatform: row.channel_platform || null, seq: row.seq, keyword: row.keyword, anchor: row.anchor, angle: row.angle,
+    title: row.title, excerpt: row.excerpt, tags: row.tags || [], status: row.status, scheduledAt: row.scheduled_at,
+    publishedAt: row.published_at, publishedUrl: row.published_url, attempts: row.attempts, lastError: row.last_error,
+    linkStatus: row.link_status, linkCheckedAt: row.link_checked_at, ...(withHtml ? { html: row.html || '' } : {}),
+  };
+}
+const BACKLINK_POST_SELECT = `SELECT p.*, c.name AS channel_name, c.kind AS channel_kind, c.platform AS channel_platform
+  FROM backlink_posts p LEFT JOIN backlink_channels c ON c.id = p.channel_id`;
+
+function wpAuthHeader(channel) {
+  const pass = decryptSecret(channel.wp_app_password_encrypted);
+  if (!channel.wp_username || !pass) throw new Error('워드프레스 아이디·응용 프로그램 비밀번호가 없습니다.');
+  return `Basic ${Buffer.from(`${channel.wp_username}:${pass.replace(/\s+/g, '')}`).toString('base64')}`;
+}
+async function wpFetch(channel, pathPart, init = {}) {
+  const base = wordpressApiBase(channel.site_url);
+  if (!base) throw new Error('워드프레스 사이트 주소가 올바르지 않습니다.');
+  await validateSsrfUrl(base);
+  const res = await fetch(`${base}${pathPart}`, { ...init, redirect: 'error', signal: AbortSignal.timeout(30_000), headers: { Authorization: wpAuthHeader(channel), ...(init.headers || {}) } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`워드프레스 응답 오류(HTTP ${res.status}): ${cleanText(data?.message || '', 200) || '알 수 없는 오류'}`);
+  return data;
+}
+async function testBacklinkChannel(channel) {
+  let ok = false; let error = null;
+  try {
+    if (channel.kind !== 'wordpress') throw new Error('수동 채널은 연결 확인이 필요 없어요.');
+    const me = await wpFetch(channel, '/users/me?context=edit');
+    const caps = me?.capabilities || {};
+    if (caps.publish_posts === false) throw new Error('이 계정은 글 발행 권한이 없습니다.');
+    ok = true;
+  } catch (e) { error = cleanText(e?.message || String(e), 300); }
+  await pgPool.query('UPDATE backlink_channels SET last_test_at=now(), last_test_ok=$2, last_test_error=$3 WHERE id=$1', [channel.id, ok, error]);
+  return { ok, error };
+}
+
+/** 글 하나를 Claude로 씁니다. */
+async function generateBacklinkPost(post) {
+  const jr = await pgPool.query('SELECT * FROM backlink_jobs WHERE id=$1', [post.job_id]);
+  const job = jr.rows[0];
+  if (!job) throw new Error('작업을 찾을 수 없습니다.');
+  const ch = post.channel_id ? (await pgPool.query('SELECT name, platform, kind FROM backlink_channels WHERE id=$1', [post.channel_id])).rows[0] : null;
+  const imgs = await pgPool.query('SELECT COUNT(*)::int AS n FROM backlink_images WHERE job_id=$1', [job.id]);
+  const prev = await pgPool.query(`SELECT title FROM backlink_posts WHERE job_id=$1 AND id<>$2 AND title IS NOT NULL ORDER BY created_at`, [job.id, post.id]);
+  const channelName = ch ? `${ch.name}${ch.kind === 'manual' && ch.platform ? ` (${MANUAL_PLATFORMS[ch.platform] || ch.platform})` : ' (워드프레스)'}` : '블로그';
+  const prompt = buildArticlePrompt({ job, keyword: post.keyword, anchor: post.anchor, angle: post.angle, imageCount: imgs.rows[0].n, channelName, previousTitles: prev.rows.map(r => r.title) });
+  const parsed = await callClaudeJson(BACKLINK_SYSTEM, prompt, BACKLINK_SCHEMA);
+  let html = ensureTargetLink(sanitizeArticleHtml(parsed.html), job.target_url, post.anchor);
+  if (job.disclosure) html = `${disclosureHtml(job.brand_name)}\n${html}`;
+  const title = cleanText(parsed.title || post.keyword, 120);
+  const tags = (Array.isArray(parsed.tags) ? parsed.tags : []).map(t => cleanText(t, 30)).filter(Boolean).slice(0, 6);
+  const next = job.require_review ? 'review' : 'scheduled';
+  await pgPool.query(
+    `UPDATE backlink_posts SET title=$2, excerpt=$3, html=$4, tags=$5, status=$6, last_error=NULL, updated_at=now() WHERE id=$1`,
+    [post.id, title, cleanText(parsed.excerpt || '', 200), html, tags, next]
+  );
+}
+
+/** 승인된 글을 워드프레스에 올립니다. 이미지는 미디어로 먼저 올리고 {{IMAGE_n}} 자리에 넣습니다. */
+async function publishBacklinkPostToWordpress(post) {
+  const ch = (await pgPool.query('SELECT * FROM backlink_channels WHERE id=$1', [post.channel_id])).rows[0];
+  if (!ch) throw new Error('채널이 삭제됐습니다.');
+  if (ch.kind !== 'wordpress') throw new Error('워드프레스 채널이 아닙니다.');
+  const job = (await pgPool.query('SELECT brand_name, keywords FROM backlink_jobs WHERE id=$1', [post.job_id])).rows[0];
+  const images = (await pgPool.query('SELECT id, name, mime, data FROM backlink_images WHERE job_id=$1 ORDER BY position', [post.job_id])).rows;
+  const urls = []; let featured = null;
+  for (const img of images) {
+    const ext = img.mime === 'image/png' ? 'png' : img.mime === 'image/webp' ? 'webp' : 'jpg';
+    const fileName = `${crypto.randomBytes(6).toString('hex')}.${ext}`;
+    const media = await wpFetch(ch, '/media', { method: 'POST', headers: { 'Content-Type': img.mime, 'Content-Disposition': `attachment; filename="${fileName}"` }, body: img.data });
+    urls.push(media.source_url || null);
+    if (!featured && media.id) featured = media.id;
+  }
+  const content = fillImagePlaceholders(post.html || '', urls, post.keyword || job?.brand_name || '');
+  const body = { title: post.title, content, excerpt: post.excerpt || '', status: 'publish', ...(featured ? { featured_media: featured } : {}), ...(ch.wp_category_id ? { categories: [ch.wp_category_id] } : {}) };
+  const created = await wpFetch(ch, '/posts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  await pgPool.query(`UPDATE backlink_posts SET status='published', published_at=now(), published_url=$2, remote_id=$3, last_error=NULL, updated_at=now() WHERE id=$1`,
+    [post.id, cleanText(created.link || '', 500) || null, created.id ? String(created.id) : null]);
+}
+
+/** 발행된 글 페이지를 열어 광고주 링크가 있는지 확인합니다(리다이렉트는 3번까지, 매번 내부망 차단 확인). */
+async function checkBacklinkPostLink(post) {
+  const job = (await pgPool.query('SELECT target_url FROM backlink_jobs WHERE id=$1', [post.job_id])).rows[0];
+  let status = 'error'; let error = null;
+  try {
+    let url = post.published_url;
+    let res;
+    for (let i = 0; i < 4; i++) {
+      await validateSsrfUrl(url);
+      res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HowtomLinkCheck/1.0)' } });
+      if (res.status >= 300 && res.status < 400 && res.headers.get('location')) { url = new URL(res.headers.get('location'), url).toString(); continue; }
+      break;
+    }
+    if (!res || !res.ok) throw new Error(`페이지 응답 HTTP ${res?.status ?? '?'}`);
+    const text = (await res.text()).slice(0, 3_000_000);
+    status = pageHasTargetLink(text, job.target_url) ? 'ok' : 'missing';
+  } catch (e) { error = cleanText(e?.message || String(e), 300); }
+  await pgPool.query(`UPDATE backlink_posts SET link_status=$2, link_checked_at=now(), last_error=CASE WHEN $3::text IS NULL THEN last_error ELSE $3 END WHERE id=$1`, [post.id, status, error]);
+  return { status, error };
+}
+
+let backlinkWorkerRunning = false;
+async function runBacklinkWorker() {
+  if (backlinkWorkerRunning || !pgPool) return;
+  backlinkWorkerRunning = true;
+  try {
+    await ensureBacklinkTables();
+    // 멈춘 작업 되살리기(서버 재시작 등): 30분 넘게 작성 중/발행 중이면 다시 시도합니다.
+    await pgPool.query(`UPDATE backlink_posts SET status='queued' WHERE status='generating' AND updated_at < now() - interval '30 minutes'`);
+    await pgPool.query(`UPDATE backlink_posts SET status='scheduled' WHERE status='publishing' AND updated_at < now() - interval '30 minutes'`);
+    // 1) 글 쓰기(한 번에 3개까지)
+    if (ANTHROPIC_API_KEY) {
+      const q = await pgPool.query(
+        `UPDATE backlink_posts SET status='generating', attempts=attempts+1, updated_at=now() WHERE id IN (
+           SELECT p.id FROM backlink_posts p JOIN backlink_jobs j ON j.id=p.job_id
+            WHERE p.status='queued' AND j.status='active' ORDER BY p.scheduled_at NULLS FIRST LIMIT 3 FOR UPDATE OF p SKIP LOCKED)
+         RETURNING *`);
+      for (const post of q.rows) {
+        try { await generateBacklinkPost(post); }
+        catch (e) {
+          const msg = cleanText(e?.message || String(e), 300);
+          await pgPool.query(`UPDATE backlink_posts SET status=CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' END, last_error=$2, updated_at=now() WHERE id=$1`, [post.id, msg]);
+        }
+      }
+    }
+    // 2) 예약 시각이 된 워드프레스 글 발행(한 번에 5개까지)
+    const due = await pgPool.query(
+      `UPDATE backlink_posts SET status='publishing', attempts=attempts+1, updated_at=now() WHERE id IN (
+         SELECT p.id FROM backlink_posts p JOIN backlink_jobs j ON j.id=p.job_id JOIN backlink_channels c ON c.id=p.channel_id
+          WHERE p.status='scheduled' AND p.scheduled_at <= now() AND j.status='active' AND c.kind='wordpress' AND c.enabled
+          ORDER BY p.scheduled_at LIMIT 5 FOR UPDATE OF p SKIP LOCKED)
+       RETURNING *`);
+    for (const post of due.rows) {
+      try { await publishBacklinkPostToWordpress(post); }
+      catch (e) {
+        const msg = cleanText(e?.message || String(e), 300);
+        // 3번까지는 1시간 뒤 다시 시도합니다.
+        await pgPool.query(`UPDATE backlink_posts SET status=CASE WHEN attempts >= 3 THEN 'failed' ELSE 'scheduled' END, scheduled_at=now() + interval '1 hour', last_error=$2, updated_at=now() WHERE id=$1`, [post.id, msg]);
+      }
+    }
+    // 3) 링크 확인: 발행 10분 뒤 첫 확인, 그다음 7일마다(한 번에 20개까지)
+    const checks = await pgPool.query(
+      `SELECT p.* FROM backlink_posts p JOIN backlink_jobs j ON j.id=p.job_id
+        WHERE p.status='published' AND p.published_url IS NOT NULL AND j.status <> 'canceled'
+          AND COALESCE(p.published_at, p.updated_at) < now() - interval '10 minutes'
+          AND (p.link_checked_at IS NULL OR p.link_checked_at < now() - ($1::int * interval '1 day'))
+        ORDER BY p.link_checked_at NULLS FIRST LIMIT 20`, [BACKLINK_RECHECK_DAYS]);
+    for (const post of checks.rows) await checkBacklinkPostLink(post);
+  } catch (error) {
+    console.error('[백링크] 작업자 오류:', error?.message || error);
+  } finally {
+    backlinkWorkerRunning = false;
+  }
+}
+function scheduleBacklinkWorker() {
+  setInterval(() => { void runBacklinkWorker(); }, BACKLINK_WORKER_MINUTES * 60_000);
+  console.log(`[백링크] 작업자 시작 - ${BACKLINK_WORKER_MINUTES}분마다 글 작성·발행·링크 확인을 합니다.`);
+}
+
+/** /api/backlinks/* 처리. 처리했으면 true */
+async function handleBacklinkApi(req, res, pathname) {
+  const requester = req.requester;
+  if (!requester) { sendJson(res, 401, { error: '인증이 필요합니다.' }); return true; }
+  if (requester.isAdvertiserAccount || automationPlanScope(requester).gated) { sendJson(res, 403, { error: '백링크 자동화는 회사 직원만 쓸 수 있어요.' }); return true; }
+  if (!hasPermission(requester, 'content.create')) { sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다. (콘텐츠 제작 권한 필요)' }); return true; }
+  await ensureBacklinkTables();
+  const tenantId = await getCurrentTenantId();
+  const method = req.method;
+  const q = new URL(req.url, 'http://x').searchParams;
+  const send = (status, payload) => { sendJson(res, status, payload); return true; };
+  const canManageChannels = hasPermission(requester, 'settings.manage') || hasPermission(requester, 'automation.manage');
+
+  // ── 채널 ──
+  if (pathname === '/api/backlinks/channels' && method === 'GET') {
+    const r = await pgPool.query('SELECT * FROM backlink_channels WHERE tenant_id=$1 ORDER BY enabled DESC, kind, name', [tenantId]);
+    return send(200, { channels: r.rows.map(backlinkChannelView), canManageChannels, encryptionReady: Boolean(ENCRYPTION_KEY), aiReady: Boolean(ANTHROPIC_API_KEY) });
+  }
+  const readChannelBody = async (cur) => {
+    const body = await readJson(req);
+    const kind = (cur?.kind) || (body.kind === 'wordpress' ? 'wordpress' : body.kind === 'manual' ? 'manual' : null);
+    if (!kind) return { error: '채널 종류를 골라 주세요.' };
+    const name = cleanText(body.name ?? cur?.name ?? '', 60);
+    if (!name) return { error: '채널 이름을 입력해 주세요.' };
+    const siteUrl = body.siteUrl !== undefined ? (normalizeUrl(body.siteUrl) || null) : (cur?.site_url ?? null);
+    if (kind === 'wordpress' && !siteUrl) return { error: '워드프레스 사이트 주소를 입력해 주세요.' };
+    const platform = kind === 'manual' ? (MANUAL_PLATFORMS[body.platform] ? body.platform : (cur?.platform || 'other')) : null;
+    const wpUsername = kind === 'wordpress' ? cleanText(body.wpUsername ?? cur?.wp_username ?? '', 80) || null : null;
+    let wpPass = cur?.wp_app_password_encrypted ?? null;
+    if (kind === 'wordpress' && typeof body.wpAppPassword === 'string' && body.wpAppPassword.trim()) {
+      if (!ENCRYPTION_KEY) return { error: '서버 암호화 키(SECRET_ENCRYPTION_KEY)가 없어 비밀번호를 저장할 수 없어요.' };
+      wpPass = encryptSecret(body.wpAppPassword.trim());
+    }
+    if (kind === 'wordpress' && (!wpUsername || !wpPass)) return { error: '워드프레스 아이디와 응용 프로그램 비밀번호를 입력해 주세요.' };
+    const cat = Number(body.wpCategoryId ?? cur?.wp_category_id);
+    return { value: { kind, name, siteUrl, platform, wpUsername, wpPass, wpCategoryId: Number.isInteger(cat) && cat > 0 ? cat : null,
+      enabled: body.enabled !== undefined ? body.enabled !== false : (cur?.enabled ?? true), notes: cleanText(body.notes ?? cur?.notes ?? '', 300) || null } };
+  };
+  if (pathname === '/api/backlinks/channels' && method === 'POST') {
+    if (!canManageChannels) return send(403, { error: '채널 등록은 설정·자동화 관리 권한이 있어야 해요.' });
+    const parsed = await readChannelBody(null);
+    if (parsed.error) return send(400, { error: parsed.error });
+    const v = parsed.value;
+    const r = await pgPool.query(
+      `INSERT INTO backlink_channels (tenant_id, name, kind, platform, site_url, wp_username, wp_app_password_encrypted, wp_category_id, enabled, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [tenantId, v.name, v.kind, v.platform, v.siteUrl, v.wpUsername, v.wpPass, v.wpCategoryId, v.enabled, v.notes]);
+    let channel = r.rows[0];
+    if (channel.kind === 'wordpress') { await testBacklinkChannel(channel); channel = (await pgPool.query('SELECT * FROM backlink_channels WHERE id=$1', [channel.id])).rows[0]; }
+    return send(200, { channel: backlinkChannelView(channel) });
+  }
+  const chMatch = pathname.match(/^\/api\/backlinks\/channels\/([0-9a-f-]{36})(\/test)?$/i);
+  if (chMatch) {
+    if (!canManageChannels) return send(403, { error: '채널 관리는 설정·자동화 관리 권한이 있어야 해요.' });
+    const cur = (await pgPool.query('SELECT * FROM backlink_channels WHERE id=$1 AND tenant_id=$2', [chMatch[1], tenantId])).rows[0];
+    if (!cur) return send(404, { error: '채널을 찾을 수 없습니다.' });
+    if (chMatch[2] && method === 'POST') return send(200, await testBacklinkChannel(cur));
+    if (!chMatch[2] && method === 'PUT') {
+      const parsed = await readChannelBody(cur);
+      if (parsed.error) return send(400, { error: parsed.error });
+      const v = parsed.value;
+      const r = await pgPool.query(
+        `UPDATE backlink_channels SET name=$2, platform=$3, site_url=$4, wp_username=$5, wp_app_password_encrypted=$6, wp_category_id=$7, enabled=$8, notes=$9, updated_at=now()
+          WHERE id=$1 RETURNING *`, [cur.id, v.name, v.platform, v.siteUrl, v.wpUsername, v.wpPass, v.wpCategoryId, v.enabled, v.notes]);
+      return send(200, { channel: backlinkChannelView(r.rows[0]) });
+    }
+    if (!chMatch[2] && method === 'DELETE') {
+      // 아직 안 올린 글은 취소하고 채널을 지웁니다(올린 글 기록은 남깁니다).
+      await pgPool.query(`UPDATE backlink_posts SET status='canceled', updated_at=now() WHERE channel_id=$1 AND status IN ('queued','review','scheduled','failed')`, [cur.id]);
+      await pgPool.query('DELETE FROM backlink_channels WHERE id=$1', [cur.id]);
+      return send(200, { ok: true });
+    }
+  }
+
+  // ── 작업 ──
+  if (pathname === '/api/backlinks/jobs' && method === 'GET') {
+    const params = [tenantId]; const clauses = ['j.tenant_id=$1'];
+    const advertiserId = cleanText(q.get('advertiserId') || '', 60);
+    if (advertiserId) { params.push(advertiserId); clauses.push(`j.advertiser_id::text=$${params.length}`); }
+    if (!requester.isOwner && requester.advertiserIds) { params.push(requester.advertiserIds); clauses.push(`j.advertiser_id = ANY($${params.length}::uuid[])`); }
+    const r = await pgPool.query(
+      `SELECT j.*, a.name AS advertiser_name,
+              (SELECT COUNT(*)::int FROM backlink_images i WHERE i.job_id=j.id) AS image_count,
+              COALESCE((SELECT json_agg(json_build_object('status', p.status, 'link_status', p.link_status)) FROM backlink_posts p WHERE p.job_id=j.id), '[]') AS posts
+         FROM backlink_jobs j LEFT JOIN advertisers a ON a.id=j.advertiser_id
+        WHERE ${clauses.join(' AND ')} ORDER BY j.created_at DESC LIMIT 100`, params);
+    return send(200, { jobs: r.rows.map(j => ({
+      id: j.id, advertiserId: j.advertiser_id, advertiserName: j.advertiser_name || '', targetUrl: j.target_url, brandName: j.brand_name,
+      keywords: j.keywords, status: j.status, postsPerChannel: j.posts_per_channel, intervalDays: j.interval_days, requireReview: j.require_review,
+      disclosure: j.disclosure, imageCount: j.image_count, createdAt: j.created_at, createdBy: j.created_by, summary: summarizePosts(j.posts || []),
+    })) });
+  }
+  if (pathname === '/api/backlinks/jobs' && method === 'POST') {
+    const body = await readJson(req);
+    const advertiserId = cleanText(body.advertiserId || '', 60);
+    if (!advertiserId) return send(400, { error: '광고주를 골라 주세요.' });
+    if (!canAccessAdvertiser(requester, advertiserId)) return send(403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+    const adv = (await pgPool.query('SELECT name FROM advertisers WHERE id::text=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
+    if (!adv) return send(404, { error: '광고주를 찾을 수 없습니다.' });
+    const parsed = normalizeJobInput(body);
+    if (parsed.error) return send(400, { error: parsed.error });
+    const v = parsed.value;
+    const chans = await pgPool.query('SELECT id, kind FROM backlink_channels WHERE tenant_id=$1 AND enabled AND id = ANY($2::uuid[])', [tenantId, v.channelIds]);
+    if (chans.rows.length !== v.channelIds.length) return send(400, { error: '고른 채널 중 꺼져 있거나 없는 채널이 있어요. 새로고침해 주세요.' });
+    const images = parseImages(body.images);
+    const brandName = v.brandName || adv.name;
+    const client = await pgPool.connect();
+    try {
+      await client.query('BEGIN');
+      const job = (await client.query(
+        `INSERT INTO backlink_jobs (tenant_id, advertiser_id, target_url, brand_name, keywords, notes, posts_per_channel, interval_days, require_review, disclosure, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+        [tenantId, advertiserId, v.targetUrl, brandName, v.keywords, v.notes || null, v.postsPerChannel, v.intervalDays, v.requireReview, v.disclosure, requester.name || requester.email || null])).rows[0];
+      for (const [i, img] of images.entries()) {
+        await client.query('INSERT INTO backlink_images (job_id, position, name, mime, data) VALUES ($1,$2,$3,$4,$5)', [job.id, i, img.name, img.mime, img.bytes]);
+      }
+      const plan = planSchedule({ channelIds: v.channelIds, postsPerChannel: v.postsPerChannel, intervalDays: v.intervalDays });
+      for (const [i, p] of plan.entries()) {
+        const a = pickAngle(i, v.keywords, brandName, v.targetUrl);
+        await client.query(`INSERT INTO backlink_posts (job_id, channel_id, seq, keyword, anchor, angle, scheduled_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [job.id, p.channelId, p.seq, a.keyword, a.anchor, a.angle, p.scheduledAt]);
+      }
+      await client.query('COMMIT');
+      setTimeout(() => { void runBacklinkWorker(); }, 500);
+      return send(200, { jobId: job.id, posts: plan.length, images: images.length, skippedImages: (Array.isArray(body.images) ? body.images.length : 0) - images.length });
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+    finally { client.release(); }
+  }
+  const loadJob = async (id) => {
+    const j = (await pgPool.query('SELECT j.*, a.name AS advertiser_name FROM backlink_jobs j LEFT JOIN advertisers a ON a.id=j.advertiser_id WHERE j.id=$1 AND j.tenant_id=$2', [id, tenantId])).rows[0];
+    if (!j || !canAccessAdvertiser(requester, String(j.advertiser_id))) return null;
+    return j;
+  };
+  const jobMatch = pathname.match(/^\/api\/backlinks\/jobs\/([0-9a-f-]{36})(\/status)?$/i);
+  if (jobMatch) {
+    const job = await loadJob(jobMatch[1]);
+    if (!job) return send(404, { error: '작업을 찾을 수 없습니다.' });
+    if (!jobMatch[2] && method === 'GET') {
+      const posts = await pgPool.query(`${BACKLINK_POST_SELECT} WHERE p.job_id=$1 ORDER BY p.scheduled_at, p.seq`, [job.id]);
+      const images = await pgPool.query('SELECT id, name, mime, position FROM backlink_images WHERE job_id=$1 ORDER BY position', [job.id]);
+      return send(200, {
+        job: { id: job.id, advertiserId: job.advertiser_id, advertiserName: job.advertiser_name || '', targetUrl: job.target_url, brandName: job.brand_name, keywords: job.keywords,
+          notes: job.notes, status: job.status, postsPerChannel: job.posts_per_channel, intervalDays: job.interval_days, requireReview: job.require_review, disclosure: job.disclosure, createdAt: job.created_at, createdBy: job.created_by },
+        images: images.rows.map(i => ({ id: i.id, name: i.name, mime: i.mime, position: i.position })),
+        posts: posts.rows.map(p => backlinkPostView(p, true)),
+      });
+    }
+    if (jobMatch[2] && method === 'POST') {
+      const body = await readJson(req);
+      const status = ['active', 'paused', 'canceled'].includes(body.status) ? body.status : null;
+      if (!status) return send(400, { error: '상태 값이 올바르지 않습니다.' });
+      if (job.status === 'canceled') return send(400, { error: '취소한 작업은 다시 켤 수 없어요.' });
+      await pgPool.query('UPDATE backlink_jobs SET status=$2, updated_at=now() WHERE id=$1', [job.id, status]);
+      if (status === 'canceled') await pgPool.query(`UPDATE backlink_posts SET status='canceled', updated_at=now() WHERE job_id=$1 AND status IN ('queued','review','scheduled','failed')`, [job.id]);
+      return send(200, { ok: true });
+    }
+  }
+  const imgMatch = pathname.match(/^\/api\/backlinks\/images\/([0-9a-f-]{36})$/i);
+  if (imgMatch && method === 'GET') {
+    const r = (await pgPool.query('SELECT i.mime, i.data, j.advertiser_id FROM backlink_images i JOIN backlink_jobs j ON j.id=i.job_id WHERE i.id=$1 AND j.tenant_id=$2', [imgMatch[1], tenantId])).rows[0];
+    if (!r || !canAccessAdvertiser(requester, String(r.advertiser_id))) return send(404, { error: '이미지를 찾을 수 없습니다.' });
+    res.writeHead(200, { 'Content-Type': r.mime, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+    res.end(r.data);
+    return true;
+  }
+
+  // ── 글 ──
+  const postMatch = pathname.match(/^\/api\/backlinks\/posts\/([0-9a-f-]{36})(?:\/(approve|regenerate|publish-now|manual-published|check-link|cancel))?$/i);
+  if (postMatch) {
+    const post = (await pgPool.query(`${BACKLINK_POST_SELECT} WHERE p.id=$1`, [postMatch[1]])).rows[0];
+    const job = post ? await loadJob(post.job_id) : null;
+    if (!post || !job) return send(404, { error: '글을 찾을 수 없습니다.' });
+    const action = postMatch[2] || '';
+    const body = method === 'GET' ? {} : await readJson(req);
+    const reload = async () => backlinkPostView((await pgPool.query(`${BACKLINK_POST_SELECT} WHERE p.id=$1`, [post.id])).rows[0], true);
+    const editable = ['review', 'scheduled', 'failed'].includes(post.status);
+    if (!action && method === 'PUT') {
+      if (!editable) return send(400, { error: '지금 상태에서는 글을 고칠 수 없어요.' });
+      const title = cleanText(body.title ?? post.title ?? '', 120);
+      if (!title) return send(400, { error: '제목을 입력해 주세요.' });
+      const html = sanitizeArticleHtml(body.html ?? post.html ?? '');
+      if (countTargetLinks(html, job.target_url) < 1) return send(400, { error: '본문에 광고주 링크가 없어요. 링크를 1개 넣어 주세요.' });
+      await pgPool.query('UPDATE backlink_posts SET title=$2, html=$3, updated_at=now() WHERE id=$1', [post.id, title, html]);
+      return send(200, { post: await reload() });
+    }
+    if (action === 'approve' && method === 'POST') {
+      if (post.status !== 'review' && post.status !== 'failed') return send(400, { error: '검토 필요·실패 상태의 글만 승인할 수 있어요.' });
+      if (!post.html) return send(400, { error: '아직 글이 없어요. 다시 쓰기를 눌러 주세요.' });
+      await pgPool.query(`UPDATE backlink_posts SET status='scheduled', attempts=0, last_error=NULL, scheduled_at=GREATEST(COALESCE(scheduled_at, now()), now()), updated_at=now() WHERE id=$1`, [post.id]);
+      return send(200, { post: await reload() });
+    }
+    if (action === 'regenerate' && method === 'POST') {
+      if (!['review', 'scheduled', 'failed'].includes(post.status)) return send(400, { error: '지금 상태에서는 다시 쓸 수 없어요.' });
+      await pgPool.query(`UPDATE backlink_posts SET status='queued', attempts=0, last_error=NULL, updated_at=now() WHERE id=$1`, [post.id]);
+      setTimeout(() => { void runBacklinkWorker(); }, 300);
+      return send(200, { post: await reload() });
+    }
+    if (action === 'publish-now' && method === 'POST') {
+      if (post.channel_kind !== 'wordpress') return send(400, { error: '수동 채널은 직접 올린 뒤 주소를 입력해 주세요.' });
+      if (post.status !== 'scheduled' && post.status !== 'review' && post.status !== 'failed') return send(400, { error: '지금 상태에서는 발행할 수 없어요.' });
+      if (!post.html) return send(400, { error: '아직 글이 없어요.' });
+      await pgPool.query(`UPDATE backlink_posts SET status='publishing', attempts=attempts+1, updated_at=now() WHERE id=$1`, [post.id]);
+      try { await publishBacklinkPostToWordpress(post); }
+      catch (e) {
+        const msg = cleanText(e?.message || String(e), 300);
+        await pgPool.query(`UPDATE backlink_posts SET status='failed', last_error=$2, updated_at=now() WHERE id=$1`, [post.id, msg]);
+        return send(502, { error: msg });
+      }
+      return send(200, { post: await reload() });
+    }
+    if (action === 'manual-published' && method === 'POST') {
+      const url = normalizeUrl(body.url);
+      if (!url) return send(400, { error: '올린 글의 주소를 정확히 입력해 주세요.' });
+      if (!['review', 'scheduled', 'failed', 'published'].includes(post.status)) return send(400, { error: '지금 상태에서는 주소를 입력할 수 없어요.' });
+      await pgPool.query(`UPDATE backlink_posts SET status='published', published_url=$2, published_at=COALESCE(published_at, now()), link_status=NULL, link_checked_at=NULL, last_error=NULL, updated_at=now() WHERE id=$1`, [post.id, url]);
+      return send(200, { post: await reload() });
+    }
+    if (action === 'check-link' && method === 'POST') {
+      if (!post.published_url) return send(400, { error: '발행 주소가 없어요.' });
+      await checkBacklinkPostLink(post);
+      return send(200, { post: await reload() });
+    }
+    if (action === 'cancel' && method === 'POST') {
+      if (!['queued', 'review', 'scheduled', 'failed'].includes(post.status)) return send(400, { error: '지금 상태에서는 취소할 수 없어요.' });
+      await pgPool.query(`UPDATE backlink_posts SET status='canceled', updated_at=now() WHERE id=$1`, [post.id]);
+      return send(200, { post: await reload() });
+    }
+  }
+  return send(404, { error: '없는 주소입니다.' });
+}
+
 /** 이 계정이 부정클릭차단을 쓸 수 있는지(광고주 계정·광고주 1곳 팀원은 구독 확인, 내부 직원은 항상) */
 async function clickGuardPlanStatus(requester) {
   const { gated, advertiserId } = automationPlanScope(requester);
@@ -10891,6 +11313,7 @@ if (pgPool) scheduleAutomationRules();
 if (pgPool) scheduleNaverBizmoneyCheck();
 if (pgPool) scheduleMetaLeadSheetSync();
 if (pgPool) scheduleClickGuard();
+if (pgPool) scheduleBacklinkWorker();
 
 http.createServer(async (req,res)=>{
   let pathname;

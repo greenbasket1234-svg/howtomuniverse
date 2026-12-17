@@ -1105,3 +1105,82 @@ CREATE TABLE IF NOT EXISTS kakao_moment_auth (
 -- KPI(매출성장 ROAS) 매출 기준: media = 매체 전환 매출(기본), store = 자사몰 매출 ÷ 전체 광고비
 -- 자사몰만 운영하는 광고주(예: 땡큐파머스)는 store로 둡니다. 자사몰 매출은 시트 데일리 보고 입력값·GA4·보고 시트에서 읽습니다.
 ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS kpi_revenue_basis TEXT NOT NULL DEFAULT 'media';
+
+-- ────────────────────────────────────────────────────────────
+-- 소규모 백링크 자동화 (2026-12-18, lib/backlinks.mjs). 우리 소유 채널(워드프레스 자동 발행·수동 채널)에
+-- 광고주 링크가 든 AI 글을 며칠 간격으로 나눠 올리고, 링크가 살아 있는지 확인합니다. 회사 직원 전용.
+-- ────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS backlink_channels (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,                 -- wordpress(자동 발행) | manual(직접 올리고 주소 입력)
+  platform TEXT,                      -- manual: naver_blog | tistory | blogger | other
+  site_url TEXT,
+  wp_username TEXT,
+  wp_app_password_encrypted TEXT,     -- 워드프레스 '응용 프로그램 비밀번호'(암호화 저장)
+  wp_category_id INTEGER,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  notes TEXT,
+  last_test_at TIMESTAMPTZ,
+  last_test_ok BOOLEAN,
+  last_test_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_backlink_channels_tenant ON backlink_channels(tenant_id);
+CREATE TABLE IF NOT EXISTS backlink_jobs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  target_url TEXT NOT NULL,
+  brand_name TEXT,
+  keywords TEXT[] NOT NULL DEFAULT '{}',
+  notes TEXT,
+  posts_per_channel INTEGER NOT NULL DEFAULT 1,
+  interval_days INTEGER NOT NULL DEFAULT 3,
+  require_review BOOLEAN NOT NULL DEFAULT true,
+  disclosure BOOLEAN NOT NULL DEFAULT true,
+  status TEXT NOT NULL DEFAULT 'active', -- active | paused | canceled
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_backlink_jobs_adv ON backlink_jobs(tenant_id, advertiser_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS backlink_images (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id UUID NOT NULL REFERENCES backlink_jobs(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  name TEXT,
+  mime TEXT NOT NULL,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_backlink_images_job ON backlink_images(job_id, position);
+CREATE TABLE IF NOT EXISTS backlink_posts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id UUID NOT NULL REFERENCES backlink_jobs(id) ON DELETE CASCADE,
+  channel_id UUID REFERENCES backlink_channels(id) ON DELETE SET NULL,
+  seq INTEGER NOT NULL DEFAULT 0,
+  keyword TEXT,
+  anchor TEXT,
+  angle TEXT,
+  title TEXT,
+  excerpt TEXT,
+  html TEXT,
+  tags TEXT[] NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'queued', -- queued | generating | review | scheduled | publishing | published | failed | canceled
+  scheduled_at TIMESTAMPTZ,
+  published_at TIMESTAMPTZ,
+  published_url TEXT,
+  remote_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  link_status TEXT,                     -- ok | missing | error
+  link_checked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_backlink_posts_job ON backlink_posts(job_id, scheduled_at);
+CREATE INDEX IF NOT EXISTS idx_backlink_posts_status ON backlink_posts(status, scheduled_at);
+-- 백링크 자동화 끝

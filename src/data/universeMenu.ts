@@ -158,6 +158,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       ] },
       // 부정클릭차단(2026-12-16): 네이버 검색광고·구글 광고의 의심 IP 자동 차단. 광고주 계정은 '부정클릭차단' 구독이 있어야 씁니다.
       { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'approval', brandIcons: ['naver', 'google'] },
+      // 백링크 자동화(2026-12-18): 우리 소유 채널에 광고주 링크가 든 AI 글을 나눠 올립니다. 회사 직원 전용(서버도 막습니다).
+      { key: 'backlinks', label: '백링크 자동화', path: '/backlinks', icon: 'link' },
       // 광고 제작·영상 대본·문서 작성·블로그·제작물 보관함은 모두 콘텐츠 제작소(별도 서비스) 안에 있습니다.
       { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: CONTENT_STUDIO_URL, icon: 'palette', external: true },
     ],
