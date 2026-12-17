@@ -4304,6 +4304,9 @@ async function handleAuth(req, res, pathname) {
 
 
 function readJson(req) {
+  // 스케줄러 내부 호출(callApiInternally)은 본문을 미리 넣어 둡니다. 이벤트로만 넘기면 핸들러가 readJson 전에
+  // await를 거칠 때 data/end가 먼저 지나가 버려 요청이 영원히 멈춥니다(2026-12-17 30분 자동 갱신에서 발견).
+  if (req.internalBody !== undefined) return Promise.resolve(req.internalBody);
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
@@ -9669,6 +9672,7 @@ async function callApiInternally(method, pathname, bodyObj) {
   req.method = method;
   req.url = pathname;
   req.headers = { authorization: `Bearer ${internalToken}`, 'content-type': 'application/json' };
+  req.internalBody = bodyObj || {};
   process.nextTick(() => { req.emit('data', Buffer.from(JSON.stringify(bodyObj || {}))); req.emit('end'); });
 
   let statusCode = 0; let responseBody = null;
