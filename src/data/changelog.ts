@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-17-mobile-header-buttons',
+    date: '2026-12-17',
+    time: '22:00',
+    type: '개선',
+    area: '전체 화면',
+    title: '스마트폰에서 제목 옆 버튼을 같은 폭 2열로 정리하고 상단 검색이 화면 밖으로 나가지 않게 함',
+    details: [
+      '제목 옆 버튼 묶음(예: 보고서 관리의 CSV·엑셀·PDF 버튼)이 오른쪽에 들쭉날쭉 쌓이지 않고 같은 폭 2열로 놓여요. 보라색 주요 버튼이 맨 앞에 와요.',
+      '상단 메뉴 검색 칸이 화면 오른쪽 밖으로 나가지 않게 했고, 휴대폰에서 의미 없는 Ctrl K 표시는 숨겼어요.',
+      '하위 메뉴 탭이 한 줄에 다 안 들어가면 지금 탭이 보이게 맞추고, 옆에 탭이 더 있으면 끝을 흐리게 보여줘요.',
+      'PC 화면은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-17-mobile-all-screens',
     date: '2026-12-17',
     time: '21:40',

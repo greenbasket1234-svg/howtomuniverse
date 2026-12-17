@@ -122,4 +122,33 @@
   .hx-shell .page-content .universal-table-filter-bar select:disabled{display:none}
   .hx-shell .page-content .universal-table-filter-bar .universal-table-reset{flex:0 0 auto;height:36px}
   .hx-shell .page-content .universal-table-filter-bar .universal-table-count{flex:1 1 100%;width:auto;margin:0;font-size:12px}
+
+  /* ---------- 5) 제목 옆 버튼 묶음: 같은 폭 2열, 주요 버튼(보라)이 맨 앞 ---------- */
+  .hx-shell .page-header-top>:last-child:not(:first-child):has(>:nth-child(2)){
+    display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;margin:0;justify-content:stretch
+  }
+  .hx-shell .page-header-top>:last-child:not(:first-child):has(>:nth-child(2))>*{width:100%;min-width:0;margin:0;box-sizing:border-box}
+  .hx-shell .page-header-top>:last-child:not(:first-child):has(>:nth-child(2))>:is(.btn,button,a){
+    display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:8px 10px;font-size:13.5px;white-space:normal;text-align:center;line-height:1.25
+  }
+  /* 버튼이 아닌 것(검색칸, 안내 문구 등)은 한 줄 전체를 씁니다. */
+  .hx-shell .page-header-top>:last-child:not(:first-child):has(>:nth-child(2))>:not(.btn):not(button):not(a){grid-column:1/-1}
+  .hx-shell .page-header-top>:last-child:not(:first-child)>:is(.btn.primary,.btn-primary,.primary-btn){order:-1}
+  /* 개수가 홀수면 마지막 버튼은 한 줄을 다 써서 빈칸이 생기지 않게 */
+  .hx-shell .page-header-top>:last-child:not(:first-child):has(>:nth-child(2))>:last-child:nth-child(odd):not(.primary):not(.btn-primary):not(.primary-btn){grid-column:1/-1}
+
+  /* ---------- 6) 상단 바: 메뉴 검색이 화면 밖으로 나가지 않게, Ctrl K 표시는 숨김 ---------- */
+  .hx-topbar{padding:10px 14px;gap:10px}
+  .hx-topbar-actions{gap:8px}
+  .hx-topbar-actions>*{min-width:0;max-width:100%}
+  .hx-search{flex:1 1 100%;width:100%;min-width:0}
+  .hx-search kbd{display:none}
+  .hx-topbar .global-advertiser-search,.hx-topbar .global-advertiser-select{min-width:0}
+
+  /* ---------- 7) 하위 메뉴 탭: 조금 촘촘하게, 옆에 더 있으면 끝을 흐리게 ---------- */
+  .hx-shell .page-content .section-tabs{gap:0}
+  .hx-shell .page-content .section-tabs a{padding:10px 10px;font-size:14px}
+  .hx-shell .page-content .section-tabs.has-more-right{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent)}
+  .hx-shell .page-content .section-tabs.has-more-left{-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent)}
+  .hx-shell .page-content .section-tabs.has-more-left.has-more-right{-webkit-mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent)}
 }
