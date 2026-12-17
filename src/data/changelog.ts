@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-17-mobile-kpi-filters',
+    date: '2026-12-17',
+    time: '23:00',
+    type: '개선',
+    area: '광고 관리 > KPI·예산',
+    title: '스마트폰에서 KPI 관리·브랜드 예산의 정렬·필터 줄을 정리함',
+    details: [
+      '정렬과 오름차순/내림차순이 한 줄에 나란히 놓이고, 글자가 한 자씩 꺾이지 않아요.',
+      '달성률(%) 최소~최대 칸은 따로 한 줄을 쓰고, 전체·KPI별(브랜드 예산은 유형별까지) 버튼은 같은 폭으로 한 줄에 놓여요.',
+      '제목 옆에 버튼이 하나뿐이면(예: 새 목표 추가) 한 줄 전체 폭으로 나와요.',
+      'PC 화면은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-17-mobile-report-view',
     date: '2026-12-17',
     time: '22:05',

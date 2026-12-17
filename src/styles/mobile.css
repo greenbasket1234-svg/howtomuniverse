@@ -164,4 +164,20 @@
   .hx-shell .page-content .daily-report-period-save-row{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0 0 14px;padding:12px}
   .hx-shell .page-content .daily-report-period-save-row span{margin:0;font-size:13px;line-height:1.45}
   .hx-shell .page-content .daily-report-period-save-row>:is(.btn,button){width:100%;min-height:52px;box-sizing:border-box;white-space:normal}
+
+  /* 제목 옆에 버튼이 하나뿐이면(안내 문구만 같이 있을 때) 한 줄 전체를 씁니다. */
+  .hx-shell .page-header-top>:last-child:not(:first-child):has(>:nth-child(2)):not(:has(>:is(.btn,button,a)~:is(.btn,button,a)))>:is(.btn,button,a){grid-column:1/-1}
+
+  /* ---------- 9) 정렬·필터 줄(KPI 관리, 브랜드 예산): 이름표가 글자 단위로 꺾이지 않게 ---------- */
+  .hx-shell .page-content :is(.kpi-range-toolbar,.brand-budget-toolbar){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+  .hx-shell .page-content :is(.kpi-range-toolbar,.brand-budget-toolbar)>*{min-width:0;margin:0!important}
+  .hx-shell .page-content :is(.kpi-range-toolbar,.brand-budget-toolbar)>:not(.toolbar-sort-field):not(.toolbar-sort-field+button){grid-column:1/-1}
+  .hx-shell .page-content .kpi-range-toolbar>.kpi-range-group:empty{display:none}
+  .hx-shell .page-content .toolbar-sort-field{white-space:nowrap}
+  .hx-shell .page-content .toolbar-sort-field select{flex:1 1 auto;min-width:0;height:38px}
+  .hx-shell .page-content .toolbar-sort-field+button{white-space:nowrap;height:38px}
+  .hx-shell .page-content .kpi-achievement-filter{white-space:nowrap;flex-wrap:nowrap}
+  .hx-shell .page-content .kpi-achievement-filter input{flex:1 1 0;min-width:0;width:auto!important;height:36px;box-sizing:border-box}
+  .hx-shell .page-content .kpi-achievement-filter button{flex:0 0 auto}
+  .hx-shell .page-content .toolbar-chip-group>button{flex:1 1 0;white-space:nowrap;min-height:36px}
 }

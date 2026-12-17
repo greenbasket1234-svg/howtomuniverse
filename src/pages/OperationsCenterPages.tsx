@@ -572,18 +572,18 @@ export function KpiGoalsPage(){
           <button key={option.key} className={`kpi-range-button ${range===option.key?'active':''}`} onClick={()=>setRange(option.key)}>{option.label}</button>
         ))}
       </div>
-      <label style={{display:'flex',alignItems:'center',gap:6,fontSize:12.5,color:'#64748b',marginLeft:'auto'}}>정렬
+      <label className="toolbar-sort-field" style={{display:'flex',alignItems:'center',gap:6,fontSize:12.5,color:'#64748b',marginLeft:'auto'}}>정렬
         <select value={sortKey} onChange={e=>setSortKey(e.target.value as SortKey)}><option value="name">광고주명</option><option value="achievement">달성률</option><option value="target">목표값</option></select>
       </label>
       <button type="button" className="btn secondary sm" onClick={()=>setSortDir(sortDir==='asc'?'desc':'asc')}>{sortDir==='asc'?'오름차순':'내림차순'}</button>
-      <span style={{display:'flex',alignItems:'center',gap:5,fontSize:12.5,color:'#64748b'}}>
+      <span className="kpi-achievement-filter" style={{display:'flex',alignItems:'center',gap:5,fontSize:12.5,color:'#64748b'}}>
         달성률(%):
         <input type="number" placeholder="최소" value={achievementMin} onChange={e=>setAchievementMin(e.target.value)} style={{width:66,padding:'3px 6px',border:'1px solid #e2e8f0',borderRadius:5,fontSize:12}}/>
         ~
         <input type="number" placeholder="최대" value={achievementMax} onChange={e=>setAchievementMax(e.target.value)} style={{width:66,padding:'3px 6px',border:'1px solid #e2e8f0',borderRadius:5,fontSize:12}}/>
         {(achievementMin||achievementMax) && <button type="button" className="btn sm secondary" onClick={()=>{setAchievementMin('');setAchievementMax('')}}>해제</button>}
       </span>
-      <div style={{display:'flex',gap:4}}>
+      <div className="toolbar-chip-group" style={{display:'flex',gap:4}}>
         {([['none','전체'],['kpi','KPI별']] as const).map(([key,label])=>(
           <button key={key} className={`btn sm ${groupBy===key?'primary':'secondary'}`} onClick={()=>setGroupBy(key)}>{label}</button>
         ))}

@@ -84,12 +84,12 @@ export function BrandsBudgetPage(){
 
  return <><PageHeader title="브랜드 예산" description="사업 유형별 목표 KPI와 월 예산, 소진률을 관리합니다." action={<button className="btn primary" onClick={()=>alert('광고계정 연동에서 광고주를 먼저 등록하세요.')}><Plus size={15}/> 브랜드 추가</button>}/>
  <div className="brand-budget-toolbar"><div className="account-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="브랜드 이름 검색"/></div><span>등록 브랜드 {rows.length}개</span>
-   <div style={{display:'flex',gap:6,marginLeft:'auto'}}>
+   <div className="toolbar-chip-group" style={{display:'flex',gap:6,marginLeft:'auto'}}>
      {([['none','전체'],['type','유형별'],['kpi','KPI별']] as const).map(([key,label])=>(
        <button key={key} className={`btn sm ${groupBy===key?'primary':'secondary'}`} onClick={()=>setGroupBy(key)}>{label}</button>
      ))}
    </div>
-   <label style={{display:'flex',alignItems:'center',gap:6,fontSize:12.5,color:'#64748b'}}>정렬
+   <label className="toolbar-sort-field" style={{display:'flex',alignItems:'center',gap:6,fontSize:12.5,color:'#64748b'}}>정렬
      <select value={sortKey} onChange={e=>setSortKey(e.target.value as SortKey)}><option value="name">브랜드명</option><option value="budget">월 예산</option><option value="spend">소진액</option><option value="rate">소진율</option></select>
    </label>
    <button type="button" className="btn secondary sm" onClick={()=>setSortDir(sortDir==='asc'?'desc':'asc')}>{sortDir==='asc'?'오름차순':'내림차순'}</button>
