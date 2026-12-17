@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-17-mobile-report-view',
+    date: '2026-12-17',
+    time: '22:05',
+    type: '개선',
+    area: '성과 보기 > 보고서',
+    title: '스마트폰에서 보고서 보기의 보고서 종류·기준일·기간 단위 저장 버튼을 정리함',
+    details: [
+      '일일·주간·월간 보고서 버튼이 한 글자씩 세로로 쌓이지 않고 같은 폭으로 가로에 놓여요.',
+      '저장 기준일은 이름 아래에 날짜 칸이 넓게 나와요.',
+      '일별·주별·월별 생성 저장 버튼이 같은 폭으로 한 줄씩 놓이고, 기본 데이터 복원 버튼은 제목 아래 한 줄로 나와요.',
+      '수당·수수료 정산의 기간 버튼도 같은 방식으로 정리돼요. PC 화면은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-17-meta-multi-accounts',
     date: '2026-12-17',
     time: '22:30',
