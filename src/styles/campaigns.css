@@ -231,3 +231,43 @@
 .cm-sheet-note{margin:6px 0 0;font-size:12px;line-height:1.5;color:#8a93a5}
 .cm-sheet-actions{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:14px}
 .cm-sheet-actions .btn{height:46px}
+
+/* 캠페인 만들기 · 네이버 파워링크 (NaverCampaignCreateModal) */
+.modal-card.ncc-modal{width:min(640px,100%)}
+.ncc-modal .modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.ncc-lead{margin:6px 0 0;font-size:13px;line-height:1.5}
+.ncc-form,.ncc-preview,.ncc-result{display:grid;gap:12px;margin-top:14px}
+.ncc-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ncc-field{display:grid;gap:6px;min-width:0}
+.ncc-field>span{font-size:13px;font-weight:650;color:#334155}
+.ncc-field>span small{font-weight:500;color:#94a3b8;margin-left:4px}
+.ncc-field input,.ncc-field select,.ncc-field textarea{width:100%;min-width:0;box-sizing:border-box;border:1px solid #dfe4ec;border-radius:8px;padding:9px 11px;font:inherit;font-size:14px;background:#fff;color:#0f172a}
+.ncc-field textarea{resize:vertical;line-height:1.5}
+.ncc-hint{font-size:12px;color:#64748b;line-height:1.45}
+.ncc-seg.cm-seg{grid-template-columns:repeat(3,1fr)}
+.ncc-seg.cm-seg button{height:auto;min-height:40px;padding:6px 8px;font-size:13px;line-height:1.3}
+.ncc-banner{margin:0;padding:10px 12px;border-radius:8px;font-size:13px;line-height:1.5;font-weight:600}
+.ncc-banner.is-off{background:#f1f5f9;color:#334155}
+.ncc-banner.is-ok{background:#ecfdf5;color:#047857}
+.ncc-banner.is-warn{background:#fffbeb;color:#b45309}
+.ncc-summary{display:grid;grid-template-columns:72px 1fr;gap:8px 12px;margin:0;font-size:13px;line-height:1.5}
+.ncc-summary dt{color:#64748b;font-weight:600}
+.ncc-summary dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.ncc-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.ncc-chips span{padding:2px 8px;border-radius:999px;background:#f1f5f9;font-size:12px;color:#475569}
+.ncc-warnings,.ncc-errors,.ncc-steps{margin:0;padding-left:18px;display:grid;gap:4px;font-size:13px;line-height:1.5}
+.ncc-warnings{color:#64748b}
+.ncc-errors,.ncc-error{color:#b91c1c}
+.ncc-error{margin:0;font-size:13px}
+.ncc-steps li.is-ok{color:#047857}
+.ncc-steps li.is-fail{color:#b91c1c}
+.ncc-details{font-size:13px}
+.ncc-details ul{margin:6px 0 0;padding-left:18px;max-height:180px;overflow:auto}
+@media (max-width:700px){
+  .modal-card.ncc-modal{padding:16px}
+  .ncc-grid{grid-template-columns:1fr}
+  .ncc-field input,.ncc-field select,.ncc-field textarea{font-size:16px}
+  .ncc-summary{grid-template-columns:1fr;gap:2px}
+  .ncc-summary dd{margin-bottom:8px}
+  .ncc-modal .modal-actions .btn{flex:1}
+}

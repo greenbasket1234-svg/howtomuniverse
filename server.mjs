@@ -29,6 +29,7 @@ import { TODAY_SYNC_MINUTES, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRe
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
+import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
 // 안전장치를 둡니다. 개별 요청 핸들러에서 이미 잡히지 않은 예외만 여기서 잡습니다.
@@ -3829,6 +3830,79 @@ function denyUnlessPermitted(res, user, key) {
   if (hasPermission(user, key)) return false;
   sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다.' });
   return true;
+}
+
+/* ========================================================================
+   네이버 파워링크 캠페인 만들기 (캠페인 관리 > 캠페인 만들기)
+   -----------------------------------------------------------------------
+   회사 직원만 씁니다(광고주 계정·광고주 한 곳만 보는 팀원 계정은 막습니다 - 자동화 유료 기준과 같은 판단).
+   새로 만드는 것 중 가장 위 단계는 항상 OFF로 만듭니다(lib/naverCampaignCreate.mjs).
+   ======================================================================== */
+const NAVER_CREATE_STAFF_ONLY = '캠페인 만들기는 회사 직원 계정만 쓸 수 있어요.';
+const naverCreateRunning = new Set(); // 광고주별 동시 실행 막기(두 번 눌러 두 번 만들어지는 것 방지)
+
+/** 네이버 생성 요청: 처리되지 않은 게 확실한 요청 수 초과(429·11001)만 다시 보냅니다. 5xx·시간 초과는 다시 보내지 않습니다. */
+async function naverCreateRequest(method, uri, params, credentials, body, attempt = 1) {
+  try {
+    return await naverApiRequestOnce(method, uri, params, credentials, body);
+  } catch (error) {
+    const limited = error.httpStatus === 429 || error.naverCode === 11001;
+    if (limited && attempt < 4) {
+      await new Promise(r => setTimeout(r, 1500 * attempt + Math.floor(Math.random() * 300)));
+      return naverCreateRequest(method, uri, params, credentials, body, attempt + 1);
+    }
+    throw error;
+  }
+}
+
+async function naverCreateAccess(requester, requestedAdvertiserId) {
+  if (!requester) return { status: 401, error: '인증이 필요합니다.' };
+  if (requester.isAdvertiserAccount || automationPlanScope(requester).gated) return { status: 403, error: NAVER_CREATE_STAFF_ONLY };
+  if (!hasPermission(requester, 'campaign.edit')) return { status: 403, error: '이 작업을 수행할 권한이 없습니다.' };
+  if (!pgPool) return { status: 503, error: 'DB가 연결되지 않았습니다.' };
+  const advertiserId = requestedAdvertiserId ? await resolveCampaignAdvertiserId(requester, requestedAdvertiserId, 'naver') : null;
+  if (!advertiserId) return { status: 403, error: CAMPAIGN_ACCESS_DENIED };
+  const tenantId = await getCurrentTenantId();
+  const account = await pgGetMediaAccountForSync(tenantId, advertiserId, 'naver');
+  if (!account || account.status !== 'connected' || !account.api_key) return { status: 400, error: '이 광고주에 네이버 검색광고 계정이 연결되어 있지 않아요. 광고계정 연동에서 먼저 연결해 주세요.' };
+  return { advertiserId, tenantId, credentials: { customerId: account.account_id, apiKey: account.api_key, secretKey: account.secret_key } };
+}
+
+const notDeleted = x => x && !x.delFlag && x.status !== 'DELETED';
+async function naverCreateLoad(credentials, { campaignId = '', adgroupId = '' } = {}) {
+  const [channelRows, campaignRows] = await Promise.all([
+    naverApiRequest('GET', '/ncc/channels', { channelTp: 'SITE' }, credentials),
+    naverApiRequest('GET', '/ncc/campaigns', {}, credentials),
+  ]);
+  const channels = (Array.isArray(channelRows) ? channelRows : []).filter(c => notDeleted(c) && (!c.channelTp || c.channelTp === 'SITE'))
+    .map(c => ({ id: c.nccBusinessChannelId, name: c.name || c.channelKey || '', url: c.channelKey || '', inspect: c.pcInspectStatus || c.mobileInspectStatus || '' }));
+  const campaigns = (Array.isArray(campaignRows) ? campaignRows : []).filter(c => notDeleted(c) && c.campaignTp === 'WEB_SITE')
+    .map(c => ({ id: c.nccCampaignId, name: c.name || '', on: c.userLock !== true }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  let adgroups = [];
+  if (campaignId && campaigns.some(c => c.id === campaignId)) {
+    const rows = await naverApiRequest('GET', '/ncc/adgroups', { nccCampaignId: campaignId }, credentials);
+    adgroups = (Array.isArray(rows) ? rows : []).filter(notDeleted)
+      .map(g => ({ id: g.nccAdgroupId, name: g.name || '', on: g.userLock !== true, campaignId, bidAmt: Number(g.bidAmt || 0), channelId: g.pcChannelId || g.mobileChannelId || '' }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }
+  let existingKeywords = [];
+  if (adgroupId && adgroups.some(g => g.id === adgroupId)) {
+    const rows = await naverApiRequest('GET', '/ncc/keywords', { nccAdgroupId: adgroupId }, credentials);
+    existingKeywords = (Array.isArray(rows) ? rows : []).filter(notDeleted).map(k => k.keyword).filter(Boolean);
+  }
+  return { channels, campaigns, adgroups, existingKeywords };
+}
+
+function naverCreateInput(body) {
+  const input = body && typeof body.input === 'object' && body.input ? body.input : {};
+  const pick = (k, max = 20000) => (typeof input[k] === 'string' || typeof input[k] === 'number') ? String(input[k]).slice(0, max) : '';
+  return {
+    mode: pick('mode', 40), campaignName: pick('campaignName', 200), dailyBudget: pick('dailyBudget', 30), campaignId: pick('campaignId', 120),
+    adgroupName: pick('adgroupName', 200), groupBid: pick('groupBid', 30), channelId: pick('channelId', 120), adgroupId: pick('adgroupId', 120),
+    keywords: pick('keywords', 60000), adType: pick('adType', 10), landingUrl: pick('landingUrl', 1000),
+    headline: pick('headline', 200), description: pick('description', 400), headlines: pick('headlines', 4000), descriptions: pick('descriptions', 4000),
+  };
 }
 
 /* ========================================================================
@@ -9367,6 +9441,72 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       }
     }
 
+
+
+    // ── 네이버 파워링크 캠페인 만들기: 고를 값(사이트·캠페인·그룹) 불러오기 ─────────────
+    if (req.method === 'GET' && pathname === '/api/campaigns/create/naver/options') {
+      const q = new URL(req.url, 'http://x').searchParams;
+      const access = await naverCreateAccess(req.requester, cleanText(q.get('advertiserId') || '', 120));
+      if (access.error) return sendJson(res, access.status, { error: access.error });
+      try {
+        const data = await naverCreateLoad(access.credentials, { campaignId: cleanText(q.get('campaignId') || '', 120) });
+        return sendJson(res, 200, { advertiserId: access.advertiserId, channels: data.channels, campaigns: data.campaigns, adgroups: data.adgroups });
+      } catch (error) {
+        return sendJson(res, 502, { error: `네이버에서 목록을 불러오지 못했어요: ${error?.message || error}` });
+      }
+    }
+
+    // ── 미리보기: 검사만 하고 네이버에는 아무것도 만들지 않습니다 ─────────────
+    if (req.method === 'POST' && (pathname === '/api/campaigns/create/naver/preview' || pathname === '/api/campaigns/create/naver')) {
+      const body = await readJson(req);
+      const access = await naverCreateAccess(req.requester, cleanText(body.advertiserId || '', 120));
+      if (access.error) return sendJson(res, access.status, { error: access.error });
+      const input = naverCreateInput(body);
+      let context;
+      try {
+        context = await naverCreateLoad(access.credentials, { campaignId: input.mode === 'new-campaign' ? '' : input.campaignId, adgroupId: input.mode === 'add-to-adgroup' ? input.adgroupId : '' });
+      } catch (error) {
+        return sendJson(res, 502, { error: `네이버에서 계정 정보를 불러오지 못했어요: ${error?.message || error}` });
+      }
+      const { plan, errors, warnings } = normalizeNaverCreatePlan(input, context);
+      if (pathname.endsWith('/preview')) {
+        return sendJson(res, 200, { ok: !!plan, errors, warnings, summary: plan ? planSummary(plan) : null, planHash: plan ? planHash(plan) : null });
+      }
+      // ── 실제로 만들기: 미리보기에서 본 내용과 같을 때만 ──
+      if (!plan) return sendJson(res, 400, { error: errors[0] || '입력 내용을 확인해 주세요.', errors });
+      if (body.confirm !== true || String(body.planHash || '') !== planHash(plan)) {
+        return sendJson(res, 409, { error: '미리보기 뒤에 내용이나 네이버 계정 상태가 바뀌었어요. 미리보기를 다시 확인해 주세요.' });
+      }
+      const lockKey = `${access.tenantId}:${access.advertiserId}`;
+      if (naverCreateRunning.has(lockKey)) return sendJson(res, 409, { error: '이 광고주의 캠페인 만들기가 이미 진행 중이에요. 끝난 뒤에 다시 해 주세요.' });
+      naverCreateRunning.add(lockKey);
+      try {
+        const outcome = await executeNaverCreatePlan(plan, {
+          customerId: access.credentials.customerId,
+          request: (method, uri, params, reqBody) => naverCreateRequest(method, uri, params, access.credentials, reqBody),
+        });
+        await addLog({
+          action: NAVER_CREATE_ACTION, advertiserId: access.advertiserId, channel: 'naver',
+          result: outcome.ok ? 'success' : (outcome.created.campaignId || outcome.created.adgroupId || outcome.created.keywordIds.length || outcome.created.adId ? 'partial' : 'fail'),
+          requester: { id: req.requester.id, name: req.requester.name || '', email: req.requester.email || '' },
+          data: {
+            mode: plan.mode, campaignName: plan.campaign?.name || '', adgroupName: plan.adgroup?.name || '', keywordCount: plan.keywords.length,
+            adType: plan.ad?.type || null, created: { ...outcome.created, keywordIds: undefined, keywordCount: outcome.created.keywordIds.length },
+            failedKeywords: outcome.failedKeywords.slice(0, 50), steps: outcome.steps, stoppedAt: outcome.stoppedAt,
+          },
+        });
+        return sendJson(res, 200, {
+          ok: outcome.ok, stoppedAt: outcome.stoppedAt, steps: outcome.steps,
+          created: { campaignId: outcome.created.campaignId, adgroupId: outcome.created.adgroupId, keywordCount: outcome.created.keywordIds.length, adId: outcome.created.adId },
+          failedKeywords: outcome.failedKeywords,
+        });
+      } catch (error) {
+        await addLog({ action: NAVER_CREATE_ACTION, advertiserId: access.advertiserId, channel: 'naver', result: 'fail', requester: { id: req.requester.id, name: req.requester.name || '' }, error: error?.message || String(error) });
+        return sendJson(res, 502, { error: `만드는 중에 멈췄어요: ${error?.message || error}. 네이버 광고관리에서 만들어진 것이 있는지 확인해 주세요.` });
+      } finally {
+        naverCreateRunning.delete(lockKey);
+      }
+    }
 
     // ── 캠페인·광고그룹·세트 예산 즉시 수정 (Meta · 네이버) ─────────────────────
     if (req.method === 'PATCH' && pathname === '/api/campaigns/budget') {

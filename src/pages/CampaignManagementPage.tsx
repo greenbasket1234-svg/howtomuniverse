@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Upload, Power, CalendarClock, RefreshCw, Search, Plus, FileSpreadsheet, ExternalLink, Pencil, ChevronRight, ChevronDown, SlidersHorizontal, X } from 'lucide-react';
+import { Power, CalendarClock, RefreshCw, Search, Plus, ExternalLink, Pencil, ChevronRight, ChevronDown, SlidersHorizontal, X } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { Badge } from '../components/Badge';
 import { ChannelTag } from '../components/ChannelTag';
@@ -22,6 +22,7 @@ import { configuredKpiMode, guessKpiMode, KPI_MODE_LABEL, KPI_SOURCE_LABEL, type
 import { salesChannelOf, salesChannelRuleFor, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
 import { CampaignAiChat, type AiChatTarget } from './CampaignAiChat';
 import { CampaignAdsView } from './CampaignAdsView';
+import { NaverCampaignCreateModal } from './NaverCampaignCreateModal';
 import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CpaText, kpiHeaders, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
@@ -124,7 +125,7 @@ export function CampaignManagementPage() {
   // 판매처(자사몰/스마트스토어) 필터 - 캠페인명 규칙으로 나눕니다(utils/salesChannel.ts). 고른 값은 다음 방문에도 유지됩니다.
   const [salesFilter,setSalesFilterState] = useState<'all'|SalesChannel>(()=>{try{const v=localStorage.getItem(SALES_CHANNEL_KEY);return v==='own'||v==='smartstore'?v:'all';}catch{return 'all';}});
   const setSalesFilter=(v:'all'|SalesChannel)=>{setSalesFilterState(v);try{localStorage.setItem(SALES_CHANNEL_KEY,v);}catch{}};
-  const [showUpload,setShowUpload] = useState(false);
+  const [showCreate,setShowCreate] = useState(false);
   const [schedule,setSchedule] = useState<ScheduleTarget|null>(null);
   // 인라인 예산 편집 상태
   const [editingBudget,setEditingBudget] = useState<string|null>(null);
@@ -318,8 +319,8 @@ export function CampaignManagementPage() {
   }
 
   return <div className="cm-page">
-    <PageHeader title="캠페인 관리" description="매체별 캠페인을 한 곳에서 업로드하고, ON/OFF 및 날짜·시간 예약을 관리합니다. 캠페인을 누르면 세트(광고그룹) 관리로 들어갑니다."
-      action={<div className="toolbar-actions"><button className="btn" onClick={()=>setShowUpload(true)}><FileSpreadsheet size={15}/>대량 업로드</button><button className="btn btn-primary" onClick={()=>setShowUpload(true)}><Plus size={15}/>캠페인 업로드</button></div>} />
+    <PageHeader title="캠페인 관리" description="매체별 캠페인을 한 곳에서 만들고, ON/OFF 및 날짜·시간 예약을 관리합니다. 캠페인을 누르면 세트(광고그룹) 관리로 들어갑니다."
+      action={<div className="toolbar-actions"><button type="button" className="btn btn-primary" data-no-action-modal title="지금은 네이버 파워링크만 만들 수 있어요" onClick={()=>setShowCreate(true)}><Plus size={15}/>캠페인 만들기</button></div>} />
     <MetricsDateBar/>
 
     {campaignError&&<div className="card" style={{color:'#b91c1c',borderColor:'#fecaca'}}>{campaignError}</div>}
@@ -395,7 +396,7 @@ export function CampaignManagementPage() {
         <td>{myRules.length===0?'-':<span title={myRules.map(x=>`${x.name}(${x.enabled?'ON':'중지'})`).join('\n')}>{ruleText(myRules)}</span>}</td>
         <td><Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge></td>
         <td className="cm-muted">{formatSyncTime(r.lastSyncedAt)}</td>
-        <td><div className="row-actions"><button className="icon-btn" title={r.status==='on'?'끄기':'켜기'} disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={15}/></button><button className="icon-btn" title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} disabled={!r.capability.budgetEdit} onClick={()=>setEditingBudget(`${r.platform}~${r.id}`)}><Pencil size={14}/></button><button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}><CalendarClock size={15}/></button><button className="icon-btn" title="업로드" disabled={!r.capability.upload}><Upload size={15}/></button>{r.platform==='naver' && <Link className="icon-btn" title="네이버 검색광고 관리" to="/search-ads/naver"><ExternalLink size={15}/></Link>}{r.platform==='meta' && <Link className="icon-btn" title="메타 광고 관리" to="/meta-ads"><ExternalLink size={15}/></Link>}</div></td></tr>;})}
+        <td><div className="row-actions"><button className="icon-btn" title={r.status==='on'?'끄기':'켜기'} disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={15}/></button><button className="icon-btn" title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} disabled={!r.capability.budgetEdit} onClick={()=>setEditingBudget(`${r.platform}~${r.id}`)}><Pencil size={14}/></button><button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}><CalendarClock size={15}/></button>{r.platform==='naver' && <Link className="icon-btn" title="네이버 검색광고 관리" to="/search-ads/naver"><ExternalLink size={15}/></Link>}{r.platform==='meta' && <Link className="icon-btn" title="메타 광고 관리" to="/meta-ads"><ExternalLink size={15}/></Link>}</div></td></tr>;})}
         {loaded&&!campaignsLoading&&filtered.length===0&&<tr><td colSpan={hasSalesRules?14:13} className="cm-empty">{showOff?'캠페인이 없습니다.':<>운영 중인 캠페인이 없습니다. <button type="button" className="cm-name-link" style={{color:'#2563eb'}} onClick={()=>setShowOff(true)}>꺼진 캠페인 불러오기</button></>}</td></tr>}
       </tbody></table></div>
       {/* 스마트폰: 캠페인마다 카드 한 장(이름 전체, 숫자 3개). 누르면 예산·기간·일정과 작업 버튼이 펼쳐집니다. PC에서는 숨김. */}
@@ -459,7 +460,7 @@ export function CampaignManagementPage() {
     </div>
     <div className="footnote">고성과·저성과는 선택하신 기간의 실제 매체 성과(캠페인명 기준 매칭)를 ROAS·전환수·CVR·클릭수 종합 기준으로 판단합니다. 성과 데이터가 없는 캠페인(연동 전·집행 전)은 집계에서 제외됩니다.</div>
 
-    {showUpload && <div className="modal-backdrop" onClick={()=>setShowUpload(false)}><div className="modal-card" onClick={e=>e.stopPropagation()}><div className="modal-title">캠페인 업로드</div><p className="muted-text">개별 등록 또는 CSV/XLSX 대량 업로드를 선택하세요. 실제 API 키가 연결되면 사전 검증 후 매체로 전송됩니다.</p><div className="upload-drop"><Upload size={24}/><strong>파일을 놓거나 선택하세요</strong><span>CSV, XLSX · 최대 10MB</span></div><div className="modal-actions"><button className="btn" onClick={()=>setShowUpload(false)}>취소</button><button className="btn btn-primary" onClick={()=>setShowUpload(false)}>검증만 실행</button></div></div></div>}
+    {showCreate && <NaverCampaignCreateModal advertisers={advertisers} defaultAdvertiserId={matchedAdvertiser?String(matchedAdvertiser.id):undefined} onClose={()=>setShowCreate(false)} onCreated={({campaignCreated})=>{allCampaignsCache.current=null;if(campaignCreated&&!showOff)setShowOff(true);else reloadCampaigns();setAdsetReload(n=>n+1);}} />}
     {filterSheetOpen&&<div className="cm-sheet-backdrop" onClick={()=>setFilterSheetOpen(false)}>
       <div className="cm-sheet" role="dialog" aria-modal="true" aria-label="캠페인 필터·정렬" onClick={e=>e.stopPropagation()}>
         <div className="cm-sheet-handle" aria-hidden/>
