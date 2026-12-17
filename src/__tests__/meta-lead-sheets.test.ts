@@ -30,7 +30,7 @@ describe('metaLeadSheets', () => {
     const cols = ['created', 'q:full_name', 'q:phone_number', 'organic', 'platform'];
     expect(sheetHeader(cols, questions)).toEqual(['접수 시각', '이름', '연락처', '유입', '플랫폼']);
     const lead = { id: '9', createdTime: '2026-12-14T01:02:03+0000', answers: { full_name: '홍길동', phone_number: '+821012345678' }, isOrganic: false, platform: 'ig' };
-    expect(leadSheetRow(lead, cols)).toEqual(['2026-12-14 10:02:03', '홍길동', '+821012345678', '광고', '인스타그램']);
+    expect(leadSheetRow(lead, cols)).toEqual(['2026-12-14 10:02:03', '홍길동', '01012345678', '광고', '인스타그램']);
   });
   it('범위 표기에서 작은따옴표를 두 번 씀', () => {
     expect(a1Range("Kim's", 'A1')).toBe("'Kim''s'!A1");
@@ -112,5 +112,15 @@ describe('이미 쓰는 시트에 맞춰 넣기', () => {
   it('짝 정리: 없는 항목·중복은 비움, 열 개수는 제목 줄과 같게', () => {
     expect(normalizeSheetMapping(['created', 'created', 'evil'], ['a', 'b', 'c', 'd'], qs)).toEqual(['created', null, null, null]);
     expect(trimHeader(['a', ' b ', '', ''])).toEqual(['a', 'b']);
+  });
+});
+
+describe('항목 골라 쌓기도 맨 아래에', () => {
+  it('중간에 빈 줄이 있어도 마지막으로 채워진 줄 다음', () => {
+    expect(nextEmptyRow([['날짜', '이름'], [], ['2025-07-11 15:06:21', '가'], ['2025-07-11 18:17:47', '나']])).toBe(5);
+  });
+  it('전화번호는 010 형태 글자로', () => {
+    const qs = [{ key: 'phone', label: '전화번호', type: 'PHONE' }];
+    expect(leadSheetRow({ id: '1', createdTime: '', answers: { phone: '+821087820000' } }, ['q:phone'], qs)).toEqual(['01087820000']);
   });
 });

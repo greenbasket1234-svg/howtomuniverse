@@ -1334,11 +1334,6 @@ async function writeSheetHeader(spreadsheetId, sheetName, header) {
   await sheetsApi('PUT', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(a1Range(sheetName, 'A1'))}?valueInputOption=RAW`, { values: [header] });
 }
 
-/** 모든 칸을 글자 그대로(RAW) 붙여 수식이 만들어지지 않습니다. */
-async function appendSheetRows(spreadsheetId, sheetName, rows) {
-  await sheetsApi('POST', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(a1Range(sheetName, 'A1'))}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: rows });
-}
-
 // ============================================================
 // 광고주 데일리 보고 시트 (보고서 센터 > 시트 데일리 보고)
 // ------------------------------------------------------------
@@ -1436,7 +1431,7 @@ async function readSheetRows(spreadsheetId, sheetName, formatted = false) {
 }
 
 /** 이미 쓰는 시트에 넣기: 정해진 줄(startRow)부터 정확히 씁니다. 시트가 값을 해석해서(USER_ENTERED) 날짜·숫자 모양을 기존 줄과 맞추고, null 칸은 건드리지 않습니다. 시트 줄 수가 모자라면 빈 줄만 덧붙입니다. */
-async function writeMatchedRows(spreadsheetId, sheetName, startRow, rows) {
+async function writeMatchedRows(spreadsheetId, sheetName, startRow, rows, inputOption = 'USER_ENTERED') {
   if (!rows.length) return;
   const width = Math.max(1, ...rows.map(r => r.length));
   const endRow = startRow + rows.length - 1;
@@ -1450,7 +1445,7 @@ async function writeMatchedRows(spreadsheetId, sheetName, startRow, rows) {
   if (colCount && width > colCount) requests.push({ appendDimension: { sheetId: tab.sheetId, dimension: 'COLUMNS', length: width - colCount } });
   if (requests.length) await sheetsApi('POST', `${encodeURIComponent(spreadsheetId)}:batchUpdate`, { requests });
   const range = a1Range(sheetName, `A${startRow}:${colLetterOf(width)}${endRow}`);
-  await sheetsApi('PUT', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`, { range, majorDimension: 'ROWS', values: rows });
+  await sheetsApi('PUT', `${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?valueInputOption=${inputOption}`, { range, majorDimension: 'ROWS', values: rows });
 }
 
 function colLetterOf(n) {
@@ -1528,10 +1523,14 @@ async function runMetaLeadSheetSync(row, trigger, actor = '') {
       const tab = await prepareSheetTab(row.spreadsheet_id, row.sheet_name);
       if (!tab.firstRow.some(v => v.trim())) await writeSheetHeader(row.spreadsheet_id, row.sheet_name, sheetHeader(columns, form.questions));
       if (tab.title && tab.title !== row.spreadsheet_title) await pgPool.query('UPDATE meta_lead_sheet_syncs SET spreadsheet_title=$2 WHERE id=$1', [id, tab.title]);
+      // 시트 중간에 빈 줄이 있어도 마지막으로 채워진 줄 다음에 씁니다(append는 첫 빈 줄에서 표가 끝난다고 보고 위쪽에 끼워 넣어요).
+      let next = fresh.length ? nextEmptyRow(await readSheetRows(row.spreadsheet_id, row.sheet_name, true)) : 2;
       for (let i = 0; i < fresh.length; i += 500) {
         const part = fresh.slice(i, i + 500);
-        await appendSheetRows(row.spreadsheet_id, row.sheet_name, part.map(l => leadSheetRow(l, columns)));
+        // 모든 칸을 글자 그대로(RAW) 써서 수식이 만들어지지 않습니다.
+        await writeMatchedRows(row.spreadsheet_id, row.sheet_name, next, part.map(l => leadSheetRow(l, columns, form.questions)), 'RAW');
         await pgPool.query('INSERT INTO meta_lead_sheet_sent (sync_id, lead_id) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING', [id, part.map(l => l.id)]);
+        next += part.length;
         sent += part.length;
       }
     }

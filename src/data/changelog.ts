@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-17-meta-leads-sheet-bottom',
+    date: '2026-12-17',
+    time: '10:30',
+    type: '수정',
+    area: '광고 운영 > DB 데이터 > 메타 잠재고객',
+    title: '구글 시트로 쌓기: 새 리드가 시트 위쪽에 끼어 들어가던 문제',
+    details: [
+      '"새 탭에 항목 골라 쌓기"로 설정한 시트에서, 시트 중간에 빈 줄이 있으면 새 리드가 제목 줄 바로 아래에 끼어 들어가던 문제를 고쳤어요. 이제 마지막으로 채워진 줄 다음에 넣어요.',
+      '이 방식에서도 전화번호를 82 없이 010 형태로 넣어요.',
+    ],
+  },
+  {
     id: '2026-12-17-naver-bid-mobile-official-rank',
     date: '2026-12-17', time: '10:30', type: '개선', area: 'AI·자동화 > AI 추천 > 네이버 순위 입찰',
     title: '네이버 순위 입찰: 휴대폰 화면 정리, 네이버 공식 평균 순위 표시',
