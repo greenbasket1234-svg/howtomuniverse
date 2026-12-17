@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-17-kpi-month-presets',
+    date: '2026-12-17',
+    time: '23:25',
+    type: '추가',
+    area: '광고 관리 > KPI·예산',
+    title: 'KPI 관리 기간에 이번달·지난달 추가',
+    details: [
+      'KPI 관리 기간 버튼에 이번달(1일~오늘)과 지난달(1일~말일)을 넣었어요.',
+      'KPI 일별 날짜를 한국시간으로 맞춰, 새벽 0~9시에도 오늘·이번달이 하루 밀리지 않아요.',
+    ],
+  },
+  {
     id: '2026-12-17-kpi-store-revenue',
     date: '2026-12-17',
     time: '23:11',

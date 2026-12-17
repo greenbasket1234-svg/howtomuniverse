@@ -9,6 +9,7 @@ import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { useAuth } from '../context/AuthContext';
 import { matchesAdvertiserFilter, filterByAdvertiser } from '../utils/advertiserMatch';
 import { apiFetch } from '../hooks/useApi';
+import { kstIsoDaysAgo, kstMonthPrefix } from '../utils/kstDate';
 
 const advertisers:string[] = [];
 
@@ -18,7 +19,7 @@ function AdvertiserToolbar({value,onChange}:{value:string;onChange:(v:string)=>v
 
 function Stat({label,value,sub}:{label:string;value:string;sub?:string}){return <div className="ops-stat"><span>{label}</span><strong>{value}</strong>{sub&&<small>{sub}</small>}</div>}
 
-type KpiRangeKey = 'today' | 'yesterday' | '7d' | '14d' | '30d' | '60d' | '90d';
+type KpiRangeKey = 'today' | 'yesterday' | '7d' | '14d' | '30d' | '60d' | '90d' | 'this_month' | 'last_month';
 type KpiGoalType = 'CPA' | 'ROAS' | 'CPC';
 
 type KpiDailyRow = {
@@ -87,7 +88,7 @@ function RevenueBasisField({ value, onChange, disabledReason }: { value: KpiReve
   );
 }
 
-const KPI_RANGE_OPTIONS: { key: KpiRangeKey; label: string; limit: number; offset?: number }[] = [
+const KPI_RANGE_OPTIONS: { key: KpiRangeKey; label: string; limit: number; offset?: number; monthsAgo?: 0 | 1 }[] = [
   { key: 'today', label: '오늘', limit: 1 },
   { key: 'yesterday', label: '어제', limit: 1, offset: 1 },
   { key: '7d', label: '7일', limit: 7 },
@@ -95,6 +96,9 @@ const KPI_RANGE_OPTIONS: { key: KpiRangeKey; label: string; limit: number; offse
   { key: '30d', label: '30일', limit: 30 },
   { key: '60d', label: '60일', limit: 60 },
   { key: '90d', label: '90일', limit: 90 },
+  // 달력 달 기준: 이번달 = 이번 달 1일~오늘, 지난달 = 지난달 1일~말일 (일별 행은 최근 90일치라 두 달 모두 들어 있어요)
+  { key: 'this_month', label: '이번달', limit: 31, monthsAgo: 0 },
+  { key: 'last_month', label: '지난달', limit: 31, monthsAgo: 1 },
 ];
 
 const initialKpiBrands: KpiBrandConfig[] = [];
@@ -113,6 +117,10 @@ function clampProgress(value: number) {
 
 function getRowsForRange(rows: KpiDailyRow[], range: KpiRangeKey) {
   const option = KPI_RANGE_OPTIONS.find((item) => item.key === range) ?? KPI_RANGE_OPTIONS[2];
+  if (option.monthsAgo !== undefined) {
+    const prefix = kstMonthPrefix(option.monthsAgo);
+    return rows.filter((row) => row.date.startsWith(prefix));
+  }
   const start = option.offset ?? 0;
   return rows.slice(start, start + option.limit);
 }
@@ -563,9 +571,8 @@ export function KpiGoalsPage(){
  // 목표값(target)은 계속 사용자가 설정하지만, 실적(현재 값)은 이 실제 데이터로 자동 계산됩니다.
  const [liveRows,setLiveRows]=useState<{advertiserName:string;date:string;spend:number;dbCount:number;purchases?:number;unconfirmed?:number;revenue:number;clicks:number}[]>([]);
  useEffect(()=>{
-   const until=new Date().toISOString().slice(0,10);
-   const sinceDate=new Date(); sinceDate.setDate(sinceDate.getDate()-89);
-   const since=sinceDate.toISOString().slice(0,10);
+   const until=kstIsoDaysAgo(0);
+   const since=kstIsoDaysAgo(89);
    apiFetch<{rows:{advertiserName:string;date:string;spend:number;dbCount:number;purchases?:number;unconfirmed?:number;revenue:number;clicks:number}[]}>(`/metrics/daily?from=${since}&to=${until}`)
      .then(r=>setLiveRows(r.rows||[])).catch(()=>setLiveRows([]));
  },[]);
@@ -573,9 +580,8 @@ export function KpiGoalsPage(){
  const [basisInfo,setBasisInfo]=useState<KpiBasisInfo|null>(null);
  const [basisVersion,setBasisVersion]=useState(0);
  useEffect(()=>{
-   const until=new Date().toISOString().slice(0,10);
-   const sinceDate=new Date(); sinceDate.setDate(sinceDate.getDate()-89);
-   const since=sinceDate.toISOString().slice(0,10);
+   const until=kstIsoDaysAgo(0);
+   const since=kstIsoDaysAgo(89);
    apiFetch<KpiBasisInfo>(`/kpi/revenue-basis?from=${since}&to=${until}`)
      .then(r=>setBasisInfo({canEdit:Boolean(r.canEdit),advertisers:Array.isArray(r.advertisers)?r.advertisers:[]}))
      .catch(()=>setBasisInfo(null));
@@ -598,14 +604,13 @@ export function KpiGoalsPage(){
    }
    const out:KpiDailyRow[]=[];
    for(let i=0;i<90;i++){
-     const d=new Date(); d.setDate(d.getDate()-i);
-     const iso=d.toISOString().slice(0,10);
+     const iso=kstIsoDaysAgo(i);
      const v=byDate.get(iso)||{spend:0,conversions:0,sales:0,clicks:0};
      out.push({date:iso,spend:v.spend,conversions:v.conversions,sales:v.sales,clicks:v.clicks});
    }
    return out;
  };
- const nowMonth=new Date().toISOString().slice(0,7);
+ const nowMonth=kstMonthPrefix(0);
  /** 이번 달 누적 실적을 실제 데이터로 계산합니다 (목표 유형에 따라 전환수/매출/클릭수). */
  const computeMonthlyCurrent=(brand:KpiBrandConfig, liveRowsForBrand:KpiDailyRow[]):number=>{
    const monthRows=liveRowsForBrand.filter(r=>r.date.startsWith(nowMonth));
