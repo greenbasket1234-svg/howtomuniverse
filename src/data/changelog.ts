@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-17-capability-strip-kakao',
+    date: '2026-12-17',
+    time: '17:50',
+    type: '개선',
+    area: '광고 관리 > 캠페인·키워드',
+    title: '매체별 가능 작업 줄에 카카오 표시',
+    details: [
+      '"매체별 가능 작업" 줄에 Kakao(카카오모먼트)를 Karrot 다음에 추가했습니다.',
+      '카카오모먼트는 성과 수집만 연동돼 있어 ON/OFF·예약 아이콘은 회색(아직 안 됨)으로 보입니다.',
+    ],
+  },
+  {
     id: '2026-12-17-kakao-moment-connect',
     date: '2026-12-17',
     time: '15:30',

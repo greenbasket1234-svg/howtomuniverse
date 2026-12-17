@@ -26,7 +26,7 @@ import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CpaText, kpiHeader
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
 /** 매체별 가능 작업 줄에 기본으로 보여줄 매체(캠페인이 있는 매체는 따로 더해집니다). */
-const CORE_CAPABILITY_PLATFORMS: PlatformKey[] = ['meta','naver','google','karrot'];
+const CORE_CAPABILITY_PLATFORMS: PlatformKey[] = ['meta','naver','google','karrot','kakao'];
 const SHOW_OFF_KEY='howtom-campaigns-show-off';
 const KPI_VIEW_KEY='howtom-campaigns-kpi-view';
 const SALES_CHANNEL_KEY='howtom-campaigns-sales-channel';
@@ -66,7 +66,9 @@ export function CampaignManagementPage() {
   const rows = useMemo(()=>scopeCampaignsToAdvertiserFilter(rawRows,id=>advertiserNameById.get(id),filterValue),[rawRows,advertiserNameById,filterValue]);
   // 매체별 가능 작업 줄: 주요 매체 + 지금 캠페인이 있는 매체만. 값은 캠페인 행의 실제 권한을 따릅니다.
   const capabilityPlatforms = useMemo(()=>{const used=new Set<PlatformKey>(rows.map(r=>r.platform)); return platforms.filter(([k])=>CORE_CAPABILITY_PLATFORMS.includes(k)||used.has(k));},[rows]);
-  const capabilityOf=(key:PlatformKey)=>rows.find(r=>r.platform===key)?.capability ?? {toggle:key!=='karrot',schedule:key!=='karrot'};
+  // 당근·카카오모먼트는 성과 수집(읽기 전용)만 연동돼 있어 ON/OFF·예약은 아직 안 됩니다.
+  const READ_ONLY_PLATFORMS:PlatformKey[]=['karrot','kakao'];
+  const capabilityOf=(key:PlatformKey)=>rows.find(r=>r.platform===key)?.capability ?? {toggle:!READ_ONLY_PLATFORMS.includes(key),schedule:!READ_ONLY_PLATFORMS.includes(key)};
   // "동기화" 버튼: 예전엔 캠페인 목록(상태·예산)만 다시 불러오고 소진·매출은 DB(아침 9시 자동 동기화 값)를
   // 그대로 보여줬습니다. 이제 지금 화면에 보이는 광고주의 "오늘" 캠페인 성과를 매체에서 바로 가져온 뒤 다시 그립니다.
   const [syncingToday,setSyncingToday]=useState(false);
@@ -382,7 +384,7 @@ export function CampaignManagementPage() {
           <CalendarClock size={13} className={c.schedule?'on':'off'} aria-label={`예약 ${c.schedule?'가능':'제한'}`}/>
         </span>;})}
       </div>
-      <details className="capability-strip-help"><summary>안내</summary><div className="footnote">회색 아이콘은 그 매체에서 아직 안 되는 작업이에요. Instagram은 Meta, YouTube는 Google Ads 계정 체계를 공유합니다. Karrot은 공식 권한 확보 전까지 보고서·수동 상태 관리로 동작합니다. 네이버 캠페인은 "네이버 검색광고 관리" 메뉴에서도 같은 ON/OFF·예산 데이터를 확인·수정할 수 있습니다(행의 바로가기 버튼). Meta·네이버·구글 캠페인은 이름을 누르면 세트(광고그룹) 단위로 관리할 수 있습니다.</div></details>
+      <details className="capability-strip-help"><summary>안내</summary><div className="footnote">회색 아이콘은 그 매체에서 아직 안 되는 작업이에요. Instagram은 Meta, YouTube는 Google Ads 계정 체계를 공유합니다. Karrot은 공식 권한 확보 전까지 보고서·수동 상태 관리로 동작합니다. Kakao(카카오모먼트)는 성과 수집만 연동돼 있어 ON/OFF·예약은 아직 카카오모먼트 관리자에서 해 주세요. 네이버 캠페인은 "네이버 검색광고 관리" 메뉴에서도 같은 ON/OFF·예산 데이터를 확인·수정할 수 있습니다(행의 바로가기 버튼). Meta·네이버·구글 캠페인은 이름을 누르면 세트(광고그룹) 단위로 관리할 수 있습니다.</div></details>
     </div>
 
     <div className="keyword-analysis-cards">
