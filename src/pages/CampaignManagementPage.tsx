@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Upload, Power, CalendarClock, RefreshCw, Search, Plus, FileSpreadsheet, ExternalLink, Pencil, ChevronRight } from 'lucide-react';
+import { Upload, Power, CalendarClock, RefreshCw, Search, Plus, FileSpreadsheet, ExternalLink, Pencil, ChevronRight, ChevronDown, SlidersHorizontal, X } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { Badge } from '../components/Badge';
 import { ChannelTag } from '../components/ChannelTag';
@@ -161,6 +161,19 @@ export function CampaignManagementPage() {
   type SortKey='spend'|'result'|'eff'|'name'|'budget'|'status';
   const [sortKey,setSortKey] = useState<SortKey>('spend');
   const [sortDir,setSortDir] = useState<'asc'|'desc'>('desc');
+  // 스마트폰 화면: 표 대신 캠페인 카드 목록을 보여주고, 매체·판매처·정렬·핵심 지표는 아래에서 올라오는 "필터" 창에 모읍니다.
+  // PC 화면(701px 이상)은 이 상태를 쓰지 않습니다.
+  const [filterSheetOpen,setFilterSheetOpen] = useState(false);
+  const [openCard,setOpenCard] = useState<string|null>(null);
+  const [capabilityOpen,setCapabilityOpen] = useState(false);
+  useEffect(()=>{
+    if(!filterSheetOpen) return;
+    const onKey=(e:KeyboardEvent)=>{if(e.key==='Escape')setFilterSheetOpen(false);};
+    const prevOverflow=document.body.style.overflow;
+    document.body.style.overflow='hidden';
+    window.addEventListener('keydown',onKey);
+    return ()=>{window.removeEventListener('keydown',onKey);document.body.style.overflow=prevOverflow;};
+  },[filterSheetOpen]);
 
   // 선택 기간 성과를 캠페인에 붙입니다. 매체+캠페인 ID로 먼저 찾고, ID가 없는 경우에만 캠페인명으로 찾습니다.
   type Perf={spend:number;clicks:number;impressions:number;dbCount:number;purchases:number;revenue:number};
@@ -252,6 +265,12 @@ export function CampaignManagementPage() {
   // 숫자 열은 처음 누르면 큰 순(내림차순), 글자 열은 가나다순으로 정렬합니다.
   const toggleSort = (key: SortKey) => { if (sortKey===key) setSortDir(sortDir==='asc'?'desc':'asc'); else { setSortKey(key); setSortDir(key==='name'||key==='status'?'asc':'desc'); } };
   const sortArrow = (key: SortKey) => sortKey===key ? (sortDir==='asc'?' ▲':' ▼') : '';
+  // 스마트폰 "필터" 창용: 기본값(전체 매체·전체 판매처·광고주 KPI·소진 금액 큰 순·운영 중만)과 다른 항목 수.
+  const isTextSort = sortKey==='name'||sortKey==='status';
+  const sortKeyLabel:Record<SortKey,string> = {spend:'소진 금액',result:kh.result,eff:kh.eff,budget:'예산',name:'캠페인명',status:'상태'};
+  const sortDirLabel = (dir:'asc'|'desc') => isTextSort ? (dir==='asc'?'가나다순':'역순') : (dir==='desc'?'큰 순':'작은 순');
+  const activeFilterCount = (platform!=='all'?1:0)+(hasSalesRules&&salesFilter!=='all'?1:0)+(kpiView!=='auto'?1:0)+(sortKey!=='spend'||sortDir!=='desc'?1:0)+(showOff?1:0);
+  const resetMobileFilters = () => { setPlatform('all'); setSalesFilter('all'); setKpiView('auto'); setSortKey('spend'); setSortDir('desc'); if(showOff) setShowOff(false); };
 
   const withPerf = useMemo(()=>filtered.map(r=>{
     const advertiserName = advertisers.find(a => a.id === r.advertiserId)?.name || '';
@@ -336,7 +355,14 @@ export function CampaignManagementPage() {
       </div>
     </div>}
 
-    <div className="card compact-card">
+    <div className="card compact-card cm-filter-card">
+      {/* 스마트폰: 검색 + 필터 버튼 하나 + 동기화 아이콘만 보여줍니다(PC에서는 숨김). */}
+      <div className="cm-mobile-toolbar">
+        <div className="campaign-search-box cm-mobile-search"><Search size={15}/><input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="캠페인명 검색" aria-label="캠페인명 검색"/></div>
+        <button type="button" className={`btn cm-filter-btn${activeFilterCount?' is-active':''}`} aria-haspopup="dialog" onClick={()=>setFilterSheetOpen(true)}><SlidersHorizontal size={15}/>필터{activeFilterCount>0&&<span className="cm-filter-count">{activeFilterCount}</span>}</button>
+        <button type="button" className="btn cm-sync-btn" onClick={syncNow} disabled={campaignsLoading||syncingToday} aria-label="오늘 데이터 동기화" title="지금 보이는 광고주의 오늘 소진·성과를 매체에서 바로 가져옵니다"><RefreshCw size={16}/></button>
+      </div>
+      <div className="cm-mobile-summary">{syncingToday?'오늘 데이터 불러오는 중 · ':campaignsLoading?'불러오는 중 · ':''}캠페인 {filtered.length.toLocaleString()}개 · {sortKeyLabel[sortKey]} {sortDirLabel(sortDir)}{showOff?' · 꺼진 캠페인 포함':''}</div>
       <div className="filter-row">
         {matchedAdvertiser && <span className="footnote" style={{margin:0}}>상단 검색에서 변경 가능</span>}
         <select value={platform} onChange={e=>setPlatform(e.target.value as any)} className="select-control"><option value="all">전체 매체</option>{platforms.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>
@@ -347,10 +373,10 @@ export function CampaignManagementPage() {
         <button className="btn" onClick={syncNow} disabled={campaignsLoading||syncingToday} title="지금 보이는 광고주의 오늘 소진·성과를 매체에서 바로 가져옵니다"><RefreshCw size={14}/>{syncingToday?'오늘 데이터 불러오는 중':campaignsLoading?'불러오는 중':'동기화'}</button>
       </div>
       {syncNote&&<div className="footnote" style={{margin:'8px 0 0',color:syncNote.includes('실패')?'#b91c1c':undefined}}>{syncNote}</div>}
-      <div className="footnote" style={{margin:'8px 0 0'}}>{showOff?'':'운영 중인 캠페인만 보여주고 있습니다. 꺼진 캠페인은 "꺼진 캠페인도 보기"를 켰을 때만 불러옵니다. '}소진 금액과 성과 지표(매출·ROAS 또는 DB 수·DB당 단가)는 위에서 고른 기간 기준이며, 소진 금액이 큰 순서로 정렬됩니다(머리글을 누르면 정렬 변경). 핵심 지표는 KPI·예산 메뉴의 광고주 목표(ROAS → 매출, CPA → DB)를 따릅니다.{kpiNote&&<> <b>{kpiNote}</b></>}</div>
+      <div className="footnote cm-long-note" style={{margin:'8px 0 0'}}>{showOff?'':'운영 중인 캠페인만 보여주고 있습니다. 꺼진 캠페인은 "꺼진 캠페인도 보기"를 켰을 때만 불러옵니다. '}소진 금액과 성과 지표(매출·ROAS 또는 DB 수·DB당 단가)는 위에서 고른 기간 기준이며, 소진 금액이 큰 순서로 정렬됩니다(머리글을 누르면 정렬 변경). 핵심 지표는 KPI·예산 메뉴의 광고주 목표(ROAS → 매출, CPA → DB)를 따릅니다.{kpiNote&&<> <b>{kpiNote}</b></>}</div>
     </div>
 
-    <div className="card" style={{padding:0}}>
+    <div className="card cm-table-card" style={{padding:0}}>
       <div className="table-scroll fixed-scroll-box"><table className="data-table campaign-table cm-table"><thead><tr><th>매체</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('name')}>캠페인{sortArrow('name')}</th>{hasSalesRules&&<th>판매처</th>}<th>세트·광고그룹</th><th className="num cm-sort-th" onClick={()=>toggleSort('spend')}>소진 금액{sortArrow('spend')}</th><th className="num cm-sort-th" onClick={()=>toggleSort('result')}>{kh.result}{sortArrow('result')}</th><th className="num cm-sort-th" onClick={()=>toggleSort('eff')}>{kh.eff}{sortArrow('eff')}</th><th className="num" style={{cursor:'pointer'}} onClick={()=>toggleSort('budget')}>예산{sortArrow('budget')}</th><th>광고계정</th><th>운영 기간</th><th>자동 일정</th><th style={{cursor:'pointer'}} onClick={()=>toggleSort('status')}>상태{sortArrow('status')}</th><th>최근 동기화</th><th>작업</th></tr></thead><tbody>
         {filtered.map(r=>{const myRules=rulesFor(r);const isEditingBudget=editingBudget===`${r.platform}~${r.id}`;const canDrill=ADSET_PLATFORMS.includes(r.platform);const p=perfOf(r);const isDb=kpiOf(r).mode==='db';return <tr key={`${r.platform}~${r.id}`}>
         <td><ChannelTag channel={r.platform}/></td>
@@ -372,16 +398,56 @@ export function CampaignManagementPage() {
         <td><div className="row-actions"><button className="icon-btn" title={r.status==='on'?'끄기':'켜기'} disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={15}/></button><button className="icon-btn" title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} disabled={!r.capability.budgetEdit} onClick={()=>setEditingBudget(`${r.platform}~${r.id}`)}><Pencil size={14}/></button><button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}><CalendarClock size={15}/></button><button className="icon-btn" title="업로드" disabled={!r.capability.upload}><Upload size={15}/></button>{r.platform==='naver' && <Link className="icon-btn" title="네이버 검색광고 관리" to="/search-ads/naver"><ExternalLink size={15}/></Link>}{r.platform==='meta' && <Link className="icon-btn" title="메타 광고 관리" to="/meta-ads"><ExternalLink size={15}/></Link>}</div></td></tr>;})}
         {loaded&&!campaignsLoading&&filtered.length===0&&<tr><td colSpan={hasSalesRules?14:13} className="cm-empty">{showOff?'캠페인이 없습니다.':<>운영 중인 캠페인이 없습니다. <button type="button" className="cm-name-link" style={{color:'#2563eb'}} onClick={()=>setShowOff(true)}>꺼진 캠페인 불러오기</button></>}</td></tr>}
       </tbody></table></div>
+      {/* 스마트폰: 캠페인마다 카드 한 장(이름 전체, 숫자 3개). 누르면 예산·기간·일정과 작업 버튼이 펼쳐집니다. PC에서는 숨김. */}
+      <div className="cm-mobile-list">
+        {filtered.map(r=>{const key=`${r.platform}~${r.id}`;const open=openCard===key;const myRules=rulesFor(r);const isEditingBudget=editingBudget===key;const canDrill=ADSET_PLATFORMS.includes(r.platform);const p=perfOf(r);const isDb=kpiOf(r).mode==='db';const sc=hasSalesRules?channelOf(r.name,r.advertiserId,r.platform):null;
+          return <div className={`cm-card${open?' is-open':''}`} key={key}>
+            <button type="button" className="cm-card-head" aria-expanded={open} onClick={()=>setOpenCard(open?null:key)}>
+              <span className="cm-card-tags"><ChannelTag channel={r.platform}/><Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge>{sc&&<span className={`sc-tag sc-tag-${sc}`}>{SALES_CHANNEL_LABEL[sc]}</span>}{r.campaignType&&<CampaignTypeTag type={r.campaignType}/>}</span>
+              <span className="cm-card-name">{r.name}</span>
+              {r.accountName&&<span className="cm-card-sub">{r.accountName}</span>}
+              <span className="cm-card-metrics">
+                <span><small>소진 금액</small><b>{p.spend?`₩${Math.round(p.spend).toLocaleString()}`:<span className="cm-muted">-</span>}</b></span>
+                {isDb
+                  ?<><span><small>DB</small><b>{p.spend||p.dbCount?`${p.dbCount.toLocaleString()}건`:<span className="cm-muted">-</span>}</b></span><span><small>DB당 단가</small><b><CpaText spend={p.spend} count={p.dbCount}/></b></span></>
+                  :<><span><small>매출</small><b>{p.revenue?`₩${Math.round(p.revenue).toLocaleString()}`:<span className="cm-muted">-</span>}</b></span><span><small>ROAS</small><b><RoasText spend={p.spend} revenue={p.revenue}/></b></span></>}
+              </span>
+              <ChevronDown size={18} className="cm-card-chevron" aria-hidden/>
+            </button>
+            {open&&<div className="cm-card-body">
+              <dl className="cm-card-details">
+                <div className="cm-card-detail-wide"><dt>예산</dt><dd>{isEditingBudget?<BudgetEditor initial={r.budget} budgetType={r.budgetType} saving={budgetSaving} onSave={v=>saveBudget(r,v)} onCancel={()=>setEditingBudget(null)}/>:<BudgetText budget={r.budget} budgetType={r.budgetType} budgetLevel={r.budgetLevel} level="campaign" sharedBudget={r.sharedBudget}/>}</dd></div>
+                <div><dt>운영 기간</dt><dd>{r.startAt?<>{formatDateTime(r.startAt)} ~<br/>{r.endAt?formatDateTime(r.endAt):'종료일 없음'}</>:<span className="cm-muted">-</span>}</dd></div>
+                <div><dt>자동 일정</dt><dd>{myRules.length===0?<span className="cm-muted">없음</span>:ruleText(myRules)}</dd></div>
+                <div><dt>최근 동기화</dt><dd>{formatSyncTime(r.lastSyncedAt)}</dd></div>
+              </dl>
+              <div className="cm-card-actions">
+                {canDrill&&<button type="button" className="btn btn-primary sm" onClick={()=>openCampaign(r)}>{childLevelLabel(r.platform)} 보기<ChevronRight size={14}/></button>}
+                <button type="button" className="btn sm" disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={14}/>{r.status==='on'?'끄기':'켜기'}</button>
+                <button type="button" className="btn sm" disabled={!r.capability.budgetEdit} title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} onClick={()=>setEditingBudget(key)}><Pencil size={13}/>예산</button>
+                <button type="button" className="btn sm" disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}><CalendarClock size={14}/>예약</button>
+                {r.platform==='naver'&&<Link className="btn sm" to="/search-ads/naver"><ExternalLink size={13}/>네이버 관리</Link>}
+                {r.platform==='meta'&&<Link className="btn sm" to="/meta-ads"><ExternalLink size={13}/>메타 관리</Link>}
+              </div>
+              {!r.capability.toggle&&!r.capability.schedule&&<p className="cm-card-note">{r.platform==='kakao'?'카카오모먼트는 성과 조회만 연동돼 있어요. 켜기·끄기·예약은 카카오모먼트 관리자에서 해 주세요.':'이 매체는 아직 이 화면에서 켜기·끄기·예약을 할 수 없어요.'}</p>}
+            </div>}
+          </div>;})}
+        {loaded&&!campaignsLoading&&filtered.length===0&&<div className="cm-mobile-empty">{showOff?'캠페인이 없습니다.':<>운영 중인 캠페인이 없습니다. <button type="button" className="cm-name-link" style={{color:'#2563eb'}} onClick={()=>setShowOff(true)}>꺼진 캠페인 불러오기</button></>}</div>}
+        {!loaded&&<div className="cm-mobile-empty">캠페인 불러오는 중...</div>}
+      </div>
     </div>
 
     {/* 매체별로 이 화면에서 할 수 있는 작업을 로고와 아이콘 한 줄로 보여줍니다. 회색 아이콘은 그 매체에서 아직 안 되는 작업입니다. */}
-    <div className="card capability-strip">
+    <div className={`card capability-strip${capabilityOpen?' is-open':''}`}>
       <span className="capability-strip-title">매체별 가능 작업</span>
+      {/* 스마트폰에서는 접어 두고, 누르면 펼칩니다(PC에서는 숨김). */}
+      <button type="button" className="capability-strip-toggle" aria-expanded={capabilityOpen} onClick={()=>setCapabilityOpen(!capabilityOpen)}>매체별 가능 작업<span className="capability-strip-hint">{capabilityOpen?'접기':'펼치기'}</span><ChevronDown size={16} aria-hidden/></button>
       <div className="capability-strip-items">
-        {capabilityPlatforms.map(([key,label])=>{const c=capabilityOf(key); return <span className="capability-chip" key={key} title={`${label}: ON/OFF ${c.toggle?'가능':'제한'} · 예약 ${c.schedule?'가능':'제한'}`}>
+        {capabilityPlatforms.map(([key,label])=>{const c=capabilityOf(key);const readOnly=!c.toggle&&!c.schedule; return <span className={`capability-chip${readOnly?' is-readonly':''}`} key={key} title={`${label}: ON/OFF ${c.toggle?'가능':'제한'} · 예약 ${c.schedule?'가능':'제한'}`}>
           <MediaLogo name={key} size={16}/><b>{label}</b>
-          <Power size={13} className={c.toggle?'on':'off'} aria-label={`ON/OFF ${c.toggle?'가능':'제한'}`}/>
-          <CalendarClock size={13} className={c.schedule?'on':'off'} aria-label={`예약 ${c.schedule?'가능':'제한'}`}/>
+          <span className={`cap-item ${c.toggle?'on':'off'}`}><Power size={13} className={c.toggle?'on':'off'} aria-label={`ON/OFF ${c.toggle?'가능':'제한'}`}/><em className="cap-text">켜기·끄기</em></span>
+          <span className={`cap-item ${c.schedule?'on':'off'}`}><CalendarClock size={13} className={c.schedule?'on':'off'} aria-label={`예약 ${c.schedule?'가능':'제한'}`}/><em className="cap-text">예약</em></span>
+          {readOnly&&<em className="cap-text cap-pending">{key==='kakao'?'성과 조회만':'준비 중'}</em>}
         </span>;})}
       </div>
       <details className="capability-strip-help"><summary>안내</summary><div className="footnote">회색 아이콘은 그 매체에서 아직 안 되는 작업이에요. Instagram은 Meta, YouTube는 Google Ads 계정 체계를 공유합니다. Karrot은 공식 권한 확보 전까지 보고서·수동 상태 관리로 동작합니다. Kakao(카카오모먼트)는 성과 수집만 연동돼 있어 ON/OFF·예약은 아직 카카오모먼트 관리자에서 해 주세요. 네이버 캠페인은 "네이버 검색광고 관리" 메뉴에서도 같은 ON/OFF·예산 데이터를 확인·수정할 수 있습니다(행의 바로가기 버튼). Meta·네이버·구글 캠페인은 이름을 누르면 세트(광고그룹) 단위로 관리할 수 있습니다.</div></details>
@@ -394,6 +460,20 @@ export function CampaignManagementPage() {
     <div className="footnote">고성과·저성과는 선택하신 기간의 실제 매체 성과(캠페인명 기준 매칭)를 ROAS·전환수·CVR·클릭수 종합 기준으로 판단합니다. 성과 데이터가 없는 캠페인(연동 전·집행 전)은 집계에서 제외됩니다.</div>
 
     {showUpload && <div className="modal-backdrop" onClick={()=>setShowUpload(false)}><div className="modal-card" onClick={e=>e.stopPropagation()}><div className="modal-title">캠페인 업로드</div><p className="muted-text">개별 등록 또는 CSV/XLSX 대량 업로드를 선택하세요. 실제 API 키가 연결되면 사전 검증 후 매체로 전송됩니다.</p><div className="upload-drop"><Upload size={24}/><strong>파일을 놓거나 선택하세요</strong><span>CSV, XLSX · 최대 10MB</span></div><div className="modal-actions"><button className="btn" onClick={()=>setShowUpload(false)}>취소</button><button className="btn btn-primary" onClick={()=>setShowUpload(false)}>검증만 실행</button></div></div></div>}
+    {filterSheetOpen&&<div className="cm-sheet-backdrop" onClick={()=>setFilterSheetOpen(false)}>
+      <div className="cm-sheet" role="dialog" aria-modal="true" aria-label="캠페인 필터·정렬" onClick={e=>e.stopPropagation()}>
+        <div className="cm-sheet-handle" aria-hidden/>
+        <div className="cm-sheet-head"><b>필터·정렬</b><button type="button" className="icon-btn" aria-label="닫기" onClick={()=>setFilterSheetOpen(false)}><X size={20}/></button></div>
+        <label className="cm-sheet-field"><span>매체</span><select value={platform} onChange={e=>setPlatform(e.target.value as any)}><option value="all">전체 매체</option>{platforms.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></label>
+        {hasSalesRules&&<label className="cm-sheet-field"><span>판매처</span><select value={salesFilter} onChange={e=>setSalesFilter(e.target.value as 'all'|SalesChannel)}><option value="all">전체 판매처</option>{SALES_CHANNELS.map(k=><option key={k} value={k}>{SALES_CHANNEL_LABEL[k]}</option>)}</select></label>}
+        <label className="cm-sheet-field"><span>정렬 기준</span><select value={sortKey} onChange={e=>{const k=e.target.value as SortKey;setSortKey(k);setSortDir(k==='name'||k==='status'?'asc':'desc');}}>{(['spend','result','eff','budget','name','status'] as SortKey[]).map(k=><option key={k} value={k}>{sortKeyLabel[k]}</option>)}</select></label>
+        <div className="cm-sheet-field"><span>순서</span><div className="cm-seg">{(isTextSort?(['asc','desc'] as const):(['desc','asc'] as const)).map(d=><button type="button" key={d} aria-pressed={sortDir===d} onClick={()=>setSortDir(d)}>{sortDirLabel(d)}</button>)}</div></div>
+        <label className="cm-sheet-field"><span>핵심 지표</span><select value={kpiView} onChange={e=>setKpiView(e.target.value as 'auto'|KpiMode)}><option value="auto">광고주 KPI 따름</option><option value="revenue">매출·ROAS</option><option value="db">DB 수·DB당 단가</option></select></label>
+        <div className="cm-sheet-field"><button type="button" className={`btn cm-off-toggle${showOff?' is-on':''}`} aria-pressed={showOff} disabled={campaignsLoading} onClick={()=>setShowOff(!showOff)}><span className="cm-switch" aria-hidden/>꺼진 캠페인도 보기</button></div>
+        <p className="cm-sheet-note">소진 금액과 성과는 위에서 고른 기간 기준이에요.{kpiNote&&<> {kpiNote}</>}</p>
+        <div className="cm-sheet-actions"><button type="button" className="btn" onClick={resetMobileFilters}>초기화</button><button type="button" className="btn btn-primary" onClick={()=>setFilterSheetOpen(false)}>캠페인 {filtered.length.toLocaleString()}개 보기</button></div>
+      </div>
+    </div>}
     {scheduleModal}
     <div style={{height:72}} aria-hidden/>
     <CampaignAiChat getCampaigns={getChatCampaigns} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={autoRules} onChanged={reloadAutoRules}/>

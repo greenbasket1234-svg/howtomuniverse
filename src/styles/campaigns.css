@@ -147,3 +147,83 @@
 .cm-ad-modal-media{width:100%;max-height:420px;object-fit:contain;border-radius:10px;background:#0f172a0d}
 .cm-ad-modal-title{font-weight:700}
 .cm-ad-modal-body{white-space:pre-wrap;font-size:13px;color:#334155}
+
+/* ── 캠페인 관리: 스마트폰 화면 (2026-12-17) ──
+   701px 이상(PC·태블릿 가로)은 기존 표·필터 줄 그대로이고, 아래 요소들은 숨겨집니다. */
+.cm-mobile-toolbar,.cm-mobile-summary,.cm-mobile-list,.capability-strip-toggle{display:none}
+.cap-item{display:contents}
+.cap-text{display:none}
+@media (max-width:700px){
+  .cm-filter-card .filter-row,.cm-filter-card .cm-long-note{display:none}
+  .cm-mobile-toolbar{display:flex;align-items:center;gap:8px}
+  .cm-mobile-toolbar .cm-mobile-search{flex:1;min-width:0;height:44px}
+  .cm-mobile-toolbar .cm-mobile-search input{font-size:16px}
+  .btn.cm-filter-btn{flex:none;height:44px;padding:0 13px;gap:6px}
+  .btn.cm-filter-btn.is-active{border-color:#c7cafe;background:#f3f2ff;color:#4338ca}
+  .cm-filter-count{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#4f45e4;color:#fff;font-size:11px;font-weight:750;box-sizing:border-box}
+  .btn.cm-sync-btn{flex:none;width:44px;height:44px;padding:0}
+  .cm-mobile-summary{display:block;margin-top:8px;font-size:12.5px;color:#64748b}
+
+  .cm-table-card .universal-table-filter-bar,.cm-table-card .table-scroll{display:none!important}
+  .cm-mobile-list{display:block}
+  .cm-card{border-bottom:1px solid #edf0f4}
+  .cm-card:last-child{border-bottom:0}
+  .cm-card.is-open{background:#fafaff}
+  .cm-card-head{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:7px;width:100%;padding:14px 42px 14px 16px;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer}
+  .cm-card-tags{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+  .cm-card-name{font-size:15px;font-weight:750;line-height:1.4;color:#0f172a;overflow-wrap:anywhere;word-break:break-word}
+  .cm-card-sub{margin-top:-3px;font-size:12px;color:#94a3b8;overflow-wrap:anywhere}
+  .cm-card-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:2px}
+  .cm-card-metrics>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .cm-card-metrics small{font-size:11.5px;font-weight:600;color:#8a93a5}
+  .cm-card-metrics b{font-size:14px;font-weight:750;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cm-card-metrics .cm-roas{min-width:0;text-align:left}
+  .cm-card-chevron{position:absolute;top:16px;right:14px;color:#94a3b8;transition:transform .15s}
+  .cm-card.is-open .cm-card-chevron{transform:rotate(180deg)}
+  .cm-card-body{padding:0 16px 16px}
+  .cm-card-details{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:2px 0 14px}
+  .cm-card-details>div{min-width:0}
+  .cm-card-detail-wide{grid-column:1/-1}
+  .cm-card-details dt{font-size:11.5px;font-weight:600;color:#8a93a5}
+  .cm-card-details dd{margin:2px 0 0;font-size:13px;color:#1e293b;overflow-wrap:anywhere}
+  .cm-card-details .cm-budget-editor{flex-wrap:wrap;justify-content:flex-start}
+  .cm-card-actions{display:flex;flex-wrap:wrap;gap:6px}
+  .cm-card-actions .btn{min-height:38px;gap:5px;text-decoration:none}
+  .cm-card-note{margin:10px 0 0;font-size:12.5px;line-height:1.5;color:#b45309}
+  .cm-mobile-empty{padding:20px 16px;text-align:center;color:#94a3b8;font-size:13.5px}
+
+  .capability-strip{display:block;padding:0}
+  .capability-strip-title,.capability-strip-items,.capability-strip-help{display:none}
+  .capability-strip-toggle{display:flex;align-items:center;gap:6px;width:100%;padding:14px 16px;border:0;background:transparent;font:inherit;font-size:13.5px;font-weight:700;color:#334155;cursor:pointer;text-align:left}
+  .capability-strip-hint{margin-left:auto;font-size:12.5px;font-weight:600;color:#8a93a5}
+  .capability-strip-toggle svg{color:#94a3b8;transition:transform .15s}
+  .capability-strip.is-open .capability-strip-toggle svg{transform:rotate(180deg)}
+  .capability-strip.is-open .capability-strip-items{display:block;padding:0 16px}
+  .capability-strip.is-open .capability-strip-help{display:block;padding:8px 16px 14px}
+  .capability-strip.is-open .capability-chip{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 0;border:0;border-top:1px solid #f1f5f9;border-radius:0;font-size:13px;white-space:normal}
+  .capability-chip b{margin-right:auto}
+  .cap-item{display:inline-flex;align-items:center;gap:3px}
+  .cap-text{display:inline;font-style:normal;font-size:12px;font-weight:650}
+  .cap-item.on .cap-text{color:#15803d}
+  .cap-item.off .cap-text{color:#94a3b8;text-decoration:line-through}
+  .capability-chip.is-readonly .cap-item{display:none}
+  .cap-text.cap-pending{padding:1px 8px;border-radius:999px;background:#fff7ed;color:#b45309;text-decoration:none}
+}
+
+/* 스마트폰 "필터" 창: 아래에서 올라오는 시트 */
+.cm-sheet-backdrop{position:fixed;inset:0;z-index:1400;display:flex;align-items:flex-end;justify-content:center;background:rgba(15,23,42,.45)}
+.cm-sheet{width:100%;max-width:560px;max-height:85vh;overflow:auto;box-sizing:border-box;padding:6px 18px calc(16px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0;background:#fff;box-shadow:0 -12px 40px rgba(15,23,42,.18);animation:cmSheetUp .18s ease-out}
+@keyframes cmSheetUp{from{transform:translateY(28px);opacity:.6}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.cm-sheet{animation:none}}
+.cm-sheet-handle{width:40px;height:4px;margin:6px auto 10px;border-radius:99px;background:#d7dce5}
+.cm-sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.cm-sheet-head b{font-size:16px;color:#0f172a}
+.cm-sheet-field{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid #f1f5f9;font-size:13px;font-weight:650;color:#475569}
+.cm-sheet-field select{width:100%;height:44px;font-size:15px}
+.cm-sheet-field .cm-off-toggle{align-self:flex-start;min-height:40px}
+.cm-seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.cm-seg button{height:42px;border:1px solid #dfe4ec;border-radius:8px;background:#fff;font:inherit;font-size:14px;font-weight:650;color:#475569;cursor:pointer}
+.cm-seg button[aria-pressed=true]{border-color:#4f45e4;background:#f3f2ff;color:#4338ca}
+.cm-sheet-note{margin:6px 0 0;font-size:12px;line-height:1.5;color:#8a93a5}
+.cm-sheet-actions{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:14px}
+.cm-sheet-actions .btn{height:46px}
