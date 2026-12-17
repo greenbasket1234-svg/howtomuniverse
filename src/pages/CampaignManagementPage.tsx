@@ -317,7 +317,7 @@ export function CampaignManagementPage() {
     </div>;
   }
 
-  return <div>
+  return <div className="cm-page">
     <PageHeader title="캠페인 관리" description="매체별 캠페인을 한 곳에서 업로드하고, ON/OFF 및 날짜·시간 예약을 관리합니다. 캠페인을 누르면 세트(광고그룹) 관리로 들어갑니다."
       action={<div className="toolbar-actions"><button className="btn" onClick={()=>setShowUpload(true)}><FileSpreadsheet size={15}/>대량 업로드</button><button className="btn btn-primary" onClick={()=>setShowUpload(true)}><Plus size={15}/>캠페인 업로드</button></div>} />
     <MetricsDateBar/>

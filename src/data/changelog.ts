@@ -24,6 +24,21 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-17-campaigns-mobile-2',
+    date: '2026-12-17',
+    time: '21:20',
+    type: '개선',
+    area: '광고 관리 > 캠페인·키워드',
+    title: '캠페인 관리 스마트폰 화면 다듬기 (요약·기간·고성과/저성과)',
+    details: [
+      '스마트폰에서 위쪽 요약 카드를 한 줄에 2개씩 보여줘요.',
+      '기간 버튼(오늘·어제·7일 등)을 한 줄로 두고 옆으로 밀어서 고를 수 있어요.',
+      '고성과·저성과 캠페인 목록이 화면 밖으로 잘리지 않고 이름과 숫자가 줄바꿈돼요.',
+      '매체별 가능 작업이 스마트폰에서 접혀 보이도록 고쳤어요.',
+      'PC 화면은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-17-campaigns-mobile',
     date: '2026-12-17',
     time: '20:56',
