@@ -109,8 +109,73 @@ function enhanceTable(table: HTMLTableElement) {
   apply();
 }
 
+/*
+ * 스마트폰(폭 700px 이하)에서 표를 카드 목록으로 보여주기 위한 준비 (2026-12-17).
+ * 각 칸에 머리글 이름(data-label)을 붙이고, 카드 제목으로 쓸 칸(data-m-title)과
+ * 한 줄을 다 쓰는 칸(data-m-wide · data-m-full)을 표시합니다. 모양은 styles/mobile.css가 정하고,
+ * PC 화면에서는 아무것도 바뀌지 않습니다.
+ * 보고서처럼 칸이 많은 표, 머리글이 두 줄이거나 합쳐진 표는 카드로 바꾸지 않고 옆으로 밀어 봅니다.
+ */
+const MOBILE_CARD_SKIP_SELECTOR = [
+  '[data-no-mobile-cards]',
+  '.monthly-report-page',
+  '.next-month-proposal-page',
+  '.report-page',
+  '.report-export-root',
+  '.print-only',
+  '.daily-report-table-wrap',
+  '.cm-table-card',
+].join(',');
+const MOBILE_CARD_MAX_COLUMNS = 16;
+
+function headerLabel(cell: HTMLTableCellElement) {
+  return normalize((cell.textContent || '').replace(/[↑↓▲▼⇅↕]/g, ''));
+}
+
+function prepareMobileCards(table: HTMLTableElement) {
+  if (table.closest(MOBILE_CARD_SKIP_SELECTOR)) return;
+  const head = table.tHead;
+  if (!head || head.rows.length !== 1) return;
+  const headCells = Array.from(head.rows.item(0)!.cells);
+  if (headCells.length < 3 || headCells.length > MOBILE_CARD_MAX_COLUMNS) return;
+  if (headCells.some(cell => cell.colSpan > 1 || cell.rowSpan > 1)) return;
+  const labels = headCells.map(headerLabel);
+  const total = labels.length;
+  if (!table.classList.contains('hx-m-cards')) table.classList.add('hx-m-cards');
+
+  const rows = [...Array.from(table.tBodies), ...(table.tFoot ? [table.tFoot] : [])].flatMap(section => Array.from(section.rows));
+  rows.forEach(row => {
+    const cells = Array.from(row.cells);
+    if (cells.length === 1 && (cells[0].colSpan >= total || cells.length < total)) {
+      if (cells[0].dataset.mFull !== '1') cells[0].dataset.mFull = '1';
+      return;
+    }
+    let column = 0;
+    let titleSet = false;
+    cells.forEach(cell => {
+      const label = labels[column] ?? '';
+      if (cell.dataset.label !== label) cell.dataset.label = label;
+      column += Math.max(1, cell.colSpan);
+      const onlyCheckbox = Boolean(cell.querySelector('input[type=checkbox]')) && !normalize(cell.textContent || '');
+      const interactive = Boolean(cell.querySelector('button,select,textarea,input:not([type=checkbox]),a.btn'));
+      if (!titleSet && label && !onlyCheckbox && !interactive) {
+        titleSet = true;
+        if (cell.dataset.mTitle !== '1') cell.dataset.mTitle = '1';
+      } else if (cell.dataset.mTitle) {
+        delete cell.dataset.mTitle;
+      }
+      const wide = interactive || cell.colSpan > 1;
+      if (wide && cell.dataset.mWide !== '1') cell.dataset.mWide = '1';
+      if (!wide && cell.dataset.mWide) delete cell.dataset.mWide;
+    });
+  });
+}
+
 function scanTables() {
-  document.querySelectorAll<HTMLTableElement>('.page-content table').forEach(enhanceTable);
+  document.querySelectorAll<HTMLTableElement>('.page-content table').forEach(table => {
+    enhanceTable(table);
+    prepareMobileCards(table);
+  });
 }
 
 export function UniversalTableFilterEnhancer() {

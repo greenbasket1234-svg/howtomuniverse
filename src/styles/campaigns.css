@@ -156,21 +156,7 @@
 @media (max-width:700px){
   /* 카드 안쪽 여백을 줄여 화면 폭을 더 씁니다(표 카드는 원래 여백 0). */
   .cm-page .card,.hx-shell .cm-page .card{padding:14px}
-  /* 상단 요약 숫자: 한 줄에 하나씩 길게 쌓이던 것을 2열로 */
-  .cm-page .summary-grid.summary-grid-compact{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
-  .cm-page .summary-grid-compact .summary-card{min-width:0;padding:10px 12px}
-  .cm-page .summary-grid-compact .summary-card-label{margin-bottom:2px;font-size:12px;line-height:1.35}
-  .cm-page .summary-grid-compact .summary-card-value{font-size:18px;overflow-wrap:anywhere}
-  /* 기간 버튼: 두 줄로 접히지 않고 한 줄에서 옆으로 밀어 봅니다 */
-  .cm-page .metrics-date-presets,.hx-shell .cm-page .metrics-date-presets{display:flex;flex-wrap:nowrap;width:100%;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;box-sizing:border-box}
-  .cm-page .metrics-date-presets::-webkit-scrollbar{display:none}
-  .cm-page .metrics-date-presets .tiny-filter{flex:0 0 auto}
-  /* 고성과·저성과 캠페인: 이름 아래에 지표를 줄바꿈해서 오른쪽으로 잘리지 않게 */
-  .cm-page .keyword-analysis-cards{grid-template-columns:minmax(0,1fr);gap:10px}
-  .cm-page .keyword-analysis-cards .card{min-width:0}
-  .cm-page .analysis-item{flex-direction:column;align-items:stretch;gap:3px}
-  .cm-page .analysis-target{max-width:none;white-space:normal;overflow-wrap:anywhere}
-  .cm-page .analysis-metrics{flex-shrink:1;white-space:normal;line-height:1.5}
+  /* 요약 숫자 2열, 기간 버튼 한 줄, 고성과·저성과 줄바꿈은 styles/mobile.css(앱 전체 공통)로 옮겼습니다. */
   .cm-filter-card .filter-row,.cm-filter-card .cm-long-note{display:none}
   .cm-mobile-toolbar{display:flex;align-items:center;gap:8px}
   .cm-mobile-toolbar .cm-mobile-search{flex:1;min-width:0;height:44px}
