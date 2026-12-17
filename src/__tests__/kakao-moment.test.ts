@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import {
+  toKakaoDate, kstDate, splitDateRange, kakaoSyncPlan, mapKakaoMetrics, parseKakaoReportRows, mergeRows,
+  kakaoEntityStatus, normalizeKakaoAdAccountId, buildKakaoAuthorizeUrl, kakaoTokenRequestBody,
+  signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, activeCampaignIds, chunkList,
+} from '../../lib/kakaoMoment.mjs';
+
+describe('카카오모먼트 날짜', () => {
+  it('한국시간 기준으로 오늘·어제를 셉니다', () => {
+    const now = new Date('2026-12-17T16:30:00Z'); // 한국 12-18 01:30
+    expect(kstDate(now)).toBe('2026-12-18');
+    expect(kstDate(now, -1)).toBe('2026-12-17');
+    expect(toKakaoDate('2026-12-18')).toBe('20261218');
+  });
+
+  it('보고서는 31일씩 나눠 요청합니다', () => {
+    const parts = splitDateRange('2026-09-01', '2026-12-16');
+    expect(parts[0]).toEqual({ since: '2026-09-01', until: '2026-10-01' });
+    expect(parts.at(-1)?.until).toBe('2026-12-16');
+    expect(parts.every(p => p.since <= p.until)).toBe(true);
+  });
+
+  it('days=0은 어제만, days=1은 오늘만, 그 밖은 어제까지 + 오늘', () => {
+    const now = new Date('2026-12-17T03:00:00Z'); // 한국 12-17 12:00
+    expect(kakaoSyncPlan(0, now)).toMatchObject({ range: { since: '2026-12-16', until: '2026-12-16' }, includeToday: false });
+    expect(kakaoSyncPlan(1, now)).toMatchObject({ range: null, includeToday: true, today: '2026-12-17' });
+    const p = kakaoSyncPlan(3, now);
+    expect(p.range).toEqual({ since: '2026-12-15', until: '2026-12-16' });
+    expect(p.includeToday).toBe(true);
+    const long = kakaoSyncPlan(200, now);
+    expect(long.detailRange?.since).toBe(kstDate(now, -89));
+  });
+});
+
+describe('카카오모먼트 보고서 읽기', () => {
+  const body = {
+    code: 0,
+    data: [
+      { start: '2026-12-15', end: '2026-12-15', dimensions: { campaign_id: 11 }, metrics: { imp: 1000, click: 30, cost: 15000, conv_purchase_7d: 2, conv_purchase_p_7d: 59000, conv_participation_7d: 1, conv_signup_7d: 2 } },
+      { start: '2026-12-15', end: '2026-12-15', dimensions: { campaign_id: 11 }, metrics: { imp: 10, click: 1, cost: 500 } },
+      { start: '2026-12-16', end: '2026-12-16', dimensions: {}, metrics: {} },
+    ],
+  };
+  it('지표를 공통 필드로 바꾸고 빈 줄은 건너뜁니다', () => {
+    const rows = parseKakaoReportRows(body, 'campaign');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ date: '2026-12-15', id: '11', impressions: 1000, clicks: 30, spend: 15000, purchases: 2, revenue: 59000, dbCount: 3 });
+    const merged = mergeRows(rows);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ impressions: 1010, clicks: 31, spend: 15500 });
+  });
+  it('오늘 보고서는 날짜 대신 넘긴 날짜를 씁니다', () => {
+    const rows = parseKakaoReportRows({ data: [{ dimensions: { ad_account_id: 5 }, metrics: { imp: 3, click: 0, cost: 0 } }] }, 'account', '2026-12-17');
+    expect(rows[0]).toMatchObject({ date: '2026-12-17', impressions: 3 });
+  });
+  it('지표가 없으면 0으로 둡니다', () => {
+    expect(mapKakaoMetrics(undefined)).toMatchObject({ impressions: 0, clicks: 0, spend: 0, purchases: 0, revenue: 0 });
+  });
+  it('성과가 있던 캠페인만 소재 수집 대상으로 고릅니다', () => {
+    const rows = [
+      { date: '2026-12-15', id: '1', impressions: 0, spend: 0 },
+      { date: '2026-12-15', id: '2', impressions: 10, spend: 0 },
+      { date: '2026-09-01', id: '3', impressions: 99, spend: 100 },
+    ];
+    expect(activeCampaignIds(rows, '2026-12-01')).toEqual(['2']);
+  });
+});
+
+describe('카카오모먼트 상태·계정', () => {
+  it('상태 값을 다른 매체와 같은 on/off로 맞춥니다', () => {
+    expect(kakaoEntityStatus({ config: 'ON', systemConfig: 'OFF' })).toBe('on');
+    expect(kakaoEntityStatus({ config: 'OFF' })).toBe('off');
+    expect(kakaoEntityStatus({ config: 'DEL' })).toBe('off');
+    expect(kakaoEntityStatus({})).toBe('unknown');
+  });
+  it('광고계정 ID는 숫자만 받습니다', () => {
+    expect(normalizeKakaoAdAccountId(' 12345 ')).toBe('12345');
+    expect(normalizeKakaoAdAccountId('abc')).toBeNull();
+  });
+  it('토큰 정보에서 모먼트 광고계정 목록을 꺼냅니다', () => {
+    expect(momentAccountsFromTokenInfo({ biz_agreements: [{ group: 'moment', scope: ['moment_management'], ad_account_ids: ['1', '2'] }] })).toEqual({ scopes: ['moment_management'], adAccountIds: ['1', '2'] });
+    expect(momentAccountsFromTokenInfo(null)).toEqual({ scopes: [], adAccountIds: [] });
+  });
+  it('묶음으로 나눕니다', () => {
+    expect(chunkList([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+  });
+});
+
+describe('카카오 비즈니스 로그인', () => {
+  it('로그인 주소에 모먼트 권한과 resource_ids를 넣습니다', () => {
+    const url = new URL(buildKakaoAuthorizeUrl({ clientId: 'abc', redirectUri: 'https://app.howtom.co.kr/api/integrations/kakao-moment/callback', scope: 'moment_management', state: 's1' }));
+    expect(url.origin + url.pathname).toBe('https://kauth.kakao.com/oauth/business/authorize');
+    expect(url.searchParams.get('scope')).toBe('moment_management');
+    expect(url.searchParams.get('resource_ids')).toBe('moment:*');
+    expect(url.searchParams.get('state')).toBe('s1');
+  });
+  it('토큰 요청 본문에 시크릿이 있을 때만 넣습니다', () => {
+    const withSecret = new URLSearchParams(kakaoTokenRequestBody({ clientId: 'a', clientSecret: 'b', redirectUri: 'r', code: 'c' }));
+    expect(withSecret.get('grant_type')).toBe('authorization_code');
+    expect(withSecret.get('client_secret')).toBe('b');
+    const noSecret = new URLSearchParams(kakaoTokenRequestBody({ clientId: 'a', clientSecret: '', redirectUri: 'r', code: 'c' }));
+    expect(noSecret.has('client_secret')).toBe(false);
+  });
+  it('state는 서명·만료를 확인합니다', () => {
+    const now = Date.now();
+    const s = signKakaoState({ tenantId: 't1', userId: 'u1' }, 'secret', now);
+    expect(verifyKakaoState(s, 'secret', now + 1000)).toMatchObject({ tenantId: 't1', userId: 'u1' });
+    expect(verifyKakaoState(s, 'other', now + 1000)).toBeNull();
+    expect(verifyKakaoState(s, 'secret', now + 11 * 60 * 1000)).toBeNull();
+    expect(verifyKakaoState(s.slice(0, -2) + 'xx', 'secret', now)).toBeNull();
+    expect(verifyKakaoState('', 'secret', now)).toBeNull();
+  });
+});

@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-17-kakao-moment-connect',
+    date: '2026-12-17',
+    time: '15:30',
+    type: '추가',
+    area: '광고계정 연동',
+    title: '카카오모먼트 연동',
+    details: [
+      '하우투엠 카카오계정으로 "카카오 비즈니스 로그인"을 한 번 하면, 광고주마다 카카오모먼트 광고계정을 골라 연결할 수 있어요.',
+      '연결하면 최근 90일 계정·캠페인·소재 성과(노출, 클릭, 비용, 구매, 구매금액, 잠재고객)를 가져오고, 이후 매일 자동 수집에 포함돼요.',
+      '전환은 카카오 기본 보고서와 같은 7일 기준이에요. 성과 조회만 하고 광고는 바꾸지 않아요.',
+    ],
+  },
+  {
     id: '2026-12-17-meta-leads-sheet-bottom',
     date: '2026-12-17',
     time: '10:30',

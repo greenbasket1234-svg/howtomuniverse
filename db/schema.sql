@@ -1084,3 +1084,17 @@ CREATE TABLE IF NOT EXISTS ga4_daily_revenue (
   PRIMARY KEY (advertiser_id, date)
 );
 CREATE INDEX IF NOT EXISTS ga4_daily_revenue_tenant_idx ON ga4_daily_revenue(tenant_id, date);
+
+-- 카카오모먼트: 하우투엠 카카오계정으로 한 번 받은 비즈니스 토큰(회사 공용, 암호화 저장).
+-- 갱신 토큰이 없고 오래 안 쓰면 카카오가 만료시킵니다. 광고주별 광고계정 ID는 media_accounts(channel='kakao')에 둡니다.
+CREATE TABLE IF NOT EXISTS kakao_moment_auth (
+  tenant_id UUID PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  access_token_encrypted TEXT NOT NULL,
+  token_user_id TEXT,
+  scope TEXT,
+  ad_account_ids JSONB,
+  connected_by TEXT,
+  connected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used_at TIMESTAMPTZ,
+  last_error TEXT
+);

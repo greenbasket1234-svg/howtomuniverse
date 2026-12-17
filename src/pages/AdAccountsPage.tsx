@@ -15,7 +15,7 @@ const CHANNEL_META: Record<Channel, { label: string; color: string; abbr: string
   구글:   { label: '구글 광고 (Google Ads)', color: '#ef4444', abbr: 'G', implemented: true },
   당근:   { label: '당근 광고',            color: '#f97316', abbr: '당', implemented: false },
   틱톡:   { label: 'TikTok Ads',           color: '#111827', abbr: 'T', implemented: false },
-  카카오: { label: '카카오 광고',          color: '#eab308', abbr: 'K', implemented: false },
+  카카오: { label: '카카오모먼트',          color: '#eab308', abbr: 'K', implemented: true },
 };
 
 const CH_KEY_MAP: Record<Channel, string> = {
@@ -40,6 +40,9 @@ export function AdAccountsPage() {
   const [gfaSaving,      setGfaSaving]      = useState(false);
   const [toast,          setToast]          = useState('');
   const [syncing,        setSyncing]        = useState('');
+  // 카카오모먼트: 하우투엠 카카오계정으로 한 번 로그인(회사 공용) → 광고주별로 광고계정 선택
+  const [kakaoStatus,    setKakaoStatus]    = useState<{configured:boolean;missing:string[];connected:boolean;connectedAt:string|null;lastError:string|null;redirectUri:string}|null>(null);
+  const [kakaoLoggingIn, setKakaoLoggingIn] = useState(false);
   const [autoSyncStatus, setAutoSyncStatus] = useState<{enabled:boolean;hoursKst:number[];lastRunAt:string|null;lastResult:{total:number;success:number;failed:number}|null}|null>(null);
 
   // 카페24 연동 상태
@@ -94,6 +97,29 @@ export function AdAccountsPage() {
     setSearchParams({}, { replace: true });
   }, [advertisers, searchParams, setSearchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 카카오 비즈니스 로그인을 마치면 서버가 ?kakao=connected 또는 ?kakao_error=...로 이 화면에 돌려보냅니다.
+  useEffect(() => {
+    const ok = searchParams.get('kakao');
+    const err = searchParams.get('kakao_error');
+    if (!ok && !err) return;
+    if (ok === 'connected') { setToast('하우투엠 카카오계정이 연결됐어요. 광고주별로 카카오 광고계정을 선택해 주세요.'); setTimeout(() => setToast(''), 4000); }
+    else if (err) { setToast(`카카오 연결 실패: ${err}`); setTimeout(() => setToast(''), 6000); }
+    const next = new URLSearchParams(searchParams); next.delete('kakao'); next.delete('kakao_error');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const loadKakaoStatus = () => apiFetch<NonNullable<typeof kakaoStatus>>('/integrations/kakao-moment/status').then(setKakaoStatus).catch(() => setKakaoStatus(null));
+  const startKakaoLogin = async () => {
+    setKakaoLoggingIn(true);
+    try {
+      const { url } = await apiFetch<{ url: string }>('/integrations/kakao-moment/authorize-url', { method: 'POST', body: '{}' });
+      window.location.href = url;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '카카오 로그인 주소를 만들지 못했습니다.');
+      setKakaoLoggingIn(false);
+    }
+  };
+
   const selected = advertisers.find(a => a.id === selectedId) ?? advertisers[0];
 
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 2600); };
@@ -101,17 +127,19 @@ export function AdAccountsPage() {
   const openConnect = (channel: Channel, adId: string) => {
     setConnectTarget({ channel, adId }); setMetaAccounts([]); setMetaSelected(''); setMetaError('');
     setNaverForm({ customerId: '', apiKey: '', secretKey: '' });
+    if (channel === '카카오') { setKakaoStatus(null); loadKakaoStatus(); }
   };
 
   // Meta와 구글은 둘 다 서버에 보관된 대행사 자격증명으로 하위 광고계정 목록을 불러와 선택합니다.
   const loadMetaAccounts = async () => {
     const isGoogle = connectTarget?.channel === '구글';
-    const label = isGoogle ? '구글 광고' : 'Meta';
+    const isKakao = connectTarget?.channel === '카카오';
+    const label = isGoogle ? '구글 광고' : isKakao ? '카카오모먼트' : 'Meta';
     setMetaLoading(true); setMetaError('');
     try {
-      const result = await apiFetch<{ accounts: { id: string; name: string; account_id: string }[] }>(isGoogle ? '/integrations/google/accounts' : '/integrations/meta/accounts');
+      const result = await apiFetch<{ accounts: { id: string; name: string; account_id: string }[] }>(isGoogle ? '/integrations/google/accounts' : isKakao ? '/integrations/kakao-moment/accounts' : '/integrations/meta/accounts');
       setMetaAccounts(result.accounts || []);
-      if (!(result.accounts || []).length) setMetaError(`${label} 관리자 계정 아래에 연결된 광고계정이 없습니다.`);
+      if (!(result.accounts || []).length) setMetaError(isKakao ? '하우투엠 카카오계정이 멤버로 있는 카카오모먼트 광고계정이 없습니다. 광고계정에 멤버로 초대받은 뒤 다시 불러와 주세요.' : `${label} 관리자 계정 아래에 연결된 광고계정이 없습니다.`);
     } catch (error) { setMetaError(error instanceof Error ? error.message : `${label} 계정 목록을 불러오지 못했습니다.`); }
     setMetaLoading(false);
   };
@@ -603,7 +631,25 @@ export function AdAccountsPage() {
               </>
             ) : (
               <>
-                <button type="button" className="btn secondary" onClick={loadMetaAccounts} disabled={metaLoading}>
+                {connectTarget.channel === '카카오' && (
+                  <div className="api-help" style={{ marginTop: 0, marginBottom: 12 }}>
+                    {!kakaoStatus ? '카카오 연결 상태를 확인하는 중...'
+                      : !kakaoStatus.configured ? <>카카오 앱 설정이 아직 없습니다. 서버 환경변수 {kakaoStatus.missing.join(', ')}를 넣은 뒤 다시 열어 주세요.</>
+                      : !kakaoStatus.connected ? (
+                        <>
+                          <div style={{ marginBottom: 8 }}>먼저 광고계정 멤버로 등록된 하우투엠 카카오계정으로 한 번 로그인해 주세요. 회사 전체가 이 로그인을 같이 씁니다.</div>
+                          <button type="button" className="btn primary" onClick={startKakaoLogin} disabled={kakaoLoggingIn}>{kakaoLoggingIn ? '카카오로 이동 중...' : '카카오 비즈니스 로그인'}</button>
+                        </>
+                      ) : (
+                        <>
+                          하우투엠 카카오계정 연결됨{kakaoStatus.connectedAt ? ` (${new Date(kakaoStatus.connectedAt).toLocaleDateString('ko-KR')})` : ''}.
+                          {kakaoStatus.lastError && <div style={{ color: '#b91c1c', marginTop: 4 }}>최근 오류: {kakaoStatus.lastError}</div>}
+                          {' '}<button type="button" className="btn secondary" style={{ marginLeft: 6, padding: '2px 8px', fontSize: 12 }} onClick={startKakaoLogin} disabled={kakaoLoggingIn}>다시 로그인</button>
+                        </>
+                      )}
+                  </div>
+                )}
+                <button type="button" className="btn secondary" onClick={loadMetaAccounts} disabled={metaLoading || (connectTarget.channel === '카카오' && !kakaoStatus?.connected)}>
                   <Sparkles size={14} /> {metaLoading ? '불러오는 중...' : '연결된 계정 불러오기'}
                 </button>
                 {metaError && <div className="final-form-meta-error">{metaError}</div>}
@@ -617,7 +663,9 @@ export function AdAccountsPage() {
                   </label>
                 )}
                 <div className="api-help">
-                  {connectTarget.channel === '구글'
+                  {connectTarget.channel === '카카오'
+                    ? '카카오 앱 키는 서버 환경변수(KAKAO_REST_API_KEY)로, 로그인 토큰은 암호화해 서버에만 보관합니다. 성과 조회만 하고 광고를 바꾸지 않습니다. 연결하면 즉시 최근 90일 데이터를 가져오고, 이후 매일 자동으로 수집합니다.'
+                    : connectTarget.channel === '구글'
                     ? '구글 OAuth 자격증명과 MCC(관리자 계정) ID는 서버 환경변수(GOOGLE_ADS_*)로만 보관됩니다. MCC에 연결된 광고계정만 목록에 나오며, 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.'
                     : 'System User Access Token은 서버 환경변수(META_ACCESS_TOKEN)로만 보관됩니다. 계정을 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.'}
                 </div>
