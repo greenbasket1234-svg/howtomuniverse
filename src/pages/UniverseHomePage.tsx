@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Bot, CheckCircle2, Coins, Database, FileText, Image as ImageIcon, Megaphone, MousePointerClick, Search, Sparkles, Target, TrendingUp, WalletCards } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
@@ -15,6 +15,7 @@ import { loadNotices } from '../control/controlStore';
 import type { Notice } from '../control/controlTypes';
 import { MediaLogo } from '../components/MediaLogo';
 import { NaverBizmoneyCard } from '../features/home/NaverBizmoneyCard';
+import { HomeSyncBar } from '../features/home/HomeSyncBar';
 
 const CH_COLOR: Record<string,string> = { meta:'#4776ff', naver:'#03c75a', google:'#6b7280', daangn:'#ff6f0f', kakao:'#f5c400', tiktok:'#111827' };
 const CH_LABEL: Record<string,string> = { meta:'Meta', naver:'네이버', google:'구글', daangn:'당근', kakao:'카카오', tiktok:'틱톡' };
@@ -73,11 +74,15 @@ export function UniverseHomePage(){
   }, [isAdmin, user?.isAdvertiserAccount]);
   const [advertisers]=useAdvertisers();
   const ownAdvertiser=useOwnAdvertiser(advertisers);
-  const daily=useMetricRows<DailyMetricRow>('/metrics/daily');
-  const keyword=useMetricRows<KeywordMetricRow>('/metrics/keywords');
-  const creative=useMetricRows<CreativeMetricRow>('/metrics/creatives');
+  // 홈은 DB만 읽습니다. 화면이 보이는 동안 5분마다 조용히 다시 읽어, 30분 자동 갱신으로 들어온 숫자가 그대로 보이게 합니다.
+  const [refreshKey,setRefreshKey]=useState(0);
+  useEffect(()=>{const t=window.setInterval(()=>{if(document.visibilityState==='visible')setRefreshKey(k=>k+1)},5*60_000);return()=>window.clearInterval(t)},[]);
+  const daily=useMetricRows<DailyMetricRow>('/metrics/daily',{},refreshKey);
+  const keyword=useMetricRows<KeywordMetricRow>('/metrics/keywords',{},refreshKey);
+  const creative=useMetricRows<CreativeMetricRow>('/metrics/creatives',{},refreshKey);
   const greetingName=isAdmin?'관리자':(user?.nickname?.trim()||user?.name?.trim()||user?.advertiser_name?.trim()||'사용자');
   const advertiserNames=advertisers.map(a=>a.name);const selectedAdvertiser=advertiserNames.includes(filterValue)?filterValue:'';
+  const syncAdvertiserId=ownAdvertiser?.id||advertisers.find(a=>a.name===selectedAdvertiser)?.id;
   const visibleDaily=useMemo(()=>daily.rows.filter(r=>matchesAdvertiserFilter(r.advertiserName||'',filterValue)),[daily.rows,filterValue]);
 
   // 매체별 성과 집계 (홈 화면용)
@@ -179,6 +184,7 @@ export function UniverseHomePage(){
         :<select value={selectedAdvertiser} onChange={e=>setFilter(e.target.value)} disabled={!advertisers.length}><option value="">전체 보기</option>{advertiserNames.map(name=><option key={name}>{name}</option>)}</select>}</label>
     </header>
     <MetricsDateBar/>
+    <HomeSyncBar connections={daily.meta?.connections} advertiserId={syncAdvertiserId} onRefreshed={()=>setRefreshKey(k=>k+1)}/>
     {errors.length>0&&<div className="card" style={{color:'#b91c1c',borderColor:'#fecaca'}}>{errors[0]}</div>}
     <section className="home-dashboard-kpis home-dashboard-kpis-v14" aria-label="통합 현황">
       <Link to="/dashboard" className="home-dashboard-kpi home-kpi-featured"><span className="home-kpi-label"><WalletCards size={15}/><span>광고비</span></span><strong>{money(overview.spend)}</strong><em><small>{hasPerformance?periodLabel:'데이터 없음'}</small></em></Link>

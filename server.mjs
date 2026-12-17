@@ -24,6 +24,7 @@ import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRe
 import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
 import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
+import { TODAY_SYNC_MINUTES, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
@@ -2373,12 +2374,13 @@ async function naverFetchEntityStatuses(credentials) {
   const result = { campaign: [], adset: [], creative: [], keyword: [] };
   for (const c of campaigns) result.campaign.push({ id: c.nccCampaignId, name: c.name, status: naverStatusToOnOff(c) });
   const adgroups = [];
-  await mapWithConcurrency(campaigns, 6, async c => {
+  // 동시 요청이 많으면 네이버가 429를 돌려줘서 3개씩만 동시에 조회합니다(예전 6개 × 소재·키워드 2개 = 12개).
+  await mapWithConcurrency(campaigns, 3, async c => {
     const rows = await naverApiRequest('GET', '/ncc/adgroups', { nccCampaignId: c.nccCampaignId }, credentials).catch(() => []);
     if (Array.isArray(rows)) adgroups.push(...rows);
   });
   for (const ag of adgroups) result.adset.push({ id: ag.nccAdgroupId, name: ag.name || '', status: naverStatusToOnOff(ag) });
-  await mapWithConcurrency(adgroups, 6, async ag => {
+  await mapWithConcurrency(adgroups, 3, async ag => {
     const [adRows, kwRows] = await Promise.all([
       naverApiRequest('GET', '/ncc/ads', { nccAdgroupId: ag.nccAdgroupId }, credentials).catch(() => []),
       naverApiRequest('GET', '/ncc/keywords', { nccAdgroupId: ag.nccAdgroupId }, credentials).catch(() => []),
@@ -3099,9 +3101,12 @@ async function naverApiRequest(method, uri, params, credentials, body, attempt =
   try {
     return await naverApiRequestOnce(method, uri, params, credentials, body);
   } catch (error) {
-    const retryable = error.naverCode === 11001 || (error.httpStatus >= 500);
+    // 429(요청 수 초과)도 잠깐 쉬었다 다시 시도합니다. 예전엔 바로 실패 처리돼서, 큰 계정 동기화가
+    // 겹칠 때 광고그룹별 소재·키워드 상태 조회가 무더기로 빠졌습니다(2026-12-17 로그 수백 건).
+    const tooMany = error.httpStatus === 429;
+    const retryable = error.naverCode === 11001 || (error.httpStatus >= 500) || tooMany;
     if (retryable && attempt < 3) {
-      await new Promise(r => setTimeout(r, 800 * attempt));
+      await new Promise(r => setTimeout(r, (tooMany ? 1500 : 800) * attempt + Math.floor(Math.random() * 300)));
       return naverApiRequest(method, uri, params, credentials, body, attempt + 1);
     }
     throw error;
@@ -4504,6 +4509,10 @@ async function naverFetchCampaignAdDailyMetrics(credentials, campaignId, since, 
 
 // 캠페인 관리 '동기화'(오늘 데이터) 중복 실행 방지용 - 같은 사용자가 연달아 눌러도 한 번만 돕니다.
 const activeTodaySyncs = new Set();
+// 오늘치 동기화가 광고주별로 마지막에 끝난 시각(ms). 홈 "새로고침" 버튼의 5분 쿨다운에 씁니다.
+// 30분 자동 갱신도 여기에 기록되므로, 방금 자동으로 받았으면 버튼도 잠시 쉬게 됩니다. 키 '*'는 "전체 보기"입니다.
+const todaySyncLastRunAt = new Map();
+let scheduledTodaySyncRunning = false;
 async function handleApi(req, res, pathname) {
   try {
     if (req.method === 'GET' && pathname === '/api/health') {
@@ -5828,6 +5837,16 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       // 세트 화면은 소재 테이블(creative_daily_metrics)을 세트별로 합산해 보여주므로 소재 레벨을 그 캠페인만 받아 덮어씁니다.
       const scopeCampaignId = cleanText(String(body.campaignId || ''), 120);
       if (scopeCampaignId && (requestedIds.length !== 1 || channelFilter.length !== 1)) return sendJson(res, 400, { error: 'campaignId를 줄 때는 advertiserIds 1개와 channel이 필요합니다.' });
+      // 홈 "새로고침" 버튼(cooldown: true)은 광고주별로 5분에 한 번만 매체를 부릅니다. 캠페인 관리 버튼은 예전 그대로입니다.
+      if (body.cooldown === true) {
+        const keys = requestedIds.length ? allowedIds : ['*'];
+        const lastRun = Math.max(0, ...keys.map(k => todaySyncLastRunAt.get(k) || 0), keys.includes('*') ? 0 : (todaySyncLastRunAt.get('*') || 0));
+        const remainingMs = cooldownRemainingMs(lastRun || NaN);
+        if (remainingMs > 0) {
+          const retryAfterSec = Math.ceil(remainingMs / 1000);
+          return sendJson(res, 429, { error: `방금 최신 숫자를 받았어요. ${Math.ceil(retryAfterSec / 60)}분 뒤에 다시 눌러 주세요.`, retryAfterSec, lastRunAt: new Date(lastRun).toISOString() });
+        }
+      }
       const accRes = await pgPool.query(
         `SELECT m.advertiser_id, m.channel, m.account_id, m.extra_account_ids, m.api_key_encrypted, m.secret_key_encrypted, a.name AS advertiser_name
            FROM media_accounts m JOIN advertisers a ON a.id = m.advertiser_id
@@ -5919,7 +5938,12 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       } finally {
         activeTodaySyncs.delete(lockKey);
       }
-      console.log(`[오늘 동기화] ${today} 계정 ${accounts.length}개 - 성공 ${synced.length}, 실패 ${failed.length}, 건너뜀 ${skipped.length}`);
+      if (!scopeCampaignId) {
+        const doneAt = Date.now();
+        for (const id of new Set(accounts.map(a => String(a.advertiser_id)))) todaySyncLastRunAt.set(id, doneAt);
+        if (!requestedIds.length) todaySyncLastRunAt.set('*', doneAt);
+      }
+      console.log(`[오늘 동기화] ${today} 계정 ${accounts.length}개 - 성공 ${synced.length}, 실패 ${failed.length}, 건너뜀 ${skipped.length}${body.source === 'scheduled' ? ' (30분 자동 갱신)' : ''}`);
       return sendJson(res, 200, { ok: failed.length === 0, date: today, total: accounts.length, synced, failed, skipped, syncedAt: new Date().toISOString() });
     }
 
@@ -9452,8 +9476,14 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
+let scheduledFullSyncRunning = false;
 async function runScheduledSyncForAllAccounts(days = 3) {
   if (!pgPool) { console.log('[자동 동기화] DATABASE_URL이 없어 건너뜁니다.'); return; }
+  if (scheduledFullSyncRunning) { console.log('[자동 동기화] 이전 자동 동기화가 아직 진행 중이라 이번 회차는 건너뜁니다.'); return; }
+  scheduledFullSyncRunning = true;
+  try { await runScheduledSyncForAllAccountsInner(days); } finally { scheduledFullSyncRunning = false; }
+}
+async function runScheduledSyncForAllAccountsInner(days) {
   const accounts = await pgPool.query(
     `SELECT m.tenant_id, m.advertiser_id, m.channel, a.name as advertiser_name
      FROM media_accounts m JOIN advertisers a ON a.id = m.advertiser_id
@@ -9472,11 +9502,13 @@ async function runScheduledSyncForAllAccounts(days = 3) {
   for (const row of accounts.rows) {
     const label = `${row.channel} · ${row.advertiser_name}`;
     try {
-      // 계정 하나가 응답 없이 멈춰도(예: 매체 API 타임아웃) 여기서 3분 뒤 강제로 다음 계정으로 넘어갑니다.
+      // 계정 하나가 응답 없이 멈춰도(예: 매체 API 타임아웃) 여기서 일정 시간 뒤 강제로 다음 계정으로 넘어갑니다.
       // 이게 없으면 순서대로 도는 나머지 계정들이 전부 시도조차 되지 않고 멈춰버립니다.
+      // 네이버 큰 계정(다방이사·바른제사)은 3일치에 4~5분이 걸려 예전 3분 제한에 걸렸고, 실제로는 계속 돌면서
+      // 다음 네이버 계정과 겹쳐 429가 쏟아졌습니다. 네이버는 10분, 나머지는 3분까지 기다립니다.
       const result = await withTimeout(
         callApiInternally('POST', '/api/integrations/sync', { advertiserId: row.advertiser_id, channel: row.channel, days }),
-        180_000,
+        scheduledSyncTimeoutMs(row.channel),
         label
       );
       if (result.status === 200 && result.body?.ok) { success++; console.log(`[자동 동기화 성공] ${label}`); }
@@ -10608,7 +10640,38 @@ function scheduleAutoSync() {
   }, 60_000);
   console.log(`[자동 동기화] 스케줄러 시작 - 매일 한국시간 ${AUTO_SYNC_HOURS_KST.join(', ')}시에 자동 실행됩니다.`);
 }
+/**
+ * 30분마다(한국시간 8시~23시대, 매시 20분·50분) 모든 광고주의 "오늘 하루 · 계정+캠페인" 성과만 받아옵니다(2026-12-17).
+ * 홈·캠페인 관리의 오늘 숫자가 18시 값에 멈춰 있지 않게 하려는 것입니다. 캠페인 관리 "동기화" 버튼과 같은 코드
+ * (/api/campaigns/sync-today)를 그대로 부르고, 3일치 전체 동기화나 대형 수집이 돌고 있으면 이번 회차는 건너뜁니다.
+ * 계정 15개 기준 한 번에 매체 API 약 30번, 20초 안팎입니다.
+ */
+let lastTodaySyncKey = '';
+function scheduleTodaySync() {
+  setInterval(() => {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', hour: 'numeric', minute: 'numeric', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const get = (type) => parts.find(p => p.type === type)?.value;
+    const hour = Number(get('hour')) % 24; const minute = Number(get('minute'));
+    const key = `${get('year')}-${get('month')}-${get('day')}-${hour}-${minute}`;
+    if (!isTodaySyncSlot(hour, minute) || lastTodaySyncKey === key) return;
+    lastTodaySyncKey = key;
+    if (scheduledFullSyncRunning || activeBackgroundSyncs.size > 0 || scheduledTodaySyncRunning) {
+      console.log('[오늘 자동 갱신] 전체 동기화·대형 수집이 진행 중이라 이번 회차는 건너뜁니다.');
+      return;
+    }
+    scheduledTodaySyncRunning = true;
+    withTimeout(callApiInternally('POST', '/api/campaigns/sync-today', { source: 'scheduled' }), 600_000, '[오늘 자동 갱신]')
+      .then(result => {
+        if (result.status !== 200) console.error('[오늘 자동 갱신] 실패:', result.body?.error || `HTTP ${result.status}`);
+        else if (result.body?.failed?.length) console.error('[오늘 자동 갱신] 일부 계정 실패:', result.body.failed.map(f => `${f.label}: ${f.error}`).join(' / '));
+      })
+      .catch(error => console.error('[오늘 자동 갱신] 처리되지 않은 오류:', error?.message || error))
+      .finally(() => { scheduledTodaySyncRunning = false; });
+  }, 60_000);
+  console.log(`[오늘 자동 갱신] 스케줄러 시작 - 한국시간 8~23시, 매시 ${TODAY_SYNC_MINUTES.join('·')}분에 오늘 성과만 받아옵니다.`);
+}
 if (pgPool) scheduleAutoSync();
+if (pgPool) scheduleTodaySync();
 if (pgPool) scheduleAutomationRules();
 if (pgPool) scheduleNaverBizmoneyCheck();
 if (pgPool) scheduleMetaLeadSheetSync();

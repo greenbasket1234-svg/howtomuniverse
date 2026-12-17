@@ -149,3 +149,13 @@ body,button,input,select,textarea{font-family:var(--hx-font)}
 
 /* 광고주 계정: 자기 광고주로 고정된 광고주 선택 — 흐리게 보이지 않게 합니다 */
 select.advertiser-select-locked:disabled{opacity:1;cursor:default;-webkit-text-fill-color:currentColor}
+
+/* 홈 마지막 업데이트 · 새로고침 줄 (2026-12-17) */
+.home-sync-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:-4px 0 14px;font-size:13px;color:var(--hx-ink-3,#64748b)}
+.home-sync-bar-time{font-variant-numeric:tabular-nums}
+.home-sync-bar-btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border:1px solid #e2e5ea;border-radius:8px;background:#fff;color:#1f2430;font-size:13px;font-weight:600;cursor:pointer}
+.home-sync-bar-btn:hover:not(:disabled){background:#f6f7f9}
+.home-sync-bar-btn:disabled{opacity:.6;cursor:default}
+.home-sync-bar-btn .spin{animation:home-sync-spin 1s linear infinite}
+.home-sync-bar-msg{flex-basis:100%;font-size:12px;color:#475569}
+@keyframes home-sync-spin{to{transform:rotate(360deg)}}
