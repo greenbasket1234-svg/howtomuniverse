@@ -19,6 +19,15 @@ export function isNavigationArea(el:Element):boolean{
   return Boolean(el.closest('aside, nav, header, .hx-sidebar, .hx-topbar, .hx-mobilebar'));
 }
 
+/**
+ * 창·패널·카드를 펼치거나 접기만 하는 버튼인지, 또는 자체 확인 단계가 있는 영역의 버튼인지.
+ * (2026-12-17: 'AI 예약 · 말로 세트·캠페인 ON/OFF 예약' 패널 머리말에 'ON/OFF'가 들어가 열 때마다 창이 뜨던 문제)
+ */
+export function isOpenToggleOrSelfConfirmed(el:Element):boolean{
+  if(el.hasAttribute('aria-expanded')||el.hasAttribute('aria-haspopup'))return true;
+  return Boolean(el.closest('.ai-chat, [data-no-action-modal]'));
+}
+
 export function GlobalActionModal(){
   const [action,setAction]=useState<ActionState>(null);
   useEffect(()=>{
@@ -30,6 +39,8 @@ export function GlobalActionModal(){
       if(button.classList.contains('modal-close')||button.classList.contains('toggle'))return;
       // 좌측 메뉴·상단 바·모바일 메뉴의 버튼은 화면 이동일 뿐이라 확인 창을 띄우지 않습니다.
       if(isNavigationArea(button))return;
+      // 펼치기·접기 버튼(AI 예약 패널, 스마트폰 캠페인 카드 등)과 자체 확인 단계가 있는 AI 예약 패널 안의 버튼도 제외합니다.
+      if(isOpenToggleOrSelfConfirmed(button))return;
       if(button.closest('.date-range')||button.closest('.section-tabs')||button.closest('.tabs')||button.closest('.data-method-card')||button.closest('.daily-report-type-card')||button.closest('.report-type-badge'))return;
       const label=(button.innerText||button.getAttribute('aria-label')||button.title||'기능 실행').trim();
       if(!label)return;
