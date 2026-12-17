@@ -271,25 +271,6 @@ ALTER TABLE naver_bid_targets ADD COLUMN IF NOT EXISTS max_change_won INTEGER;
 UPDATE naver_bid_targets SET max_change_won = GREATEST(10, ROUND(max_bid * max_change_pct / 100.0 / 10) * 10)
  WHERE max_change_won IS NULL;
 
--- 네이버 순위 입찰: 참고용 실시간 순위(하루 3번 파워링크 광고 목록 화면에서 본 우리 사이트 위치).
--- 입찰가 계산·변경에는 쓰지 않고 화면에 참고로만 보여 줍니다. 30일 지나면 지웁니다.
-CREATE TABLE IF NOT EXISTS naver_live_rank_checks (
-  id BIGSERIAL PRIMARY KEY,
-  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
-  keyword_id TEXT NOT NULL,
-  keyword TEXT,
-  device TEXT NOT NULL DEFAULT 'PC', -- PC | MOBILE
-  site_key TEXT,                     -- 비교한 우리 사이트(예: example.co.kr)
-  rank INTEGER,                      -- 광고 목록에서 몇 번째(못 찾으면 NULL)
-  ad_count INTEGER,                  -- 목록에 보인 광고 수
-  status TEXT NOT NULL,              -- found | not_shown | no_ads | no_site | blocked | error
-  note TEXT,
-  trigger TEXT NOT NULL DEFAULT 'scheduled', -- scheduled | manual
-  checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS naver_live_rank_checks_kw_idx ON naver_live_rank_checks (advertiser_id, keyword_id, device, checked_at DESC);
-
 CREATE TABLE IF NOT EXISTS naver_bizmoney_status (
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,

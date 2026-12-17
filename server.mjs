@@ -14,8 +14,7 @@ import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, m
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
-import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL } from './lib/naverBidding.mjs';
-import { liveRankUrl, siteKey, summarizeLiveRank, liveRankScheduleKey, randomDelayMs, LIVE_RANK_HOURS_KST, LIVE_RANK_MINUTE, LIVE_RANK_MAX_PER_RUN, LIVE_RANK_MANUAL_MAX, LIVE_RANK_MANUAL_COOLDOWN_MIN, LIVE_RANK_KEEP_DAYS, NAVER_LIVE_RANK_LATEST_SQL } from './lib/naverLiveRank.mjs';
+import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL, normalizeRankRows, RANK_HISTORY_DAYS } from './lib/naverBidding.mjs';
 import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, portalLeadsAllowed, PORTAL_LEADS_PLAN_REQUIRED, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader } from './lib/metaLeadSheets.mjs';
@@ -7231,15 +7230,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
 
         if (req.method === 'GET' && pathname === '/api/ai-actions/naver-bids') {
           const since = addDays(kstYesterdayDate(), -13);
-          const [keywords, targets, liveRanks] = await Promise.all([
+          const [keywords, targets] = await Promise.all([
             pgQueryWithRetry(NAVER_BID_KEYWORDS_SQL, [tenantId, advertiserId, since]),
             pgPool.query(`SELECT * FROM naver_bid_targets WHERE tenant_id=$1 AND advertiser_id=$2 ORDER BY updated_at DESC`, [tenantId, advertiserId]),
-            pgPool.query(NAVER_LIVE_RANK_LATEST_SQL, [tenantId, advertiserId]).catch(error => (error?.code === '42P01' ? { rows: [] } : Promise.reject(error))),
           ]);
-          return sendJson(res, 200, {
-            since, keywords: keywords.rows, targets: targets.rows, liveRanks: liveRanks.rows,
-            liveRankSchedule: { hoursKst: LIVE_RANK_HOURS_KST, minute: LIVE_RANK_MINUTE, manualCooldownMin: LIVE_RANK_MANUAL_COOLDOWN_MIN },
-          });
+          return sendJson(res, 200, { since, keywords: keywords.rows, targets: targets.rows });
         }
         if (req.method === 'PUT' && pathname === '/api/ai-actions/naver-bids/targets') {
           if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
@@ -7266,22 +7261,14 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           await pgPool.query(`DELETE FROM naver_bid_targets WHERE tenant_id=$1 AND advertiser_id=$2 AND keyword_id=$3 AND device=$4`, [tenantId, advertiserId, keywordId, device]);
           return sendJson(res, 200, { ok: true });
         }
-        // 참고용 실시간 순위: 지금 한 번 확인(광고주별 30분에 한 번). 입찰가는 바꾸지 않습니다.
-        if (req.method === 'POST' && pathname === '/api/ai-actions/naver-bids/live-rank') {
-          if (denyUnlessPermitted(res, requester, 'automation.manage')) return true;
-          const recent = await pgPool.query(
-            `SELECT max(checked_at) AS at FROM naver_live_rank_checks WHERE tenant_id=$1 AND advertiser_id=$2 AND trigger='manual' AND checked_at >= now() - ($3::int * interval '1 minute')`,
-            [tenantId, advertiserId, LIVE_RANK_MANUAL_COOLDOWN_MIN]
-          );
-          if (recent.rows[0]?.at) return sendJson(res, 429, { error: `실시간 순위는 ${LIVE_RANK_MANUAL_COOLDOWN_MIN}분에 한 번만 확인할 수 있어요. 잠시 뒤에 다시 눌러 주세요.` });
-          if (naverLiveRankRunning) return sendJson(res, 409, { error: '지금 다른 순위 확인이 진행 중이에요. 몇 분 뒤에 다시 눌러 주세요.' });
-          const count = await pgPool.query(`SELECT count(*)::int AS n FROM naver_bid_targets WHERE tenant_id=$1 AND advertiser_id=$2 AND enabled=true`, [tenantId, advertiserId]);
-          const n = Math.min(count.rows[0].n, LIVE_RANK_MANUAL_MAX);
-          if (!n) return sendJson(res, 400, { error: '목표를 정한 키워드가 없어요.' });
-          // 키워드 사이에 몇 초씩 쉬면서 확인하므로 기다리지 않고 바로 답합니다.
-          runNaverLiveRankChecks({ tenantId, advertiserId, trigger: 'manual', limit: LIVE_RANK_MANUAL_MAX })
-            .catch(error => console.error('[네이버 실시간 순위] 처리되지 않은 오류:', error?.message || error));
-          return sendJson(res, 202, { started: true, count: n, estimatedSeconds: Math.ceil(n * 6) });
+        if (req.method === 'GET' && pathname === '/api/ai-actions/naver-bids/ranks') {
+          try {
+            const result = await loadNaverOfficialRanks({ tenantId, advertiserId, refresh: q.get('refresh') === '1' });
+            return sendJson(res, 200, result);
+          } catch (error) {
+            console.error('[네이버 순위 입찰] 공식 평균 순위 조회 실패:', error?.message || error);
+            return sendJson(res, error?.status || 502, { error: error?.message || '네이버 평균 순위를 불러오지 못했어요.' });
+          }
         }
         if (req.method === 'POST' && pathname === '/api/ai-actions/naver-bids/suggestions') {
           try {
@@ -9946,124 +9933,60 @@ async function loadNaverBidSuggestions({ tenantId, advertiserId }) {
   return { checkedAt: new Date().toISOString(), rankDate: yesterday, items, errors: errors.slice(0, 20) };
 }
 
-/* ========================================================================
-   네이버 순위 입찰 - 참고용 실시간 순위 (lib/naverLiveRank.mjs)
-   -----------------------------------------------------------------------
-   검색광고 API에는 지금 순위가 없어서, 하루 3번(10·14·18시 20분) 목표를 정한 키워드만
-   네이버 파워링크 광고 목록 화면을 읽어 우리 사이트가 몇 번째인지 기록합니다.
-   서버 위치·시간에서 본 참고값이라 입찰가 계산·변경에는 쓰지 않습니다.
-   네이버가 막으면(403·429·로봇 확인) 그 회차는 바로 멈춥니다.
-   ======================================================================== */
-let naverLiveRankRunning = false;
-let lastLiveRankKey = '';
-
-/** 광고그룹의 PC·모바일 비즈채널(사이트) 주소 → 비교용 키. 못 찾으면 광고주 웹사이트 */
-async function resolveNaverSiteKeys(tenantId, advertiserId, targets, website) {
-  const result = new Map(); // adgroupId -> { PC, MOBILE }
-  const fallback = siteKey(website);
+/* 네이버 공식 평균 노출순위(/stats avgRnk) 최근 7일 - 목표를 정한 키워드만.
+   네이버는 실시간 순위를 주지 않고 하루 평균(어제까지)만 주므로, 같은 날에는 1시간 동안 기억해 둡니다.
+   읽기 전용이고 입찰가는 바꾸지 않습니다. */
+const naverRankHistoryCache = new Map();
+const NAVER_RANK_CACHE_MS = 60 * 60 * 1000;
+async function loadNaverOfficialRanks({ tenantId, advertiserId, refresh = false }) {
+  const until = kstYesterdayDate();
+  const since = addDays(until, -(RANK_HISTORY_DAYS - 1));
+  const cacheKey = `${tenantId}|${advertiserId}|${until}`;
+  const cached = naverRankHistoryCache.get(cacheKey);
+  const targetsRes = await pgPool.query(
+    `SELECT DISTINCT keyword_id FROM naver_bid_targets WHERE tenant_id=$1 AND advertiser_id=$2 LIMIT $3`,
+    [tenantId, advertiserId, MAX_TARGETS_PER_ADVERTISER]
+  );
+  const ids = targetsRes.rows.map(r => String(r.keyword_id)).filter(Boolean);
+  if (!ids.length) return { checkedAt: new Date().toISOString(), since, until, ranks: {}, errors: [] };
+  if (!refresh && cached && Date.now() - cached.at < NAVER_RANK_CACHE_MS && ids.every(id => cached.value.ranks[id])) {
+    return { ...cached.value, ranks: Object.fromEntries(ids.map(id => [id, cached.value.ranks[id]])) };
+  }
   let account = null;
   try { account = await pgGetMediaAccountForSync(tenantId, advertiserId, 'naver'); } catch { account = null; }
-  const credentials = account && account.status === 'connected' && account.api_key && account.secret_key
-    ? { customerId: account.account_id, apiKey: account.api_key, secretKey: account.secret_key } : null;
-  const channelCache = new Map();
-  const channelKey = async (id) => {
-    if (!id || !credentials) return null;
-    if (!channelCache.has(id)) {
-      channelCache.set(id, naverApiRequest('GET', `/ncc/channels/${id}`, {}, credentials)
-        .then(ch => siteKey(ch?.channelKey || ch?.url || ''))
-        .catch(() => null));
-    }
-    return channelCache.get(id);
-  };
-  for (const agid of [...new Set(targets.map(t => t.adgroup_id).filter(Boolean))]) {
-    let pc = null; let mobile = null;
-    if (credentials) {
-      const ag = await naverApiRequest('GET', `/ncc/adgroups/${agid}`, {}, credentials).catch(() => null);
-      pc = await channelKey(ag?.pcChannelId);
-      mobile = await channelKey(ag?.mobileChannelId);
-    }
-    result.set(agid, { PC: pc || mobile || fallback, MOBILE: mobile || pc || fallback });
+  if (!account || account.status !== 'connected' || !account.api_key || !account.secret_key) {
+    throw Object.assign(new Error('이 광고주는 네이버 검색광고 계정이 연결되어 있지 않아요.'), { status: 400 });
   }
-  return { byAdgroup: result, fallback };
-}
-
-async function fetchNaverAdListPage(keyword, device) {
-  const ua = device === 'MOBILE'
-    ? 'Mozilla/5.0 (Linux; Android 14; SM-S921N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
-    : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-  const res = await fetch(liveRankUrl(keyword, device), {
-    headers: { 'User-Agent': ua, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'ko-KR,ko;q=0.9' },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(15_000),
-  });
-  const html = res.status === 200 ? await res.text() : '';
-  return { httpStatus: res.status, html };
-}
-
-/** 목표를 정한 키워드의 참고용 실시간 순위를 확인해 기록합니다. advertiserId가 없으면 전체. */
-async function runNaverLiveRankChecks({ tenantId = null, advertiserId = null, trigger = 'scheduled', limit = LIVE_RANK_MAX_PER_RUN } = {}) {
-  const summary = { checked: 0, found: 0, blocked: false, failed: 0 };
-  if (!pgPool) return summary;
-  if (naverLiveRankRunning) return { ...summary, skipped: true };
-  naverLiveRankRunning = true;
-  try {
-    await pgPool.query(`DELETE FROM naver_live_rank_checks WHERE checked_at < now() - ($1::int * interval '1 day')`, [LIVE_RANK_KEEP_DAYS]).catch(() => {});
-    const clauses = ['t.enabled = true', "COALESCE(t.keyword,'') <> ''"]; const params = [];
-    if (tenantId) { params.push(tenantId); clauses.push(`t.tenant_id = $${params.length}`); }
-    if (advertiserId) { params.push(advertiserId); clauses.push(`t.advertiser_id = $${params.length}`); }
-    params.push(limit);
-    const rows = (await pgPool.query(
-      `SELECT t.*, a.website FROM naver_bid_targets t JOIN advertisers a ON a.id = t.advertiser_id
-        WHERE ${clauses.join(' AND ')} ORDER BY t.tenant_id, t.advertiser_id, t.updated_at DESC LIMIT $${params.length}`, params
-    )).rows;
-    const byAdvertiser = new Map();
-    for (const r of rows) {
-      const k = `${r.tenant_id}|${r.advertiser_id}`;
-      if (!byAdvertiser.has(k)) byAdvertiser.set(k, []);
-      byAdvertiser.get(k).push(r);
-    }
-    let first = true;
-    outer: for (const list of byAdvertiser.values()) {
-      const { tenant_id: tid, advertiser_id: aid, website } = list[0];
-      const sites = await resolveNaverSiteKeys(tid, aid, list, website);
-      for (const t of list) {
-        if (!first) await new Promise(r => setTimeout(r, randomDelayMs()));
-        first = false;
-        const device = t.device === 'MOBILE' ? 'MOBILE' : 'PC';
-        const mySite = sites.byAdgroup.get(t.adgroup_id)?.[device] || sites.fallback;
-        let out;
-        if (!mySite) out = summarizeLiveRank({ httpStatus: 200, html: '', mySite: null });
-        else {
-          try { out = summarizeLiveRank({ ...(await fetchNaverAdListPage(t.keyword, device)), mySite }); }
-          catch (error) { out = { status: 'error', rank: null, adCount: null, note: `네이버 화면을 읽지 못했어요: ${String(error?.message || error).slice(0, 120)}` }; }
+  const credentials = { customerId: account.account_id, apiKey: account.api_key, secretKey: account.secret_key };
+  const errors = [];
+  const ranks = {};
+  const fetchStats = (id, from, to, daily) => naverApiRequest('GET', '/stats', {
+    id, fields: JSON.stringify(['impCnt', 'avgRnk']), timeRange: JSON.stringify({ since: from, until: to }), ...(daily ? { timeIncrement: '1' } : {}),
+  }, credentials);
+  await mapWithConcurrency(ids, 3, async id => {
+    try {
+      const data = await fetchStats(id, since, until, true);
+      const rows = Array.isArray(data?.data) ? data.data : [];
+      if (!rows.length || rows.some(r => r.dateStart || r.date)) {
+        ranks[id] = normalizeRankRows(rows);
+      } else {
+        // 일별로 나눠 주지 않는 계정: 어제와 그제만 하루씩 따로 묻습니다.
+        const days = [];
+        for (const day of [addDays(until, -1), until]) {
+          const one = await fetchStats(id, day, day, false).catch(() => null);
+          days.push(...normalizeRankRows(Array.isArray(one?.data) ? one.data : [], day));
         }
-        await pgPool.query(
-          `INSERT INTO naver_live_rank_checks (tenant_id, advertiser_id, keyword_id, keyword, device, site_key, rank, ad_count, status, note, trigger)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-          [tid, aid, t.keyword_id, t.keyword, device, mySite, out.rank, out.adCount, out.status, out.note, trigger]
-        );
-        summary.checked += 1;
-        if (out.status === 'found') summary.found += 1;
-        if (out.status === 'error' || out.status === 'no_ads') summary.failed += 1;
-        if (out.status === 'no_ads') console.warn(`[네이버 실시간 순위] 광고 목록을 읽지 못함: "${t.keyword}" ${device}`);
-        if (out.status === 'blocked') { summary.blocked = true; break outer; }
+        ranks[id] = days;
       }
+    } catch (error) {
+      ranks[id] = [];
+      if (errors.length < 10) errors.push(`키워드 ${id} 평균 순위 조회 실패: ${error?.message || error}`);
     }
-    console.log(`[네이버 실시간 순위] ${trigger}: ${summary.checked}개 확인, 노출 ${summary.found}개, 실패 ${summary.failed}개${summary.blocked ? ', 네이버가 막아서 멈춤' : ''}`);
-    return summary;
-  } finally {
-    naverLiveRankRunning = false;
-  }
-}
-
-function scheduleNaverLiveRankChecks() {
-  setInterval(() => {
-    const key = liveRankScheduleKey();
-    if (!key || key === lastLiveRankKey) return;
-    lastLiveRankKey = key;
-    runNaverLiveRankChecks({ trigger: 'scheduled' }).catch(error => console.error('[네이버 실시간 순위] 처리되지 않은 오류:', error?.message || error));
-  }, 60_000);
-  console.log(`[네이버 실시간 순위] 참고용 확인 시작 - 매일 ${LIVE_RANK_HOURS_KST.join('·')}시 ${LIVE_RANK_MINUTE}분(한국 시간)`);
+  });
+  const value = { checkedAt: new Date().toISOString(), since, until, ranks, errors };
+  if (!errors.length) naverRankHistoryCache.set(cacheKey, { at: Date.now(), value });
+  if (naverRankHistoryCache.size > 500) naverRankHistoryCache.delete(naverRankHistoryCache.keys().next().value);
+  return value;
 }
 
 /* ========================================================================
@@ -10164,7 +10087,6 @@ function scheduleAutoSync() {
 if (pgPool) scheduleAutoSync();
 if (pgPool) scheduleAutomationRules();
 if (pgPool) scheduleNaverBizmoneyCheck();
-if (pgPool) scheduleNaverLiveRankChecks();
 if (pgPool) scheduleMetaLeadSheetSync();
 if (pgPool) scheduleClickGuard();
 
