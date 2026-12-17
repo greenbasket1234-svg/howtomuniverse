@@ -1058,3 +1058,29 @@ SELECT t.id, '부정클릭차단',
   10000, true, 'active', '[{"featureKey":"clickguard","enabled":true}]'::jsonb
 FROM tenants t
 WHERE NOT EXISTS (SELECT 1 FROM subscription_plans p WHERE p.tenant_id = t.id AND p.entitlements @> '[{"featureKey":"clickguard"}]'::jsonb);
+
+-- 광고주 GA4 속성(자사몰 매출을 GA4 구매 매출로 가져옵니다, 광고주당 하나)
+CREATE TABLE IF NOT EXISTS advertiser_ga4_links (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL UNIQUE REFERENCES advertisers(id) ON DELETE CASCADE,
+  property_id TEXT NOT NULL,
+  last_synced_at TIMESTAMPTZ,
+  last_error TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- GA4 일별 구매 매출(취소·환불 미반영)
+CREATE TABLE IF NOT EXISTS ga4_daily_revenue (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  date DATE NOT NULL,
+  property_id TEXT NOT NULL,
+  revenue NUMERIC NOT NULL DEFAULT 0,
+  purchases NUMERIC NOT NULL DEFAULT 0,
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (advertiser_id, date)
+);
+CREATE INDEX IF NOT EXISTS ga4_daily_revenue_tenant_idx ON ga4_daily_revenue(tenant_id, date);

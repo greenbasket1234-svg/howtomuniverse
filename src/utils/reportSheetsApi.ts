@@ -21,6 +21,8 @@ export type ReportSheetLink = {
   spreadsheetId: string; spreadsheetTitle: string; tabPattern: string; rowMap: Record<string, string>;
   lastPushedAt: string | null; lastPushedBy: string; lastPushCount: number; lastError: string | null;
 };
+/** 자사몰 매출용 GA4 속성(GA4 구매 매출, 취소·환불 미반영) */
+export type ReportSheetGa4 = { propertyId: string; lastSyncedAt: string | null; lastError: string | null; note: string };
 export type ReportSheetGrid = {
   advertiser: { id: string; name: string };
   month: string;
@@ -28,6 +30,7 @@ export type ReportSheetGrid = {
   configured: boolean;
   serviceAccountEmail: string;
   link: ReportSheetLink | null;
+  ga4: ReportSheetGa4 | null;
   tabName: string | null;
   sheetError: string | null;
   sources: { key: string; label: string }[];
@@ -41,7 +44,11 @@ export type ReportSheetPushResult = { dryRun: boolean; written?: number; tabName
 const q = (advertiserId: string, extra: Record<string, string> = {}) => new URLSearchParams({ advertiserId, ...extra }).toString();
 
 export const reportSheetsApi = {
-  grid: (advertiserId: string, month: string) => apiFetch<ReportSheetGrid>(`/report-sheets/grid?${q(advertiserId, { month })}`),
+  grid: (advertiserId: string, month: string, refreshGa4 = false) =>
+    apiFetch<ReportSheetGrid>(`/report-sheets/grid?${q(advertiserId, refreshGa4 ? { month, refreshGa4: '1' } : { month })}`),
+  linkGa4: (advertiserId: string, propertyId: string) =>
+    apiFetch<{ ok: boolean; propertyId: string }>('/report-sheets/ga4', { method: 'PUT', body: JSON.stringify({ advertiserId, propertyId }) }),
+  unlinkGa4: (advertiserId: string) => apiFetch<{ ok: boolean }>(`/report-sheets/ga4?${q(advertiserId)}`, { method: 'DELETE' }),
   link: (advertiserId: string, sheetUrl: string, tabPattern: string) =>
     apiFetch<{ ok: boolean; spreadsheetTitle: string; tabs: string[] }>('/report-sheets/link', { method: 'PUT', body: JSON.stringify({ advertiserId, sheetUrl, tabPattern }) }),
   unlink: (advertiserId: string) => apiFetch<{ ok: boolean }>(`/report-sheets/link?${q(advertiserId)}`, { method: 'DELETE' }),

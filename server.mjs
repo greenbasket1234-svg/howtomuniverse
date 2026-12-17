@@ -16,6 +16,7 @@ import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, norm
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL, normalizeRankRows, RANK_HISTORY_DAYS } from './lib/naverBidding.mjs';
 import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, portalLeadsAllowed, PORTAL_LEADS_PLAN_REQUIRED, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
+import { GA4_SCOPE, GA4_NOTE, GA4_REFRESH_MS, normalizeGa4PropertyId, ga4MonthRange, ga4ReportBody, parseGa4DailyRows, ga4ErrorMessage } from './lib/ga4.mjs';
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
@@ -1283,20 +1284,25 @@ async function metaLeadsAccessDenied(requester, advertiserId) {
 let googleSheetsTokenCache = null;
 function googleServiceAccount() { return serviceAccountFromEnv(process.env); }
 
-async function googleSheetsToken() {
+const GOOGLE_SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+/** 서비스 계정 토큰(권한 범위마다 따로 보관) */
+async function googleServiceToken(scope = GOOGLE_SHEETS_SCOPE) {
   const sa = googleServiceAccount();
-  if (!sa) throw Object.assign(new Error('구글 시트용 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 서버에 설정되지 않았습니다.'), { status: 0 });
-  if (googleSheetsTokenCache && googleSheetsTokenCache.email === sa.clientEmail && googleSheetsTokenCache.expiresAt > Date.now() + 60_000) return googleSheetsTokenCache.token;
+  if (!sa) throw Object.assign(new Error('구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 서버에 설정되지 않았습니다.'), { status: 0 });
+  if (!googleSheetsTokenCache || googleSheetsTokenCache.email !== sa.clientEmail) googleSheetsTokenCache = { email: sa.clientEmail, byScope: {} };
+  const cached = googleSheetsTokenCache.byScope[scope];
+  if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: serviceAccountJwt(sa) }),
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: serviceAccountJwt(sa, undefined, scope) }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.access_token) throw Object.assign(new Error(`구글 인증 실패: ${data.error_description || data.error || res.status}`), { status: 0 });
-  googleSheetsTokenCache = { email: sa.clientEmail, token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 };
+  googleSheetsTokenCache.byScope[scope] = { token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 };
   return data.access_token;
 }
+function googleSheetsToken() { return googleServiceToken(GOOGLE_SHEETS_SCOPE); }
 
 async function sheetsApi(method, pathAndQuery, body) {
   const token = await googleSheetsToken();
@@ -1362,7 +1368,7 @@ async function readReportSheetTab(spreadsheetId, tabName) {
 }
 
 /** 이 광고주·월의 유니버스 자동값 */
-async function reportSheetAutoValues(tenantId, advertiserId, month) {
+async function reportSheetAutoValues(tenantId, advertiserId, month, extraRows = []) {
   const [y, m] = month.split('-').map(Number);
   const from = `${month}-01`;
   const to = `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
@@ -1372,7 +1378,68 @@ async function reportSheetAutoValues(tenantId, advertiserId, month) {
       WHERE tenant_id=$1 AND advertiser_id=$2 AND channel = ANY($3::text[]) AND date BETWEEN $4::date AND $5::date`,
     [tenantId, advertiserId, REPORT_SHEET_CHANNELS, from, to]
   );
-  return autoValuesFromMetrics(r.rows);
+  return autoValuesFromMetrics([...r.rows, ...extraRows]);
+}
+
+// ---- 자사몰 매출: GA4 구매 매출(취소·환불 미반영) ----
+/** GA4 Data API runReport. 속성에 서비스 계정을 뷰어로 추가해야 읽힙니다. */
+async function ga4DailyRevenue(propertyId, from, to) {
+  const token = await googleServiceToken(GA4_SCOPE);
+  const res = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${encodeURIComponent(propertyId)}:runReport`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(ga4ReportBody(from, to)),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(ga4ErrorMessage(res.status, data?.error, googleServiceAccount()?.clientEmail)), { status: res.status });
+  return parseGa4DailyRows(data);
+}
+
+const ga4LastFetch = new Map(); // `${advertiserId}:${month}` → ms
+
+/** 이 광고주·월의 GA4 매출을 불러와 저장합니다. 30분 안에 불러왔으면 건너뜁니다(force면 바로). */
+async function syncGa4Month(tenantId, linkRow, month, { force = false } = {}) {
+  if (!linkRow) return { skipped: true };
+  const range = ga4MonthRange(month, kstToday());
+  if (!range) return { skipped: true };
+  const key = `${linkRow.advertiser_id}:${month}`;
+  if (!force && (ga4LastFetch.get(key) || 0) > Date.now() - GA4_REFRESH_MS) return { skipped: true };
+  ga4LastFetch.set(key, Date.now());
+  try {
+    const rows = await ga4DailyRevenue(linkRow.property_id, range.from, range.to);
+    for (const r of rows) {
+      await pgPool.query(
+        `INSERT INTO ga4_daily_revenue (tenant_id, advertiser_id, date, property_id, revenue, purchases, fetched_at)
+         VALUES ($1,$2,$3,$4,$5,$6,now())
+         ON CONFLICT (advertiser_id, date) DO UPDATE SET property_id=EXCLUDED.property_id, revenue=EXCLUDED.revenue,
+           purchases=EXCLUDED.purchases, fetched_at=now()`,
+        [tenantId, linkRow.advertiser_id, r.date, linkRow.property_id, r.revenue, r.purchases]
+      );
+    }
+    await pgPool.query('UPDATE advertiser_ga4_links SET last_synced_at=now(), last_error=NULL, updated_at=now() WHERE id=$1', [linkRow.id]);
+    return { ok: true, days: rows.length };
+  } catch (error) {
+    ga4LastFetch.delete(key);
+    const message = String(error?.message || 'GA4에서 매출을 가져오지 못했어요.').slice(0, 500);
+    await pgPool.query('UPDATE advertiser_ga4_links SET last_error=$2, updated_at=now() WHERE id=$1', [linkRow.id, message]).catch(() => {});
+    return { error: message };
+  }
+}
+
+/** 저장된 GA4 매출(다른 속성으로 바꾸기 전 값은 빼고) → autoValuesFromMetrics용 줄 */
+async function ga4MetricRows(tenantId, linkRow, month) {
+  if (!linkRow) return [];
+  const r = await pgPool.query(
+    `SELECT 'ga4' AS channel, to_char(date,'YYYY-MM-DD') AS date, revenue::float8 AS revenue, purchases::float8 AS purchases
+       FROM ga4_daily_revenue WHERE tenant_id=$1 AND advertiser_id=$2 AND property_id=$3 AND to_char(date,'YYYY-MM')=$4`,
+    [tenantId, linkRow.advertiser_id, linkRow.property_id, month]
+  );
+  return r.rows;
+}
+
+function ga4LinkView(row, syncError) {
+  if (!row) return null;
+  return { propertyId: row.property_id, lastSyncedAt: row.last_synced_at, lastError: syncError || row.last_error || null, note: GA4_NOTE };
 }
 
 async function reportSheetEdits(tenantId, advertiserId, month) {
@@ -1397,9 +1464,17 @@ function reportSheetLinkView(row) {
  * 화면용 표와(시트가 연결돼 있으면) 시트 구조를 함께 만듭니다.
  * @returns {Promise<{ link: any, tabName: string|null, sheetError: string|null, layout: any, grid: any, edits: any[] }>}
  */
-async function buildReportSheetState(tenantId, advertiserId, month) {
+async function buildReportSheetState(tenantId, advertiserId, month, { forceGa4 = false } = {}) {
   const linkRow = (await pgPool.query('SELECT * FROM report_sheet_links WHERE tenant_id=$1 AND advertiser_id=$2', [tenantId, advertiserId])).rows[0] || null;
-  const [auto, edits] = await Promise.all([reportSheetAutoValues(tenantId, advertiserId, month), reportSheetEdits(tenantId, advertiserId, month)]);
+  let ga4Row = (await pgPool.query('SELECT * FROM advertiser_ga4_links WHERE tenant_id=$1 AND advertiser_id=$2', [tenantId, advertiserId])).rows[0] || null;
+  let ga4Error = null;
+  if (ga4Row && googleServiceAccount()) {
+    const synced = await syncGa4Month(tenantId, ga4Row, month, { force: forceGa4 });
+    if (synced.error) ga4Error = synced.error;
+    if (synced.ok) ga4Row = (await pgPool.query('SELECT * FROM advertiser_ga4_links WHERE id=$1', [ga4Row.id])).rows[0] || ga4Row;
+  }
+  const ga4Rows = await ga4MetricRows(tenantId, ga4Row, month);
+  const [auto, edits] = await Promise.all([reportSheetAutoValues(tenantId, advertiserId, month, ga4Rows), reportSheetEdits(tenantId, advertiserId, month)]);
   let layout = null;
   let sheetError = null;
   let tabName = null;
@@ -1420,7 +1495,7 @@ async function buildReportSheetState(tenantId, advertiserId, month) {
     }
   }
   const grid = buildReportGrid(layout, linkRow?.row_map || {}, auto, edits, month);
-  return { linkRow, link: reportSheetLinkView(linkRow), tabName, sheetError, layout, grid, edits };
+  return { linkRow, link: reportSheetLinkView(linkRow), ga4: ga4LinkView(ga4Row, ga4Error), tabName, sheetError, layout, grid, edits };
 }
 
 /** 탭 전체 값(제목 줄 포함). formatted=true면 시트에 보이는 모양, 아니면 날짜는 일련번호로. */
@@ -4615,10 +4690,10 @@ async function handleApi(req, res, pathname) {
       // 표: 시트 항목 × 날짜, 칸마다 유니버스 자동값·수정값·지금 시트 값
       if (req.method === 'GET' && pathname === '/api/report-sheets/grid') {
         if (!isMonth(month)) return sendJson(res, 400, { error: '월을 골라 주세요.' });
-        const state = await buildReportSheetState(tenantId, advertiserId, month);
+        const state = await buildReportSheetState(tenantId, advertiserId, month, { forceGa4: canEdit && qs.get('refreshGa4') === '1' });
         return sendJson(res, 200, {
           advertiser: { id: adv.id, name: adv.name }, month, canEdit, configured: Boolean(sa), serviceAccountEmail: canEdit ? (sa?.clientEmail || '') : '',
-          link: state.link, tabName: state.tabName, sheetError: state.sheetError, sources: REPORT_SHEET_SOURCES.map(({ key, label }) => ({ key, label })),
+          link: state.link, ga4: state.ga4, tabName: state.tabName, sheetError: state.sheetError, sources: REPORT_SHEET_SOURCES.map(({ key, label }) => ({ key, label })),
           dates: state.grid.dates, rows: state.grid.rows.map(r => ({ label: r.label, key: r.key, source: r.source, formulaRow: r.formulaRow, inSheet: r.sheetRow !== null, cells: r.cells })),
           edits: state.edits,
         });
@@ -4650,6 +4725,32 @@ async function handleApi(req, res, pathname) {
           [tenantId, advertiserId, spreadsheetId, info.title.slice(0, 200), tabPattern, actorName]
         );
         return sendJson(res, 200, { ok: true, spreadsheetTitle: info.title, tabs: info.tabs.slice(0, 50) });
+      }
+
+      // 자사몰 매출용 GA4 속성 연결(광고주당 하나). 연결할 때 하루치를 읽어 권한을 확인합니다.
+      if (pathname === '/api/report-sheets/ga4') {
+        if (req.method === 'DELETE') {
+          await pgPool.query('DELETE FROM advertiser_ga4_links WHERE tenant_id=$1 AND advertiser_id=$2', [tenantId, advertiserId]);
+          return sendJson(res, 200, { ok: true });
+        }
+        if (req.method !== 'PUT') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+        if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+        const raw = String(body?.propertyId || '').trim();
+        const propertyId = normalizeGa4PropertyId(raw);
+        if (!propertyId) {
+          return sendJson(res, 400, { error: /^G-/i.test(raw) ? 'G-로 시작하는 건 측정 ID예요. GA4 관리 > 속성 설정의 숫자 속성 ID를 넣어 주세요.' : 'GA4 속성 ID(숫자)를 확인해 주세요.' });
+        }
+        const today = kstToday();
+        try { await ga4DailyRevenue(propertyId, today, today); }
+        catch (error) { return sendJson(res, 400, { error: error?.message || 'GA4 속성을 읽지 못했어요.' }); }
+        await pgPool.query(
+          `INSERT INTO advertiser_ga4_links (tenant_id, advertiser_id, property_id, created_by)
+           VALUES ($1,$2,$3,$4)
+           ON CONFLICT (advertiser_id) DO UPDATE SET property_id=EXCLUDED.property_id, last_error=NULL, last_synced_at=NULL, updated_at=now()`,
+          [tenantId, advertiserId, propertyId, actorName]
+        );
+        for (const k of [...ga4LastFetch.keys()]) if (k.startsWith(`${advertiserId}:`)) ga4LastFetch.delete(k);
+        return sendJson(res, 200, { ok: true, propertyId });
       }
 
       // 항목(시트 한 줄)을 유니버스의 어떤 값으로 채울지

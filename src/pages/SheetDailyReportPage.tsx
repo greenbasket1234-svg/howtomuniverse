@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ExternalLink, FileSpreadsheet, Link2, RefreshCw, RotateCcw, Upload, X } from 'lucide-react';
+import { BarChart3, ExternalLink, FileSpreadsheet, Link2, RefreshCw, RotateCcw, Upload, X } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
@@ -10,7 +10,8 @@ import { reportSheetsApi, type ReportSheetChange, type ReportSheetGrid, type Rep
  * 보고서 센터 > 시트 데일리 보고
  * 광고주에게 매일 보내던 구글 시트(월별 탭, 항목 × 날짜)를 그대로 씁니다.
  * - 유니버스가 메타·구글·네이버 광고비·매출을 자동으로 채웁니다(자동값).
- * - 틀린 값이나 자사몰 매출처럼 연동이 없는 값은 마케터가 칸에서 바로 고칩니다(수정값, 노란 칸).
+ * - 자사몰 매출은 GA4 구매 매출로 채웁니다(GA4 기준, 취소·환불 미반영). 광고주마다 GA4 속성 ID를 연결해요.
+ * - 틀린 값이나 연동이 없는 값은 마케터가 칸에서 바로 고칩니다(수정값, 노란 칸).
  *   수정값은 따로 저장돼 다음 수집이 와도 바뀌지 않고, ↺ 로 자동값으로 되돌릴 수 있어요.
  * - '시트에 반영'을 누르면 바뀔 칸을 먼저 보여주고, 확인하면 입력 칸에만 씁니다. 합계·ROAS 같은 수식 칸은 건드리지 않아요.
  */
@@ -95,20 +96,23 @@ export function SheetDailyReportPage() {
   const [pushFrom, setPushFrom] = useState(`${month}-01`);
   const [pushTo, setPushTo] = useState(defaultTo(month));
   useEffect(() => { setPushFrom(`${month}-01`); setPushTo(defaultTo(month)); }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [ga4Input, setGa4Input] = useState('');
+  const [ga4Busy, setGa4Busy] = useState(false);
+  const [editingGa4, setEditingGa4] = useState(false);
   const [preview, setPreview] = useState<{ changes: ReportSheetChange[]; tabName: string } | null>(null);
   const [pushing, setPushing] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refreshGa4 = false) => {
     if (!advertiserId) { setGrid(null); return; }
     setLoading(true); setError('');
     try {
-      const g = await reportSheetsApi.grid(advertiserId, month);
+      const g = await reportSheetsApi.grid(advertiserId, month, refreshGa4);
       setGrid(g);
       if (g.link) setTabPattern(g.link.tabPattern);
     } catch (err) { setError(err instanceof Error ? err.message : '불러오지 못했어요.'); setGrid(null); }
     finally { setLoading(false); }
   }, [advertiserId, month]);
-  useEffect(() => { void load(); setEditingLink(false); }, [load]);
+  useEffect(() => { void load(); setEditingLink(false); setEditingGa4(false); }, [load]);
 
   const flash = (msg: string) => { setNotice(msg); window.setTimeout(() => setNotice(''), 3500); };
 
@@ -134,6 +138,20 @@ export function SheetDailyReportPage() {
     if (!window.confirm('이 광고주의 보고 시트 연결을 끊을까요? 시트 내용과 유니버스 수정값은 그대로 남아요.')) return;
     try { await reportSheetsApi.unlink(advertiserId); await load(); } catch (err) { setError(err instanceof Error ? err.message : '끊지 못했어요.'); }
   };
+  const connectGa4 = async () => {
+    setGa4Busy(true); setError('');
+    try {
+      const r = await reportSheetsApi.linkGa4(advertiserId, ga4Input);
+      flash(`GA4 속성 ${r.propertyId}를 연결했어요. 자사몰 매출을 불러오는 중이에요.`);
+      setGa4Input(''); setEditingGa4(false);
+      await load(true);
+    } catch (err) { setError(err instanceof Error ? err.message : 'GA4를 연결하지 못했어요.'); }
+    finally { setGa4Busy(false); }
+  };
+  const disconnectGa4 = async () => {
+    if (!window.confirm('이 광고주의 GA4 연결을 끊을까요? 자사몰 매출 줄은 직접 입력한 값만 남아요.')) return;
+    try { await reportSheetsApi.unlinkGa4(advertiserId); await load(); } catch (err) { setError(err instanceof Error ? err.message : '끊지 못했어요.'); }
+  };
   const startPush = async () => {
     setPushing(true); setError('');
     try { const r = await reportSheetsApi.push(advertiserId, month, pushFrom, pushTo, true); setPreview({ changes: r.changes, tabName: r.tabName }); }
@@ -155,6 +173,8 @@ export function SheetDailyReportPage() {
   const visibleIdx = useMemo(() => (grid ? grid.dates.map((d, i) => ({ d, i })).filter(x => x.d <= today).map(x => x.i) : []), [grid, today]);
   const canEdit = Boolean(grid?.canEdit);
   const link = grid?.link ?? null;
+  const ga4 = grid?.ga4 ?? null;
+  const showGa4Form = canEdit && (!ga4 || editingGa4);
   const showLinkForm = canEdit && (!link || editingLink);
   const editCount = grid?.rows.reduce((n, r) => n + r.cells.filter(c => c.edit !== null).length, 0) ?? 0;
   const diffCount = grid?.rows.reduce((n, r) => n + r.cells.filter((c, i) => visibleIdx.includes(i) && !r.formulaRow && r.source !== 'skip' && c.inSheet && !c.formula && c.value !== null && (c.sheet === null || differs(c.value, c.sheet))).length, 0) ?? 0;
@@ -170,7 +190,7 @@ export function SheetDailyReportPage() {
             {advertisers.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
           <input type="month" value={month} onChange={e => e.target.value && setMonth(e.target.value)} aria-label="보고 월" />
-          <button className="btn secondary" onClick={() => void load()} disabled={!advertiserId || loading} title="유니버스 데이터와 시트를 다시 읽어요"><RefreshCw size={15} /> {loading ? '불러오는 중…' : '다시 불러오기'}</button>
+          <button className="btn secondary" onClick={() => void load(Boolean(grid?.ga4 && canEdit))} disabled={!advertiserId || loading} title="유니버스 데이터와 시트를 다시 읽어요"><RefreshCw size={15} /> {loading ? '불러오는 중…' : '다시 불러오기'}</button>
           {link && canEdit && !grid?.sheetError && (
             <>
               <span style={{ marginLeft: 'auto', fontSize: 13, color: '#64748b' }}>반영할 날짜</span>
@@ -227,6 +247,39 @@ export function SheetDailyReportPage() {
       )}
 
       {grid && (
+        <section className="card ops-card" style={{ marginBottom: 16 }}>
+          {ga4 && !editingGa4 ? (
+            <div className="ops-toolbar" style={{ flexWrap: 'wrap' }}>
+              <BarChart3 size={16} />
+              <strong>자사몰 매출: GA4 속성 {ga4.propertyId}</strong>
+              <span style={{ fontSize: 12, background: '#e0f2fe', color: '#0369a1', padding: '2px 8px', borderRadius: 8 }}>{ga4.note}</span>
+              {ga4.lastSyncedAt && <span style={{ fontSize: 13, color: '#64748b' }}>마지막 불러오기 {fmtTime(ga4.lastSyncedAt)}</span>}
+              {canEdit && <button className="btn secondary" onClick={() => { setEditingGa4(true); setGa4Input(ga4.propertyId); }}>바꾸기</button>}
+              {canEdit && <button className="btn secondary" onClick={() => void disconnectGa4()}>연결 끊기</button>}
+            </div>
+          ) : showGa4Form ? (
+            <div>
+              <strong><BarChart3 size={15} style={{ verticalAlign: -2 }} /> 자사몰 매출 GA4 연결</strong>
+              <div style={{ fontSize: 13, color: '#64748b', margin: '4px 0 8px' }}>
+                자사몰 매출을 GA4 구매 매출(purchase 이벤트)로 채워요. GA4 기준이라 취소·환불은 빠지고, 어제·오늘 값은 GA4 처리 중이라 조금 늘 수 있어요.
+                {grid.configured && grid.serviceAccountEmail
+                  ? <> GA4 관리 &gt; 속성 액세스 관리에 <b>{grid.serviceAccountEmail}</b> 을 뷰어로 추가한 뒤, 속성 설정의 숫자 속성 ID를 넣어 주세요.</>
+                  : <> 서버에 구글 서비스 계정이 아직 설정되지 않아 지금은 연결할 수 없어요(GOOGLE_SERVICE_ACCOUNT_JSON).</>}
+              </div>
+              <div className="ops-toolbar" style={{ flexWrap: 'wrap' }}>
+                <input value={ga4Input} onChange={e => setGa4Input(e.target.value)} placeholder="GA4 속성 ID (예: 123456789)" style={{ minWidth: 240 }} />
+                <button className="btn primary" onClick={() => void connectGa4()} disabled={!ga4Input.trim() || ga4Busy || !grid.configured}>{ga4Busy ? '확인 중…' : '연결'}</button>
+                {editingGa4 && <button className="btn secondary" onClick={() => setEditingGa4(false)}>취소</button>}
+              </div>
+            </div>
+          ) : (
+            <div style={{ fontSize: 13, color: '#64748b' }}>이 광고주는 자사몰 매출용 GA4가 아직 연결되지 않았어요. 보고서 생성 권한이 있는 팀원이 연결할 수 있어요.</div>
+          )}
+          {ga4?.lastError && <div className="db-settings-message bad" style={{ marginTop: 8 }}>{ga4.lastError}</div>}
+        </section>
+      )}
+
+      {grid && (
         <section className="card ops-card" style={{ padding: 0 }}>
           <div className="table-scroll">
             <table className="ops-table" style={{ fontSize: 13 }}>
@@ -244,7 +297,10 @@ export function SheetDailyReportPage() {
               <tbody>
                 {grid.rows.map(row => (
                   <tr key={row.key} style={row.formulaRow ? { color: '#94a3b8', background: '#f8fafc' } : undefined}>
-                    <td style={{ position: 'sticky', left: 0, background: row.formulaRow ? '#f8fafc' : '#fff', zIndex: 1, whiteSpace: 'nowrap', fontWeight: row.formulaRow ? 400 : 600 }}>{row.label}</td>
+                    <td style={{ position: 'sticky', left: 0, background: row.formulaRow ? '#f8fafc' : '#fff', zIndex: 1, whiteSpace: 'nowrap', fontWeight: row.formulaRow ? 400 : 600 }}>
+                      {row.label}
+                      {!row.formulaRow && row.source.startsWith('ga4.') && <div style={{ fontSize: 11, fontWeight: 400, color: '#0369a1' }}>{ga4?.note || 'GA4 기준, 취소·환불 미반영'}</div>}
+                    </td>
                     {link && canEdit && (
                       <td>
                         {row.formulaRow ? <span style={{ fontSize: 12 }}>시트 수식</span> : (
@@ -266,7 +322,7 @@ export function SheetDailyReportPage() {
             </table>
           </div>
           <div style={{ padding: '8px 16px', fontSize: 12, color: '#94a3b8' }}>
-            칸에 마우스를 올리면 유니버스 자동값·수정값·지금 시트 값을 볼 수 있어요. 직접 입력 줄(자사몰 매출, 카카오 등)은 고친 칸만 시트에 써요.
+            칸에 마우스를 올리면 유니버스 자동값·수정값·지금 시트 값을 볼 수 있어요. 직접 입력 줄(카카오, GFA 등)은 고친 칸만 시트에 써요. 자사몰 매출은 GA4를 연결하면 자동으로 채워요.
           </div>
         </section>
       )}

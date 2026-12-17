@@ -49,7 +49,9 @@ describe('시트 데일리 보고', () => {
     expect(guessSource('GFA 매출')).toBe('manual');
     expect(guessSource('네이버 GFA 광고비')).toBe('manual');
     expect(guessSource('카카오모먼트 메세지 매출')).toBe('manual');
-    expect(guessSource('플랙스지 매출액')).toBe('manual');
+    expect(guessSource('플랙스지 매출액')).toBe('ga4.revenue');
+    expect(guessSource('플랙스지 매출액(자사몰)')).toBe('ga4.revenue');
+    expect(guessSource('자사몰 ROAS')).toBe('manual');
     expect(guessSource('메타 ROAS')).toBe('manual');
   });
 
