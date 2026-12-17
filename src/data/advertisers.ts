@@ -6,6 +6,8 @@ export type AccountLink = {
   channel: Channel;
   accountName?: string;
   accountId?: string;
+  /** 연결된 광고계정 전부(첫 번째 = accountId). 지금은 Meta만 여러 개를 연결할 수 있습니다. */
+  accountIds?: string[];
   status: LinkStatus;
   lastSync?: string;
   keyRegistered?: boolean;

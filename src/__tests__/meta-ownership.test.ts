@@ -5,7 +5,7 @@ const TENANT = 'tenant-1';
 const ADV_A = 'adv-a';
 const ADV_B = 'adv-b';
 
-type Row = Record<string, string>;
+type Row = Record<string, string | string[]>;
 
 /** 실제 DB 표 구조를 흉내 내는 아주 작은 가짜 DB. SQL 문장에 들어 있는 표 이름으로 고릅니다. */
 function fakeDb(tables: Record<string, Row[]>, failing: string[] = []) {
@@ -80,6 +80,12 @@ describe('Meta 대상 소속 확인', () => {
     const q = fakeDb({ ...db, media_accounts: [{ ...base, advertiser_id: ADV_A, status: 'connected', account_id: 'act_406545493512006' }] });
     const graphGet = vi.fn(async () => ({ account_id: '406545493512006' }));
     expect((await verifyMetaTargetOwnership({ tenantId: TENANT, advertiserId: ADV_A, targetId: 'x', query: q, graphGet })).owned).toBe(true);
+  });
+
+  it('광고계정이 여러 개인 광고주는 두 번째 계정 소속 대상도 허용한다', async () => {
+    const q = fakeDb({ ...db, media_accounts: [{ ...base, advertiser_id: ADV_A, status: 'connected', account_id: '406545493512006', extra_account_ids: ['777000111222'] }] });
+    const graphGet = vi.fn(async () => ({ account_id: '777000111222' }));
+    expect((await verifyMetaTargetOwnership({ tenantId: TENANT, advertiserId: ADV_A, targetId: 'new-second', query: q, graphGet })).owned).toBe(true);
   });
 
   it('Meta 기준으로 다른 광고 계정 소속이면 막는다', async () => {

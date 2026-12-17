@@ -274,7 +274,7 @@ export function AdvertiserManagementPage(){
          return <tr key={link.channel}>
            <td><span style={{display:'inline-flex',alignItems:'center',gap:7}}><MediaLogo name={link.channel} size={18}/><b>{link.channel}</b></span></td>
            <td><span className={`status-pill ${connected?'success':link.status==='미연동'?'':'danger'}`}>{link.status}</span></td>
-           <td>{link.accountName||link.accountId||'-'}</td>
+           <td>{(link.accountIds?.length??0)>1?`${link.accountIds!.join(', ')} (${link.accountIds!.length}개 합산)`:(link.accountName||link.accountId||'-')}</td>
            <td>{link.lastSync||'-'}</td>
            <td>{connected
              ? <Link className="btn secondary sm" to={to} onClick={()=>setChannelTarget(null)}>관리</Link>
@@ -306,9 +306,9 @@ export function AdvertiserManagementPage(){
          <option value="">선택 안 함</option>
          {metaAccounts.map(a=><option key={a.id} value={a.account_id}>{a.name} ({a.id})</option>)}
        </select>}
-       {(()=>{const current=editing.links.find(l=>l.channel==='Meta');return current?.accountId
-         ? <div className="final-form-meta-current">현재 연결됨: {current.accountName||current.accountId} · {current.status}</div>
-         : <div className="final-form-meta-current muted">아직 연결된 Meta 계정이 없습니다.</div>;})()}
+       {(()=>{const current=editing.links.find(l=>l.channel==='Meta');const ids=current?.accountIds?.length?current.accountIds:(current?.accountId?[current.accountId]:[]);return ids.length
+         ? <div className="final-form-meta-current">현재 연결됨: {ids.length>1?`${ids.join(', ')} (계정 ${ids.length}개, 성과는 합산)`:(current?.accountName||ids[0])} · {current?.status}{ids.length>1&&<><br/><span className="muted">여기서 계정을 고르면 첫 번째(대표) 계정만 바뀌어요. 계정 추가·빼기는 광고계정 연동 화면에서 할 수 있어요.</span></>}</div>
+         : <div className="final-form-meta-current muted">아직 연결된 Meta 계정이 없습니다. 계정이 여러 개면 저장 후 광고계정 연동 화면에서 더 붙일 수 있어요.</div>;})()}
      </div>
      <div className="final-form-meta">
        <div className="final-form-meta-head">

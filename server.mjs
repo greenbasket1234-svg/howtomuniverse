@@ -10,6 +10,7 @@ import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
 import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser, advertiserScopeOf, scopedAdvertiserClause, normalizeAdvertiserIds, validAdvertiserAccountScope, withStaffBasePermissions } from './lib/authHelpers.mjs';
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
+import { normalizeMetaAccountIdList, accountIdsOfRow, splitAccountIds, mergeDailyRowsByDate, metaAccountLabel, accountFailureMessage, bareMetaAccountId } from './lib/metaAccounts.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
@@ -337,6 +338,25 @@ if (pgPool) {
   }
 }
 
+// Meta 여러 광고계정(extra_account_ids)은 광고주 목록·동기화가 바로 읽는 칸이라, 위 schema.sql 적용이
+// 잠금 경합으로 통째로 건너뛰어져도 이 칸만은 따로 다시 시도합니다(1분 간격, 최대 10번).
+if (pgPool) {
+  const ensureExtraAccountIds = async (attempt = 1) => {
+    const client = await pgPool.connect().catch(() => null);
+    if (!client) return;
+    try {
+      await client.query(`SET lock_timeout = '5s'`);
+      await client.query(`ALTER TABLE media_accounts ADD COLUMN IF NOT EXISTS extra_account_ids TEXT[] NOT NULL DEFAULT '{}'`);
+    } catch (error) {
+      console.error(`[스키마] media_accounts.extra_account_ids 추가 실패(${attempt}/10) -`, error?.message || error);
+      if (attempt < 10) setTimeout(() => ensureExtraAccountIds(attempt + 1), 60_000).unref?.();
+    } finally {
+      client.release();
+    }
+  };
+  await ensureExtraAccountIds();
+}
+
 const ENCRYPTION_KEY_HEX = process.env.SECRET_ENCRYPTION_KEY || '';
 const ENCRYPTION_KEY = ENCRYPTION_KEY_HEX.length === 64 ? Buffer.from(ENCRYPTION_KEY_HEX, 'hex') : null;
 function encryptSecret(plaintext) {
@@ -416,7 +436,7 @@ async function pgReadDb(tenantId, filters = {}) {
     pgPool.query(
       `SELECT a.id, a.name,
               COALESCE(json_agg(json_build_object(
-                'channel', m.channel, 'status', m.status, 'account_id', m.account_id,
+                'channel', m.channel, 'status', m.status, 'account_id', m.account_id, 'extra_account_ids', m.extra_account_ids,
                 'last_synced_at', m.last_synced_at, 'last_row_count', m.last_row_count, 'last_sync_error', m.last_sync_error
               )) FILTER (WHERE m.id IS NOT NULL), '[]') as accounts
        FROM advertisers a LEFT JOIN media_accounts m ON m.advertiser_id = a.id
@@ -1350,10 +1370,49 @@ async function metaPageToken(pageId) {
 /** 광고주에 연결된 Meta 광고 계정 ID들 */
 async function metaAccountIdsForAdvertiser(tenantId, advertiserId) {
   const r = await pgPool.query(
-    `SELECT account_id FROM media_accounts WHERE tenant_id=$1 AND advertiser_id::text=$2 AND channel='meta' AND account_id IS NOT NULL AND account_id <> ''`,
+    `SELECT account_id, extra_account_ids FROM media_accounts WHERE tenant_id=$1 AND advertiser_id::text=$2 AND channel='meta' AND account_id IS NOT NULL AND account_id <> ''`,
     [tenantId, String(advertiserId)]
   );
-  return [...new Set(r.rows.map(x => actId(x.account_id)).filter(Boolean))];
+  // 계정이 여러 개인 광고주(extra_account_ids)도 모든 계정의 잠재고객 양식을 봅니다.
+  return [...new Set(r.rows.flatMap(x => accountIdsOfRow(x)).map(x => actId(x)).filter(Boolean))];
+}
+
+/**
+ * 광고주에 연결된 Meta 광고계정 전부에 같은 조회를 차례로 합니다(동시에 부르면 Meta 호출 한도에 걸리기 쉬움).
+ * 한 계정이라도 실패하면 어느 계정인지 붙여서 전체를 실패시킵니다. 일부 계정만 저장되면 날짜별 합계가
+ * 틀린 채로 남기 때문입니다. 계정이 하나면 예전과 똑같은 오류 메시지를 그대로 던집니다.
+ */
+/** Meta 광고계정 ID → 계정 이름(캠페인 목록에서 계정을 구분하는 데만 씀). 10분 캐시, 실패하면 빈 맵. */
+let metaAccountNameCache = { at: 0, map: new Map() };
+async function metaAccountNameMap() {
+  if (Date.now() - metaAccountNameCache.at < 10 * 60 * 1000) return metaAccountNameCache.map;
+  try {
+    const list = await metaListAdAccounts();
+    const map = new Map();
+    for (const a of list || []) {
+      const bare = bareMetaAccountId(a.account_id || a.id);
+      if (bare) map.set(bare, a.name || '');
+    }
+    metaAccountNameCache = { at: Date.now(), map };
+  } catch (error) {
+    console.error('[meta] 광고계정 이름 조회 실패(계정 끝자리로 표시):', error?.message || error);
+    metaAccountNameCache = { at: Date.now() - 9 * 60 * 1000, map: metaAccountNameCache.map };
+  }
+  return metaAccountNameCache.map;
+}
+
+async function metaForEachAccount(accountIds, fn) {
+  const ids = Array.isArray(accountIds) ? accountIds.filter(Boolean) : [];
+  const results = [];
+  for (const id of ids) {
+    try {
+      results.push(await fn(id));
+    } catch (error) {
+      if (ids.length < 2) throw error;
+      throw Object.assign(new Error(accountFailureMessage(id, error)), { status: error?.status });
+    }
+  }
+  return results;
 }
 
 /**
@@ -4208,13 +4267,14 @@ const activeBackgroundSyncs = new Map();
 
 async function pgGetMediaAccountForSync(tenantId, advertiserId, channel) {
   const r = await pgQueryWithRetry(
-    `SELECT account_id, api_key_encrypted, secret_key_encrypted, status FROM media_accounts WHERE tenant_id=$1 AND advertiser_id=$2 AND channel=$3`,
+    `SELECT account_id, extra_account_ids, api_key_encrypted, secret_key_encrypted, status FROM media_accounts WHERE tenant_id=$1 AND advertiser_id=$2 AND channel=$3`,
     [tenantId, advertiserId, channel],
     { maxAttempts: 4, label: `media account lookup ${channel}/${advertiserId}` }
   );
   const row = r.rows[0];
   if (!row) return null;
-  return { account_id: row.account_id, status: row.status, api_key: decryptSecret(row.api_key_encrypted), secret_key: decryptSecret(row.secret_key_encrypted) };
+  // account_ids: 연결된 계정 전부(첫 번째가 account_id). Meta만 여러 개를 쓰고, 다른 매체는 account_id 하나입니다.
+  return { account_id: row.account_id, account_ids: accountIdsOfRow(row), status: row.status, api_key: decryptSecret(row.api_key_encrypted), secret_key: decryptSecret(row.secret_key_encrypted) };
 }
 
 /**
@@ -4752,7 +4812,7 @@ async function handleApi(req, res, pathname) {
         `SELECT a.id, a.name, a.monthly_budget, a.brand_color, a.industry, a.website, a.phone, a.address, a.business_reg_no, a.autopost_pro_industry,
                 a.created_at, a.updated_at,
                 COALESCE(json_agg(json_build_object(
-                  'channel', m.channel, 'status', m.status, 'account_id', m.account_id,
+                  'channel', m.channel, 'status', m.status, 'account_id', m.account_id, 'extra_account_ids', m.extra_account_ids,
                   'api_key', CASE WHEN m.api_key_encrypted IS NOT NULL THEN 'encrypted' ELSE NULL END,
                   'secret_key', CASE WHEN m.secret_key_encrypted IS NOT NULL THEN 'encrypted' ELSE NULL END,
                   'last_synced_at', m.last_synced_at, 'last_row_count', m.last_row_count, 'last_sync_error', m.last_sync_error
@@ -4801,10 +4861,13 @@ async function handleApi(req, res, pathname) {
       );
       const newId = advRes.rows[0].id;
       for (const acc of (Array.isArray(body.accounts) ? body.accounts : [])) {
+        // Meta는 account_ids(여러 계정)를 받을 수 있습니다. 첫 번째는 account_id, 나머지는 extra_account_ids.
+        const metaIds = acc.channel === 'meta' && Array.isArray(acc.account_ids) ? normalizeMetaAccountIdList(acc.account_ids) : null;
+        const split = metaIds ? splitAccountIds(metaIds) : { account_id: acc.account_id || null, extra_account_ids: [] };
         await pgPool.query(
-          `INSERT INTO media_accounts (tenant_id, advertiser_id, channel, status, account_id, api_key_encrypted, secret_key_encrypted)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [tenantId, newId, acc.channel, acc.status || 'connected', acc.account_id || null, encryptSecret(acc.api_key), encryptSecret(acc.secret_key)]
+          `INSERT INTO media_accounts (tenant_id, advertiser_id, channel, status, account_id, api_key_encrypted, secret_key_encrypted, extra_account_ids)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::text[])`,
+          [tenantId, newId, acc.channel, acc.status || 'connected', split.account_id, encryptSecret(acc.api_key), encryptSecret(acc.secret_key), split.extra_account_ids]
         );
       }
       const [created] = await pgFetchAdvertisers(tenantId, newId);
@@ -4845,19 +4908,30 @@ async function handleApi(req, res, pathname) {
             if (del.rowCount) connectEvents.push({ channel: incoming.channel, type: 'disconnect' });
             continue;
           }
+          // Meta 여러 계정: account_ids가 오면 그 목록이 연결 계정 전체가 됩니다(추가·삭제 모두 이 목록으로).
+          // 목록이 비면 연결 해제와 같습니다. account_ids가 없으면(예전 화면의 단일 저장) 추가 계정은 그대로 둡니다.
+          const metaIds = incoming.channel === 'meta' && Array.isArray(incoming.account_ids) ? normalizeMetaAccountIdList(incoming.account_ids) : null;
+          if (metaIds && !metaIds.length) {
+            const del = await pgPool.query(`DELETE FROM media_accounts WHERE advertiser_id=$1 AND channel=$2 RETURNING id`, [id, incoming.channel]);
+            if (del.rowCount) connectEvents.push({ channel: incoming.channel, type: 'disconnect' });
+            continue;
+          }
+          const split = metaIds ? splitAccountIds(metaIds) : { account_id: incoming.account_id || null, extra_account_ids: null };
           const existingAcc = await pgPool.query(`SELECT status FROM media_accounts WHERE advertiser_id=$1 AND channel=$2`, [id, incoming.channel]);
           const wasConnected = existingAcc.rows[0]?.status === 'connected';
           // api_key/secret_key가 이번 요청에 없으면(예: 다른 화면의 부분 저장) 기존 암호화 값을 그대로 유지합니다.
           await pgPool.query(
-            `INSERT INTO media_accounts (tenant_id, advertiser_id, channel, status, account_id, api_key_encrypted, secret_key_encrypted)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)
+            `INSERT INTO media_accounts (tenant_id, advertiser_id, channel, status, account_id, api_key_encrypted, secret_key_encrypted, extra_account_ids)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::text[], '{}'))
              ON CONFLICT (advertiser_id, channel) DO UPDATE SET
                status = EXCLUDED.status,
                account_id = COALESCE(EXCLUDED.account_id, media_accounts.account_id),
                api_key_encrypted = COALESCE(EXCLUDED.api_key_encrypted, media_accounts.api_key_encrypted),
-               secret_key_encrypted = COALESCE(EXCLUDED.secret_key_encrypted, media_accounts.secret_key_encrypted)`,
-            [tenantId, id, incoming.channel, incoming.status || 'connected', incoming.account_id || null,
-             incoming.api_key ? encryptSecret(incoming.api_key) : null, incoming.secret_key ? encryptSecret(incoming.secret_key) : null]
+               secret_key_encrypted = COALESCE(EXCLUDED.secret_key_encrypted, media_accounts.secret_key_encrypted),
+               extra_account_ids = COALESCE($8::text[], media_accounts.extra_account_ids)`,
+            [tenantId, id, incoming.channel, incoming.status || 'connected', split.account_id,
+             incoming.api_key ? encryptSecret(incoming.api_key) : null, incoming.secret_key ? encryptSecret(incoming.secret_key) : null,
+             split.extra_account_ids]
           );
           if (incoming.status === 'connected' && !wasConnected) connectEvents.push({ channel: incoming.channel, type: 'connect' });
         }
@@ -5457,10 +5531,10 @@ async function handleApi(req, res, pathname) {
         let allowedAccountIds = null;
         if (!requester.isOwner && Array.isArray(requester.advertiserIds)) {
           const rows = await pgPool.query(
-            `SELECT account_id FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND advertiser_id::text = ANY($2::text[])`,
+            `SELECT account_id, extra_account_ids FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND advertiser_id::text = ANY($2::text[])`,
             [tenantId, requester.advertiserIds]
           );
-          allowedAccountIds = new Set(rows.rows.map(r => r.account_id));
+          allowedAccountIds = new Set(rows.rows.flatMap(r => accountIdsOfRow(r)));
         }
         const filtered = allowedAccountIds
           ? accounts.filter(a => allowedAccountIds.has(a.account_id) || allowedAccountIds.has(a.id))
@@ -5484,7 +5558,7 @@ async function handleApi(req, res, pathname) {
       if (!requester.isOwner) {
         const normalizedId = accountId.startsWith('act_') ? accountId.replace(/^act_/, '') : accountId;
         const scopeCheck = await pgPool.query(
-          `SELECT id FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND (account_id=$2 OR account_id=$3)
+          `SELECT id FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND (account_id=$2 OR account_id=$3 OR $2 = ANY(extra_account_ids) OR $3 = ANY(extra_account_ids))
            ${Array.isArray(requester.advertiserIds) ? 'AND advertiser_id::text = ANY($4::text[])' : ''}`,
           Array.isArray(requester.advertiserIds)
             ? [tenantId, accountId, normalizedId, requester.advertiserIds]
@@ -5755,7 +5829,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const scopeCampaignId = cleanText(String(body.campaignId || ''), 120);
       if (scopeCampaignId && (requestedIds.length !== 1 || channelFilter.length !== 1)) return sendJson(res, 400, { error: 'campaignId를 줄 때는 advertiserIds 1개와 channel이 필요합니다.' });
       const accRes = await pgPool.query(
-        `SELECT m.advertiser_id, m.channel, m.account_id, m.api_key_encrypted, m.secret_key_encrypted, a.name AS advertiser_name
+        `SELECT m.advertiser_id, m.channel, m.account_id, m.extra_account_ids, m.api_key_encrypted, m.secret_key_encrypted, a.name AS advertiser_name
            FROM media_accounts m JOIN advertisers a ON a.id = m.advertiser_id
           WHERE m.tenant_id=$1 AND m.status='connected' AND m.channel = ANY($2::text[])
             AND ($3::text[] IS NULL OR m.advertiser_id::text = ANY($3::text[]))`,
@@ -5774,15 +5848,21 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             await withTimeout((async () => {
               if (channel === 'meta') {
                 if (!metaConfigured()) { skipped.push(label); return; }
-                const [accountRows, campaignRows] = await Promise.all([
-                  metaFetchInsights(acc.account_id, today, today),
-                  metaFetchCampaignInsights(acc.account_id, today, today),
-                ]);
+                // 광고계정이 여러 개면 계정마다 오늘치를 읽어 계정 레벨은 날짜별로 더하고 캠페인 행은 이어 붙입니다.
+                const metaIds = accountIdsOfRow(acc);
+                const parts = await metaForEachAccount(metaIds, accId => Promise.all([
+                  metaFetchInsights(accId, today, today),
+                  metaFetchCampaignInsights(accId, today, today),
+                ]));
+                const accountRows = parts.length > 1 ? mergeDailyRowsByDate(parts.map(p => p[0])) : parts[0][0];
+                const campaignRows = parts.flatMap(p => p[1]);
                 await upsertDailyMetrics(tenantId, advertiserId, channel, accountRows);
                 await upsertCampaignDailyMetrics(tenantId, advertiserId, channel, campaignRows);
                 let ads = 0, adSpend = 0;
                 if (scopeCampaignId) {
-                  const adRows = (await metaFetchAdInsights(acc.account_id, today, today)).filter(r => String(r.campaignId) === scopeCampaignId);
+                  // 세트 화면 새로고침: 그 캠페인이 들어 있는 계정만 소재를 읽습니다(모르면 전부).
+                  const owner = parts.length > 1 ? metaIds.filter((_, i) => parts[i][1].some(r => String(r.campaignId) === scopeCampaignId)) : metaIds;
+                  const adRows = (await metaForEachAccount(owner.length ? owner : metaIds, accId => metaFetchAdInsights(accId, today, today))).flat().filter(r => String(r.campaignId) === scopeCampaignId);
                   await upsertCreativeMetricsOnly(tenantId, advertiserId, channel, adRows); ads = adRows.length; adSpend = Math.round(adRows.reduce((t, r) => t + (Number(r.spend) || 0), 0));
                 }
                 const sumSpend = (list) => Math.round(list.reduce((t, r) => t + (Number(r.spend) || 0), 0));
@@ -5872,11 +5952,20 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           // 최근 90일까지만 세부 수집합니다. 계정/캠페인 단위 추이는 요청한 전체 기간(최대 37개월) 그대로 수집됩니다.
           const adSinceDate = isYesterdayOnly ? new Date(`${until}T00:00:00`) : (() => { const d = new Date(); d.setDate(d.getDate() - Math.min(89, days - 1)); return d; })();
           const adSince = adSinceDate.toISOString().slice(0, 10);
-          const [accountRows, campaignRows, adRows] = await Promise.all([
-            metaFetchInsights(account.account_id, since, until),
-            metaFetchCampaignInsights(account.account_id, since, until),
-            metaFetchAdInsights(account.account_id, adSince, until),
-          ]);
+          // 광고계정이 여러 개인 광고주(예: 서울우리아이치과)는 계정마다 읽어서 합칩니다.
+          // 계정 레벨 일별 성과는 날짜별로 더하고, 캠페인·소재 행은 이어 붙입니다(ID가 계정마다 달라 겹치지 않음).
+          const metaIds = account.account_ids?.length ? account.account_ids : [account.account_id];
+          const perAccount = await metaForEachAccount(metaIds, async accId => {
+            const [accRows, campRows, adRowsOne] = await Promise.all([
+              metaFetchInsights(accId, since, until),
+              metaFetchCampaignInsights(accId, since, until),
+              metaFetchAdInsights(accId, adSince, until),
+            ]);
+            return { accId, accountRows: accRows, campaignRows: campRows, adRows: adRowsOne };
+          });
+          const accountRows = perAccount.length > 1 ? mergeDailyRowsByDate(perAccount.map(p => p.accountRows)) : perAccount[0].accountRows;
+          const campaignRows = perAccount.flatMap(p => p.campaignRows);
+          const adRows = perAccount.flatMap(p => p.adRows);
           // '통합 홈' 등 계정 전체 화면은, 캠페인별로 따로 가져와서 다시 합산한 값이 아니라
           // Meta가 계정 레벨에서 직접 집계해 내려주는 accountRows를 그대로 저장합니다.
           // 매체(광고관리자 등)가 레벨(계정/캠페인)마다 내부적으로 조금씩 다르게 집계할 수 있어,
@@ -5885,26 +5974,33 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           await upsertDailyMetrics(tenantId, advertiserId, channel, dailyRows);
           await upsertCampaignDailyMetrics(tenantId, advertiserId, channel, campaignRows);
           if (adRows.length) {
-            const thumbnails = await metaFetchAdCreativeThumbnails([...new Set(adRows.map(r => r.adId))], account.account_id).catch(err => { console.error('[meta-creative 전체 실패]', err?.message || err); return {}; });
+            const thumbnails = {};
+            for (const p of perAccount) {
+              if (!p.adRows.length) continue;
+              Object.assign(thumbnails, await metaFetchAdCreativeThumbnails([...new Set(p.adRows.map(r => r.adId))], p.accId).catch(err => { console.error('[meta-creative 전체 실패]', p.accId, err?.message || err); return {}; }));
+            }
             const enrichedAdRows = adRows.map(r => ({ ...r, ...(thumbnails[r.adId] || {}) }));
             await upsertCreativeDailyMetrics(tenantId, advertiserId, channel, enrichedAdRows);
           }
           // 캠페인·광고세트·소재의 지금 현재 ON/OFF 상태도 함께 가져와 저장합니다(성과와는
           // 별개의 조회입니다). 실패해도 메인 성과 동기화 자체는 그대로 성공 처리합니다.
           try {
-            const [campaignStatuses, adsetStatuses, creativeStatuses] = await Promise.all([
-              metaFetchEntityStatuses(account.account_id, 'campaign'),
-              metaFetchEntityStatuses(account.account_id, 'adset'),
-              metaFetchEntityStatuses(account.account_id, 'ad'),
-            ]);
+            const statusParts = await metaForEachAccount(metaIds, accId => Promise.all([
+              metaFetchEntityStatuses(accId, 'campaign'),
+              metaFetchEntityStatuses(accId, 'adset'),
+              metaFetchEntityStatuses(accId, 'ad'),
+            ]));
+            const campaignStatuses = statusParts.flatMap(p => p[0] || []);
+            const adsetStatuses = statusParts.flatMap(p => p[1] || []);
+            const creativeStatuses = statusParts.flatMap(p => p[2] || []);
             await upsertEntityStatuses(tenantId, advertiserId, channel, { campaign: campaignStatuses, adset: adsetStatuses, creative: creativeStatuses });
           } catch (statusError) {
             console.error('[meta-entity-status] 상태 동기화 실패(성과 동기화는 정상 완료됨):', statusError?.message || statusError);
           }
           // 진단용: 캠페인 레벨을 합산한 값이 계정 레벨 원천과 얼마나 다른지 기록합니다(저장 기준은 위에서 이미 계정 레벨로 확정).
-          const validation = await recordValidation(tenantId, advertiserId, channel, since, until, accountRows, campaignRows, 'Meta 계정 레벨 원천(저장 기준) vs 캠페인 합산(진단용)', account.account_id);
+          const validation = await recordValidation(tenantId, advertiserId, channel, since, until, accountRows, campaignRows, metaIds.length > 1 ? `Meta 계정 레벨 원천 ${metaIds.length}개 합산(저장 기준) vs 캠페인 합산(진단용)` : 'Meta 계정 레벨 원천(저장 기준) vs 캠페인 합산(진단용)', metaIds.map(bareMetaAccountId).join(','));
           await recordSyncResult(tenantId, advertiserId, channel, { ok: true, count: dailyRows.length });
-          return sendJson(res, 200, { ok: true, channel, count: dailyRows.length, campaignCount: campaignRows.length, creativeCount: adRows.length, since, until, validation });
+          return sendJson(res, 200, { ok: true, channel, count: dailyRows.length, campaignCount: campaignRows.length, creativeCount: adRows.length, accountCount: metaIds.length, since, until, validation });
         } catch (error) {
           const msg = error instanceof Error ? error.message : 'Meta API 호출에 실패했습니다.';
           await recordSyncResult(tenantId, advertiserId, channel, { ok: false, error: msg });
@@ -8933,7 +9029,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const withFailures = campaignsQuery.get('withFailures') === '1';
       const failures = [];
       const attempted = []; // 실제로 매체를 조회한 계정 - 캠페인 0개 원인 안내에 씁니다.
-      const metaAccRes = await pgPool.query(`SELECT advertiser_id, account_id FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND status='connected'`, [tenantId]);
+      const metaAccRes = await pgPool.query(`SELECT advertiser_id, account_id, extra_account_ids FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND status='connected'`, [tenantId]);
       const naverAccRes = await pgPool.query(`SELECT advertiser_id, account_id, api_key_encrypted, secret_key_encrypted FROM media_accounts WHERE tenant_id=$1 AND channel='naver' AND status='connected'`, [tenantId]);
       const advNameMap = new Map(advRes.rows.map(a => [a.id, a.name]));
       const campaigns = [];
@@ -8945,8 +9041,14 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         for (const acc of metaAccRes.rows) {
           if (!scopedAdvertiserIds.has(acc.advertiser_id)) continue;
           if (!acc.account_id) { failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error: '연결된 광고계정 ID가 비어 있습니다.' }); continue; }
+          // 광고계정이 여러 개인 광고주는 계정마다 캠페인을 불러오고, 계정 이름(끝 4자리)을 붙여 구분합니다.
+          const metaIds = accountIdsOfRow(acc);
+          const multiple = metaIds.length > 1;
+          const names = multiple ? await metaAccountNameMap() : null;
+          for (const metaAccountId of metaIds) {
+          const label = metaAccountLabel({ advertiserName: advNameMap.get(acc.advertiser_id) || acc.advertiser_id, accountId: metaAccountId, accountName: names?.get(bareMetaAccountId(metaAccountId)), multiple });
           try {
-            const campaignRows = await metaListCampaigns(acc.account_id, { activeOnly });
+            const campaignRows = await metaListCampaigns(metaAccountId, { activeOnly });
             attempted.push({ advertiserId: acc.advertiser_id, channel: 'meta', ok: true, count: campaignRows.length });
             // 캠페인 행만 반환합니다. 광고세트는 ▶ 펼치기 시 /api/campaigns/adgroups로 별도 로드합니다.
             for (const c of campaignRows) {
@@ -8955,7 +9057,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
               campaigns.push({
                 id: c.id, advertiserId: acc.advertiser_id, platform: 'meta', name: c.name,
                 adgroupName: null, level: 'campaign',
-                accountName: `${advNameMap.get(acc.advertiser_id) || ''} Meta`,
+                accountName: multiple ? label : `${advNameMap.get(acc.advertiser_id) || ''} Meta`,
+                adAccountId: bareMetaAccountId(metaAccountId),
                 budget: Number(c.daily_budget || c.lifetime_budget || 0),
                 budgetType: c.daily_budget ? 'daily' : 'total',
                 budgetLevel: hasCampaignBudget ? 'campaign' : 'adset',
@@ -8968,8 +9071,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           } catch (error) {
             // 한 광고주에서 실패해도 나머지는 계속 보여줍니다.
             attempted.push({ advertiserId: acc.advertiser_id, channel: 'meta', ok: false, count: 0 });
-            failures.push(campaignLoadFailure(`${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error));
-            console.error(`[campaigns] Meta 캠페인 조회 실패 (${advNameMap.get(acc.advertiser_id) || acc.advertiser_id}, ${acc.account_id}):`, error?.message || error);
+            failures.push(campaignLoadFailure(label, error));
+            console.error(`[campaigns] Meta 캠페인 조회 실패 (${advNameMap.get(acc.advertiser_id) || acc.advertiser_id}, ${metaAccountId}):`, error?.message || error);
+          }
           }
         }
       }

@@ -15,6 +15,8 @@ export type Campaign = {
   name: string;           // 캠페인명
   adgroupName?: string | null; // 광고그룹명(네이버) 또는 광고세트명(메타) — null이면 캠페인 레벨
   accountName: string;
+  /** Meta 광고계정 ID(광고주에 계정이 여러 개일 때 어느 계정 캠페인인지 구분). */
+  adAccountId?: string;
   budget: number;
   budgetType: 'daily' | 'total';
   startAt: string;

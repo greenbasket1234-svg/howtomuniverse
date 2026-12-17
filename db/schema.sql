@@ -243,6 +243,9 @@ CREATE TABLE IF NOT EXISTS media_accounts (
   UNIQUE(advertiser_id, channel)
 );
 CREATE INDEX IF NOT EXISTS idx_media_accounts_tenant ON media_accounts(tenant_id);
+-- 광고주 한 곳에 Meta 광고계정 여러 개(2026-12-17): 첫 계정은 account_id, 두 번째부터 여기에 둡니다.
+-- 기존 광고주는 빈 배열이라 그대로 동작합니다. 동기화는 모든 계정을 읽어 합산해 저장합니다.
+ALTER TABLE media_accounts ADD COLUMN IF NOT EXISTS extra_account_ids TEXT[] NOT NULL DEFAULT '{}';
 
 -- 네이버 비즈머니 감시 (AI 추천·조치 > 처리 기록). 계정마다 마지막 확인 잔액과 '0원 상태'를 보관해
 -- 0원이 된 순간·충전된 순간에만 처리 기록(automation_runs, rule_type='naver_bizmoney')을 남깁니다.

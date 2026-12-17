@@ -28,7 +28,8 @@ export function AdAccountsPage() {
   const { filterValue, setFilter } = useAdvertiserFilter();
   const [query,          setQuery]          = useState('');
   const [selectedId,     setSelectedId]     = useState(() => advertisers[0]?.id ?? '');
-  const [connectTarget,  setConnectTarget]  = useState<{ channel: Channel; adId: string } | null>(null);
+  // existing: Meta 계정을 '추가'할 때 이미 연결된 계정들(이 목록 뒤에 새 계정을 붙여 저장합니다)
+  const [connectTarget,  setConnectTarget]  = useState<{ channel: Channel; adId: string; existing?: string[] } | null>(null);
   const [metaAccounts,   setMetaAccounts]   = useState<{id:string;name:string;account_id:string}[]>([]);
   const [metaSelected,   setMetaSelected]   = useState('');
   const [metaLoading,    setMetaLoading]    = useState(false);
@@ -124,8 +125,8 @@ export function AdAccountsPage() {
 
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 2600); };
 
-  const openConnect = (channel: Channel, adId: string) => {
-    setConnectTarget({ channel, adId }); setMetaAccounts([]); setMetaSelected(''); setMetaError('');
+  const openConnect = (channel: Channel, adId: string, existing?: string[]) => {
+    setConnectTarget({ channel, adId, existing: existing?.length ? existing : undefined }); setMetaAccounts([]); setMetaSelected(''); setMetaError('');
     setNaverForm({ customerId: '', apiKey: '', secretKey: '' });
     if (channel === '카카오') { setKakaoStatus(null); loadKakaoStatus(); }
   };
@@ -149,18 +150,24 @@ export function AdAccountsPage() {
   const connect = async () => {
     if (!connectTarget) { showToast('연결 대상 정보가 없습니다. 창을 닫고 다시 열어주세요.'); return; }
     if (!metaSelected) { showToast('광고계정을 먼저 선택해주세요.'); return; }
-    const { channel, adId } = connectTarget;
+    const { channel, adId, existing } = connectTarget;
     const channelKey = CH_KEY_MAP[channel];
     const picked = metaAccounts.find(a => a.account_id === metaSelected);
+    // Meta 계정 추가: 이미 연결된 계정 뒤에 붙여 목록 전체를 저장합니다(첫 계정은 그대로 대표 계정).
+    const adding = channelKey === 'meta' && !!existing?.length;
     setMetaConnecting(true);
     try {
       await apiFetch(`/advertisers/${encodeURIComponent(adId)}`, {
         method: 'PATCH',
-        body: JSON.stringify({ accounts: [{ channel: channelKey, status: 'connected', account_id: metaSelected }] }),
+        body: JSON.stringify({ accounts: [adding
+          ? { channel: channelKey, status: 'connected', account_ids: [...existing!, metaSelected] }
+          : { channel: channelKey, status: 'connected', account_id: metaSelected }] }),
       });
       await apiFetch(`/integrations/sync`, { method: 'POST', body: JSON.stringify({ advertiserId: adId, channel: channelKey }) });
       await reload();
-      showToast(`${picked?.name ?? metaSelected} 계정이 연결되고 최근 데이터가 동기화되었습니다.`);
+      showToast(adding
+        ? `${picked?.name ?? metaSelected} 계정을 추가했어요. 최근 90일 성과를 계정 ${existing!.length + 1}개 합계로 다시 받았어요.`
+        : `${picked?.name ?? metaSelected} 계정이 연결되고 최근 데이터가 동기화되었습니다.`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : '연동에 실패했습니다.');
     } finally {
@@ -301,6 +308,22 @@ export function AdAccountsPage() {
     setProbingConversionReport(false);
   };
 
+  /** 광고계정이 여러 개인 Meta에서 한 계정만 뺍니다. 남은 계정으로 최근 90일 합계를 다시 받습니다. */
+  const removeMetaAccount = async (ids: string[], removeId: string) => {
+    if (!selected) return;
+    const rest = ids.filter(id => id !== removeId);
+    if (!rest.length) { await disconnect('Meta'); return; }
+    if (!confirm(`광고계정 ${removeId}를 이 광고주에서 뺄까요? 남은 계정으로 최근 90일 성과를 다시 받아요.`)) return;
+    setSyncing('Meta');
+    try {
+      await apiFetch(`/advertisers/${encodeURIComponent(selected.id)}`, { method: 'PATCH', body: JSON.stringify({ accounts: [{ channel: 'meta', status: 'connected', account_ids: rest }] }) });
+      await apiFetch('/integrations/sync', { method: 'POST', body: JSON.stringify({ advertiserId: selected.id, channel: 'meta', days: 90 }) });
+      await reload();
+      showToast(`광고계정 ${removeId}를 뺐어요. 90일보다 오래된 날짜는 '동기화'에서 더 긴 기간을 골라 다시 받아 주세요.`);
+    } catch (error) { showToast(error instanceof Error ? error.message : '계정을 빼지 못했습니다.'); }
+    setSyncing('');
+  };
+
   const disconnect = async (channel: Channel) => {
     if (!selected) return;
     if (!confirm('연결을 해제할까요?')) return;
@@ -411,7 +434,7 @@ export function AdAccountsPage() {
                 </div>
 
                 {link.status === '연결됨' ? (
-                  <div className="account-sync-box">
+                  <div className="account-sync-box" style={CH_KEY_MAP[channel] === 'meta' ? { flexWrap: 'wrap' } : undefined}>
                     <div>
                       <b>동기화 상태</b>
                       <p>
@@ -446,6 +469,32 @@ export function AdAccountsPage() {
                         연결 해제
                       </button>
                     </div>
+                    {CH_KEY_MAP[channel] === 'meta' && (() => {
+                      // Meta는 광고주 한 곳에 광고계정을 여러 개 붙일 수 있습니다(예: 서울우리아이치과). 성과는 모두 더해 보여 줍니다.
+                      const ids = link.accountIds?.length ? link.accountIds : (link.accountId ? [link.accountId] : []);
+                      return (
+                        <div style={{ flexBasis: '100%', width: '100%', borderTop: '1px solid var(--border)', paddingTop: 10, display: 'grid', gap: 8 }}>
+                          <div style={{ fontSize: 13, color: '#475569' }}>
+                            연결된 광고계정 {ids.length}개{ids.length > 1 ? ' · 성과는 모든 계정을 더해서 보여 드려요' : ''}
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                            {ids.map((id, i) => (
+                              <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#fff', border: '1px solid var(--border)', borderRadius: 999, padding: '4px 6px 4px 10px', fontSize: 13 }}>
+                                {id}{i === 0 && ids.length > 1 ? ' (대표)' : ''}
+                                {ids.length > 1 && (
+                                  <button type="button" className="icon-btn" title="이 계정 빼기" aria-label={`광고계정 ${id} 빼기`} onClick={() => removeMetaAccount(ids, id)} disabled={syncing === channel} style={{ width: 22, height: 22 }}>
+                                    <X size={13} />
+                                  </button>
+                                )}
+                              </span>
+                            ))}
+                            <button type="button" className="btn secondary" style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => openConnect(channel, selected.id, ids)} disabled={syncing === channel}>
+                              + 광고계정 추가
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                     {CH_KEY_MAP[channel] === 'naver' && (syncDaysByChannel[channel] ?? 90) > 90 && (
                       <p style={{margin:'8px 0 0',fontSize:12,color:'#64748b'}}>
                         장기 수집은 계정·캠페인 성과를 선택 기간 전체로 저장합니다. 소재·키워드는 API 호출 폭증을 막기 위해 최근 90일만 백필하며, 일자별 재조회가 필요한 대형 계정은 최근 30일만 백필합니다. 기존에 저장된 과거 세부 데이터는 삭제하지 않습니다.
@@ -613,7 +662,7 @@ export function AdAccountsPage() {
           <div className="modal-card" onClick={e => e.stopPropagation()}>
             <div className="modal-head">
               <div>
-                <h3>{CHANNEL_META[connectTarget.channel].label} 연결</h3>
+                <h3>{CHANNEL_META[connectTarget.channel].label} {connectTarget.existing?.length ? '광고계정 추가' : '연결'}</h3>
                 <p>{connectTarget.channel === '네이버' ? '광고주에게 전달받은 CUSTOMER_ID / API Key / Secret Key를 입력합니다.' : '연결된 광고계정 목록을 불러와 선택합니다.'}</p>
               </div>
               <button className="icon-btn" onClick={() => setConnectTarget(null)}><X size={18} /></button>
@@ -658,7 +707,9 @@ export function AdAccountsPage() {
                     광고계정 선택
                     <select value={metaSelected} onChange={e => setMetaSelected(e.target.value)}>
                       <option value="">선택 안 함</option>
-                      {metaAccounts.map(a => <option key={a.account_id} value={a.account_id}>{a.name} ({a.id})</option>)}
+                      {metaAccounts
+                        .filter(a => !connectTarget.existing?.some(id => id.replace(/^act_/, '') === String(a.account_id).replace(/^act_/, '')))
+                        .map(a => <option key={a.account_id} value={a.account_id}>{a.name} ({a.id})</option>)}
                     </select>
                   </label>
                 )}
