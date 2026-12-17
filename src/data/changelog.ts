@@ -24,6 +24,15 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-17-confirm-popup-menu',
+    date: '2026-12-17', time: '10:00', type: '수정', area: '좌측 메뉴',
+    title: "메뉴를 열 때마다 '실행 전 확인' 창이 뜨던 문제 수정",
+    details: [
+      "대메뉴 이름 '성과 보기'의 '보기' 때문에 메뉴를 누를 때마다 확인 창이 떴어요. 좌측 메뉴·상단 바·모바일 메뉴 버튼에는 이제 창이 뜨지 않아요.",
+      '보기·상세·이력처럼 화면만 여는 버튼에도 확인 창을 띄우지 않아요. 다운로드·연동·실행 버튼은 지금과 같아요.',
+    ],
+  },
+  {
     id: '2026-12-17-naver-bid-mobile-live-rank',
     date: '2026-12-17', time: '09:30', type: '개선', area: 'AI 추천 · 네이버 순위 입찰',
     title: '네이버 순위 입찰: 휴대폰 화면 정리, 참고용 실시간 순위 추가',

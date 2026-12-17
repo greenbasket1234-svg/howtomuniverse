@@ -3,12 +3,20 @@ import { CheckCircle2, Download, Link2, Play, Settings, X } from 'lucide-react';
 
 type ActionState={label:string;mode:'confirm'|'download'|'connect'|'detail'|'execute';done?:boolean}|null;
 
-function classify(label:string):NonNullable<ActionState>['mode']|null{
+/**
+ * 버튼 이름으로 확인 창 종류를 정합니다. 보기·상세·이력처럼 화면만 여는 버튼에는 창을 띄우지 않습니다
+ * (2026-12-17: 대메뉴 이름 '성과 보기'에 '보기'가 들어가 메뉴를 열 때마다 창이 뜨던 문제).
+ */
+export function classify(label:string):NonNullable<ActionState>['mode']|null{
   if(/CSV|PDF|Excel|엑셀|내보내기|다운로드/.test(label))return 'download';
   if(/연동|동기화|불러오기|API|키 등록/.test(label))return 'connect';
-  if(/상세|보기|미리보기|로그|이력/.test(label))return 'detail';
   if(/실행|ON|OFF|중지|재등록|발송|업로드|생성|저장|승인|반려|삭제|복사/.test(label))return 'execute';
   return null; // 인식하지 못한 버튼(광고주 전환 같은 단순 선택 등)에는 확인 모달을 띄우지 않습니다.
+}
+
+/** 메뉴 이동용 영역(좌측 메뉴, 상단 바, 모바일 메뉴)인지 */
+export function isNavigationArea(el:Element):boolean{
+  return Boolean(el.closest('aside, nav, header, .hx-sidebar, .hx-topbar, .hx-mobilebar'));
 }
 
 export function GlobalActionModal(){
@@ -20,6 +28,8 @@ export function GlobalActionModal(){
       if(!button||button.disabled||button.type==='submit')return;
       if(button.closest('.modal-backdrop')||button.closest('.global-action-modal'))return;
       if(button.classList.contains('modal-close')||button.classList.contains('toggle'))return;
+      // 좌측 메뉴·상단 바·모바일 메뉴의 버튼은 화면 이동일 뿐이라 확인 창을 띄우지 않습니다.
+      if(isNavigationArea(button))return;
       if(button.closest('.date-range')||button.closest('.section-tabs')||button.closest('.tabs')||button.closest('.data-method-card')||button.closest('.daily-report-type-card')||button.closest('.report-type-badge'))return;
       const label=(button.innerText||button.getAttribute('aria-label')||button.title||'기능 실행').trim();
       if(!label)return;
