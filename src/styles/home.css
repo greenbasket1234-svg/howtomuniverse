@@ -84,6 +84,18 @@ body,button,input,select,textarea{font-family:var(--hx-font)}
 .hx-shell .home-dashboard-v14 .home-summary-numbers>div:nth-last-child(-n+3){border-bottom:0;padding-bottom:2px}
 .hx-shell .home-dashboard-v14 .home-summary-numbers small{font-size:12.5px;font-weight:500;color:var(--hx-ink-3)}
 .hx-shell .home-dashboard-v14 .home-summary-numbers>div>div{font-family:var(--hx-num-font);font-size:19px!important;font-weight:650!important;letter-spacing:-.02em;color:var(--hx-ink);font-variant-numeric:tabular-nums}
+.hx-shell .home-dashboard-v14 .home-summary-numbers>div>div{overflow-wrap:anywhere;line-height:1.25}
+/* 카드 폭이 좁으면(휴대폰·좁은 창) 3열에 큰 금액이 들어가지 않아 숫자가 겹치므로 2열로 바꿉니다. */
+.hx-shell .home-dashboard-v14 .performance-card{container-type:inline-size;min-width:0}
+@container (max-width:520px){
+  .hx-shell .home-dashboard-v14 .home-summary-numbers{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .hx-shell .home-dashboard-v14 .home-summary-numbers>div:nth-last-child(-n+3){border-bottom:1px solid #eef0f3;padding-bottom:14px}
+  .hx-shell .home-dashboard-v14 .home-summary-numbers>div:last-child{border-bottom:0;padding-bottom:2px}
+  .hx-shell .home-dashboard-v14 .home-summary-numbers>div>div{font-size:18px!important}
+}
+@container (max-width:300px){
+  .hx-shell .home-dashboard-v14 .home-summary-numbers>div>div{font-size:16px!important}
+}
 
 /* 최근 동기화 */
 .hx-shell .home-dashboard-v14 .home-sync-list{padding:0;gap:0}

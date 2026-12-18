@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-18-home-summary-overlap',
+    date: '2026-12-18',
+    time: '12:30',
+    type: '수정',
+    area: '홈',
+    title: '광고 성과 요약 숫자 겹침 수정',
+    details: [
+      '휴대폰처럼 화면이 좁을 때 광고비·전환매출·클릭 금액이 서로 겹쳐 보이던 문제를 고쳤습니다.',
+      '카드 폭이 좁으면 지표를 2열로 보여주고, 그래도 긴 숫자는 칸 안에서 줄바꿈됩니다.',
+    ],
+  },
+  {
     id: '2026-12-18-backlink-automation',
     date: '2026-12-18',
     time: '08:00',
