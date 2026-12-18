@@ -9683,6 +9683,37 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 200, { ok: true });
     }
 
+    // ---- 설정 > 매체 계정 연동: 구글 시트·GA4 연결 개수 요약 --------------------------------
+    // 광고주별 화면(메타 잠재고객, 시트 데일리 보고)에서 만든 연결을 회사 전체 기준으로 셉니다.
+    // 담당 광고주가 정해진 팀원은 그 광고주 것만 셉니다.
+    if (req.method === 'GET' && pathname === '/api/integrations/overview') {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const tenantId = await getCurrentTenantId();
+      const scoped = !(requester.isOwner || !requester.advertiserIds);
+      const scopeClause = scoped ? 'AND advertiser_id::text = ANY($2::text[])' : '';
+      const params = scoped ? [tenantId, requester.advertiserIds] : [tenantId];
+      const count = async (table, extra = '') => {
+        try {
+          const r = await pgPool.query(
+            `SELECT COUNT(*)::int AS total, COUNT(DISTINCT advertiser_id)::int AS advertisers,
+                    COUNT(*) FILTER (WHERE last_error IS NOT NULL AND last_error <> '')::int AS errors
+             FROM ${table} WHERE tenant_id = $1 ${extra} ${scopeClause}`,
+            params
+          );
+          return r.rows[0] || { total: 0, advertisers: 0, errors: 0 };
+        } catch { return null; }
+      };
+      const [leadSheets, reportSheets, ga4] = pgPool
+        ? await Promise.all([
+            count('meta_lead_sheet_syncs', 'AND enabled = true'),
+            count('report_sheet_links'),
+            count('advertiser_ga4_links'),
+          ])
+        : [null, null, null];
+      return sendJson(res, 200, { serviceAccount: Boolean(googleServiceAccount()), leadSheets, reportSheets, ga4 });
+    }
+
     // ---- 데이터 수집 현황 -----------------------------------------------------------
     if (req.method === 'GET' && pathname === '/api/integrations/status') {
       const requester = req.requester;

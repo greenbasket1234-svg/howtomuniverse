@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-18-integration-settings',
+    date: '2026-12-18',
+    time: '20:49',
+    type: '개선',
+    area: '설정',
+    title: '매체 계정 연동 화면을 실제 연동 상태로 정리',
+    details: [
+      '"백엔드 연결 후", "Mock Gate", "Pre-Revenue", "Apps Script" 같은 개발 단계 문구를 없앴어요.',
+      '매체(Meta·네이버·구글·카카오모먼트)와 판매처(카페24·스마트스토어)별로 연결된 광고주 수, 마지막 수집 시각, 오류를 보여 줘요.',
+      '메타 잠재고객 → 시트, 시트 데일리 보고, GA4 자사몰 매출 연결 개수를 보여 주고 각 화면으로 바로 가요.',
+      '네이버 GFA·당근·TikTok, 네이버웍스 알림은 "준비 중"으로 묶었어요.',
+    ],
+  },
+  {
     id: '2026-12-18-advertiser-activity',
     date: '2026-12-18',
     time: '20:45',
