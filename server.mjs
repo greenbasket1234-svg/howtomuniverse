@@ -31,7 +31,7 @@ import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, va
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
-import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs } from './lib/securityLogs.mjs';
+import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
 
@@ -4563,7 +4563,26 @@ async function checkMetaTargetOwnership(tenantId, advertiserId, targetId) {
   return result;
 }
 
-async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserId, targetStatus }) {
+/**
+ * 관리 변경 기록(접속 보안 기록 > 관리 변경·작업)에 누가·무엇으로 했는지 남길 값만 골라냅니다.
+ * via: 'manual'(사람이 직접) · 'schedule'(예약 ON/OFF·예산) · 'ai'(AI 추천·조치) · 'performance'(성과 규칙)
+ */
+function actionLogMeta(meta) {
+  if (!meta || typeof meta !== 'object') return {};
+  const out = {};
+  for (const key of ['actorId', 'actorName', 'via', 'ruleId', 'ruleName', 'ownerId', 'targetName']) {
+    const v = meta[key];
+    if (v !== undefined && v !== null && v !== '') out[key] = String(v).slice(0, 300);
+  }
+  return out;
+}
+
+/** 사람이 화면에서 직접 바꾼 경우의 기록 값 */
+function requesterLogMeta(requester, extra = {}) {
+  return { actorId: requester?.id || null, actorName: requester?.name || requester?.email || null, via: 'manual', ...extra };
+}
+
+async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserId, targetStatus, logMeta = null }) {
   if (channel === 'meta') {
     if (targetType === 'keyword') { const e = new Error('Meta 광고는 검색 키워드 단위 ON/OFF 개념이 없습니다(오디언스 타겟팅 방식). 캠페인·광고 세트·소재 단위로만 지원합니다.'); e.status = 400; throw e; }
     // 외부 쓰기 전에 targetId가 실제로 이 광고주 소속인지 서버 DB에서 검증합니다.
@@ -4582,10 +4601,10 @@ async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserI
     // 별도 코드 수정 없이 바로 작동합니다. 성공을 거짓으로 꾸미지 않습니다.
     try {
       await metaGraphPost(`/${targetId}`, { status: targetStatus === 'on' ? 'ACTIVE' : 'PAUSED' });
-      addLog({ action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'success', data: { targetStatus } });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'success', data: { targetStatus } });
       return { ok: true, status: targetStatus };
     } catch (error) {
-      addLog({ action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
       const e = new Error(error instanceof Error ? `Meta에서 상태 변경을 거부했습니다: ${error.message} (현재 연결된 토큰에 ads_management 권한이 없으면 이 오류가 납니다)` : '상태 변경에 실패했습니다.'); e.status = 502; throw e;
     }
   }
@@ -4605,10 +4624,10 @@ async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserI
     const mapping = NAVER_TARGET_MAP[targetType] || NAVER_TARGET_MAP.campaign;
     try {
       await naverApiRequest('PUT', `/ncc/${mapping.path}/${targetId}`, { fields: 'userLock' }, credentials, { [mapping.idField]: targetId, userLock: targetStatus === 'off' });
-      addLog({ action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'success', data: { targetStatus } });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'success', data: { targetStatus } });
       return { ok: true, status: targetStatus };
     } catch (error) {
-      addLog({ action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
       const e = new Error(error instanceof Error ? `네이버에서 상태 변경을 거부했습니다: ${error.message}` : '상태 변경에 실패했습니다.'); e.status = 502; throw e;
     }
   }
@@ -4620,10 +4639,10 @@ async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserI
     const resource = targetType === 'adset' ? 'adGroups' : 'campaigns';
     try {
       await googleAdsMutate(customerId, resource, { resourceName: `customers/${customerId}/${resource}/${id}`, status: targetStatus === 'on' ? 'ENABLED' : 'PAUSED' }, 'status');
-      addLog({ action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'success', data: { targetStatus } });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'success', data: { targetStatus } });
       return { ok: true, status: targetStatus };
     } catch (error) {
-      addLog({ action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
       const e = new Error(error instanceof Error ? `구글에서 상태 변경을 거부했습니다: ${error.message}` : '상태 변경에 실패했습니다.'); e.status = 502; throw e;
     }
   }
@@ -4639,7 +4658,7 @@ async function toggleCampaignStatus({ campaignId, channel, advertiserId, targetS
  * budgetType: 'daily'(일 예산) | 'total'(총 예산)
  * budget: 원화 정수 (KRW)
  */
-async function updateCampaignBudget({ campaignId, targetType = 'campaign', channel, advertiserId, budget, budgetType }) {
+async function updateCampaignBudget({ campaignId, targetType = 'campaign', channel, advertiserId, budget, budgetType, logMeta = null }) {
   const amount = Math.round(Number(budget));
   if (!Number.isFinite(amount) || amount <= 0) throw Object.assign(new Error('유효하지 않은 예산 금액입니다.'), { status: 400 });
 
@@ -4648,10 +4667,10 @@ async function updateCampaignBudget({ campaignId, targetType = 'campaign', chann
     const field = budgetType === 'total' ? 'lifetime_budget' : 'daily_budget';
     try {
       await metaGraphPost(`/${campaignId}`, { [field]: String(amount) });
-      addLog({ action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'success', data: { budget: amount, budgetType, targetType } });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'success', data: { budget: amount, budgetType, targetType } });
       return { ok: true, budget: amount, budgetType };
     } catch (error) {
-      addLog({ action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
       throw Object.assign(new Error(`Meta 예산 변경 실패: ${error instanceof Error ? error.message : error}`), { status: 502 });
     }
   }
@@ -4677,10 +4696,10 @@ async function updateCampaignBudget({ campaignId, targetType = 'campaign', chann
           budget: amount,
         });
       }
-      addLog({ action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'success', data: { budget: amount, budgetType, targetType } });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'success', data: { budget: amount, budgetType, targetType } });
       return { ok: true, budget: amount, budgetType };
     } catch (error) {
-      addLog({ action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
       throw Object.assign(new Error(`네이버 예산 변경 실패: ${error instanceof Error ? error.message : error}`), { status: 502 });
     }
   }
@@ -4696,10 +4715,10 @@ async function updateCampaignBudget({ campaignId, targetType = 'campaign', chann
       if (!budgetInfo?.resourceName) throw Object.assign(new Error('이 캠페인의 예산 정보를 찾지 못했습니다.'), { status: 404 });
       if (budgetInfo.explicitlyShared) throw Object.assign(new Error('공유 예산을 쓰는 캠페인입니다. 다른 캠페인에도 영향을 주므로 구글 광고 화면에서 직접 수정해 주세요.'), { status: 400 });
       await googleAdsMutate(customerId, 'campaignBudgets', { resourceName: budgetInfo.resourceName, amountMicros: String(amount * 1000000) }, 'amount_micros');
-      addLog({ action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'success', data: { budget: amount, budgetType: 'daily', targetType } });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'success', data: { budget: amount, budgetType: 'daily', targetType } });
       return { ok: true, budget: amount, budgetType: 'daily' };
     } catch (error) {
-      addLog({ action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_budget_update', advertiserId, channel, targetId: campaignId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
       if (error?.status === 400 || error?.status === 404) throw error;
       throw Object.assign(new Error(`구글 예산 변경 실패: ${error instanceof Error ? error.message : error}`), { status: 502 });
     }
@@ -5254,6 +5273,31 @@ async function handleApi(req, res, pathname) {
       ]);
       const rows = pageRes.rows.slice(0, SECURITY_LOG_PAGE_SIZE);
       const { userIds, advertiserIds } = idsInSecurityLogs(rows);
+      // 캠페인 변경 기록: 대상 이름을 찾고, 처리자가 안 남은 이전 기록은 예약 실행 기록과 맞춰 봅니다.
+      const targetNames = {};
+      let inferred = {};
+      const { targets, legacy } = campaignLogsNeedingNames(rows);
+      if (targets.length) {
+        const ids = [...new Set(targets.map(t => t.targetId))];
+        const [entities, campaigns] = await Promise.all([
+          pgPool.query('SELECT channel, entity_id, entity_name FROM ad_entity_status WHERE tenant_id = $1 AND entity_id = ANY($2::text[]) AND entity_name IS NOT NULL', [tenantId, ids]).catch(() => ({ rows: [] })),
+          pgPool.query(`SELECT DISTINCT ON (channel, campaign_id) channel, campaign_id, campaign_name FROM campaign_daily_metrics
+                        WHERE tenant_id = $1 AND campaign_id = ANY($2::text[]) AND campaign_name IS NOT NULL ORDER BY channel, campaign_id, date DESC`, [tenantId, ids]).catch(() => ({ rows: [] })),
+        ]);
+        for (const row of campaigns.rows) targetNames[targetKey(row.channel, row.campaign_id)] = row.campaign_name;
+        for (const row of entities.rows) targetNames[targetKey(row.channel, row.entity_id)] = row.entity_name;
+      }
+      if (legacy.length) {
+        const times = legacy.map(r => new Date(r.createdAt ?? r.created_at).getTime()).filter(Number.isFinite);
+        const runs = await pgPool.query(
+          `SELECT r.started_at, ru.name AS rule_name, COALESCE(ru.config->>'targetId', ru.config->>'campaignId') AS target_id, ru.config->'createdBy'->>'userId' AS owner_id
+             FROM automation_runs r JOIN automation_rules ru ON ru.id = r.rule_id
+            WHERE r.tenant_id = $1 AND r.rule_type = 'campaign' AND r.trigger = 'scheduled' AND r.started_at BETWEEN $2 AND $3`,
+          [tenantId, new Date(Math.min(...times) - 10 * 60_000).toISOString(), new Date(Math.max(...times) + 60_000).toISOString()]
+        ).catch(() => ({ rows: [] }));
+        inferred = inferScheduledLogs(legacy, runs.rows.map(r => ({ startedAt: r.started_at, ruleName: r.rule_name, targetId: r.target_id, ownerId: r.owner_id })));
+        for (const v of Object.values(inferred)) if (v.ownerId && /^[0-9a-f-]{36}$/i.test(v.ownerId) && !userIds.includes(v.ownerId)) userIds.push(v.ownerId);
+      }
       const names = { owner: ADMIN_USER.name || '대표 계정' };
       const advertiserNames = {};
       if (userIds.length) {
@@ -5264,7 +5308,7 @@ async function handleApi(req, res, pathname) {
         const a = await pgPool.query('SELECT id::text AS id, name FROM advertisers WHERE tenant_id = $1 AND id::text = ANY($2::text[])', [tenantId, advertiserIds]);
         for (const row of a.rows) advertiserNames[row.id] = row.name || '';
       }
-      const items = rows.map(row => describeSecurityLog(row, { names, advertiserNames }));
+      const items = rows.map(row => describeSecurityLog(row, { names, advertiserNames, targetNames, inferred }));
       return sendJson(res, 200, {
         items,
         nextBefore: pageRes.rows.length > SECURITY_LOG_PAGE_SIZE ? items[items.length - 1].id : null,
@@ -8153,7 +8197,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           if (!advertiserId) { results.push({ id: item.id, ok: false, error: CAMPAIGN_ACCESS_DENIED }); continue; }
           item.advertiserId = advertiserId;
           try {
-            await turnOffAiActionTarget({ tenantId, item, trigger: 'manual', actor });
+            await turnOffAiActionTarget({ tenantId, item, trigger: 'manual', actor, logMeta: requesterLogMeta(requester, { via: 'ai' }) });
             await recordAiActionRun({ tenantId, item, status: 'success', actor });
             results.push({ id: item.id, unit: item.unit, ok: true });
           } catch (error) {
@@ -8277,6 +8321,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (await denyUnlessAutomationPlan(res, requester)) return true;
         let config = body.config || {};
         if (type === 'performance') config = { ...normalizePerformanceConfig(config), createdBy: { userId: requester.id || null, advertiserAccount: automationPlanScope(requester).gated } };
+        else if (type === 'campaign') config = { ...config, createdBy: { userId: requester.id || null } };
         // 캠페인 ON/OFF 자동화(성과 규칙의 자동 끄기 포함)는 직접 변경과 동일한 campaign.edit 권한까지 요구합니다.
         if ((type === 'campaign' || (type === 'performance' && config.action === 'off')) && denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
         let advertiserId = cleanText(body.advertiserId || '', 120) || null;
@@ -8339,7 +8384,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         // 계정 정지 후에도 수동 실행이 가능한 문제를 막습니다.
         if (requester.status && requester.status !== 'active') return sendJson(res, 403, { error: '비활성 계정은 자동화를 실행할 수 없습니다.' });
         try {
-          const result = await runAutomationRule(rule.rows[0], 'manual');
+          const result = await runAutomationRule(rule.rows[0], 'manual', null, requester);
           return sendJson(res, 200, result);
         } catch (error) {
           return sendJson(res, error?.status || 502, { error: error?.message || '자동화 실행에 실패했습니다.' });
@@ -9809,7 +9854,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (!advertiserId) return sendJson(res, 403, { error: CAMPAIGN_ACCESS_DENIED });
       if (denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
       try {
-        const result = await toggleAdTargetStatus({ targetType, targetId, channel, advertiserId, targetStatus });
+        const result = await toggleAdTargetStatus({ targetType, targetId, channel, advertiserId, targetStatus, logMeta: requesterLogMeta(requester) });
         return sendJson(res, 200, result);
       } catch (error) {
         return sendJson(res, error?.status || 502, { error: error?.message || '캠페인 상태 변경에 실패했습니다.' });
@@ -9900,7 +9945,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (!advertiserId) return sendJson(res, 403, { error: CAMPAIGN_ACCESS_DENIED });
       if (denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
       try {
-        const result = await updateCampaignBudget({ campaignId: targetId, targetType, channel, advertiserId, budget, budgetType });
+        const result = await updateCampaignBudget({ campaignId: targetId, targetType, channel, advertiserId, budget, budgetType, logMeta: requesterLogMeta(requester) });
         await pgPool.query(
           `UPDATE campaigns SET budget=$1, budget_type=$2, updated_at=now() WHERE id=$3 AND tenant_id=$4`,
           [budget, budgetType, targetId, requester.tenantId]
@@ -10183,7 +10228,7 @@ async function runScheduledSyncForAllAccountsInner(days) {
  * trigger는 'scheduled'(서버 스케줄러가 예약 시각에 자동 실행) 또는 'manual'(사용자가
  * 화면에서 "지금 실행" 버튼을 눌러 즉시 실행)입니다.
  */
-async function runAutomationRule(rule, trigger, meta = null) {
+async function runAutomationRule(rule, trigger, meta = null, runBy = null) {
   const tenantId = rule.tenant_id;
   const runInsert = await pgPool.query(
     `INSERT INTO automation_runs (tenant_id, rule_id, rule_type, rule_name, advertiser_id, trigger, status) VALUES ($1,$2,$3,$4,$5,$6,'running') RETURNING id`,
@@ -10197,7 +10242,7 @@ async function runAutomationRule(rule, trigger, meta = null) {
     } else if (rule.type === 'notification') {
       result = await runNotificationAutomationRule(rule);
     } else if (rule.type === 'campaign') {
-      result = await runCampaignAutomationRule(rule);
+      result = await runCampaignAutomationRule(rule, trigger, runBy);
     } else if (rule.type === 'performance') {
       result = await runPerformanceAutomationRule(rule);
     } else if (rule.type === 'report') {
@@ -10280,8 +10325,12 @@ async function runNotificationAutomationRule(rule) {
 }
 
 /** 캠페인 자동 ON/OFF + 예산 변경 - 검증된 API 함수들을 재사용합니다. */
-async function runCampaignAutomationRule(rule) {
+async function runCampaignAutomationRule(rule, trigger = 'scheduled', runBy = null) {
   const cfg = rule.config || {};
+  // 예약 실행은 "예약 · 만든 사람", 화면의 "지금 실행"은 누른 사람으로 기록합니다.
+  const logMeta = trigger === 'manual' && runBy
+    ? requesterLogMeta(runBy, { ruleId: rule.id, ruleName: rule.name, targetName: cfg.targetName || cfg.campaignName || '' })
+    : { via: 'schedule', ruleId: rule.id, ruleName: rule.name, ownerId: cfg.createdBy?.userId || '', targetName: cfg.targetName || cfg.campaignName || '' };
   const targetType = ['adset', 'creative', 'keyword'].includes(cfg.targetType) ? cfg.targetType : 'campaign';
   const targetId = cfg.targetId || cfg.campaignId;
   if (!targetId || !cfg.channel || !rule.advertiser_id) {
@@ -10290,7 +10339,7 @@ async function runCampaignAutomationRule(rule) {
   if (cfg.action === 'budget_change') {
     const budget = Number(cfg.budget);
     if (!budget || budget <= 0) throw Object.assign(new Error('예산 금액이 올바르지 않습니다.'), { status: 400 });
-    const result = await updateCampaignBudget({ campaignId: targetId, targetType: targetType === 'adset' ? 'adset' : 'campaign', channel: cfg.channel, advertiserId: rule.advertiser_id, budget, budgetType: cfg.budgetType || 'daily' });
+    const result = await updateCampaignBudget({ campaignId: targetId, targetType: targetType === 'adset' ? 'adset' : 'campaign', channel: cfg.channel, advertiserId: rule.advertiser_id, budget, budgetType: cfg.budgetType || 'daily', logMeta });
     await pgPool.query(
       `INSERT INTO automation_notifications (tenant_id, rule_id, advertiser_id, title, message, recipient, channels) VALUES ($1,$2,$3,$4,$5,'admin','{internal}')`,
       [rule.tenant_id, rule.id, rule.advertiser_id, `[자동화] ${rule.name}`, `캠페인 "${cfg.targetName || targetId}"의 ${cfg.budgetType === 'total' ? '총' : '일'} 예산이 ₩${budget.toLocaleString()}으로 변경됐습니다.`]
@@ -10298,7 +10347,7 @@ async function runCampaignAutomationRule(rule) {
     return result;
   }
   if (!cfg.action) throw Object.assign(new Error('캠페인 자동화 설정이 올바르지 않습니다(action 필요).'), { status: 400 });
-  const result = await toggleAdTargetStatus({ targetType, targetId, channel: cfg.channel, advertiserId: rule.advertiser_id, targetStatus: cfg.action });
+  const result = await toggleAdTargetStatus({ targetType, targetId, channel: cfg.channel, advertiserId: rule.advertiser_id, targetStatus: cfg.action, logMeta });
   await pgPool.query(
     `INSERT INTO automation_notifications (tenant_id, rule_id, advertiser_id, title, message, recipient, channels)
      VALUES ($1,$2,$3,$4,$5,'admin','{internal}')`,
@@ -10497,10 +10546,10 @@ const AI_UNIT_LABEL = { campaign: '캠페인', adset: '세트', creative: '소�
  * 대상 하나를 매체에서 끄고 상태 표(ad_entity_status)에 남깁니다.
  * 직접 끄기는 recordAiActionRun으로 하나씩, 성과 규칙은 규칙 실행 기록 하나에 모아 남깁니다.
  */
-async function turnOffAiActionTarget({ tenantId, item, trigger, actor }) {
+async function turnOffAiActionTarget({ tenantId, item, trigger, actor, logMeta = null }) {
   const targetType = AI_UNIT_TARGET[item.unit];
   if (!targetType) throw Object.assign(new Error('알 수 없는 단위입니다.'), { status: 400 });
-  await toggleAdTargetStatus({ targetType, targetId: item.id, channel: item.channel, advertiserId: item.advertiserId, targetStatus: 'off' });
+  await toggleAdTargetStatus({ targetType, targetId: item.id, channel: item.channel, advertiserId: item.advertiserId, targetStatus: 'off', logMeta: { targetName: item.name, ...(logMeta || {}) } });
   await upsertEntityStatuses(tenantId, item.advertiserId, item.channel, { [targetType]: [{ id: item.id, name: item.name, status: 'off' }] })
     .catch(error => console.error('[AI 추천·조치] 상태 저장 실패:', error?.message || error));
   return { ok: true, trigger, actor };
@@ -10537,7 +10586,7 @@ async function runPerformanceAutomationRule(rule) {
   const offs = []; const failures = [];
   for (const item of matched.filter(i => i.canToggle).slice(0, cfg.maxOffPerRun)) {
     try {
-      await turnOffAiActionTarget({ tenantId: rule.tenant_id, item, trigger: 'scheduled', actor: `규칙 ${rule.name}` });
+      await turnOffAiActionTarget({ tenantId: rule.tenant_id, item, trigger: 'scheduled', actor: `규칙 ${rule.name}`, logMeta: { via: 'performance', ruleId: rule.id, ruleName: rule.name, ownerId: (rule.config || {}).createdBy?.userId || '' } });
       offs.push({ unit: item.unit, id: item.id, channel: item.channel, name: item.name, signals: item.signals.map(s => s.label), spend: Math.round(item.metrics.spend) });
     } catch (error) {
       failures.push({ unit: item.unit, id: item.id, name: item.name, error: error?.message || String(error) });

@@ -7,6 +7,10 @@ import {
   buildSecurityLogQuery,
   describeSecurityLog,
   idsInSecurityLogs,
+  campaignLogsNeedingNames,
+  inferScheduledLogs,
+  securityLogActor,
+  targetKey,
   normalizeSecurityLogKind,
   normalizeSecurityLogResult,
   securityLogActions,
@@ -83,5 +87,50 @@ describe('접속 보안 기록: 화면 한 줄', () => {
   });
   it('모르는 기록은 이름 그대로', () => {
     expect(describeSecurityLog({ id: 10, action: 'something_new', data: {} }).label).toBe('something_new');
+  });
+});
+
+describe('관리 변경: 처리자 칸', () => {
+  const U2 = '22222222-2222-2222-2222-222222222222';
+  it('사람이 직접 한 일은 그 사람 이름', () => {
+    expect(securityLogActor('campaign_toggle', { actorId: U2, via: 'manual' }, { [U2]: '박담당' })).toBe('박담당');
+    expect(securityLogActor('campaign_toggle', { actorName: '박담당', via: 'ai' })).toBe('박담당 (AI 추천)');
+  });
+  it('예약 실행은 만든 사람이 있으면 함께, 없으면 자동(예약 실행)', () => {
+    expect(securityLogActor('campaign_toggle', { via: 'schedule', ownerId: U2 }, { [U2]: '박담당' })).toBe('예약 · 박담당');
+    expect(securityLogActor('campaign_toggle', { via: 'schedule' })).toBe('자동(예약 실행)');
+    expect(securityLogActor('campaign_toggle', { via: 'performance' })).toBe('자동(성과 규칙)');
+  });
+  it('시트 자동 보내기와 이전 기록', () => {
+    expect(securityLogActor('meta_leads_sheet_sync', { trigger: 'scheduled', actor: '' })).toBe('자동(시트 보내기)');
+    expect(securityLogActor('meta_leads_sheet_sync', { trigger: 'manual', actor: '김팀원' })).toBe('김팀원');
+    expect(securityLogActor('campaign_toggle', {})).toBe('알 수 없음(이전 기록)');
+    expect(securityLogActor('campaign_toggle', {}, {}, { via: 'schedule', ownerId: '' })).toBe('자동(예약 실행)');
+  });
+  it('캠페인 대상 이름을 붙이고, 없으면 ID로 구분', () => {
+    const row = { id: 11, action: 'campaign_toggle', createdAt: '2026-12-18T15:00:01Z', data: { channel: 'meta', targetId: '120', targetType: 'campaign', data: { targetStatus: 'on' } } };
+    expect(describeSecurityLog(row, { targetNames: { [targetKey('meta', '120')]: '신차 리드 캠페인' } }).target).toBe('신차 리드 캠페인');
+    expect(describeSecurityLog(row).target).toBe('120');
+    expect(describeSecurityLog({ ...row, data: { ...row.data, targetName: '저장된 이름' } }).target).toBe('저장된 이름');
+  });
+  it('처리자가 없는 이전 기록을 예약 실행과 맞춘다', () => {
+    const rows = [
+      { id: 21, action: 'campaign_toggle', createdAt: '2026-12-18T15:00:05Z', data: { channel: 'meta', targetId: 'A' } },
+      { id: 22, action: 'campaign_toggle', createdAt: '2026-12-18T15:00:06Z', data: { channel: 'meta', targetId: 'B' } },
+      { id: 23, action: 'campaign_toggle', createdAt: '2026-12-18T15:00:07Z', data: { channel: 'meta', targetId: 'C', actorId: U2, via: 'manual' } },
+    ];
+    const { targets, legacy } = campaignLogsNeedingNames(rows);
+    expect(targets.map(t => t.targetId)).toEqual(['A', 'B', 'C']);
+    expect(legacy.map(r => r.id)).toEqual([21, 22]);
+    const inferred = inferScheduledLogs(legacy, [
+      { startedAt: '2026-12-18T15:00:00Z', ruleName: '아침 켜기', targetId: 'A', ownerId: U2 },
+      { startedAt: '2026-12-18T13:00:00Z', ruleName: '오래된 실행', targetId: 'B', ownerId: '' },
+    ]);
+    expect(inferred).toEqual({ '21': { via: 'schedule', ruleName: '아침 켜기', ownerId: U2 } });
+    expect(describeSecurityLog(rows[0], { inferred, names: { [U2]: '박담당' } }).actor).toBe('예약 · 박담당');
+    expect(describeSecurityLog(rows[1], { inferred }).actor).toBe('알 수 없음(이전 기록)');
+  });
+  it('예약 규칙을 만든 사람 이름도 찾아 둔다', () => {
+    expect(idsInSecurityLogs([{ id: 1, action: 'campaign_toggle', data: { ownerId: U2 } }]).userIds).toEqual([U2]);
   });
 });
