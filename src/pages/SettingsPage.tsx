@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import {
   BellRing,
-  Calculator,
   ChevronLeft,
   Clock3,
   Database,
@@ -15,9 +14,7 @@ import {
   SlidersHorizontal,
   UserCog,
   Users,
-  Workflow,
   Plus,
-  Search,
   PencilLine,
   Trash2,
   RotateCcw,
@@ -27,13 +24,11 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
-import { METRIC_FORMULA_CATALOG, METRIC_FORMULA_GROUPS, METRIC_FORMULA_CHANNELS, loadMetricFormulas, saveMetricFormulas, type MetricFormula } from '../data/metricFormulas';
 import { DEFAULT_REPORT_INTEGRATION_SETTINGS, loadReportIntegrationSettings, saveReportIntegrationSettings, type ReportIntegrationSettings } from '../data/reportIntegrations';
-import { loadCustomPlatforms, saveCustomPlatforms, loadMetricLabelOverrides, saveMetricLabelOverrides, loadCustomMetrics, saveCustomMetrics, type CustomMetricDefinition } from '../utils/metricCatalog';
 import { universePermissionItems } from '../data/universeMenu';
 import { BASE_ADVERTISERS, loadExtraAdvertisers } from '../features/reports/reportCore';
 import { deleteAdvertiserSetting, loadAdvertiserSettings, saveAdvertiserSetting, AD_PLATFORM_OPTIONS, AD_PLACEMENT_OPTIONS, AD_TYPE_OPTIONS, type AdvertiserPreset, type AdvertiserSetting } from '../utils/advertiserSettings';
-import { RAW_METRICS, loadProfiles, saveProfiles, inferReportType } from '../features/reports/reportCore';
+import { loadProfiles, saveProfiles, inferReportType } from '../features/reports/reportCore';
 import { loadCustomRoles, saveCustomRoles, type CustomRole, type MenuAccessLevel } from '../utils/customRoles';
 import { loadProposalSettings, saveProposalSettings, detectPreset, PROPOSAL_SETTINGS_PRESETS, type ProposalCalculationSettings, type ProposalSettingsPreset } from '../utils/proposalSettings';
 import { deleteDbRowsForConnection, loadDbConnections, saveDbConnections, type GoogleSheetDbConnection } from '../utils/dbDataStore';
@@ -42,14 +37,11 @@ import { toastSaved } from '../utils/saveToast';
 
 type SettingsSectionKey =
   | 'advertisers'
-  | 'metrics'
-  | 'funnel-events'
   | 'users-permissions'
   | 'notifications'
   | 'data-collection'
   | 'report-integrations'
   | 'db-integrations'
-  | 'formulas-thresholds'
   | 'proposal-settings'
   | 'backup';
 
@@ -63,14 +55,11 @@ type SettingsSection = {
 
 const sections: SettingsSection[] = [
   { key: 'advertisers', title: '광고주 설정', description: '광고주 기본 정보, 업종, 기본 지표 프리셋과 담당자를 관리합니다.', icon: Users },
-  { key: 'metrics', title: '지표 표시 설정', description: '대시보드, 퍼널, 보고서에서 기본으로 노출할 지표를 설정합니다.', icon: SlidersHorizontal },
-  { key: 'funnel-events', title: '퍼널 이벤트 매핑', description: '매체별 이벤트를 DB, 회원가입, 장바구니, 구매 등 표준 이벤트로 연결합니다.', icon: Workflow },
   { key: 'users-permissions', title: '사용자 권한', description: '관리자, 운영자, 조회 전용 및 한정 전용 역할의 메뉴 권한을 관리합니다.', icon: UserCog },
   { key: 'notifications', title: '알림 설정', description: '수집 실패, 예산 초과, 성과 급락 알림 채널과 수신 대상을 설정합니다.', icon: BellRing },
   { key: 'data-collection', title: '데이터 수집 시간', description: '전일 데이터 수집과 오전 7시 완료 기준, 재수집 정책을 관리합니다.', icon: Clock3 },
   { key: 'report-integrations', title: '보고서 외부 연동', description: '생성 보고서를 Google Sheets, Notion, Excel, PDF 일일보고로 전송하고 저장합니다.', icon: Database },
   { key: 'db-integrations', title: 'DB·Google Sheets 연동', description: '광고주별 Google Sheets의 DB·유효 DB·계약 집계 데이터를 HOWTOM 유니버스로 가져옵니다.', icon: Database },
-  { key: 'formulas-thresholds', title: '수식 및 임계값', description: 'CTR, CPA, ROAS, 피로도, 예산 경고 기준과 계산 방식을 관리합니다.', icon: Calculator },
   { key: 'proposal-settings', title: '제안 계산 기준', description: '다음달 제안서의 신규 매체 예산 비율, 증액·감액 폭 등 계산 기준값을 조정합니다.', icon: SlidersHorizontal },
   { key: 'backup', title: '데이터 백업·복원', description: '저장된 전체 데이터를 파일로 백업하고, 필요할 때 복원합니다.', icon: Database },
 ];
@@ -167,7 +156,7 @@ export function SettingsDetailPage() {
   return (
     <div className="settings-detail-page">
       <div className="settings-detail-topline">
-        <Link to={sectionKey === 'report-integrations' || sectionKey === 'proposal-settings' ? '/settings/control/reports' : '/settings/control/metrics'} className="settings-back"><ChevronLeft size={16}/> 설정으로 돌아가기</Link>
+        <Link to={sectionKey === 'report-integrations' || sectionKey === 'proposal-settings' ? '/settings/control/reports' : '/settings'} className="settings-back"><ChevronLeft size={16}/> 설정으로 돌아가기</Link>
         {saved && <span className="settings-save-toast">설정이 저장되었습니다.</span>}
       </div>
       <div className="settings-detail-header">
@@ -197,14 +186,11 @@ export function SettingsDetailPage() {
 function getSubmenu(key: SettingsSectionKey): string[] {
   const map: Record<SettingsSectionKey, string[]> = {
     advertisers: ['기본 정보', '지표 프리셋', '담당자 배정'],
-    metrics: ['기본 표시 지표', '지표 관리', '매체 관리'],
-    'funnel-events': ['표준 이벤트', '매체 이벤트 매핑', '검증 규칙'],
     'users-permissions': ['사용자 목록', '역할 권한'],
     notifications: ['알림 채널', '알림 조건', '수신 대상'],
     'data-collection': ['수집 시간', '재시도 정책', '완료 기준'],
     'report-integrations': ['Google Sheets', 'Notion', 'PDF 및 파일'],
     'db-integrations': ['Google Sheets 연결', '동기화 정책', '데이터 기준'],
-    'formulas-thresholds': ['지표 수식', '예산 임계값', '피로도 임계값'],
     'proposal-settings': ['예산 배분 비율', '증액·감액 기준'],
     backup: ['전체 백업', '복원', '저장 공간'],
   };
@@ -231,16 +217,13 @@ function CheckboxGrid({ values }: { values: string[] }) {
 
 function renderSettingsContent(key: SettingsSectionKey) {
   if (key === 'advertisers') return <AdvertiserSettings/>;
-  if (key === 'metrics') return <MetricSettings/>;
-  if (key === 'funnel-events') return <FunnelEventSettings/>;
   if (key === 'users-permissions') return <PermissionSettings/>;
   if (key === 'notifications') return <NotificationSettings/>;
   if (key === 'data-collection') return <DataCollectionSettings/>;
   if (key === 'report-integrations') return <ReportIntegrationSettingsPanel/>;
   if (key === 'db-integrations') return <DbIntegrationSettingsPanel/>;
   if (key === 'proposal-settings') return <ProposalCalculationSettingsPanel/>;
-  if (key === 'backup') return <BackupRestoreSettings/>;
-  return <FormulaSettings/>;
+  return <BackupRestoreSettings/>;
 }
 
 function AdvertiserSettings() {
@@ -301,150 +284,6 @@ function AdvertiserSettings() {
     </> : <SectionCard id="setting-advertiser-summary" title="저장된 광고주 설정" description="환경설정에서 저장한 기본 정보·지표 프리셋·담당자를 한 화면에서 확인하고 다시 편집할 수 있습니다.">
       {savedRows.length === 0 ? <p className="muted">아직 저장된 광고주 설정이 없습니다.</p> : <div className="table-scroll"><table className="ops-table advertiser-settings-table"><thead><tr><th>광고주</th><th>업종</th><th>통화</th><th>시간대</th><th>기본 지표 프리셋</th><th>플랫폼</th><th>광고 지면</th><th>광고 유형</th><th>담당자</th><th>최종 저장</th><th></th></tr></thead><tbody>{savedRows.map(row => <tr key={row.advertiserName}><td><b>{row.advertiserName}</b></td><td>{row.industry}</td><td>{row.currency.split(' ')[0]}</td><td>{row.timezone}</td><td><span className="settings-status ok">{row.preset}</span></td><td style={{ maxWidth: 160, whiteSpace: 'normal' }}>{(row.platforms ?? []).join(', ') || '미선택'}</td><td style={{ maxWidth: 140, whiteSpace: 'normal' }}>{(row.placements ?? []).join(', ') || '미선택'}</td><td style={{ maxWidth: 120, whiteSpace: 'normal' }}>{(row.adTypes ?? []).join(', ') || '미선택'}</td><td>{row.owners.join(', ') || '미배정'}</td><td>{row.updatedAt ? new Date(row.updatedAt).toLocaleString('ko-KR') : '-'}</td><td><div className="inline-actions"><button className="btn secondary sm" onClick={() => { setSelected(row.advertiserName); setViewMode('edit'); }}><PencilLine size={13}/> 편집</button><button className="icon-btn danger" onClick={() => remove(row.advertiserName)}><Trash2 size={14}/></button></div></td></tr>)}</tbody></table></div>}
     </SectionCard>}
-  </>;
-}
-
-const BASE_PLATFORM_LIST = ['메타','네이버','구글','구글 SA','당근','틱톡','카카오키워드','카카오모먼트','GFA','모비온','ADN','YouTube AD','카페24','스마트스토어'];
-const BASE_METRIC_LIST: { key:string; defaultLabel:string }[] = [
-  { key:'leads', defaultLabel:'DB 개수' },
-  { key:'clicks', defaultLabel:'클릭수' },
-  { key:'impressions', defaultLabel:'노출수' },
-  { key:'reach', defaultLabel:'도달' },
-  { key:'spend', defaultLabel:'광고비' },
-  { key:'revenue', defaultLabel:'매출' },
-  { key:'payments', defaultLabel:'결제' },
-  { key:'refunds', defaultLabel:'환불' },
-];
-
-function MetricSettings() {
-  const [tab, setTab] = useState('dashboard');
-  const metrics = useMemo(() => tab === 'dashboard' ? ['광고비','노출','CPM','클릭','CTR','CPC','전환','전환율','전환매출','CPA','ROAS'] : tab === 'funnel' ? ['클릭','DB','유효 DB','계약','회원가입','장바구니','결제 시작','구매','구매 전환값','ROAS'] : ['광고비','클릭','전환','CPA','전환매출','ROAS','전월 대비','목표 대비'], [tab]);
-
-  const [customPlatforms, setCustomPlatforms] = useState<string[]>(() => loadCustomPlatforms());
-  const [newPlatform, setNewPlatform] = useState('');
-  const [editingPlatform, setEditingPlatform] = useState<{ original:string; value:string } | null>(null);
-  const allPlatforms = [...BASE_PLATFORM_LIST, ...customPlatforms];
-
-  const addPlatform = () => {
-    const name = newPlatform.trim();
-    if (!name) return;
-    if (allPlatforms.includes(name)) { window.alert('이미 있는 매체명입니다.'); return; }
-    const next = [...customPlatforms, name];
-    setCustomPlatforms(next);
-    saveCustomPlatforms(next);
-    setNewPlatform('');
-  };
-  const renamePlatform = (original: string, value: string) => {
-    const trimmed = value.trim();
-    if (!trimmed || trimmed === original) { setEditingPlatform(null); return; }
-    const next = customPlatforms.map(p => p === original ? trimmed : p);
-    setCustomPlatforms(next);
-    saveCustomPlatforms(next);
-    setEditingPlatform(null);
-    toastSaved('매체 이름을 저장했습니다.');
-  };
-  const deletePlatform = (name: string) => {
-    if (!window.confirm(`"${name}" 매체를 목록에서 삭제할까요? 이미 보고서에 추가된 데이터는 남아 있습니다.`)) return;
-    const next = customPlatforms.filter(p => p !== name);
-    setCustomPlatforms(next);
-    saveCustomPlatforms(next);
-  };
-
-  const [customMetrics, setCustomMetrics] = useState<CustomMetricDefinition[]>(() => loadCustomMetrics());
-  const [metricModal, setMetricModal] = useState(false);
-  const [metricForm, setMetricForm] = useState<CustomMetricDefinition>({id:'',name:'',formula:'',unit:'원',description:'',direction:'up',aggregationType:'ratio'});
-  const openNewMetric = () => { setMetricForm({id:'',name:'',formula:'',unit:'원',description:'',direction:'up',aggregationType:'ratio'}); setMetricModal(true); };
-  const openEditCustomMetric = (metric: CustomMetricDefinition) => { setMetricForm({...metric}); setMetricModal(true); };
-  const saveCustomMetric = () => {
-    const name=metricForm.name.trim(), formula=metricForm.formula.trim();
-    if (!name || !formula) { window.alert('지표명과 수식을 입력하세요.'); return; }
-    // 수식에서 변수처럼 보이는 토큰(알파벳으로 시작하는 단어)을 뽑아서, 실제로 계산 가능한
-    // 8개 변수(RAW_METRICS)에 없는 게 섞여 있으면 저장을 막습니다. 이걸 막지 않으면 수식은
-    // 저장되지만 계산 결과가 항상 0으로 나와서, 사용자가 원인을 알기 어렵습니다.
-    const usedTokens = formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) ?? [];
-    const unknownVars = Array.from(new Set(usedTokens.filter(t => !(RAW_METRICS as readonly string[]).includes(t))));
-    if (unknownVars.length > 0) {
-      window.alert(`수식에 사용할 수 없는 변수가 있습니다: ${unknownVars.join(', ')}\n\n사용 가능한 변수: ${RAW_METRICS.join(', ')}`);
-      return;
-    }
-    const item={...metricForm,id:metricForm.id||`custom-${Date.now()}`,name,formula};
-    const next=metricForm.id ? customMetrics.map(m=>m.id===metricForm.id?item:m) : [...customMetrics,item];
-    setCustomMetrics(next); saveCustomMetrics(next); setMetricModal(false); toastSaved('지표가 저장되었습니다.');
-  };
-  const deleteCustomMetric = (id:string) => { if(!window.confirm('이 지표를 삭제할까요?')) return; const next=customMetrics.filter(m=>m.id!==id);setCustomMetrics(next);saveCustomMetrics(next); };
-
-  const [labelOverrides, setLabelOverrides] = useState<Record<string,string>>(() => loadMetricLabelOverrides());
-  const [editingMetric, setEditingMetric] = useState<string | null>(null);
-  const [editingMetricValue, setEditingMetricValue] = useState('');
-  const startEditMetric = (key: string, current: string) => { setEditingMetric(key); setEditingMetricValue(current); };
-  const saveMetricLabel = (key: string) => {
-    const trimmed = editingMetricValue.trim();
-    if (!trimmed) { setEditingMetric(null); return; }
-    const next = { ...labelOverrides, [key]: trimmed };
-    setLabelOverrides(next);
-    saveMetricLabelOverrides(next);
-    setEditingMetric(null);
-  };
-  const resetMetricLabel = (key: string) => {
-    const next = { ...labelOverrides };
-    delete next[key];
-    setLabelOverrides(next);
-    saveMetricLabelOverrides(next);
-  };
-
-  return <>
-    <SectionCard id="setting-0" title="기본 표시 지표" description="화면별로 기본 노출할 지표를 선택합니다."><div className="settings-segmented"><button className={tab==='dashboard'?'active':''} onClick={()=>setTab('dashboard')}>대시보드</button><button className={tab==='funnel'?'active':''} onClick={()=>setTab('funnel')}>퍼널</button><button className={tab==='report'?'active':''} onClick={()=>setTab('report')}>보고서</button></div><CheckboxGrid values={metrics}/></SectionCard>
-
-    <SectionCard id="setting-1" title="지표 관리" description="기본 지표의 표시명을 수정하거나 새 계산 지표를 직접 추가합니다. 새 지표에는 지표명, 수식, 단위와 설명을 저장할 수 있습니다.">
-      <div className="settings-form-card-head" style={{padding:0,marginBottom:10}}><div></div><button className="btn btn-secondary" onClick={openNewMetric}><Plus size={14}/> 지표 추가</button></div>
-      <div className="settings-table-wrap"><table className="settings-table"><thead><tr><th>지표명</th><th>수식/키</th><th>단위</th><th>구분</th><th></th></tr></thead><tbody>
-        {BASE_METRIC_LIST.map(({key,defaultLabel})=>{const current=labelOverrides[key]??defaultLabel;const isEditing=editingMetric===key;return <tr key={key}><td>{isEditing?<input autoFocus value={editingMetricValue} onChange={e=>setEditingMetricValue(e.target.value)} onKeyDown={e=>e.key==='Enter'&&saveMetricLabel(key)}/>:current}</td><td><code>{key}</code></td><td>-</td><td><span className="settings-status ok">기본</span></td><td>{isEditing?<button className="icon-btn" onClick={()=>saveMetricLabel(key)}><Save size={15}/></button>:<button className="icon-btn" onClick={()=>startEditMetric(key,current)}><PencilLine size={15}/></button>}{labelOverrides[key]&&<button className="icon-btn" onClick={()=>resetMetricLabel(key)}><RotateCcw size={15}/></button>}</td></tr>})}
-        {customMetrics.map(metric=><tr key={metric.id}><td><b>{metric.name}</b><small style={{display:'block',color:'#64748b'}}>{metric.description||'설명 없음'}</small></td><td><code>{metric.formula}</code></td><td>{metric.unit||'-'}</td><td><span className="settings-status">직접 추가</span></td><td><button className="icon-btn" onClick={()=>openEditCustomMetric(metric)}><PencilLine size={15}/></button><button className="icon-btn danger" onClick={()=>deleteCustomMetric(metric.id)}><Trash2 size={15}/></button></td></tr>)}
-      </tbody></table></div>
-      {metricModal&&<div className="modal-backdrop" onClick={()=>setMetricModal(false)}><div className="modal-card" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><h3>{metricForm.id?'지표 수정':'지표 추가'}</h3><p>사용 가능한 변수: leads, clicks, impressions, reach, spend, revenue, payments, refunds (이 8개만 계산됩니다)</p></div><button className="icon-btn" onClick={()=>setMetricModal(false)}><X size={18}/></button></div><div className="form-grid"><label className="field-label">지표명<input value={metricForm.name} onChange={e=>setMetricForm({...metricForm,name:e.target.value})} placeholder="예: 유효 DB율"/></label><label className="field-label">단위<select value={metricForm.unit} onChange={e=>setMetricForm({...metricForm,unit:e.target.value})}><option>원</option><option>%</option><option>건</option><option>회</option><option>배</option><option>기타</option></select></label></div><label className="field-label">판정 방향<select value={metricForm.direction ?? 'up'} onChange={e=>setMetricForm({...metricForm,direction:e.target.value as 'up'|'down'|'neutral'})}><option value="up">높을수록 좋음</option><option value="down">낮을수록 좋음 (예: 환불률·이탈률)</option><option value="neutral">중립 (색상 표시 안 함)</option></select></label><label className="field-label">기간 집계 방식<select value={metricForm.aggregationType ?? 'ratio'} onChange={e=>setMetricForm({...metricForm,aggregationType:e.target.value as 'sum'|'ratio'|'average'|'last'})}><option value="ratio">비율형 — 기간 원본 합계로 수식 재계산 (CVR% 등 비율 지표에 적합)</option><option value="sum">합계형 — 일별 값을 그대로 더함 (절대 금액·건수에 적합)</option><option value="average">평균형 — 일별 값의 평균</option><option value="last">최종값형 — 기간의 마지막 유효 값</option></select></label><label className="field-label">수식<input value={metricForm.formula} onChange={e=>setMetricForm({...metricForm,formula:e.target.value})} placeholder="예: revenue / spend * 100"/></label><label className="field-label">설명<textarea value={metricForm.description} onChange={e=>setMetricForm({...metricForm,description:e.target.value})} placeholder="지표의 계산 기준과 사용 목적"/></label><div className="modal-actions"><button className="btn secondary" onClick={()=>setMetricModal(false)}>취소</button><button className="btn primary" onClick={saveCustomMetric}><Save size={15}/> 저장</button></div></div></div>}
-    </SectionCard>
-
-    <SectionCard id="setting-2" title="매체 관리" description="보고서 관리의 '매체 추가'에서 선택할 수 있는 매체 목록입니다. 기본 매체는 삭제할 수 없고, 직접 추가한 매체만 수정·삭제할 수 있습니다.">
-      <div className="settings-table-wrap"><table className="settings-table"><thead><tr><th>매체</th><th>구분</th><th></th></tr></thead><tbody>
-        {BASE_PLATFORM_LIST.map(name=><tr key={name}><td>{name}</td><td><span className="settings-status ok">기본</span></td><td></td></tr>)}
-        {customPlatforms.map(name=>{
-          const isEditing = editingPlatform?.original===name;
-          return <tr key={name}>
-            <td>{isEditing
-              ? <input autoFocus value={editingPlatform!.value} onChange={e=>setEditingPlatform({original:name,value:e.target.value})} onKeyDown={e=>e.key==='Enter'&&renamePlatform(name,editingPlatform!.value)}/>
-              : name}
-            </td>
-            <td><span className="settings-status">직접 추가</span></td>
-            <td>
-              {isEditing
-                ? <button className="icon-btn" title="저장" onClick={()=>renamePlatform(name,editingPlatform!.value)}><Save size={15}/></button>
-                : <button className="icon-btn" title="이름 수정" onClick={()=>setEditingPlatform({original:name,value:name})}><PencilLine size={15}/></button>}
-              <button className="icon-btn danger" title="삭제" onClick={()=>deletePlatform(name)}><Trash2 size={15}/></button>
-            </td>
-          </tr>;
-        })}
-      </tbody></table></div>
-      <div className="settings-inline-field" style={{marginTop:10}}><input value={newPlatform} onChange={e=>setNewPlatform(e.target.value)} onKeyDown={e=>e.key==='Enter'&&addPlatform()} placeholder="새 매체 이름 (예: 오늘의집)"/><button className="btn btn-secondary" onClick={addPlatform}><Plus size={14}/> 매체 추가</button></div>
-    </SectionCard>
-
-    <SectionCard id="setting-3" title="표시 형식"><div className="settings-form-grid cols-2"><Field label="금액 표시"><select><option>₩1,234,567</option><option>123만원</option></select></Field><Field label="비율 소수점"><select><option>소수점 2자리</option><option>소수점 1자리</option></select></Field></div></SectionCard>
-    <SectionCard id="setting-4" title="표 기본 동작"><Toggle label="마지막 지표 선택 기억" description="광고주와 화면별 마지막 선택값을 유지합니다." defaultChecked/><Toggle label="가로 스크롤 시 매체명 고정" defaultChecked/></SectionCard>
-  </>;
-}
-
-function FunnelEventSettings() {
-  const [rows, setRows] = useState([
-    ['Meta','Lead','LEAD_CREATED'],
-    ['Google','generate_lead','LEAD_CREATED'],
-    ['GA4','sign_up','SIGN_UP'],
-    ['GA4','add_to_cart','ADD_TO_CART'],
-    ['GA4','purchase','PURCHASE'],
-  ]);
-  const addRow = () => setRows((current) => [...current, ['직접입력', 'custom_event', 'LEAD_CREATED']]);
-  return <>
-    <SectionCard id="setting-0" title="표준 퍼널 이벤트"><div className="event-chip-list">{['IMPRESSION','CLICK','LANDING_PAGE_VIEW','LEAD_CREATED','VALID_LEAD','CONTRACT','SIGN_UP','ADD_TO_CART','BEGIN_CHECKOUT','PURCHASE','PURCHASE_VALUE'].map((v)=><span key={v}>{v}</span>)}</div></SectionCard>
-    <SectionCard id="setting-1" title="매체 이벤트 매핑" description="외부 플랫폼 이벤트를 HOWTOM 유니버스 표준 이벤트로 변환합니다."><div className="settings-table-wrap"><table className="settings-table"><thead><tr><th>소스</th><th>원본 이벤트</th><th>표준 이벤트</th><th>상태</th><th></th></tr></thead><tbody>{rows.map((row,index)=><tr key={`${row[0]}-${index}`}><td><input value={row[0]} onChange={(e)=>setRows(rows.map((item,i)=>i===index?[e.target.value,item[1],item[2]]:item))}/></td><td><input value={row[1]} onChange={(e)=>setRows(rows.map((item,i)=>i===index?[item[0],e.target.value,item[2]]:item))}/></td><td><select value={row[2]} onChange={(e)=>setRows(rows.map((item,i)=>i===index?[item[0],item[1],e.target.value]:item))}><option>LEAD_CREATED</option><option>VALID_LEAD</option><option>CONTRACT</option><option>SIGN_UP</option><option>ADD_TO_CART</option><option>BEGIN_CHECKOUT</option><option>PURCHASE</option><option>PURCHASE_VALUE</option></select></td><td><span className="settings-status ok">정상</span></td><td><button className="icon-btn danger" onClick={()=>setRows(rows.filter((_,i)=>i!==index))}>삭제</button></td></tr>)}</tbody></table></div><button className="btn btn-secondary settings-add-row" onClick={addRow}>+ 이벤트 매핑 추가</button></SectionCard>
-    <SectionCard id="setting-2" title="검증 규칙"><Toggle label="구매 전환값 누락 감지" defaultChecked/><Toggle label="중복 전환 이벤트 제외" defaultChecked/><Toggle label="CRM 확정 전환 우선" description="월말 보고서에서 매체 전환보다 CRM 확정값을 우선합니다."/></SectionCard>
   </>;
 }
 
@@ -635,111 +474,6 @@ function ReportIntegrationSettingsPanel() {
       <div className="integration-format-list"><span>Excel(.xlsx)</span><span>CSV(.csv)</span><span>PDF 인쇄</span><span>Google Sheets</span><span>Notion</span></div>
       <div className="inline-actions"><button className="btn btn-primary" onClick={saveAll}><Save size={14}/> 연동 설정 저장</button><button className="btn btn-secondary" onClick={restore}><RotateCcw size={14}/> 기본값 복원</button></div>
     </SectionCard>
-  </>;
-}
-
-function FormulaSettings() {
-  const [formulas, setFormulas] = useState<MetricFormula[]>(() => loadMetricFormulas());
-  const [query, setQuery] = useState('');
-  const [group, setGroup] = useState('전체');
-  const [showAdd, setShowAdd] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [selectedCatalogId, setSelectedCatalogId] = useState('');
-  const [draft, setDraft] = useState({ label: '', group: '기타', channel: '전체', formula: '' });
-  const [message, setMessage] = useState('');
-
-  const groups = ['전체', ...Array.from(new Set(formulas.map((item) => item.group)))];
-  // 예전엔 이미 등록된 지표를 카탈로그에서 제외해서, 기본값이 전체 카탈로그와 동일한
-  // 첫 화면에서는 고를 게 하나도 없이 항상 빈 목록으로 보이는 문제가 있었습니다.
-  // 카탈로그는 '참고용 전체 목록'이므로 등록 여부와 관계없이 항상 전부 보여줍니다.
-  const availableCatalog = METRIC_FORMULA_CATALOG;
-  const filtered = formulas.filter((item) => {
-    const matchesQuery = `${item.label} ${item.formula} ${item.group}`.toLowerCase().includes(query.toLowerCase());
-    return matchesQuery && (group === '전체' || item.group === group);
-  });
-
-  const persist = (next: MetricFormula[], notice: string) => {
-    setFormulas(next);
-    saveMetricFormulas(next);
-    setMessage(notice);
-    window.setTimeout(() => setMessage(''), 2200);
-  };
-
-  const openAdd = () => {
-    setEditingId(null);
-    setSelectedCatalogId('');
-    setDraft({ label: '', group: '기타', channel: '전체', formula: '' });
-    setShowAdd(true);
-  };
-
-  const selectCatalog = (id: string) => {
-    setSelectedCatalogId(id);
-    const item = METRIC_FORMULA_CATALOG.find((formula) => formula.id === id);
-    if (item) setDraft({ label: item.label, group: item.group, channel: item.channel ?? '전체', formula: item.formula });
-  };
-
-  const openEdit = (item: MetricFormula) => {
-    setEditingId(item.id);
-    setSelectedCatalogId('');
-    setDraft({ label: item.label, group: item.group, channel: item.channel ?? '전체', formula: item.formula });
-    setShowAdd(true);
-  };
-
-  const saveDraft = () => {
-    if (!draft.label.trim() || !draft.formula.trim()) {
-      setMessage('지표명과 수식을 입력하세요.');
-      return;
-    }
-    if (editingId) {
-      persist(formulas.map((item) => item.id === editingId ? { ...item, ...draft } : item), '지표 수식이 수정되었습니다.');
-    } else {
-      const duplicated = formulas.some((item) => item.label.trim() === draft.label.trim());
-      if (duplicated) {
-        setMessage('이미 등록된 지표입니다.');
-        return;
-      }
-      const id = `custom-${Date.now()}`;
-      persist([{ id, ...draft, enabled: true }, ...formulas], '지표 수식이 추가되었습니다.');
-    }
-    setShowAdd(false);
-  };
-
-  return <>
-    <SectionCard id="setting-0" title="광고 지표 수식" description="등록한 지표 수식은 보고서 만들기의 포함할 섹션에 자동 반영됩니다.">
-      <div className="formula-manager-toolbar">
-        <div className="ops-search"><Search size={16}/><input value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="지표명 또는 수식 검색"/></div>
-        <select value={group} onChange={(e)=>setGroup(e.target.value)}>{groups.map((item)=><option key={item}>{item}</option>)}</select>
-        <button className="btn btn-primary" onClick={openAdd}><Plus size={14}/> 지표 수식 추가</button>
-        <button className="btn btn-secondary" onClick={()=>persist(METRIC_FORMULA_CATALOG, '기본 지표 수식으로 복원되었습니다.')}><RotateCcw size={14}/> 기본값 복원</button>
-      </div>
-      {message && <div className="save-toast">{message}</div>}
-      <div className="formula-summary-row"><span>등록 수식 <b>{formulas.length}</b>개</span><span>현재 표시 <b>{filtered.length}</b>개</span><span>보고서 연동 <b>{formulas.filter((item)=>item.enabled).length}</b>개</span></div>
-      <div className="settings-table-wrap formula-table-wrap">
-        <table className="settings-table formula-manager-table">
-          <thead><tr><th>지표명</th><th>분류</th><th>매체</th><th>수식</th><th>보고서 반영</th><th>관리</th></tr></thead>
-          <tbody>{filtered.map((item)=><tr key={item.id}>
-            <td><strong>{item.label}</strong></td>
-            <td><span className="settings-status ok">{item.group}</span></td>
-            <td>{item.channel??'전체'}</td>
-            <td><code>{item.formula}</code></td>
-            <td><button type="button" className={`switch ${item.enabled?'on':''}`} aria-pressed={item.enabled} onClick={()=>persist(formulas.map((formula)=>formula.id===item.id?{...formula,enabled:!formula.enabled}:formula), item.enabled?'보고서 반영에서 제외했습니다.':'보고서 포함 지표에 반영했습니다.')}><i/></button></td>
-            <td><div className="inline-actions"><button className="icon-btn visible-action" onClick={()=>openEdit(item)} title="수정"><PencilLine size={15}/></button><button className="icon-btn danger visible-action" onClick={()=>{if(window.confirm(`${item.label} 수식을 삭제할까요?`))persist(formulas.filter((formula)=>formula.id!==item.id),'지표 수식이 삭제되었습니다.')}} title="삭제"><Trash2 size={15}/></button></div></td>
-          </tr>)}</tbody>
-        </table>
-      </div>
-      {filtered.length===0 && <div className="settings-empty-state">검색 조건에 맞는 지표 수식이 없습니다.</div>}
-    </SectionCard>
-    <SectionCard id="setting-1" title="예산 임계값"><div className="threshold-list"><Field label="저소진 주의"><div className="unit-input"><input type="number" defaultValue="90"/><span>% 미만</span></div></Field><Field label="초과 위험 주의"><div className="unit-input"><input type="number" defaultValue="100"/><span>% 초과</span></div></Field><Field label="초과 예상"><div className="unit-input"><input type="number" defaultValue="110"/><span>% 초과</span></div></Field></div></SectionCard>
-    <SectionCard id="setting-2" title="소재 피로도 임계값" description="최근 7일과 직전 7일을 비교합니다."><div className="threshold-list"><Field label="CTR 하락 위험"><div className="unit-input"><input type="number" defaultValue="20"/><span>% 이상</span></div></Field><Field label="CPC 상승 위험"><div className="unit-input"><input type="number" defaultValue="20"/><span>% 이상</span></div></Field><Field label="교체 권장"><div className="unit-input"><input type="number" defaultValue="35"/><span>% 이상</span></div></Field></div></SectionCard>
-    {showAdd && <div className="modal-backdrop" onClick={()=>setShowAdd(false)}><div className="modal-card wide formula-editor-modal" onClick={(e)=>e.stopPropagation()}>
-      <div className="modal-head"><div><h3>{editingId?'지표 수식 수정':'지표 수식 추가'}</h3><p>목록에서 광고 지표를 선택하거나 사용자 정의 수식을 입력합니다.</p></div><button className="icon-btn visible-action" onClick={()=>setShowAdd(false)}><X size={18}/></button></div>
-      {!editingId && <label className="field-label">광고 지표 수식 종류<select value={selectedCatalogId} onChange={(e)=>selectCatalog(e.target.value)}><option value="">목록에서 선택</option>{availableCatalog.map((item)=><option key={item.id} value={item.id}>{item.group} · {item.label}</option>)}</select></label>}
-      <div className="form-grid"><label className="field-label">지표명<input value={draft.label} onChange={(e)=>setDraft({...draft,label:e.target.value})}/></label><label className="field-label">분류<select value={draft.group} onChange={(e)=>setDraft({...draft,group:e.target.value})}>{METRIC_FORMULA_GROUPS.map((g)=><option key={g} value={g}>{g}</option>)}</select></label></div>
-      <label className="field-label">매체<select value={draft.channel} onChange={(e)=>setDraft({...draft,channel:e.target.value})}>{METRIC_FORMULA_CHANNELS.map((c)=><option key={c} value={c}>{c}</option>)}</select></label>
-      <label className="field-label">계산 수식<textarea rows={4} value={draft.formula} onChange={(e)=>setDraft({...draft,formula:e.target.value})} placeholder="예: 총 광고비 ÷ 총 DB 개수"/></label>
-      <div className="formula-help"><b>사용 가능한 표기 예시</b><span>사칙연산(+, −, ×, ÷), 백분율(× 100), 합계(SUM), 원천 데이터 필드명을 사용할 수 있습니다.</span></div>
-      <div className="modal-actions"><button className="btn secondary" onClick={()=>setShowAdd(false)}>취소</button><button className="btn primary" onClick={saveDraft}><Save size={14}/> 저장</button></div>
-    </div></div>}
   </>;
 }
 

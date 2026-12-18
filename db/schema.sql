@@ -1184,3 +1184,7 @@ CREATE TABLE IF NOT EXISTS backlink_posts (
 CREATE INDEX IF NOT EXISTS idx_backlink_posts_job ON backlink_posts(job_id, scheduled_at);
 CREATE INDEX IF NOT EXISTS idx_backlink_posts_status ON backlink_posts(status, scheduled_at);
 -- 백링크 자동화 끝
+
+-- 보고서 관리 > 지표·매체 관리: 회사 공통 지표 표시명·직접 만든 지표·직접 추가한 매체 목록.
+-- 예전에는 브라우저(localStorage)에만 저장돼 직원마다 달랐습니다.
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS report_metric_catalog JSONB;

@@ -33,7 +33,6 @@ const SETTINGS_SECTIONS = [
   ['display','화면 설정','시작 화면, 화면 밀도와 날짜 표시 방식을 설정합니다.',Monitor],
   ['notifications','알림 설정','내부 알림 수신과 자동화 알림 기본 동작을 관리합니다.',Bell],
   ['integrations','매체 계정 연동','광고 매체·판매처·구글 시트·GA4가 지금 어디에 연결돼 있는지 보고 연결 화면으로 가요.',Database],
-  ['metrics','지표 설정','KPI·퍼널·수식과 표시 지표 운영 설정을 관리합니다.',Settings2],
   ['reports','보고서 설정','보고서·제안서의 회사 정보와 외부 연동 기준을 관리합니다.',Settings2],
   ['content','콘텐츠 설정','콘텐츠 제작 기본값과 검토 정책을 관리합니다.',Sparkles],
   ['ai','AI 설정','AI 사용 정책, 비용 한도와 Provider 연결 준비 상태를 관리합니다.',Bot],
@@ -49,7 +48,7 @@ function useRevision(){const [v,setV]=useState(0);useEffect(()=>{const f=()=>set
 function bytes(v:number){if(v<1024)return `${v} B`;if(v<1024**2)return `${(v/1024).toFixed(1)} KB`;if(v<1024**3)return `${(v/1024**2).toFixed(1)} MB`;return `${(v/1024**3).toFixed(2)} GB`}
 
 export function PlatformSettingsHubPage(){
-  return <div className="ctrl-page"><PageHeader title="설정" description="내 계정과 회사 운영 기준, 콘텐츠·AI·자동화·구독·보안 설정을 관리합니다."/><div className="ctrl-settings-grid">{SETTINGS_SECTIONS.map(([key,title,desc,Icon])=><Link className="card ctrl-settings-card" key={key} to={`/settings/control/${key}`}><div className="ctrl-settings-icon"><Icon size={20}/></div><div><strong>{title}</strong><p>{desc}</p></div><span>열기 →</span></Link>)}</div><div className="ctrl-setting-note"><b>운영 기준 설정 보존</b><span>설정 홈(/settings)과 14개 설정 영역을 기준 화면으로 사용합니다. KPI·퍼널·수식·Google Sheets 같은 전문 운영 설정은 각 영역 안의 “세부 운영 설정”에서 연결됩니다.</span></div></div>
+  return <div className="ctrl-page"><PageHeader title="설정" description="내 계정과 회사 운영 기준, 콘텐츠·AI·자동화·구독·보안 설정을 관리합니다."/><div className="ctrl-settings-grid">{SETTINGS_SECTIONS.map(([key,title,desc,Icon])=><Link className="card ctrl-settings-card" key={key} to={`/settings/control/${key}`}><div className="ctrl-settings-icon"><Icon size={20}/></div><div><strong>{title}</strong><p>{desc}</p></div><span>열기 →</span></Link>)}</div><div className="ctrl-setting-note"><b>운영 기준 설정 보존</b><span>설정 홈(/settings)과 각 설정 영역을 기준 화면으로 사용합니다. 보고서 지표 이름·직접 만든 지표·매체 목록은 보고서 관리의 3. 양식 설정 → 지표·매체 관리에서 바꿔요.</span></div></div>
 }
 
 export function PlatformSettingsSectionPage(){
@@ -68,8 +67,7 @@ function renderSection(key:ControlSettingsKey){
   if(key==='display')return <SimpleSettings kind="display"/>;
   if(key==='notifications')return <SimpleSettings kind="notifications"/>;
   if(key==='integrations')return <IntegrationSettings/>;
-  if(key==='metrics')return <LegacyLinks kind="metrics"/>;
-  if(key==='reports')return <LegacyLinks kind="reports"/>;
+  if(key==='reports')return <ReportSettingsLinks/>;
   if(key==='content')return <SimpleSettings kind="content"/>;
   if(key==='ai')return <SimpleSettings kind="ai"/>;
   if(key==='automation')return <SimpleSettings kind="automation"/>;
@@ -185,7 +183,7 @@ function IntegrationSettings(){
     </ControlPanel></div>
   </div>;
 }
-function LegacyLinks({kind}:{kind:'metrics'|'reports'}){return kind==='metrics'?<div className="ctrl-grid-3"><Link className="card ctrl-link-card" to="/settings/advanced/metrics"><Settings2 size={20}/><strong>세부 운영 지표 표시</strong><span>대시보드 기본 표시 지표를 관리합니다.</span></Link><Link className="card ctrl-link-card" to="/settings/advanced/funnel-events"><Workflow size={20}/><strong>세부 운영 퍼널 이벤트</strong><span>매체 이벤트를 표준 전환 단계로 연결합니다.</span></Link><Link className="card ctrl-link-card" to="/settings/advanced/formulas-thresholds"><Settings2 size={20}/><strong>세부 운영 수식 임계값</strong><span>CTR·CPA·ROAS·경고 기준을 관리합니다.</span></Link></div>:<div className="ctrl-grid-2"><Link className="card ctrl-link-card" to="/settings/advanced/report-integrations"><Settings2 size={20}/><strong>세부 운영 보고서 연동</strong><span>PDF·Sheets 등 보고서 저장·전송 기준을 관리합니다.</span></Link><Link className="card ctrl-link-card" to="/settings/advanced/proposal-settings"><Settings2 size={20}/><strong>세부 운영 제안 계산 기준</strong><span>다음달 제안서의 예산 산정 기준을 관리합니다.</span></Link></div>}
+function ReportSettingsLinks(){return <div className="ctrl-grid-2"><Link className="card ctrl-link-card" to="/settings/advanced/report-integrations"><Settings2 size={20}/><strong>세부 운영 보고서 연동</strong><span>PDF·Sheets 등 보고서 저장·전송 기준을 관리합니다.</span></Link><Link className="card ctrl-link-card" to="/settings/advanced/proposal-settings"><Settings2 size={20}/><strong>세부 운영 제안 계산 기준</strong><span>다음달 제안서의 예산 산정 기준을 관리합니다.</span></Link></div>}
 
 function StorageSettings(){const assets=loadAssets(true);const fileBytes=assets.reduce((s,a)=>s+(a.fileSize||0),0);let localBytes=0;for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k)localBytes+=(k.length+(localStorage.getItem(k)?.length||0))*2}return <><div className="ctrl-kpi-grid"><ControlKpi label="자산 인덱스" value={`${assets.length}개`}/><ControlKpi label="자산 메타 파일크기" value={bytes(fileBytes)} sub="파일크기 메타가 있는 항목만"/><ControlKpi label="localStorage 추정" value={bytes(localBytes)} sub="브라우저 문자열 기준"/><ControlKpi label="클라우드 저장" value="미연동" sub="R2/서버 연결 후 실측"/></div><ControlPanel title="저장 구조" description="실제 파일은 Asset Engine, Blob은 IndexedDB/향후 Object Storage로 분리합니다."><div className="ctrl-info-list"><div><span>브라우저 메타데이터</span><b>localStorage</b></div><div><span>로컬 Blob</span><b>IndexedDB</b></div><div><span>클라우드 Blob</span><BackendBadge/></div><div><span>광고주별 사용량 과금</span><BackendBadge/></div></div></ControlPanel></>}
 

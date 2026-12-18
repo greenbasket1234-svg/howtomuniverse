@@ -229,8 +229,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'settings-integrations', label: '매체 계정 연동', path: '/settings/control/integrations' },
         { key: 'data-auto-collection', label: '데이터 자동 수집', path: '/automation/data-collection' },
       ] },
-      { key: 'settings-metrics', label: '지표·보고서·알림', path: '/settings/control/metrics', icon: 'target', tabs: [
-        { key: 'settings-metrics', label: '지표', path: '/settings/control/metrics' },
+      { key: 'settings-metrics', label: '보고서·알림·화면', path: '/settings/control/reports', icon: 'target', tabs: [
         { key: 'settings-report', label: '보고서', path: '/settings/control/reports' },
         { key: 'settings-notifications', label: '알림', path: '/settings/control/notifications' },
         { key: 'settings-display', label: '화면', path: '/settings/control/display' },

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, CalendarDays, CheckCircle2, Database, Download, FilePlus2, FileSpreadsheet, FileText, Folder, LayoutTemplate, Plus, RefreshCw, Save, Search, Settings2, Trash2, Upload, X } from 'lucide-react';
+import { BarChart3, CalendarDays, CheckCircle2, Database, Download, FilePlus2, FileSpreadsheet, FileText, Folder, LayoutTemplate, Plus, RefreshCw, Save, Search, Settings2, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -16,7 +16,8 @@ import { MediaLogo } from '../components/MediaLogo';
 import { TrendComboChart } from '../components/charts/TrendComboChart';
 import { buildDailyTrendData } from '../utils/chartDataTransform';
 import { MonthlyReportBuilder } from '../components/monthlyReport/MonthlyReportBuilder';
-import { loadCustomPlatforms, loadMetricLabelOverrides, loadCustomMetrics, evaluateFormula, type CustomMetricDefinition } from '../utils/metricCatalog';
+import { evaluateFormula, useReportMetricCatalog } from '../utils/metricCatalog';
+import { MetricCatalogManager } from '../components/reports/MetricCatalogManager';
 import { loadReportIntegrationSettings } from '../data/reportIntegrations';
 import { sendRowToGoogleSheet } from '../utils/googleSheetSync';
 import {
@@ -235,10 +236,12 @@ export function AdvertiserDailyReportPage() {
   const [addDataModal, setAddDataModal] = useState<'platform' | 'metric' | 'manual' | null>(null);
   const [addDataQuery, setAddDataQuery] = useState('');
   const [platformSearch, setPlatformSearch] = useState('');
-  // 환경설정 > 지표 표시 설정에서 추가/수정한 매체·지표 표시명입니다. 페이지에 들어올 때 한 번 읽어옵니다.
-  const [customPlatforms] = useState<string[]>(() => loadCustomPlatforms());
-  const [metricLabelOverrides] = useState<Record<string, string>>(() => loadMetricLabelOverrides());
-  const [customMetrics] = useState<CustomMetricDefinition[]>(() => loadCustomMetrics());
+  // 3. 양식 설정 > '지표·매체 관리'에서 고치는 회사 공통 매체·지표 목록입니다(서버 저장).
+  const metricCatalog = useReportMetricCatalog();
+  const [metricCatalogOpen, setMetricCatalogOpen] = useState(false);
+  const customPlatforms = metricCatalog.catalog.platforms;
+  const metricLabelOverrides = metricCatalog.catalog.labelOverrides;
+  const customMetrics = metricCatalog.catalog.customMetrics;
   const getMetricLabel = (key: MetricKey) => metricLabelOverrides[key] ?? METRIC_LABELS[key];
   const [metricSearch, setMetricSearch] = useState('');
   const [newRowFormat, setNewRowFormat] = useState<CellFormat>('currency');
@@ -1722,9 +1725,10 @@ export function AdvertiserDailyReportPage() {
         </section>
       )}
 
+      {metricCatalogOpen && <MetricCatalogManager catalog={metricCatalog.catalog} canEdit={metricCatalog.canEdit} onSave={metricCatalog.save} onClose={() => setMetricCatalogOpen(false)}/>}
       {tab === 'template' && (
         <section className="card daily-report-template-card">
-          <div className="daily-report-section-head"><div><h3>보고서 양식 설정</h3><p>환경설정에서 등록한 매체와 지표 중 보고서에 표시할 항목만 선택한 뒤 양식을 저장합니다.</p></div><div className="inline-actions"><button className="btn secondary" onClick={() => changeReportType(profile.reportType)}><RefreshCw size={15}/> 추천 양식 적용</button><input className="template-name-input" value={templateName} onChange={e=>setTemplateName(e.target.value)} placeholder="양식 이름 (예: 병원용, 원장님 보고용)" title="같은 이름으로 저장하면 그 양식이 갱신되고, 다른 이름이면 새 버전으로 추가됩니다."/><button className="btn primary" onClick={saveCurrentTemplate}><Save size={15}/> 양식 저장</button></div></div>
+          <div className="daily-report-section-head"><div><h3>보고서 양식 설정</h3><p>매체와 지표 중 보고서에 표시할 항목만 선택한 뒤 양식을 저장합니다. 지표 이름 바꾸기·새 지표·새 매체는 '지표·매체 관리'에서 해요.</p></div><div className="inline-actions"><button className="btn secondary" onClick={() => setMetricCatalogOpen(true)}><SlidersHorizontal size={15}/> 지표·매체 관리</button><button className="btn secondary" onClick={() => changeReportType(profile.reportType)}><RefreshCw size={15}/> 추천 양식 적용</button><input className="template-name-input" value={templateName} onChange={e=>setTemplateName(e.target.value)} placeholder="양식 이름 (예: 병원용, 원장님 보고용)" title="같은 이름으로 저장하면 그 양식이 갱신되고, 다른 이름이면 새 버전으로 추가됩니다."/><button className="btn primary" onClick={saveCurrentTemplate}><Save size={15}/> 양식 저장</button></div></div>
           <div className="template-simple-guide">
             <div><b>매체</b><span>보고서에 보여줄 광고 채널만 체크하세요.</span></div>
             <div><b>지표</b><span>필요한 데이터만 체크하세요. 기본 양식은 핵심 지표만 보여줍니다.</span></div>
@@ -1773,7 +1777,7 @@ export function AdvertiserDailyReportPage() {
               </div>
               {customMetrics.length > 0 && (
                 <div style={{marginTop:14}}>
-                  <h4 style={{fontSize:12.5,color:'#64748b',margin:'0 0 8px'}}>커스텀 지표 (환경설정에서 등록)</h4>
+                  <h4 style={{fontSize:12.5,color:'#64748b',margin:'0 0 8px'}}>직접 만든 지표</h4>
                   <div className="template-check-list">
                     {customMetrics.map(metric => (
                       <label key={metric.id} title={metric.description || metric.formula}>

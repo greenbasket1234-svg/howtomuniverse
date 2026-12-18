@@ -140,3 +140,11 @@
 /* 광고주 접속 화면 미리보기: 실제 좌측 메뉴처럼 대메뉴별로 묶어 보여줍니다. */
 .hx-shell .ctrl-portal-preview .hx-preview-menu-group{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}
 .hx-shell .ctrl-portal-preview .hx-preview-menu-group>small{padding:6px 10px 2px;font-size:11px;font-weight:700;letter-spacing:.02em}
+
+/* 보고서 관리 > 지표·매체 관리 창 */
+.metric-catalog-modal { max-height: 86vh; overflow-y: auto; }
+.metric-catalog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.metric-catalog-actions { white-space: nowrap; text-align: right; }
+.metric-catalog-add { display: flex; gap: 8px; margin-top: 10px; }
+.metric-catalog-add input { flex: 1; min-width: 0; }
+.metric-catalog-modal .ops-table input { width: 100%; min-width: 120px; }

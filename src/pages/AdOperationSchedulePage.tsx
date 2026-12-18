@@ -3,7 +3,7 @@ import { CalendarDays, PencilLine, Plus, Save, Search, Trash2, X } from 'lucide-
 import { PageHeader } from '../components/PageHeader';
 import { BASE_ADVERTISERS, loadExtraAdvertisers } from '../features/reports/reportCore';
 import { loadAdvertiserSettings } from '../utils/advertiserSettings';
-import { loadCustomPlatforms } from '../utils/metricCatalog';
+import { useReportMetricCatalog } from '../utils/metricCatalog';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 
@@ -85,7 +85,8 @@ const emptyItem = (): OperationScheduleItem => ({ id: Date.now(), advertiser: BA
 
 export function AdOperationSchedulePage() {
   const advertisers = Array.from(new Set([...BASE_ADVERTISERS, ...loadExtraAdvertisers(), ...Object.keys(loadAdvertiserSettings())]));
-  const platformOptions = Array.from(new Set([...BASE_PLATFORMS, ...loadCustomPlatforms()]));
+  const { catalog: metricCatalog } = useReportMetricCatalog();
+  const platformOptions = Array.from(new Set([...BASE_PLATFORMS, ...metricCatalog.platforms]));
   const { filterValue } = useAdvertiserFilter();
   const [rows, setRows] = useState<OperationScheduleItem[]>(loadRows);
   const [query, setQuery] = useState('');

@@ -333,6 +333,7 @@ if (pgPool) {
       await client.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ai_guidelines JSONB`);
       await client.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS auto_sync_last_run_at TIMESTAMPTZ`);
       await client.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS auto_sync_last_result JSONB`);
+      await client.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS report_metric_catalog JSONB`);
       await client.query(`ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS result JSONB`);
       console.log('[스키마] 독립 컬럼 마이그레이션 완료');
     } finally {
@@ -3859,6 +3860,38 @@ async function resolveCampaignAdvertiserId(requester, advertiserId, channel) {
   return alt || null;
 }
 const CAMPAIGN_ACCESS_DENIED = '이 광고주에 접근할 권한이 없습니다. 내 계정의 담당 광고주 범위(설정 > 회사·팀원·권한)를 확인하거나, 다른 탭에서 계정을 바꿨다면 새로고침해 주세요.';
+/** 보고서 지표·매체 목록 저장값을 정리합니다. 이상한 값은 버리고 길이를 제한합니다. */
+const REPORT_METRIC_VARS = ['leads', 'purchases', 'clicks', 'impressions', 'reach', 'spend', 'revenue', 'payments', 'refunds'];
+function normalizeReportMetricCatalog(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const text = (v, max) => String(v ?? '').trim().slice(0, max);
+  const platforms = Array.from(new Set((Array.isArray(src.platforms) ? src.platforms : []).map(v => text(v, 40)).filter(Boolean))).slice(0, 100);
+  const labelOverrides = {};
+  if (src.labelOverrides && typeof src.labelOverrides === 'object') {
+    for (const [k, v] of Object.entries(src.labelOverrides).slice(0, 200)) {
+      const key = text(k, 60), val = text(v, 40);
+      if (/^[a-zA-Z0-9_]+$/.test(key) && val) labelOverrides[key] = val;
+    }
+  }
+  const customMetrics = (Array.isArray(src.customMetrics) ? src.customMetrics : []).slice(0, 100).map(m => {
+    const formula = text(m?.formula, 200);
+    const tokens = formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
+    if (!/^[a-zA-Z0-9_+\-*/().\s]+$/.test(formula) || tokens.some(t => !REPORT_METRIC_VARS.includes(t))) return null;
+    const name = text(m?.name, 40);
+    if (!name) return null;
+    return {
+      id: text(m?.id, 60) || `custom-${Date.now()}`,
+      name,
+      formula,
+      unit: text(m?.unit, 10),
+      description: text(m?.description, 300),
+      direction: ['up', 'down', 'neutral'].includes(m?.direction) ? m.direction : 'up',
+      aggregationType: ['sum', 'ratio', 'average', 'last'].includes(m?.aggregationType) ? m.aggregationType : 'ratio',
+    };
+  }).filter(Boolean);
+  return { platforms, labelOverrides, customMetrics };
+}
+
 function denyUnlessPermitted(res, user, key) {
   if (hasPermission(user, key)) return false;
   sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다.' });
@@ -5977,6 +6010,29 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       };
       await pgPool.query(`UPDATE tenants SET ai_guidelines=$1 WHERE id=$2`, [JSON.stringify(guidelines), tenantId]);
       return sendJson(res, 200, guidelines);
+    }
+
+    // ── 보고서 관리 > 지표·매체 관리 (회사 공통) ─────────────────────────────
+    // 지표 표시명 바꾸기, 직접 만든 지표, 직접 추가한 매체 목록을 회사(테넌트) 단위로 저장합니다.
+    // 보기는 로그인한 사람 누구나, 저장은 설정 또는 광고주 관리 권한이 있는 직원만 할 수 있습니다.
+    if (pathname === '/api/report-metric-catalog' && (req.method === 'GET' || req.method === 'PUT')) {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!pgPool) return sendJson(res, 503, { error: 'DB가 연결되지 않았습니다.' });
+      const tenantId = await getCurrentTenantId();
+      if (!tenantId) return sendJson(res, 500, { error: '테넌트를 확인할 수 없습니다.' });
+      const canEdit = hasPermission(requester, 'settings.manage') || hasPermission(requester, 'advertisers.manage');
+      if (req.method === 'GET') {
+        const r = await pgPool.query(`SELECT report_metric_catalog FROM tenants WHERE id=$1`, [tenantId]);
+        return sendJson(res, 200, { catalog: r.rows[0]?.report_metric_catalog || null, canEdit });
+      }
+      if (!canEdit) return sendJson(res, 403, { error: '지표·매체 목록을 바꿀 권한이 없습니다.' });
+      const body = await readJson(req);
+      const catalog = normalizeReportMetricCatalog(body);
+      catalog.updatedAt = new Date().toISOString();
+      catalog.updatedBy = requester.name || requester.email || '';
+      await pgPool.query(`UPDATE tenants SET report_metric_catalog=$1 WHERE id=$2`, [JSON.stringify(catalog), tenantId]);
+      return sendJson(res, 200, { catalog, canEdit });
     }
 
     if (req.method === 'GET' && pathname === '/api/integrations/auto-sync-status') {
