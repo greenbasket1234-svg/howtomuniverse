@@ -31,6 +31,7 @@ import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, va
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
+import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs } from './lib/securityLogs.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
@@ -372,7 +373,7 @@ if (pgPool) {
     try {
       await client.query(`SET lock_timeout = '5s'`);
       await client.query(`SET statement_timeout = '60s'`);
-      for (const sql of ACTIVITY_LOG_APPEND_ONLY_SQL) await client.query(sql);
+      for (const sql of [...ACTIVITY_LOG_APPEND_ONLY_SQL, ...SECURITY_LOG_INDEX_SQL]) await client.query(sql);
       console.log('[스키마] activity_logs 추가 전용(수정·삭제 불가) 설정 완료');
     } catch (error) {
       console.error(`[스키마] activity_logs 추가 전용 설정 실패(${attempt}/10) -`, error?.message || error);
@@ -5093,6 +5094,44 @@ async function handleApi(req, res, pathname) {
       // 광고주 범위가 정해진 계정은 자기 광고주에 대한 기록만 봅니다(로그인 기록 등 광고주 없는 기록은 제외).
       const scope = aiActionAdvertiserScope(req.requester);
       return sendJson(res, 200, scope === null ? logs : logs.filter(l => l.advertiserId && inAdvertiserScope(scope, l.advertiserId)));
+    }
+    // ── 설정 > 내 정보·보안 > 접속 보안 기록: 종류별로 한 쪽(20줄)씩 최신순, 더 보기 커서(before = 마지막 id) ──
+    if (req.method === 'GET' && pathname === '/api/security-logs') {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const q = new URL(req.url, 'http://x').searchParams;
+      const kind = normalizeSecurityLogKind(q.get('kind'));
+      if (!kind) return sendJson(res, 400, { error: '기록 종류(kind)가 올바르지 않습니다.' });
+      const result = normalizeSecurityLogResult(q.get('result'));
+      // 광고주 범위가 정해진 계정은 자기 광고주 기록만 봅니다(로그인 기록처럼 광고주가 없는 기록은 빠짐).
+      // 관리 변경 기록에는 내부 팀원 이름이 들어 있어 광고주 포털 계정에는 보여주지 않습니다.
+      const scope = aiActionAdvertiserScope(requester);
+      if (kind === 'admin' && requester.isAdvertiserAccount) return sendJson(res, 200, { items: [], nextBefore: null, total: 0 });
+      const tenantId = await getCurrentTenantId();
+      const query = buildSecurityLogQuery({ tenantId, kind, result, scope, beforeId: parseBeforeId(q.get('before')), limit: SECURITY_LOG_PAGE_SIZE + 1 });
+      const [pageRes, countRes] = await Promise.all([
+        pgPool.query(query.text, query.values),
+        q.get('before') ? Promise.resolve(null) : pgPool.query(query.countText, query.countValues),
+      ]);
+      const rows = pageRes.rows.slice(0, SECURITY_LOG_PAGE_SIZE);
+      const { userIds, advertiserIds } = idsInSecurityLogs(rows);
+      const names = { owner: ADMIN_USER.name || '대표 계정' };
+      const advertiserNames = {};
+      if (userIds.length) {
+        const u = await pgPool.query('SELECT id::text AS id, name, email FROM app_users WHERE tenant_id = $1 AND id::text = ANY($2::text[])', [tenantId, userIds]);
+        for (const row of u.rows) names[row.id] = row.name || row.email || '';
+      }
+      if (advertiserIds.length) {
+        const a = await pgPool.query('SELECT id::text AS id, name FROM advertisers WHERE tenant_id = $1 AND id::text = ANY($2::text[])', [tenantId, advertiserIds]);
+        for (const row of a.rows) advertiserNames[row.id] = row.name || '';
+      }
+      const items = rows.map(row => describeSecurityLog(row, { names, advertiserNames }));
+      return sendJson(res, 200, {
+        items,
+        nextBefore: pageRes.rows.length > SECURITY_LOG_PAGE_SIZE ? items[items.length - 1].id : null,
+        total: countRes ? countRes.rows[0]?.total ?? null : null,
+      });
     }
 
     // ---- 광고 관리 > KPI·예산: 광고주별 KPI 매출 기준(매체 전환 매출 / 자사몰 매출) ----

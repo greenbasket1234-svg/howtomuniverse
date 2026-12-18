@@ -215,3 +215,10 @@
   .hx-shell .page-content .dashboard-v2-header p{display:none}
   .hx-shell .page-content .dashboard-v2-header{gap:8px}
 }
+
+/* ---------- 접속 보안 기록(/admin/security): 종류 탭을 한 줄 가득, 더 보기 버튼 넓게 ---------- */
+@media (max-width:700px){
+  .hx-shell .page-content .security-log-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;box-sizing:border-box}
+  .hx-shell .page-content .security-log-tabs button{padding:8px 4px;font-size:12.5px;line-height:1.3;word-break:keep-all}
+  .hx-shell .page-content .security-log-more .btn{width:100%;justify-content:center}
+}

@@ -52,7 +52,7 @@ export function AdminControlDashboardPage(){
     automationApi.runs.list().then(rows=>setFailedCount(rows.filter(r=>r.status==='failed').length)).catch(()=>setFailedCount(0)); },[]);
   return <div className="ctrl-page"><PageHeader title="관리자 대시보드" description="HOWTOM 서비스의 사용자·광고주·구독·AI·자동화·저장공간·보안 상태를 관리합니다."/><div className="ctrl-toolbar"><DemoBadge/><BackendBadge/><span className="ctrl-muted">현재 수치는 프론트 저장 데이터 기준이며 실제 회원·결제·서버 세션 통계가 아닙니다.</span></div><div className="ctrl-kpi-grid admin"><ControlKpi label="프론트 사용자" value={`${users.length}명`}/><ControlKpi label="광고주" value={`${advertisers.length}곳`}/><ControlKpi label="구독 설정" value={subCount==null?'확인 중':`${subCount}건`} sub="결제 미연동"/><ControlKpi label="AI/콘텐츠 사용 이벤트" value={usageCount==null?'확인 중':`${usageCount}건`}/><ControlKpi label="자동화 규칙" value={jobCount==null?'확인 중':`${jobCount}개`}/><ControlKpi label="자동화 실패 기록" value={failedCount==null?'확인 중':`${failedCount}건`}/><ControlKpi label="자산" value={`${assets.length}개`}/><ControlKpi label="감사 이벤트" value={`${audits.length}건`}/></div><div className="ctrl-admin-grid">{ADMIN_SECTIONS.map(([key,label])=><Link key={key} className="card ctrl-admin-card" to={`/admin/${key}`}><strong>{label}</strong><span>{adminDescription(key)}</span><em>관리 →</em></Link>)}</div></div>
 }
-function adminDescription(key:AdminSectionKey){const map:Record<AdminSectionKey,string>={users:'팀원 초대, 역할·담당 광고주 범위, 사용 중지를 관리합니다.',advertisers:'서비스 이용 광고주 현황을 확인합니다.',roles:'역할별 권한 묶음을 편집합니다.','feature-permissions':'기능을 역할 기준으로 비교합니다.',plans:'상품과 entitlement 설계안을 관리합니다.',payments:'PG 연결 후 결제·환불을 조회합니다.','ai-usage':'광고주·기능별 사용량과 원가 기록을 확인합니다.',storage:'자산과 브라우저 저장량을 확인합니다.',executions:'전체 자동화 실행 기록을 조회합니다.',security:'접속·권한·공유 변경 감사 이벤트를 확인합니다.',notices:'내부/광고주 공지사항을 관리합니다.',menu:'메뉴 노출 정책을 관리합니다.','feature-flags':'Internal·Beta·Public 공개 단계를 관리합니다.',backup:'프론트 데이터를 백업·복원합니다.',system:'서비스 공통 운영값을 관리합니다.',changelog:'기능 추가·변경 내역을 날짜별로 확인합니다.'};return map[key]}
+function adminDescription(key:AdminSectionKey){const map:Record<AdminSectionKey,string>={users:'팀원 초대, 역할·담당 광고주 범위, 사용 중지를 관리합니다.',advertisers:'서비스 이용 광고주 현황을 확인합니다.',roles:'역할별 권한 묶음을 편집합니다.','feature-permissions':'기능을 역할 기준으로 비교합니다.',plans:'상품과 entitlement 설계안을 관리합니다.',payments:'PG 연결 후 결제·환불을 조회합니다.','ai-usage':'광고주·기능별 사용량과 원가 기록을 확인합니다.',storage:'자산과 브라우저 저장량을 확인합니다.',executions:'전체 자동화 실행 기록을 조회합니다.',security:'로그인·매체 연동·관리 변경 기록을 최신순으로 확인합니다.',notices:'내부/광고주 공지사항을 관리합니다.',menu:'메뉴 노출 정책을 관리합니다.','feature-flags':'Internal·Beta·Public 공개 단계를 관리합니다.',backup:'프론트 데이터를 백업·복원합니다.',system:'서비스 공통 운영값을 관리합니다.',changelog:'기능 추가·변경 내역을 날짜별로 확인합니다.'};return map[key]}
 
 export function AdminControlPage(){
   useRevision();const {isAdmin}=useAuth();const {sectionKey}=useParams<{sectionKey:AdminSectionKey}>();const meta=ADMIN_SECTIONS.find(x=>x[0]===sectionKey);if(!meta)return <Navigate to={isAdmin?'/admin':'/settings'} replace/>;return <div className="ctrl-page">{isAdmin&&<div className="ctrl-back-row"><Link to="/admin">← 관리자 대시보드</Link></div>}<PageHeader title={meta[1]} description={adminDescription(meta[0])}/>{renderAdmin(meta[0])}</div>
@@ -170,58 +170,66 @@ function ExecutionsAdmin(){
   useEffect(()=>{ automationApi.runs.list().then(setRuns).catch(()=>setRuns([])); },[]);
   return <ControlPanel title="전체 작업 실행 기록" description="AI 자동화 → 실행 기록과 같은 automation_runs 저장소를 관리자 관점에서 조회합니다."><div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>시각</th><th>작업</th><th>광고주</th><th>상태</th></tr></thead><tbody>{runs.slice(0,100).map(r=><tr key={r.id}><td>{new Date(r.started_at).toLocaleString('ko-KR')}</td><td><b>{r.rule_name||r.rule_type}</b></td><td>{r.advertiser_id||'-'}</td><td><ControlStatus tone={r.status==='success'?'success':r.status==='failed'?'danger':'warning'}>{r.status}</ControlStatus></td></tr>)}</tbody></table>{!runs.length&&<ControlEmpty>실행 기록이 없습니다.</ControlEmpty>}</div></ControlPanel>
 }
-type AccessLogRow = { id: string; createdAt: string; action: string; email?: string; ip?: string; result?: string; advertiserId?: string; advertiserName?: string; channel?: string; count?: number; error?: string | null };
+type SecurityLogKind='sync'|'login'|'admin';
+type SecurityLogResult='all'|'success'|'failed';
+type SecurityLogItem={id:string;createdAt:string|null;action:string;label:string;advertiser:string;channel:string;target:string;detail:string;actor:string;result:'success'|'fail'};
+type SecurityLogPage={items:SecurityLogItem[];nextBefore:string|null;total:number|null};
+const SECURITY_LOG_TABS:[SecurityLogKind,string][]=[['sync','매체 연동·동기화'],['login','로그인'],['admin','관리 변경·작업']];
+function securityTone(item:SecurityLogItem):'success'|'danger'|'neutral'{if(item.result==='fail')return 'danger';if(item.action==='channel_disconnected')return 'neutral';return 'success'}
+function logTime(v:string|null){return v?new Date(v).toLocaleString('ko-KR',{year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'-'}
+// 접속 보안 기록: 서버 activity_logs(추가만 가능)를 종류별로 최신 20건씩 읽고, 더 보기로 이어서 읽습니다.
 function SecurityAdmin(){
-  const events=loadAuditEvents();
-  const [accessLogs,setAccessLogs]=useState<AccessLogRow[]>([]);
+  const [kind,setKind]=useState<SecurityLogKind>('sync');
+  const [result,setResult]=useState<SecurityLogResult>('all');
+  const [items,setItems]=useState<SecurityLogItem[]>([]);
+  const [nextBefore,setNextBefore]=useState<string|null>(null);
+  const [total,setTotal]=useState<number|null>(null);
   const [loading,setLoading]=useState(true);
-  const [syncFilter,setSyncFilter]=useState<'all'|'success'|'failed'>('all');
-  useEffect(()=>{
-    apiFetch<AccessLogRow[]>('/logs').then(rows=>setAccessLogs(rows||[])).catch(()=>setAccessLogs([])).finally(()=>setLoading(false));
-  },[]);
-  const actionLabel=(a:string)=>a==='login_success'?'로그인 성공':a==='login_failed'?'로그인 실패':a;
-  const CH_LABEL:Record<string,string>={meta:'Meta',naver:'네이버',google:'구글',daangn:'당근',tiktok:'틱톡',kakao:'카카오'};
-  const syncLogs=accessLogs.filter(e=>['sync_success','sync_failed','channel_connected','channel_disconnected'].includes(e.action))
-    .filter(e=>syncFilter==='all'||(syncFilter==='success'&&(e.action==='sync_success'||e.action==='channel_connected'))||(syncFilter==='failed'&&e.action==='sync_failed'));
-  const syncActionLabel=(a:string)=>a==='sync_success'?'동기화 성공':a==='sync_failed'?'동기화 실패':a==='channel_connected'?'계정 연결':a==='channel_disconnected'?'연결 해제':a;
-  const syncTone=(a:string)=>a==='sync_success'||a==='channel_connected'?'success':a==='sync_failed'?'danger':'neutral';
-  return <ControlPanel title="접속 보안 기록" description="로그인 시도, 매체 연동·동기화(성공/실패 전체 누적), 관리 변경 이벤트를 한곳에서 확인합니다." actions={<BackendBadge/>}>
-    <h4 style={{margin:'4px 0 10px'}}>매체 연동·동기화 기록</h4>
-    <div style={{display:'flex',gap:6,marginBottom:10}}>
-      {(['all','success','failed'] as const).map(f=><button key={f} className={`btn secondary sm${syncFilter===f?' active':''}`} style={syncFilter===f?{background:'#2563eb',color:'#fff'}:undefined} onClick={()=>setSyncFilter(f)}>{f==='all'?'전체':f==='success'?'성공만':'실패만'}</button>)}
+  const [error,setError]=useState('');
+  const requestRef=useRef(0);
+  const load=async(before:string|null)=>{
+    const req=++requestRef.current;
+    setLoading(true);setError('');
+    const qs=new URLSearchParams({kind,result});if(before)qs.set('before',before);
+    try{
+      const page=await apiFetch<SecurityLogPage>(`/security-logs?${qs.toString()}`);
+      if(req!==requestRef.current)return;
+      setItems(prev=>before?[...prev,...page.items]:page.items);
+      setNextBefore(page.nextBefore);
+      if(!before)setTotal(page.total);
+    }catch(e){if(req===requestRef.current)setError(e instanceof Error?e.message:'기록을 불러오지 못했습니다.');}
+    finally{if(req===requestRef.current)setLoading(false);}
+  };
+  useEffect(()=>{setItems([]);setNextBefore(null);setTotal(null);void load(null);},[kind,result]);// eslint-disable-line react-hooks/exhaustive-deps
+  const pickKind=(k:SecurityLogKind)=>{setKind(k);setResult('all');};
+  const empty=kind==='sync'?'아직 기록된 연동·동기화 이력이 없습니다.':kind==='login'?'아직 기록된 로그인이 없습니다.':'아직 기록된 관리 변경이 없습니다.';
+  return <ControlPanel title="접속 보안 기록" description="로그인 시도, 매체 연동·동기화, 관리 변경 기록을 최신순으로 확인합니다. 기록은 서버에 저장되며 수정·삭제할 수 없습니다.">
+    <div className="settings-segmented security-log-tabs" role="tablist">
+      {SECURITY_LOG_TABS.map(([k,label])=><button key={k} type="button" role="tab" aria-selected={kind===k} className={kind===k?'active':''} onClick={()=>pickKind(k)}>{label}</button>)}
     </div>
-    <div className="ctrl-table-wrap">
+    {kind!=='admin'&&<div className="security-log-filters" style={{display:'flex',gap:6,marginBottom:10,flexWrap:'wrap'}}>
+      {(['all','success','failed'] as const).map(f=><button key={f} type="button" className={`btn secondary sm${result===f?' active':''}`} style={result===f?{background:'#2563eb',color:'#fff'}:undefined} onClick={()=>setResult(f)}>{f==='all'?'전체':f==='success'?'성공만':'실패만'}</button>)}
+    </div>}
+    <p className="ctrl-muted security-log-count" style={{margin:'0 0 8px',fontSize:12.5}}>
+      {total==null?(loading?'불러오는 중…':''):`최근 ${items.length.toLocaleString()}건 표시 / 전체 ${total.toLocaleString()}건`}
+    </p>
+    <div className="ctrl-table-wrap" data-no-universal-filter>
       <table className="ctrl-table">
-        <thead><tr><th>시각</th><th>구분</th><th>광고주</th><th>매체</th><th>건수/오류</th></tr></thead>
-        <tbody>
-          {syncLogs.slice(0,300).map(e=>
-            <tr key={e.id}><td>{new Date(e.createdAt).toLocaleString('ko-KR')}</td><td><ControlStatus tone={syncTone(e.action)}>{syncActionLabel(e.action)}</ControlStatus></td><td>{e.advertiserName||e.advertiserId||'-'}</td><td>{CH_LABEL[e.channel||'']||e.channel||'-'}</td><td>{e.action==='sync_failed'?e.error:e.action==='sync_success'?`${e.count ?? 0}건`:'-'}</td></tr>
-          )}
-          {!loading&&!syncLogs.length&&<tr><td colSpan={5}><ControlEmpty>아직 기록된 연동·동기화 이력이 없습니다.</ControlEmpty></td></tr>}
-        </tbody>
+        {kind==='sync'&&<><thead><tr><th>시각</th><th>구분</th><th>광고주</th><th>매체</th><th>건수/오류</th></tr></thead>
+          <tbody>{items.map(e=><tr key={e.id}><td>{logTime(e.createdAt)}</td><td><ControlStatus tone={securityTone(e)}>{e.label}</ControlStatus></td><td>{e.advertiser||'-'}</td><td>{e.channel||'-'}</td><td>{e.detail||'-'}</td></tr>)}
+            {!loading&&!error&&!items.length&&<tr><td colSpan={5}><ControlEmpty>{empty}</ControlEmpty></td></tr>}</tbody></>}
+        {kind==='login'&&<><thead><tr><th>시각</th><th>결과</th><th>계정</th><th>IP</th></tr></thead>
+          <tbody>{items.map(e=><tr key={e.id}><td>{logTime(e.createdAt)}</td><td><ControlStatus tone={securityTone(e)}>{e.label}</ControlStatus></td><td>{e.target||'-'}</td><td>{e.detail||'-'}</td></tr>)}
+            {!loading&&!error&&!items.length&&<tr><td colSpan={4}><ControlEmpty>{empty}</ControlEmpty></td></tr>}</tbody></>}
+        {kind==='admin'&&<><thead><tr><th>시각</th><th>작업</th><th>광고주</th><th>대상·내용</th><th>처리자</th><th>결과</th></tr></thead>
+          <tbody>{items.map(e=><tr key={e.id}><td>{logTime(e.createdAt)}</td><td><b>{e.label}</b></td><td>{e.advertiser||'-'}</td><td>{[e.target,e.detail].filter(Boolean).join(' · ')||'-'}</td><td>{e.actor||'-'}</td><td><ControlStatus tone={securityTone(e)}>{e.result==='fail'?'실패':'완료'}</ControlStatus></td></tr>)}
+            {!loading&&!error&&!items.length&&<tr><td colSpan={6}><ControlEmpty>{empty}</ControlEmpty></td></tr>}</tbody></>}
       </table>
     </div>
-    <h4 style={{margin:'20px 0 10px'}}>로그인 기록</h4>
-    <div className="ctrl-table-wrap">
-      <table className="ctrl-table">
-        <thead><tr><th>시각</th><th>결과</th><th>계정</th><th>IP</th></tr></thead>
-        <tbody>
-          {accessLogs.filter(e=>e.action==='login_success'||e.action==='login_failed').slice(0,150).map(e=>
-            <tr key={e.id}><td>{new Date(e.createdAt).toLocaleString('ko-KR')}</td><td><ControlStatus tone={e.action==='login_success'?'success':'danger'}>{actionLabel(e.action)}</ControlStatus></td><td>{e.email||'-'}</td><td>{e.ip||'-'}</td></tr>
-          )}
-          {!loading&&!accessLogs.filter(e=>e.action==='login_success'||e.action==='login_failed').length&&<tr><td colSpan={4}><ControlEmpty>아직 기록된 로그인이 없습니다.</ControlEmpty></td></tr>}
-        </tbody>
-      </table>
-    </div>
-    <h4 style={{margin:'20px 0 10px'}}>관리 변경 이벤트</h4>
-    <div className="ctrl-table-wrap">
-      <table className="ctrl-table">
-        <thead><tr><th>시각</th><th>액션</th><th>광고주</th><th>대상</th><th>결과</th></tr></thead>
-        <tbody>
-          {events.slice(0,150).map(e=><tr key={e.auditId}><td>{new Date(e.createdAt).toLocaleString('ko-KR')}</td><td><b>{e.action}</b></td><td>{e.advertiserId||'-'}</td><td>{e.targetType||'-'} {e.targetId||''}</td><td><ControlStatus tone={e.result==='success'?'success':'danger'}>{e.result}</ControlStatus></td></tr>)}
-          {!events.length&&<tr><td colSpan={5}><ControlEmpty>아직 기록된 활동이 없습니다.</ControlEmpty></td></tr>}
-        </tbody>
-      </table>
+    {error&&<p style={{color:'#dc2626',fontSize:13,margin:'10px 0 0'}}>{error}</p>}
+    <div className="security-log-more" style={{display:'flex',justifyContent:'center',marginTop:12}}>
+      {nextBefore&&<button type="button" className="btn secondary" disabled={loading} onClick={()=>void load(nextBefore)}>{loading?'불러오는 중…':'이전 기록 20건 더 보기'}</button>}
+      {!nextBefore&&!loading&&items.length>0&&<span className="ctrl-muted" style={{fontSize:12.5}}>마지막 기록까지 모두 봤어요.</span>}
     </div>
   </ControlPanel>;
 }
