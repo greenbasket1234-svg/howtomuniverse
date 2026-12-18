@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-18-advertiser-activity',
+    date: '2026-12-18',
+    time: '20:45',
+    type: '개선',
+    area: '광고주',
+    title: '활동 기록을 서버에 남기고 상단 광고주 선택을 따르게 변경',
+    details: [
+      '광고주 > 활동 기록이 화면 위에서 고른 광고주를 그대로 따라갑니다.',
+      '권한(포털 계정·팀원 담당 범위)·담당자·계약(플랜 신청 승인 포함)·광고계정 연동 변경을 서버에 기록하고, 기록은 고치거나 지울 수 없습니다.',
+      '기록 종류별로 골라 보고, 오래된 기록은 더 보기로 이어서 볼 수 있습니다.',
+    ],
+  },
+  {
     id: '2026-12-18-home-summary-overlap',
     date: '2026-12-18',
     time: '12:30',

@@ -22,3 +22,8 @@
 @media (max-width:900px){.team-invite-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:560px){.team-invite-form{grid-template-columns:1fr}}
 .adv-contact-subhead{margin:18px 0 0;font-size:13px;color:#475569;font-weight:700}.adv-contact-form{margin-top:4px}.adv-contact-form input{flex:1 1 140px;min-width:120px}.adv-contact-form .adv-contact-note{flex-basis:100%}.ctrl-list-row b .ctrl-status{margin-left:6px;vertical-align:middle}
+
+.ctrl-activity-filters{margin-bottom:12px}
+.ctrl-activity-badges{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ctrl-activity-timeline>div>div b{font-size:14px;color:#0f172a;line-height:1.45}
+@media(max-width:820px){.ctrl-activity-timeline>div{gap:6px}}
