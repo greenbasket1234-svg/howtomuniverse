@@ -13,7 +13,7 @@ import { getBudgetStatus } from '../types/common';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { useAdvertisers } from '../hooks/useAdvertisers';
-import { salesChannelOf, salesChannelRuleFor, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
+import { salesChannelOf, salesChannelRuleFor, salesRuleAdvertisersInScope, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
 
 // 매체 계정 연동에서 실제로 동기화된 dailyMetrics를, 이 화면이 원래 쓰던 liveReports와
 // 같은 모양({config, data})으로 변환합니다. 아래 로직은 전부 그대로 재사용합니다.
@@ -111,7 +111,9 @@ export function DashboardOverviewPage(){
   // 판매처를 고르면 캠페인별 성과에서 그 판매처 캠페인만 골라 합산한 값으로 화면 전체(상단 지표·성과 표·차트·이번 달 광고비)를 다시 계산합니다.
   const [salesFilter,setSalesFilterState]=useState<'all'|SalesChannel>(()=>{try{const v=localStorage.getItem(SALES_CHANNEL_KEY);return v==='own'||v==='smartstore'?v:'all';}catch{return 'all';}});
   const setSalesFilter=(v:'all'|SalesChannel)=>{setSalesFilterState(v);try{localStorage.setItem(SALES_CHANNEL_KEY,v);}catch{}};
-  const ruleAdvertisers=advertisers.filter(a=>salesChannelRuleFor(a.name));
+  // 지금 보고 있는 광고주(주소의 브랜드 → 상단 검색 → 전체 순) 안에 판매처 규칙이 있는 광고주가 있을 때만 판매처 선택을 보이고 적용합니다.
+  // 저장된 선택(자사몰만 등)은 지우지 않으므로 땡큐파머스로 돌아오면 다시 그대로 적용됩니다.
+  const ruleAdvertisers=useMemo(()=>salesRuleAdvertisersInScope(advertisers,{brandId,filterValue}),[advertisers,brandId,filterValue]);
   const ruleAdvKey=ruleAdvertisers.map(a=>`${a.id}:${a.name}`).join(',');
   const hasSalesRule=ruleAdvertisers.length>0;
   const salesActive=hasSalesRule&&salesFilter!=='all';
@@ -422,12 +424,12 @@ export function DashboardOverviewPage(){
     </header>
 
     <section className="dashboard-toolbar card">
-      {filterValue&&<div className="footnote" style={{marginBottom:8,width:'100%'}}>광고주 필터: <b>{filterValue}</b> (상단 검색에서 변경) · {selectedReports.length}개 브랜드 표시 중</div>}
+      {filterValue&&<div className="footnote dash-filter-note" style={{marginBottom:8,width:'100%'}}>광고주 필터: <b>{filterValue}</b> (상단 검색에서 변경) · {selectedReports.length}개 브랜드 표시 중</div>}
       <MetricsDateBar compact/>
-      {hasSalesRule&&<select value={salesFilter} onChange={e=>setSalesFilter(e.target.value as 'all'|SalesChannel)} className="select-control" title="판매처: 구글은 전부 자사몰, 메타는 캠페인명에 TYF가 있으면 자사몰"><option value="all">전체 판매처</option>{SALES_CHANNELS.map(k=><option key={k} value={k}>{SALES_CHANNEL_LABEL[k]}만</option>)}</select>}
+      {hasSalesRule&&<select value={salesFilter} aria-label="판매처" onChange={e=>setSalesFilter(e.target.value as 'all'|SalesChannel)} className="select-control" title="판매처: 구글은 전부 자사몰, 메타는 캠페인명에 TYF가 있으면 자사몰"><option value="all">전체 판매처</option>{SALES_CHANNELS.map(k=><option key={k} value={k}>{SALES_CHANNEL_LABEL[k]}만</option>)}</select>}
       <div className="toolbar-summary"><span>{range.from}</span><b>~</b><span>{range.to}</span></div>
-      {salesActive&&<div className="footnote" style={{width:'100%',marginTop:6,color:salesState==='error'?'#b91c1c':undefined}}>{salesState==='loading'?`${SALES_CHANNEL_LABEL[salesFilter as SalesChannel]} 캠페인 성과를 불러오는 중입니다...`:salesState==='error'?'판매처별 캠페인 성과를 불러오지 못해 전체 판매처 기준으로 보여주고 있습니다.':<><b>{SALES_CHANNEL_LABEL[salesFilter as SalesChannel]}</b> 캠페인만 합산 중 (구글은 전부 자사몰, 메타는 캠페인명에 TYF가 있으면 자사몰). 상단 지표·성과 표·추이 차트·이번 달 광고비·예산 소진율에 반영됩니다.</>}</div>}
-      {range.to === new Date().toISOString().slice(0,10) && <div className="footnote" style={{width:'100%',marginTop:6}}>ℹ️ 오늘 날짜는 네이버 쪽 전환 유형(구매/장바구니/DB 등) 확정 리포트가 아직 생성되지 않아, 일부 계정은 전환 유형이 잠정치로 표시될 수 있습니다. 익일 자동 동기화 시 정확한 값으로 자동 갱신됩니다.</div>}
+      {salesActive&&<div className="footnote dash-sales-note" style={{width:'100%',marginTop:6,color:salesState==='error'?'#b91c1c':undefined}}>{salesState==='loading'?`${SALES_CHANNEL_LABEL[salesFilter as SalesChannel]} 캠페인 성과를 불러오는 중입니다...`:salesState==='error'?'판매처별 캠페인 성과를 불러오지 못해 전체 판매처 기준으로 보여주고 있습니다.':<><b>{SALES_CHANNEL_LABEL[salesFilter as SalesChannel]}</b> 캠페인만 합산 중<span className="dash-note-detail"> (구글은 전부 자사몰, 메타는 캠페인명에 TYF가 있으면 자사몰). 상단 지표·성과 표·추이 차트·이번 달 광고비·예산 소진율에 반영됩니다.</span></>}</div>}
+      {range.to === new Date().toISOString().slice(0,10) && <div className="footnote dash-today-note" style={{width:'100%',marginTop:6}}>ℹ️ 오늘 네이버 전환 유형은 잠정치일 수 있습니다.<span className="dash-note-detail"> 네이버 쪽 전환 유형(구매/장바구니/DB 등) 확정 리포트가 아직 생성되지 않아 일부 계정은 잠정치로 표시되며, 익일 자동 동기화 시 정확한 값으로 자동 갱신됩니다.</span></div>}
     </section>
 
     <section className="metric-grid-v2">

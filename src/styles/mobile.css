@@ -181,3 +181,37 @@
   .hx-shell .page-content .kpi-achievement-filter button{flex:0 0 auto}
   .hx-shell .page-content .toolbar-chip-group>button{flex:1 1 0;white-space:nowrap;min-height:36px}
 }
+
+/* ---------- 대시보드 기간·판매처 바 (2026-12-18) ----------
+ * 폰에서 기간 버튼 줄이 카드 밖으로 넘치고, 날짜 버튼이 "2026-1"처럼 잘려 혼자 오른쪽에 붙고,
+ * 판매처 선택·기간 글자·긴 설명이 세로로 쌓여 첫 화면에 숫자가 안 보이던 것을 정리합니다.
+ *  - 기간 버튼: 카드 폭 안에서 한 줄, 옆으로 밀기
+ *  - 날짜 버튼 + 판매처 선택: 아래 한 줄에 나란히(판매처가 없으면 날짜 버튼이 한 줄 전체)
+ *  - 날짜 버튼과 같은 내용인 기간 글자는 숨기고, 긴 설명은 한 줄 요약만 */
+@media (max-width:700px){
+  .hx-shell .page-content .dashboard-toolbar{
+    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;
+    overflow:visible;padding:10px!important;
+  }
+  .hx-shell .page-content .dashboard-toolbar>*{min-width:0;max-width:100%;margin:0!important}
+  .hx-shell .page-content .dashboard-toolbar>.footnote{grid-column:1/-1;font-size:12px;line-height:1.45}
+  /* 날짜 바를 풀어서 기간 버튼은 위 한 줄 전체, 날짜 버튼은 아래 줄 왼쪽 칸에 둡니다. */
+  .hx-shell .page-content .dashboard-toolbar .metrics-date-bar{display:contents}
+  .hx-shell .page-content .dashboard-toolbar .metrics-date-presets{grid-column:1/-1;width:100%;min-width:0}
+  .hx-shell .page-content .dashboard-toolbar .metrics-date-presets .tiny-filter{height:30px;padding:0 10px;font-size:12.5px!important}
+  .hx-shell .page-content .dashboard-toolbar .dr-picker{display:block;min-width:0;width:100%}
+  .hx-shell .page-content .dashboard-toolbar .dr-trigger{
+    width:100%;min-width:0;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    font-size:13px;padding:7px 10px;min-height:36px;border-radius:10px;
+  }
+  .hx-shell .page-content .dashboard-toolbar .dr-popover{left:0;right:auto;max-width:calc(100vw - 32px);flex-direction:column;overflow:auto}
+  .hx-shell .page-content .dashboard-toolbar .dr-presets{flex-direction:row;flex-wrap:wrap;width:auto;max-width:224px;border-right:0;border-bottom:1px solid var(--border);padding:0 0 8px}
+  .hx-shell .page-content .dashboard-toolbar>select{height:36px;min-width:0;max-width:44vw;font-size:13px;padding:0 8px}
+  /* 판매처 선택이 없으면 날짜 버튼이 한 줄 전체를 씁니다. */
+  .hx-shell .page-content .dashboard-toolbar:not(:has(>select)) .dr-picker{grid-column:1/-1}
+  .hx-shell .page-content .dashboard-toolbar .toolbar-summary{display:none}
+  .hx-shell .page-content .dashboard-toolbar .dash-note-detail{display:none}
+  /* 머리말 설명 문장은 숨겨 숫자 카드가 첫 화면에 보이게 합니다. */
+  .hx-shell .page-content .dashboard-v2-header p{display:none}
+  .hx-shell .page-content .dashboard-v2-header{gap:8px}
+}

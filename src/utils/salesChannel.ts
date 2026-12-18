@@ -11,6 +11,8 @@
  *      fallback: rules에 하나도 안 맞을 때의 판매처
  *  - 여기에 없는 매체의 캠페인은 미구분(null)으로 둡니다.
  */
+import { matchesAdvertiserFilter } from './advertiserMatch';
+
 export type SalesChannel = 'own' | 'smartstore';
 export const SALES_CHANNEL_LABEL: Record<SalesChannel, string> = { own: '자사몰', smartstore: '스마트스토어' };
 export const SALES_CHANNELS: SalesChannel[] = ['own', 'smartstore'];
@@ -62,4 +64,22 @@ export function salesChannelOf(campaignName: string, advertiserName: string | nu
     if (r.contains && name.includes(r.contains.toLowerCase())) return r.channel;
   }
   return media.fallback ?? null;
+}
+
+/**
+ * 지금 화면에 보이는 광고주 범위 안에서 판매처 규칙이 있는 광고주만 돌려줍니다.
+ * 대시보드의 '자사몰만/스마트스토어만' 선택은 이 목록이 비어 있지 않을 때만 보이고 적용됩니다.
+ * (예전에는 전체 광고주 중 한 곳만 규칙이 있어도 보여서, 리얼메타 같은 다른 광고주를 골라도
+ *  저장된 '자사몰만'이 그대로 적용돼 광고주가 0개로 비어 보였습니다.)
+ *  - brandId가 있으면 그 광고주 하나, 없고 상단 검색어가 있으면 이름이 맞는 광고주들, 둘 다 없으면 전체
+ */
+export function salesRuleAdvertisersInScope<A extends { id: string | number; name: string }>(
+  advertisers: A[],
+  scope: { brandId?: string | null; filterValue?: string | null },
+): A[] {
+  let inScope = advertisers;
+  const picked = scope.brandId ? advertisers.find(a => String(a.id) === String(scope.brandId)) : undefined;
+  if (picked) inScope = [picked];
+  else if (scope.filterValue && scope.filterValue.trim()) inScope = advertisers.filter(a => matchesAdvertiserFilter(a.name, scope.filterValue as string));
+  return inScope.filter(a => salesChannelRuleFor(a.name));
 }
