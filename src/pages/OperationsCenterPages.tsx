@@ -4,7 +4,7 @@ import { Search, Plus, Download, Save, Upload, Link2, CheckCircle2, Clock3, Aler
 import { DateRangePicker, type DateRange } from '../components/DateRangePicker';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { useAuth } from '../context/AuthContext';
-import { matchesAdvertiserFilter, filterByAdvertiser } from '../utils/advertiserMatch';
+import { matchesAdvertiserFilter, filterByAdvertiser, advertiserForFilter } from '../utils/advertiserMatch';
 import { apiFetch } from '../hooks/useApi';
 import { kstIsoDaysAgo, kstMonthPrefix } from '../utils/kstDate';
 
@@ -56,10 +56,10 @@ type KpiBrandConfig = {
   revenueBasis?: KpiRevenueBasis;
 };
 
-/** KPI 목표 이름과 같은 광고주(이름이 같으면 먼저, 아니면 이름 일부 일치) */
+/** KPI 목표 이름과 같은 광고주: 이름이 같으면 그곳, 아니면 이름 일부가 맞는 광고주가 딱 한 곳일 때만.
+ *  (여러 곳이 걸리면 다른 광고주의 자사몰 기준이 잘못 붙지 않도록 고르지 않아요) */
 function findBasisAdvertiser(info: KpiBasisInfo | null, brandName: string): KpiBasisAdvertiser | null {
-  const list = info?.advertisers ?? [];
-  return list.find(a => a.name === brandName) || list.find(a => matchesAdvertiserFilter(a.name, brandName)) || null;
+  return advertiserForFilter(info?.advertisers ?? [], brandName);
 }
 
 function saveKpiRevenueBasis(advertiserId: string, basis: KpiRevenueBasis) {
@@ -67,10 +67,10 @@ function saveKpiRevenueBasis(advertiserId: string, basis: KpiRevenueBasis) {
 }
 
 /** 목표 추가·수정 창의 매출 기준 고르기(매출성장 ROAS 목표만) */
-function RevenueBasisField({ value, onChange, disabledReason }: { value: KpiRevenueBasis; onChange: (v: KpiRevenueBasis) => void; disabledReason?: string }) {
+function RevenueBasisField({ value, onChange, disabledReason, advertiserName }: { value: KpiRevenueBasis; onChange: (v: KpiRevenueBasis) => void; disabledReason?: string; advertiserName?: string }) {
   return (
     <div className="field-label kpi-basis-field">
-      매출 기준
+      {advertiserName ? `매출 기준 · ${advertiserName}` : '매출 기준'}
       <div className="kpi-basis-toggle" role="radiogroup" aria-label="매출 기준">
         {([['media', '매체 전환 매출'], ['store', '자사몰 매출']] as const).map(([key, label]) => (
           <button key={key} type="button" role="radio" aria-checked={value === key} className={value === key ? 'active' : ''} disabled={Boolean(disabledReason)} onClick={() => onChange(key)} data-no-action-modal>{label}</button>
@@ -247,7 +247,7 @@ function GoalEditModal({
             {brand.goalType === 'ROAS' ? '월 목표 매출 (원)' : brand.goalType === 'CPC' ? '월 목표 클릭 수' : '월 목표 전환/예약 수'}
             <input value={monthlyTargetValue} onChange={(e) => setMonthlyTargetValue(e.target.value.replace(/[^0-9]/g, ''))} />
           </label>
-          {brand.goalType === 'ROAS' && <RevenueBasisField value={basis} onChange={setBasis} disabledReason={basisDisabledReason} />}
+          {brand.goalType === 'ROAS' && <RevenueBasisField value={basis} onChange={setBasis} disabledReason={basisDisabledReason} advertiserName={basisAdvertiser?.name} />}
           <div className="field-label">
             이번 달 누적 실적
             <div className="api-help" style={{marginTop:4}}>{brand.goalType === 'ROAS' && basis === 'store' ? '자사몰 매출(시트 데일리 보고 입력값 → GA4 → 보고 시트)에서 자동으로 계산됩니다.' : '실제 매체 API 데이터에서 자동으로 계산됩니다 (직접 입력하지 않습니다).'}</div>
@@ -292,8 +292,11 @@ function NewGoalModal({ onClose, onCreate, existingCount, advertiserOptions, cre
   const [monthlyTargetValue, setMonthlyTargetValue] = useState('');
   const [monthlyCurrentValue, setMonthlyCurrentValue] = useState('0');
   const basisAdvertiser = name.trim() ? findBasisAdvertiser(basisInfo, name.trim()) : null;
-  const [basisChoice, setBasisChoice] = useState<KpiRevenueBasis | null>(null);
-  const basis: KpiRevenueBasis = basisChoice ?? basisAdvertiser?.basis ?? 'media';
+  // 고른 매출 기준은 그때 고른 광고주에만 붙여요. 광고주를 바꾸면 새 광고주에 저장된 기준을 다시 보여 줘요.
+  const [basisChoice, setBasisChoice] = useState<{ advertiserId: string; basis: KpiRevenueBasis } | null>(null);
+  const basis: KpiRevenueBasis = (basisAdvertiser && basisChoice?.advertiserId === basisAdvertiser.id ? basisChoice.basis : null)
+    ?? basisAdvertiser?.basis ?? 'media';
+  const chooseBasis = (next: KpiRevenueBasis) => { if (basisAdvertiser) setBasisChoice({ advertiserId: basisAdvertiser.id, basis: next }); };
   const canEditBasis = Boolean(basisInfo?.canEdit);
   const basisDisabledReason = !name.trim() ? '광고주를 먼저 정해 주세요.'
     : !basisAdvertiser ? '등록된 광고주 이름과 맞지 않아 매출 기준을 고를 수 없어요(매체 전환 매출로 계산해요).'
@@ -358,7 +361,7 @@ function NewGoalModal({ onClose, onCreate, existingCount, advertiserOptions, cre
           </label>
           <label className="field-label">{goalType === 'ROAS' ? '목표 ROAS (%)' : goalType === 'CPC' ? '목표 CPC (원)' : '목표 CPA (원)'}<input value={goalTarget} onChange={(e) => setGoalTarget(e.target.value.replace(/[^0-9]/g, ''))} placeholder={goalType === 'ROAS' ? '예: 400' : goalType === 'CPC' ? '예: 500' : '예: 18000'}/></label>
           <label className="field-label">{goalType === 'ROAS' ? '월 목표 매출 (원)' : goalType === 'CPC' ? '월 목표 클릭 수' : '월 목표 전환/예약 수'}<input value={monthlyTargetValue} onChange={(e) => setMonthlyTargetValue(e.target.value.replace(/[^0-9]/g, ''))}/></label>
-          {goalType === 'ROAS' && <RevenueBasisField value={basis} onChange={setBasisChoice} disabledReason={basisDisabledReason} />}
+          {goalType === 'ROAS' && <RevenueBasisField value={basis} onChange={chooseBasis} disabledReason={basisDisabledReason} advertiserName={basisAdvertiser?.name} />}
         </div>
         {basisError && <p className="form-error" role="alert">{basisError}</p>}
         <div className="modal-actions">

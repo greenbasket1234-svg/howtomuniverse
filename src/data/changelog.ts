@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-18-kpi-basis-advertiser-change',
+    date: '2026-12-18',
+    time: '22:20',
+    type: '수정',
+    area: '광고 관리 > KPI·예산',
+    title: 'KPI 목표 광고주를 바꾸면 매출 기준도 그 광고주 것으로',
+    details: [
+      '새 목표 추가에서 광고주를 바꾸면, 앞 광고주에서 고른 자사몰 매출 기준이 남지 않고 새 광고주에 저장된 기준을 보여 줘요.',
+      '매출 기준 옆에 어느 광고주의 기준인지 이름을 함께 보여 줘요.',
+      '목표 이름이 여러 광고주에 걸리면 다른 광고주의 자사몰 기준을 붙이지 않아요.',
+    ],
+  },
+  {
     id: '2026-12-18-remove-report-integrations',
     date: '2026-12-18',
     time: '22:07',
