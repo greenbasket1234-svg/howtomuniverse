@@ -31,6 +31,8 @@ import { teamApi, type AppRole } from '../control/teamApi';
 import { TeamMembersPanel } from '../control/TeamMembersPanel';
 import { subscriptionApi, type SubscriptionPlanRow } from '../utils/subscriptionApi';
 import { ChangelogPanel } from './ChangelogPanel';
+import { AiKeysPanel, AiUsageByAdvertiserPanel } from '../control/AiKeysPanel';
+import type { AiKeysList } from '../utils/aiKeysApi';
 import { runSave, toastSaved, toastSaveError } from '../utils/saveToast';
 
 const ADMIN_SECTIONS = [
@@ -162,7 +164,9 @@ function AiUsageAdmin(){
   useEffect(()=>{ subscriptionApi.listUsage().then(setUsage).catch(()=>setUsage([])); },[]);
   const byFeature=useMemo(()=>{const m=new Map<string,number>();usage.forEach(u=>m.set(u.feature,(m.get(u.feature)||0)+u.quantity));return [...m.entries()]},[usage]);
   const cost=usage.reduce((s,u)=>s+(u.ai_cost||u.provider_cost||0),0);
-  return <><div className="ctrl-kpi-grid"><ControlKpi label="사용 이벤트" value={`${usage.length}건`}/><ControlKpi label="기록된 원가" value={cost?money(cost):'실측 없음'} sub="Provider 비용이 기록된 이벤트만"/><ControlKpi label="연결 Provider" value="미연동"/><ControlKpi label="월 한도 강제" value="실시간 강제 중"/></div><ControlPanel title="기능별 사용량"><div className="ctrl-list">{byFeature.map(([feature,q])=><div className="ctrl-list-row" key={feature}><b>{feature}</b><strong>{q.toLocaleString()}</strong></div>)}{!byFeature.length&&<ControlEmpty>AI/콘텐츠 사용 이벤트가 없습니다.</ControlEmpty>}</div></ControlPanel></>
+  const [keys,setKeys]=useState<AiKeysList|null>(null);
+  const connected=keys?keys.items.filter(k=>k.connected).length:null;
+  return <><div className="ctrl-kpi-grid"><ControlKpi label="사용 이벤트" value={`${usage.length}건`}/><ControlKpi label="기록된 원가" value={cost?money(cost):'실측 없음'} sub="Provider 비용이 기록된 이벤트만"/><ControlKpi label="AI 키 연결 광고주" value={connected===null?'-':`${connected}곳`} sub={keys?`키 없는 광고주는 회사 키(${keys.company.configured?(keys.company.provider==='openai'?'ChatGPT':'Claude'):'미설정'})`:undefined}/><ControlKpi label="월 한도 강제" value="실시간 강제 중"/></div><ControlPanel title="기능별 사용량"><div className="ctrl-list">{byFeature.map(([feature,q])=><div className="ctrl-list-row" key={feature}><b>{feature}</b><strong>{q.toLocaleString()}</strong></div>)}{!byFeature.length&&<ControlEmpty>AI/콘텐츠 사용 이벤트가 없습니다.</ControlEmpty>}</div></ControlPanel><AiKeysPanel onChanged={setKeys}/><AiUsageByAdvertiserPanel/></>
 }
 function StorageAdmin(){const assets=loadAssets(true);const fileBytes=assets.reduce((s,a)=>s+(a.fileSize||0),0);let localBytes=0;for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k)localBytes+=(k.length+(localStorage.getItem(k)?.length||0))*2}return <div className="ctrl-kpi-grid"><ControlKpi label="자산" value={`${assets.length}개`}/><ControlKpi label="자산 메타 파일크기" value={bytes(fileBytes)}/><ControlKpi label="localStorage 추정" value={bytes(localBytes)}/><ControlKpi label="R2/클라우드" value="미연동"/></div>}
 function ExecutionsAdmin(){

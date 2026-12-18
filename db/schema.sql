@@ -1188,3 +1188,40 @@ CREATE INDEX IF NOT EXISTS idx_backlink_posts_status ON backlink_posts(status, s
 -- 보고서 관리 > 지표·매체 관리: 회사 공통 지표 표시명·직접 만든 지표·직접 추가한 매체 목록.
 -- 예전에는 브라우저(localStorage)에만 저장돼 직원마다 달랐습니다.
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS report_metric_catalog JSONB;
+
+-- 광고주 AI 키 연결: 광고주 자기 ChatGPT(OpenAI)·Claude(Anthropic) API 키.
+-- 키 원문은 SECRET_ENCRYPTION_KEY로 암호화(AES-256-GCM)해서만 저장하고, 화면에는 key_hint(앞부분+끝 4자리)만 보입니다.
+CREATE TABLE IF NOT EXISTS advertiser_ai_keys (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,              -- openai | anthropic
+  key_encrypted TEXT NOT NULL,
+  key_hint TEXT NOT NULL,
+  model TEXT,                          -- 비우면 기본 모델
+  last_checked_at TIMESTAMPTZ,
+  last_error TEXT,
+  updated_by_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (advertiser_id)
+);
+CREATE INDEX IF NOT EXISTS idx_advertiser_ai_keys_tenant ON advertiser_ai_keys(tenant_id);
+
+-- AI 호출 기록: 광고주 키든 회사 키든 AI를 부를 때마다 한 줄(광고주·기능·공급사·토큰 수). 설정 > AI 사용량에서 봅니다.
+CREATE TABLE IF NOT EXISTS ai_call_logs (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID REFERENCES advertisers(id) ON DELETE SET NULL,
+  feature TEXT NOT NULL,
+  provider TEXT,
+  key_source TEXT NOT NULL,            -- advertiser | company
+  model TEXT,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  ok BOOLEAN NOT NULL,
+  error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_call_logs_tenant ON ai_call_logs(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_call_logs_advertiser ON ai_call_logs(advertiser_id, created_at DESC);

@@ -32,6 +32,7 @@ import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSess
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs } from './lib/securityLogs.mjs';
+import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
@@ -1026,21 +1027,38 @@ function anthropicConfigured() {
   return Boolean(ANTHROPIC_API_KEY);
 }
 
+/** Anthropic Messages API를 한 번 부르고 { text, usage, model }을 돌려줍니다(회사 키·광고주 키 공용). */
+async function anthropicMessage({ apiKey, model, system, user, maxTokens = 2000 }) {
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data?.error?.message || `Anthropic API HTTP ${res.status}`), { providerStatus: res.status });
+  return { text: (data.content || []).filter(b => b.type === 'text').map(b => b.text).join(''), usage: aiUsageFromResponse('anthropic', data), model: data.model || model };
+}
+/** OpenAI Chat Completions API를 한 번 부르고 { text, usage, model }을 돌려줍니다. */
+async function openaiChat({ apiKey, model, system, user, maxTokens = 2000, temperature, legacyMaxTokens = false }) {
+  const body = { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
+  // 회사 키 경로는 예전과 똑같이 max_tokens를 보내고, 광고주 키는 최신 모델도 받는 max_completion_tokens를 씁니다.
+  if (legacyMaxTokens) body.max_tokens = maxTokens; else body.max_completion_tokens = maxTokens;
+  if (temperature !== undefined) body.temperature = temperature;
+  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data?.error?.message || `OpenAI API HTTP ${res.status}`), { providerStatus: res.status });
+  return { text: data.choices?.[0]?.message?.content || '', usage: aiUsageFromResponse('openai', data), model: data.model || model };
+}
+
 /** Claude에게 시스템 규칙 + 사용자 프롬프트를 보내고, 응답 텍스트를 그대로 돌려줍니다. */
 async function callAnthropic(systemPrompt, userPrompt) {
   if (!ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY가 설정되지 않았습니다.');
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({
-      model: ANTHROPIC_MODEL, max_tokens: 2000,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userPrompt }],
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data?.error?.message || `Anthropic API HTTP ${res.status}`);
-  return (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  const r = await anthropicMessage({ apiKey: ANTHROPIC_API_KEY, model: ANTHROPIC_MODEL, system: systemPrompt, user: userPrompt });
+  return r.text;
 }
 
 // ── AI 추천(인사이트) 전용 provider 스위치 - 광고 문구 자동 생성과 같은 방식입니다.
@@ -1055,23 +1073,142 @@ function aiInsightsConfigured() {
   if (AI_INSIGHTS_PROVIDER === 'openai') return Boolean(AI_INSIGHTS_API_KEY);
   return false;
 }
-async function callAiInsights(systemPrompt, userPrompt) {
-  if (AI_INSIGHTS_PROVIDER === 'openai') {
-    if (!AI_INSIGHTS_API_KEY) throw new Error('AI_INSIGHTS_API_KEY가 설정되지 않았습니다.');
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${AI_INSIGHTS_API_KEY}` },
-      body: JSON.stringify({
-        model: AI_INSIGHTS_MODEL,
-        messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }],
-        max_tokens: 2000,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error?.message || `OpenAI API HTTP ${res.status}`);
-    return data.choices?.[0]?.message?.content || '';
+/** 광고주 키에 모델을 따로 안 정했을 때 쓰는 기본 모델(회사 키와 같은 모델). */
+function defaultAiModelFor(provider) {
+  return provider === 'openai' ? AI_INSIGHTS_MODEL : ANTHROPIC_MODEL;
+}
+
+/* ── 광고주 AI 키 연결 ──────────────────────────────────────────────────────
+   광고주(또는 담당 직원)가 넣은 광고주 자기 ChatGPT·Claude 키로 그 광고주의 AI 기능을 돌립니다.
+   - ctx(aiContextFor가 만든 값)에 key가 있으면 광고주 키로, 없으면 지금처럼 회사 키로 부릅니다.
+   - 광고주 키로 부른 호출이 실패하면 회사 키로 몰래 다시 부르지 않습니다(회사가 비용을 대신 내지 않게).
+   - 호출마다 ai_call_logs에 광고주·기능·공급사·토큰 수를 남깁니다(설정 > AI 사용량). */
+async function recordAiCall(ctx, { provider, keySource, model, usage, ok, error }) {
+  if (!pgPool) return;
+  try {
+    const tenantId = ctx?.tenantId || await getCurrentTenantId();
+    if (!tenantId) return;
+    await pgPool.query(
+      `INSERT INTO ai_call_logs (tenant_id, advertiser_id, feature, provider, key_source, model, input_tokens, output_tokens, ok, error) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [tenantId, ctx?.advertiserId || null, ctx?.feature || 'ai-call', provider || null, keySource, model ? String(model).slice(0, 80) : null,
+        usage?.inputTokens ?? null, usage?.outputTokens ?? null, Boolean(ok), error ? String(error).slice(0, 300) : null],
+    );
+  } catch (err) {
+    console.error('[AI 호출 기록 실패]', err?.message || err);
   }
-  return callAnthropic(systemPrompt, userPrompt);
+}
+
+/** 광고주 키로 한 번 부릅니다. 실패하면 사람이 읽을 수 있는 한국어 오류로 바꿔 던집니다(회사 키로 대신 부르지 않음). */
+async function callWithAdvertiserKey(ctx, system, user, { maxTokens = 2000 } = {}) {
+  const { provider, apiKey, model } = ctx.key;
+  const useModel = model || defaultAiModelFor(provider);
+  try {
+    const r = provider === 'openai'
+      ? await openaiChat({ apiKey, model: useModel, system, user, maxTokens })
+      : await anthropicMessage({ apiKey, model: useModel, system, user, maxTokens });
+    void recordAiCall(ctx, { provider, keySource: 'advertiser', model: r.model, usage: r.usage, ok: true });
+    return r.text;
+  } catch (err) {
+    const message = `광고주 AI 키로 호출하지 못했어요. ${aiKeyErrorMessage(provider, err?.providerStatus || 0, err?.message)}`;
+    void recordAiCall(ctx, { provider, keySource: 'advertiser', model: useModel, ok: false, error: err?.message });
+    throw Object.assign(new Error(message), { status: 502 });
+  }
+}
+
+async function callAiInsights(systemPrompt, userPrompt, ctx = null) {
+  if (ctx?.key) return callWithAdvertiserKey(ctx, systemPrompt, userPrompt);
+  const provider = AI_INSIGHTS_PROVIDER === 'openai' ? 'openai' : 'anthropic';
+  const model = provider === 'openai' ? AI_INSIGHTS_MODEL : ANTHROPIC_MODEL;
+  try {
+    let r;
+    if (provider === 'openai') {
+      if (!AI_INSIGHTS_API_KEY) throw new Error('AI_INSIGHTS_API_KEY가 설정되지 않았습니다.');
+      r = await openaiChat({ apiKey: AI_INSIGHTS_API_KEY, model, system: systemPrompt, user: userPrompt, maxTokens: 2000, legacyMaxTokens: true });
+    } else {
+      if (!ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY가 설정되지 않았습니다.');
+      r = await anthropicMessage({ apiKey: ANTHROPIC_API_KEY, model, system: systemPrompt, user: userPrompt });
+    }
+    void recordAiCall(ctx, { provider, keySource: 'company', model: r.model, usage: r.usage, ok: true });
+    return r.text;
+  } catch (err) {
+    void recordAiCall(ctx, { provider, keySource: 'company', model, ok: false, error: err?.message });
+    throw err;
+  }
+}
+
+/** 요청자가 볼 수 있는 광고주 목록({id,name}). */
+async function accessibleAdvertisers(requester, tenantId) {
+  if (!pgPool || !tenantId || !requester) return [];
+  const scope = advertiserScopeOf(requester);
+  if (Array.isArray(scope) && !scope.length) return [];
+  const params = [tenantId];
+  let where = 'tenant_id=$1';
+  if (Array.isArray(scope)) { params.push(scope); where += ' AND id::text = ANY($2::text[])'; }
+  const r = await pgPool.query(`SELECT id, name FROM advertisers WHERE ${where} ORDER BY name`, params);
+  return r.rows.map(row => ({ id: String(row.id), name: row.name }));
+}
+
+/** 저장된 광고주 키를 풀어 { provider, apiKey, model }로 돌려줍니다. 키가 없으면 null. */
+async function loadAdvertiserAiKey(tenantId, advertiserId) {
+  if (!pgPool || !tenantId || !advertiserId) return null;
+  const r = await pgPool.query(`SELECT provider, key_encrypted, model FROM advertiser_ai_keys WHERE tenant_id=$1 AND advertiser_id=$2`, [tenantId, advertiserId]);
+  const row = r.rows[0];
+  if (!row) return null;
+  let apiKey = null;
+  try { apiKey = decryptSecret(row.key_encrypted); } catch { apiKey = null; }
+  if (!apiKey) throw Object.assign(new Error('이 광고주에 연결된 AI 키를 읽지 못했어요. 설정 > AI 사용량에서 키를 다시 연결해 주세요.'), { status: 400 });
+  return { provider: row.provider, apiKey, model: row.model || '' };
+}
+
+/**
+ * AI 라우트가 부를 때 쓰는 "이번 호출은 누구 것인가" 정보. 광고주를 정할 수 있고 그 광고주에 키가 있으면 key가 채워집니다.
+ * 저장된 키를 못 읽으면 오류(status 400)를 던집니다 - 회사 키로 몰래 바꾸지 않습니다.
+ */
+async function aiContextFor(req, feature, body = {}) {
+  const ctx = { tenantId: null, advertiserId: null, feature, key: null };
+  if (!pgPool || !req.requester) return ctx;
+  ctx.tenantId = await getCurrentTenantId();
+  const accessible = await accessibleAdvertisers(req.requester, ctx.tenantId);
+  ctx.advertiserId = resolveAiAdvertiser({
+    advertiserId: body?.advertiserId, advertiserName: body?.advertiserName, accessible,
+    scoped: Array.isArray(advertiserScopeOf(req.requester)),
+  });
+  if (ctx.advertiserId) ctx.key = await loadAdvertiserAiKey(ctx.tenantId, ctx.advertiserId);
+  return ctx;
+}
+/** 광고주 키가 있거나 회사 AI 키가 설정돼 있으면 true. */
+function aiReadyFor(ctx) {
+  return Boolean(ctx?.key) || aiInsightsConfigured();
+}
+
+/** 광고주 키 관리 권한: 대표·설정/광고주 관리 권한 직원(담당 광고주만), 광고주 계정은 자기 광고주만. */
+function canManageAiKey(requester, advertiserId) {
+  if (!requester || !advertiserId) return false;
+  if (!canAccessAdvertiser(requester, advertiserId)) return false;
+  if (requester.isOwner) return true;
+  if (requester.isAdvertiserAccount) return true;
+  return hasPermission(requester, 'settings.manage') || hasPermission(requester, 'advertisers.manage');
+}
+
+/** 저장 전에 키로 아주 짧은 시험 호출을 합니다. 실패하면 한국어 안내를 담은 오류를 던집니다. */
+async function testAdvertiserAiKey(provider, apiKey, model) {
+  const useModel = model || defaultAiModelFor(provider);
+  try {
+    const args = { apiKey, model: useModel, system: '연결 확인용 요청입니다. "ok"라고만 답하세요.', user: 'ok', maxTokens: AI_KEY_TEST_MAX_TOKENS };
+    if (provider === 'openai') await openaiChat(args); else await anthropicMessage(args);
+    return useModel;
+  } catch (err) {
+    throw Object.assign(new Error(aiKeyErrorMessage(provider, err?.providerStatus || 0, err?.message)), { status: 400 });
+  }
+}
+
+function aiKeyView(row) {
+  if (!row) return { connected: false };
+  return {
+    connected: true, provider: row.provider, providerLabel: AI_KEY_PROVIDER_LABEL[row.provider] || row.provider,
+    keyHint: row.key_hint, model: row.model || '', defaultModel: defaultAiModelFor(row.provider),
+    lastCheckedAt: row.last_checked_at, lastError: row.last_error || null, updatedAt: row.updated_at, updatedByName: row.updated_by_name || null,
+  };
 }
 
 /* ========================================================================
@@ -1142,6 +1279,9 @@ const AI_SCHEDULE_SCHEMA = {
 async function parseCampaignScheduleChat(message, campaigns, history = []) {
   if (!ANTHROPIC_API_KEY) throw Object.assign(new Error('ANTHROPIC_API_KEY가 설정되지 않았습니다. Railway Variables에 추가해 주세요.'), { status: 400 });
   const byKey = new Map(campaigns.map(c => [c.key, c]));
+  // 목록이 한 광고주 것뿐이면 기록에 그 광고주를 남깁니다(호출은 회사 키).
+  const scheduleAdvertisers = [...new Set(campaigns.map(c => c.advertiserId).filter(Boolean))];
+  const scheduleAdvertiserId = scheduleAdvertisers.length === 1 ? scheduleAdvertisers[0] : null;
   const now = kstNowParts();
   const list = campaigns.map(c => `${c.key} | ${c.targetType === 'adset' ? '세트' : '캠페인'} | ${c.name} | ${c.parentName || '-'} | ${c.platformLabel} | ${c.advertiserName || '-'} | ${c.status === 'on' ? '켜짐' : c.status === 'off' ? '꺼짐' : c.status}`).join('\n');
   const context = `지금 한국 시간: ${now.date} (${KST_WEEKDAY_KO[now.weekday]}요일) ${now.time}\n\n대상 목록 (key | 단위 | 이름 | 소속 캠페인 | 매체 | 광고주 | 현재 상태):\n${list || '(없음)'}`;
@@ -1177,6 +1317,7 @@ async function parseCampaignScheduleChat(message, campaigns, history = []) {
     }),
   });
   const data = await res.json().catch(() => ({}));
+  void recordAiCall({ feature: 'ai-schedule', advertiserId: scheduleAdvertiserId }, { provider: 'anthropic', keySource: 'company', model: data?.model || AI_SCHEDULE_MODEL, usage: aiUsageFromResponse('anthropic', data), ok: res.ok && data.stop_reason !== 'refusal', error: res.ok ? (data.stop_reason === 'refusal' ? 'refusal' : null) : data?.error?.message });
   if (!res.ok) throw Object.assign(new Error(`Claude 호출 실패: ${data?.error?.message || `HTTP ${res.status}`}`), { status: 502 });
   if (data.stop_reason === 'refusal') throw Object.assign(new Error('Claude가 이 요청을 처리하지 않았습니다. 문장을 바꿔 다시 시도해 주세요.'), { status: 422 });
   if (data.stop_reason === 'max_tokens') throw Object.assign(new Error('Claude 응답이 너무 길어 중간에 끊겼습니다. 요청을 나눠서 다시 시도해 주세요.'), { status: 502 });
@@ -1208,7 +1349,7 @@ async function parseCampaignScheduleChat(message, campaigns, history = []) {
 
 /* AI 추천(OFF 후보) - 선택 기간 성과를 보고 "CPC가 높으니 끄는 게 좋겠다" 같은 추천 목록을 만듭니다.
    추천만 하고 아무것도 바꾸지 않습니다. 화면에서 사용자가 항목마다 "OFF 해줘"를 눌러야 실제로 꺼집니다. */
-async function callClaudeJson(system, userContent, schema) {
+async function callClaudeJson(system, userContent, schema, ctx = null) {
   if (!ANTHROPIC_API_KEY) throw Object.assign(new Error('ANTHROPIC_API_KEY가 설정되지 않았습니다. Railway Variables에 추가해 주세요.'), { status: 400 });
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -1221,6 +1362,7 @@ async function callClaudeJson(system, userContent, schema) {
     }),
   });
   const data = await res.json().catch(() => ({}));
+  void recordAiCall(ctx, { provider: 'anthropic', keySource: 'company', model: data?.model || AI_SCHEDULE_MODEL, usage: aiUsageFromResponse('anthropic', data), ok: res.ok && data.stop_reason !== 'refusal', error: res.ok ? (data.stop_reason === 'refusal' ? 'refusal' : null) : data?.error?.message });
   if (!res.ok) throw Object.assign(new Error(`Claude 호출 실패: ${data?.error?.message || `HTTP ${res.status}`}`), { status: 502 });
   if (data.stop_reason === 'refusal') throw Object.assign(new Error('Claude가 이 요청을 처리하지 않았습니다. 다시 시도해 주세요.'), { status: 422 });
   if (data.stop_reason === 'max_tokens') throw Object.assign(new Error('Claude 응답이 너무 길어 중간에 끊겼습니다. 다시 시도해 주세요.'), { status: 502 });
@@ -1271,7 +1413,7 @@ async function recommendCampaignOffs(targets, period) {
   const tot = { spend: sum(m => m.spend), clicks: sum(m => m.clicks), impressions: sum(m => m.impressions), revenue: sum(m => m.revenue), db: sum(m => m.dbCount) };
   const avgLine = `전체 합계 기준 평균: CPC ${tot.clicks ? `₩${Math.round(tot.spend / tot.clicks).toLocaleString('ko-KR')}` : '-'}, CTR ${tot.impressions ? (tot.clicks / tot.impressions * 100).toFixed(2) + '%' : '-'}, ROAS ${tot.spend ? (tot.revenue / tot.spend * 100).toFixed(0) + '%' : '-'}, DB당 ${tot.db ? `₩${Math.round(tot.spend / tot.db).toLocaleString('ko-KR')}` : '-'}, 대상당 평균 소진 ₩${Math.round(avg(live.map(t => t.metrics.spend)) || 0).toLocaleString('ko-KR')}`;
   const content = `기간: ${period.from || '?'} ~ ${period.to || '?'}\n${avgLine}\n\n성과 표 (key | 단위 | 이름 | 소속 캠페인 | 매체 | KPI | 지표…):\n${rows.map(r => r.line).join('\n')}`;
-  const parsed = await callClaudeJson(AI_RECOMMEND_SYSTEM, content, AI_RECOMMEND_SCHEMA);
+  const parsed = await callClaudeJson(AI_RECOMMEND_SYSTEM, content, AI_RECOMMEND_SCHEMA, { feature: 'ai-off-recommend' });
   const byKey = new Map(rows.map(r => [r.t.key, r]));
   const seen = new Set(); const items = [];
   for (const it of Array.isArray(parsed.items) ? parsed.items : []) {
@@ -3645,31 +3787,27 @@ function parseAdCopyAiJson(text) {
   }));
 }
 
-async function callExternalAdCopyAi(brief) {
+async function callExternalAdCopyAi(brief, ctx = null) {
   const { system, user } = buildAdCopyAiPrompts(brief);
+  const adCtx = ctx ? { ...ctx, feature: 'ad-copy' } : { feature: 'ad-copy' };
 
-  if (AD_COPY_AI_PROVIDER === 'anthropic') {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': AD_COPY_AI_API_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: AD_COPY_AI_MODEL || 'claude-sonnet-4-6', max_tokens: 1500, system, messages: [{ role: 'user', content: user }] }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error?.message || `Anthropic API HTTP ${res.status}`);
-    const text = Array.isArray(data.content) ? data.content.map(b => b.text || '').join('') : '';
-    return parseAdCopyAiJson(text);
-  }
+  // 광고주 키가 연결된 광고주면 그 키로 만듭니다(실패해도 회사 키로 대신 부르지 않음).
+  if (adCtx.key) return parseAdCopyAiJson(await callWithAdvertiserKey(adCtx, system, user, { maxTokens: 1500 }));
 
-  if (AD_COPY_AI_PROVIDER === 'openai') {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${AD_COPY_AI_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: AD_COPY_AI_MODEL || 'gpt-4o-mini', messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.8 }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error?.message || `OpenAI API HTTP ${res.status}`);
-    const text = data?.choices?.[0]?.message?.content || '';
-    return parseAdCopyAiJson(text);
+  if (AD_COPY_AI_PROVIDER === 'anthropic' || AD_COPY_AI_PROVIDER === 'openai') {
+    const provider = AD_COPY_AI_PROVIDER;
+    const model = AD_COPY_AI_MODEL || (provider === 'openai' ? 'gpt-4o-mini' : 'claude-sonnet-4-6');
+    let r;
+    try {
+      r = provider === 'openai'
+        ? await openaiChat({ apiKey: AD_COPY_AI_API_KEY, model, system, user, temperature: 0.8, maxTokens: 1500 })
+        : await anthropicMessage({ apiKey: AD_COPY_AI_API_KEY, model, system, user, maxTokens: 1500 });
+    } catch (err) {
+      void recordAiCall(adCtx, { provider, keySource: 'company', model, ok: false, error: err?.message });
+      throw err;
+    }
+    void recordAiCall(adCtx, { provider, keySource: 'company', model: r.model, usage: r.usage, ok: true });
+    return parseAdCopyAiJson(r.text);
   }
 
   if (AD_COPY_AI_PROVIDER === 'custom') {
@@ -8269,6 +8407,99 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       }
     }
 
+    // ── 광고주 AI 키 연결 (설정 > AI 사용량) ─────────────────────────────────
+    // 키는 시험 호출이 통과해야 저장되고, 암호화(SECRET_ENCRYPTION_KEY)해서만 보관합니다. 원문은 절대 돌려주지 않습니다.
+    if (pathname === '/api/ai-keys' || pathname.startsWith('/api/ai-keys/')) {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!pgPool) return sendJson(res, 503, { error: 'DB가 연결되지 않았습니다.' });
+      const tenantId = await getCurrentTenantId();
+      if (!tenantId) return sendJson(res, 500, { error: '테넌트를 확인할 수 없습니다.' });
+
+      if (req.method === 'GET' && pathname === '/api/ai-keys') {
+        const advertisers = (await accessibleAdvertisers(requester, tenantId)).filter(a => canManageAiKey(requester, a.id));
+        const ids = advertisers.map(a => a.id);
+        const rows = ids.length
+          ? (await pgPool.query(`SELECT * FROM advertiser_ai_keys WHERE tenant_id=$1 AND advertiser_id::text = ANY($2::text[])`, [tenantId, ids])).rows
+          : [];
+        const byId = new Map(rows.map(r => [String(r.advertiser_id), r]));
+        return sendJson(res, 200, {
+          encryptionReady: Boolean(ENCRYPTION_KEY),
+          company: { configured: aiInsightsConfigured(), provider: AI_INSIGHTS_PROVIDER === 'openai' ? 'openai' : 'anthropic' },
+          defaultModels: { openai: defaultAiModelFor('openai'), anthropic: defaultAiModelFor('anthropic') },
+          items: advertisers.map(a => ({ advertiserId: a.id, advertiserName: a.name, ...aiKeyView(byId.get(a.id)) })),
+        });
+      }
+
+      const keyMatch = pathname.match(/^\/api\/ai-keys\/([0-9a-fA-F-]{36})(\/check)?$/);
+      if (!keyMatch) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      const advertiserId = keyMatch[1];
+      if (!canManageAiKey(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주의 AI 키를 관리할 권한이 없습니다.' });
+      const adv = await pgPool.query(`SELECT name FROM advertisers WHERE id=$1 AND tenant_id=$2`, [advertiserId, tenantId]);
+      if (!adv.rows.length) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      const advertiserName = adv.rows[0].name;
+
+      if (req.method === 'PUT' && !keyMatch[2]) {
+        if (!ENCRYPTION_KEY) return sendJson(res, 400, { error: '서버에 암호화 키(SECRET_ENCRYPTION_KEY)가 없어 AI 키를 안전하게 저장할 수 없어요. Railway Variables에 먼저 넣어 주세요.' });
+        const body = await readJson(req);
+        const provider = normalizeAiProvider(body.provider);
+        const apiKey = String(body.apiKey ?? '').trim();
+        const formatError = aiKeyFormatError(provider, apiKey);
+        if (formatError) return sendJson(res, 400, { error: formatError });
+        const model = normalizeAiModel(body.model);
+        if (body.model && !model) return sendJson(res, 400, { error: '모델 이름은 영문·숫자·점·하이픈만 쓸 수 있어요. 비우면 기본 모델을 써요.' });
+        try { await testAdvertiserAiKey(provider, apiKey, model); } catch (err) { return sendJson(res, err?.status || 400, { error: err?.message || '키를 확인하지 못했어요.' }); }
+        const encrypted = encryptSecret(apiKey);
+        const r = await pgPool.query(
+          `INSERT INTO advertiser_ai_keys (tenant_id, advertiser_id, provider, key_encrypted, key_hint, model, last_checked_at, last_error, updated_by_name)
+           VALUES ($1,$2,$3,$4,$5,$6,now(),NULL,$7)
+           ON CONFLICT (advertiser_id) DO UPDATE SET provider=EXCLUDED.provider, key_encrypted=EXCLUDED.key_encrypted, key_hint=EXCLUDED.key_hint,
+             model=EXCLUDED.model, last_checked_at=now(), last_error=NULL, updated_by_name=EXCLUDED.updated_by_name, updated_at=now()
+           RETURNING *`,
+          [tenantId, advertiserId, provider, encrypted, aiKeyHint(apiKey), model || null, actorNameOf(requester)],
+        );
+        addLog({ action: 'advertiser_ai_key_connect', advertiserId, advertiserName, provider, keyHint: aiKeyHint(apiKey), model: model || null, actorId: requester.isOwner ? 'owner' : requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, 200, { advertiserId, advertiserName, ...aiKeyView(r.rows[0]) });
+      }
+
+      if (req.method === 'POST' && keyMatch[2]) {
+        let key;
+        try { key = await loadAdvertiserAiKey(tenantId, advertiserId); } catch (err) { return sendJson(res, err?.status || 400, { error: err?.message }); }
+        if (!key) return sendJson(res, 404, { error: '이 광고주에는 연결된 AI 키가 없어요.' });
+        let lastError = null;
+        try { await testAdvertiserAiKey(key.provider, key.apiKey, key.model); } catch (err) { lastError = err?.message || '키를 확인하지 못했어요.'; }
+        const r = await pgPool.query(`UPDATE advertiser_ai_keys SET last_checked_at=now(), last_error=$3 WHERE tenant_id=$1 AND advertiser_id=$2 RETURNING *`, [tenantId, advertiserId, lastError]);
+        return sendJson(res, 200, { advertiserId, advertiserName, ok: !lastError, ...aiKeyView(r.rows[0]) });
+      }
+
+      if (req.method === 'DELETE' && !keyMatch[2]) {
+        const r = await pgPool.query(`DELETE FROM advertiser_ai_keys WHERE tenant_id=$1 AND advertiser_id=$2 RETURNING provider, key_hint`, [tenantId, advertiserId]);
+        if (r.rows.length) addLog({ action: 'advertiser_ai_key_disconnect', advertiserId, advertiserName, provider: r.rows[0].provider, keyHint: r.rows[0].key_hint, actorId: requester.isOwner ? 'owner' : requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, 200, { advertiserId, advertiserName, connected: false });
+      }
+      return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
+
+    // 광고주별 AI 호출 사용량(ai_call_logs). 볼 수 있는 광고주 것만, 전체 담당 직원은 '광고주 지정 없음' 호출도 봅니다.
+    if (req.method === 'GET' && pathname === '/api/ai-usage/by-advertiser') {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!pgPool) return sendJson(res, 503, { error: 'DB가 연결되지 않았습니다.' });
+      const tenantId = await getCurrentTenantId();
+      const days = normalizeUsageDays(new URL(req.url, 'http://x').searchParams.get('days'));
+      const scope = advertiserScopeOf(requester);
+      const params = [tenantId, days];
+      let scopeSql = '';
+      if (Array.isArray(scope)) { params.push(scope); scopeSql = ' AND advertiser_id::text = ANY($3::text[])'; }
+      const r = await pgPool.query(
+        `SELECT advertiser_id, key_source, provider, feature, COUNT(*)::int AS calls, COUNT(*) FILTER (WHERE NOT ok)::int AS failures,
+                COALESCE(SUM(input_tokens),0)::bigint AS input_tokens, COALESCE(SUM(output_tokens),0)::bigint AS output_tokens
+           FROM ai_call_logs WHERE tenant_id=$1 AND created_at >= now() - ($2::int * interval '1 day')${scopeSql}
+          GROUP BY advertiser_id, key_source, provider, feature`, params);
+      const names = Object.fromEntries((await accessibleAdvertisers(requester, tenantId)).map(a => [a.id, a.name]));
+      return sendJson(res, 200, { days, items: summarizeAiCalls(r.rows, names) });
+    }
+
     if (pathname === '/api/usage-events' || pathname === '/api/usage-events/check') {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
@@ -8390,8 +8621,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
 
     // ── AI 심층 분석 (인사이트 > AI 추천) ────────────────────────────────
     if (req.method === 'POST' && pathname === '/api/ai/recommendations') {
-      if (!aiInsightsConfigured()) return sendJson(res, 400, { error: `AI 추천이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const body = await readJson(req);
+      let aiCtx;
+      try { aiCtx = await aiContextFor(req, 'ai-analysis', body); } catch (err) { return sendJson(res, err?.status || 400, { error: err?.message || 'AI 키를 확인하지 못했습니다.' }); }
+      if (!aiReadyFor(aiCtx)) return sendJson(res, 400, { error: `AI 추천이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       // 유형별 분석 기준이 길어져도 추천 목록이 잘리지 않도록 20000자까지 받습니다(프론트가 19000자 안으로 맞춰 보냄).
       const userPrompt = cleanText(body.prompt || '', 20000);
       if (!userPrompt) return sendJson(res, 400, { error: 'prompt가 필요합니다.' });
@@ -8410,7 +8643,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         '{"executiveSummary":"전체 요약(2~3문장)","findings":[{"title":"","description":"","evidenceIds":[],"confidence":"low|medium|high"}],"actions":[{"priority":1,"action":"","reason":"","targetType":""}],"cautions":["..."]}',
       ].join('\n');
       try {
-        const raw = await callAiInsights(systemPrompt, userPrompt);
+        const raw = await callAiInsights(systemPrompt, userPrompt, aiCtx);
         const cleaned = raw.trim().replace(/^```json\s*|```$/g, '');
         let parsed;
         try { parsed = JSON.parse(cleaned); } catch { return sendJson(res, 502, { error: 'AI 응답 형식이 올바르지 않습니다.' }); }
@@ -8422,8 +8655,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
 
     // ── AI 기반 월간 보고서/다음달 제안서 인사이트 (규칙 기반 문구 대신 AI가 작성) ──
     if (req.method === 'POST' && pathname === '/api/ai/report-insights') {
-      if (!aiInsightsConfigured()) return sendJson(res, 400, { error: `AI 추천이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const body = await readJson(req);
+      let aiCtx;
+      try { aiCtx = await aiContextFor(req, 'report-insights', body); } catch (err) { return sendJson(res, err?.status || 400, { error: err?.message || 'AI 키를 확인하지 못했습니다.' }); }
+      if (!aiReadyFor(aiCtx)) return sendJson(res, 400, { error: `AI 추천이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const kind = body.kind === 'proposal' ? 'proposal' : 'report'; // 'report' | 'proposal'
       const advertiserName = cleanText(body.advertiserName || '', 120);
       const current = body.current || {}; const previous = body.previous || {};
@@ -8445,7 +8680,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       ].join('\n');
       const userPrompt = `${kind === 'proposal' ? '다음 달 제안서용 인사이트를' : '월간 보고서용 인사이트를'} 아래 데이터를 근거로 작성하세요.\n\n${dataBlock}`;
       try {
-        const raw = await callAiInsights(systemPrompt, userPrompt);
+        const raw = await callAiInsights(systemPrompt, userPrompt, aiCtx);
         const cleaned = raw.trim().replace(/^```json\s*|```$/g, '').replace(/^```\s*|```$/g, '');
         let parsed;
         try { parsed = JSON.parse(cleaned); } catch { return sendJson(res, 502, { error: 'AI 응답 형식이 올바르지 않습니다.' }); }
@@ -8574,8 +8809,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 200, adCopyAiStatus());
     }
     if (req.method === 'POST' && pathname === '/api/ad-copy/generate') {
-      if (!adCopyAiConfigured()) return sendJson(res, 400, { error: '광고 문구 AI가 아직 연결되지 않았습니다(AD_COPY_AI_PROVIDER 미설정).', configured: false });
       const body = await readJson(req);
+      let aiCtx;
+      try { aiCtx = await aiContextFor(req, 'ad-copy', body); } catch (err) { return sendJson(res, err?.status || 400, { error: err?.message || 'AI 키를 확인하지 못했습니다.' }); }
+      if (!aiCtx.key && !adCopyAiConfigured()) return sendJson(res, 400, { error: '광고 문구 AI가 아직 연결되지 않았습니다(AD_COPY_AI_PROVIDER 미설정).', configured: false });
       const brief = {
         advertiserName: cleanText(body.advertiserName || '', 120), channel: cleanText(body.channel || '', 60), productName: cleanText(body.productName || '', 120),
         objective: cleanText(body.objective || '', 60), targetAudience: cleanText(body.targetAudience || '', 200), keyBenefit: cleanText(body.keyBenefit || '', 300),
@@ -8583,8 +8820,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         variantCount: Math.min(Math.max(Number(body.variantCount) || 3, 1), 10),
       };
       try {
-        const variants = await callExternalAdCopyAi(brief);
-        return sendJson(res, 200, { generator: AD_COPY_AI_PROVIDER, variants });
+        const variants = await callExternalAdCopyAi(brief, aiCtx);
+        return sendJson(res, 200, { generator: aiCtx.key ? aiCtx.key.provider : AD_COPY_AI_PROVIDER, keySource: aiCtx.key ? 'advertiser' : 'company', variants });
       } catch (err) {
         return sendJson(res, 502, { error: err instanceof Error ? err.message : 'AI 광고 문구 생성에 실패했습니다.' });
       }
@@ -8594,15 +8831,17 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     // 예전엔 이 3개 화면이 완전히 수동 편집기였습니다(AI 호출 코드 자체가 없었음).
     // AI_INSIGHTS_PROVIDER/AI_INSIGHTS_API_KEY를 그대로 재사용하므로 별도 키 설정이
     // 필요 없습니다 - 이미 등록하신 ChatGPT 키로 바로 작동합니다.
-    async function callContentAiJson(systemPrompt, userPrompt) {
-      const raw = await callAiInsights(systemPrompt, userPrompt);
+    async function callContentAiJson(systemPrompt, userPrompt, aiCtx) {
+      const raw = await callAiInsights(systemPrompt, userPrompt, aiCtx);
       const cleaned = raw.trim().replace(/^```json\s*|```$/g, '').replace(/^```\s*|```$/g, '');
       return JSON.parse(cleaned);
     }
 
     if (req.method === 'POST' && pathname === '/api/content/ad/generate') {
-      if (!aiInsightsConfigured()) return sendJson(res, 400, { error: `AI 광고 제작이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const body = await readJson(req);
+      let aiCtx;
+      try { aiCtx = await aiContextFor(req, 'content-ad', body); } catch (err) { return sendJson(res, err?.status || 400, { error: err?.message || 'AI 키를 확인하지 못했습니다.' }); }
+      if (!aiReadyFor(aiCtx)) return sendJson(res, 400, { error: `AI 광고 제작이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const brief = {
         advertiserName: cleanText(body.advertiserName || '', 120), channel: cleanText(body.channel || '', 60), objective: cleanText(body.objective || '', 60),
         target: cleanText(body.target || '', 200), keyBenefit: cleanText(body.keyBenefit || '', 300), hookType: cleanText(body.hookType || '', 60),
@@ -8616,7 +8855,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       ].join('\n');
       const userPrompt = `아래 브리프로 광고 후킹 문구와 카피 시안을 작성하세요.\n${JSON.stringify(brief)}`;
       try {
-        const parsed = await callContentAiJson(systemPrompt, userPrompt);
+        const parsed = await callContentAiJson(systemPrompt, userPrompt, aiCtx);
         return sendJson(res, 200, { hooks: parsed.hooks || [], copyVariants: parsed.copyVariants || [] });
       } catch (err) {
         return sendJson(res, 502, { error: err instanceof Error ? err.message : 'AI 광고 제작에 실패했습니다.' });
@@ -8624,8 +8863,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
 
     if (req.method === 'POST' && pathname === '/api/content/video-script/generate') {
-      if (!aiInsightsConfigured()) return sendJson(res, 400, { error: `AI 영상 대본 생성이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const body = await readJson(req);
+      let aiCtx;
+      try { aiCtx = await aiContextFor(req, 'content-video-script', body); } catch (err) { return sendJson(res, err?.status || 400, { error: err?.message || 'AI 키를 확인하지 못했습니다.' }); }
+      if (!aiReadyFor(aiCtx)) return sendJson(res, 400, { error: `AI 영상 대본 생성이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const brief = {
         advertiserName: cleanText(body.advertiserName || '', 120), videoType: cleanText(body.videoType || '', 60), targetSeconds: Number(body.targetSeconds) || 30,
         targetAudience: cleanText(body.targetAudience || '', 200), keyMessage: cleanText(body.keyMessage || '', 300), cta: cleanText(body.cta || '', 60),
@@ -8639,7 +8880,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       ].join('\n');
       const userPrompt = `아래 브리프로 영상 대본 장면을 작성하세요.\n${JSON.stringify(brief)}`;
       try {
-        const parsed = await callContentAiJson(systemPrompt, userPrompt);
+        const parsed = await callContentAiJson(systemPrompt, userPrompt, aiCtx);
         const scenes = Array.isArray(parsed) ? parsed : [];
         return sendJson(res, 200, { scenes });
       } catch (err) {
@@ -8648,8 +8889,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
 
     if (req.method === 'POST' && pathname === '/api/content/document/generate') {
-      if (!aiInsightsConfigured()) return sendJson(res, 400, { error: `AI 문서 생성이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const body = await readJson(req);
+      let aiCtx;
+      try { aiCtx = await aiContextFor(req, 'content-document', body); } catch (err) { return sendJson(res, err?.status || 400, { error: err?.message || 'AI 키를 확인하지 못했습니다.' }); }
+      if (!aiReadyFor(aiCtx)) return sendJson(res, 400, { error: `AI 문서 생성이 아직 연결되지 않았습니다(${AI_INSIGHTS_PROVIDER === 'openai' ? 'AI_INSIGHTS_API_KEY' : 'ANTHROPIC_API_KEY'} 미설정).`, configured: false });
       const brief = {
         advertiserName: cleanText(body.advertiserName || '', 120), documentType: cleanText(body.documentType || '기획서', 60), topic: cleanText(body.topic || '', 300),
       };
@@ -8661,7 +8904,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       ].join('\n');
       const userPrompt = `아래 정보로 "${brief.documentType}" 문서 초안을 작성하세요.\n${JSON.stringify(brief)}`;
       try {
-        const parsed = await callContentAiJson(systemPrompt, userPrompt);
+        const parsed = await callContentAiJson(systemPrompt, userPrompt, aiCtx);
         const blocks = Array.isArray(parsed) ? parsed : [];
         return sendJson(res, 200, { blocks });
       } catch (err) {
@@ -9985,14 +10228,16 @@ async function runAutomationRule(rule, trigger, meta = null) {
 
 /** 광고 문구 자동 생성 - 이미 있는 AI 인프라(callExternalAdCopyAi)를 그대로 재사용합니다. */
 async function runAdCopyAutomationRule(rule) {
-  if (!adCopyAiConfigured()) throw Object.assign(new Error('광고 문구 AI가 아직 연결되지 않았습니다.'), { status: 400 });
+  // 규칙에 광고주가 정해져 있고 그 광고주에 AI 키가 연결돼 있으면 광고주 키로 만듭니다.
+  const key = rule.advertiser_id ? await loadAdvertiserAiKey(rule.tenant_id, rule.advertiser_id) : null;
+  if (!key && !adCopyAiConfigured()) throw Object.assign(new Error('광고 문구 AI가 아직 연결되지 않았습니다.'), { status: 400 });
   const cfg = rule.config || {};
   const advRes = rule.advertiser_id ? await pgPool.query('SELECT name FROM advertisers WHERE id=$1', [rule.advertiser_id]) : { rows: [] };
   const brief = {
     advertiserName: advRes.rows[0]?.name || cfg.advertiserName || '', channel: cfg.channel || '', objective: cfg.objective || '',
     target: cfg.targetAudience || '', keyBenefit: cfg.keyBenefit || '', hookType: cfg.hookType || '',
   };
-  const variants = await callExternalAdCopyAi(brief);
+  const variants = await callExternalAdCopyAi(brief, { tenantId: rule.tenant_id, advertiserId: rule.advertiser_id || null, feature: 'ad-copy', key });
   // 생성된 결과는 규칙 담당자가 확인할 수 있도록 알림으로 남깁니다(광고 제작 화면에
   // 자동으로 새 프로젝트를 만들지는 않습니다 - 사람이 검토 후 반영하는 걸 기본으로 합니다).
   await pgPool.query(
@@ -10804,7 +11049,7 @@ async function generateBacklinkPost(post) {
   const prev = await pgPool.query(`SELECT title FROM backlink_posts WHERE job_id=$1 AND id<>$2 AND title IS NOT NULL ORDER BY created_at`, [job.id, post.id]);
   const channelName = ch ? `${ch.name}${ch.kind === 'manual' && ch.platform ? ` (${MANUAL_PLATFORMS[ch.platform] || ch.platform})` : ' (워드프레스)'}` : '블로그';
   const prompt = buildArticlePrompt({ job, keyword: post.keyword, anchor: post.anchor, angle: post.angle, imageCount: imgs.rows[0].n, channelName, previousTitles: prev.rows.map(r => r.title) });
-  const parsed = await callClaudeJson(BACKLINK_SYSTEM, prompt, BACKLINK_SCHEMA);
+  const parsed = await callClaudeJson(BACKLINK_SYSTEM, prompt, BACKLINK_SCHEMA, { feature: 'backlink' });
   let html = ensureTargetLink(sanitizeArticleHtml(parsed.html), job.target_url, post.anchor);
   if (job.disclosure) html = `${disclosureHtml(job.brand_name)}\n${html}`;
   const title = cleanText(parsed.title || post.keyword, 120);

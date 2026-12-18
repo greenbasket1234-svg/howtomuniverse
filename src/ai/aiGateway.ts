@@ -21,7 +21,8 @@ export async function requestAIDeepDive(context: AIRecommendationContext & { gui
   try {
     const data = await apiFetch<AIAnalysisResult & { error?: string; configured?: boolean }>('/ai/recommendations', {
       method: 'POST',
-      body: JSON.stringify({ prompt }),
+      // 광고주 이름을 함께 보내면, 그 광고주에 AI 키가 연결돼 있을 때 서버가 광고주 키로 분석합니다.
+      body: JSON.stringify({ prompt, advertiserName: baseContext.advertiser && baseContext.advertiser !== '전체' ? baseContext.advertiser : '' }),
     });
     const parsed = parseAIAnalysisResult(JSON.stringify(data));
     if (!parsed) throw new Error('AI 응답 형식이 올바르지 않습니다.');
