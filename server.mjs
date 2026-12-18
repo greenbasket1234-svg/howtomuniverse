@@ -25,7 +25,7 @@ import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRe
 import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
 import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
-import { TODAY_SYNC_MINUTES, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
+import { TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
@@ -5999,6 +5999,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         hoursKst: AUTO_SYNC_HOURS_KST,
         lastRunAt,
         lastResult,
+        // 오늘 숫자 새로고침(8~23시 :20·:50). 마지막 실행 시각은 서버 메모리에만 있어서 재시작 직후에는 null입니다.
+        today: {
+          minutes: TODAY_SYNC_MINUTES,
+          firstHour: TODAY_SYNC_FIRST_HOUR_KST,
+          lastHour: TODAY_SYNC_LAST_HOUR_KST,
+          lastRunAt: todaySyncLastRunAt.get('*') ? new Date(todaySyncLastRunAt.get('*')).toISOString() : null,
+        },
       });
     }
 
@@ -9711,7 +9718,37 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             count('advertiser_ga4_links'),
           ])
         : [null, null, null];
-      return sendJson(res, 200, { serviceAccount: Boolean(googleServiceAccount()), leadSheets, reportSheets, ga4 });
+      // 광고주별 시트·GA4 연결 상태(데이터 자동 수집 화면에서 선택한 광고주 기준으로 보여 줍니다).
+      let advertisers = null;
+      if (pgPool) {
+        try {
+          const r = await pgPool.query(
+            `SELECT a.id AS advertiser_id, a.name AS advertiser_name,
+                    l.c AS lead_count, l.last AS lead_last, l.e AS lead_errors,
+                    rs.spreadsheet_title, rs.last_pushed_at, rs.last_error AS report_error, (rs.id IS NOT NULL) AS has_report,
+                    g.property_id, g.last_synced_at AS ga4_last, g.last_error AS ga4_error
+               FROM advertisers a
+               LEFT JOIN report_sheet_links rs ON rs.advertiser_id = a.id
+               LEFT JOIN advertiser_ga4_links g ON g.advertiser_id = a.id
+               LEFT JOIN LATERAL (
+                 SELECT COUNT(*)::int AS c, MAX(s.last_run_at) AS last,
+                        COUNT(*) FILTER (WHERE s.last_error IS NOT NULL AND s.last_error <> '')::int AS e
+                   FROM meta_lead_sheet_syncs s WHERE s.advertiser_id = a.id AND s.enabled = true
+               ) l ON true
+              WHERE a.tenant_id = $1 ${scoped ? 'AND a.id::text = ANY($2::text[])' : ''}
+                AND (l.c > 0 OR rs.id IS NOT NULL OR g.id IS NOT NULL)
+              ORDER BY a.name`,
+            params
+          );
+          advertisers = r.rows.map(row => ({
+            advertiserId: row.advertiser_id, advertiserName: row.advertiser_name,
+            leadSheets: { count: row.lead_count || 0, lastRunAt: row.lead_last || null, errors: row.lead_errors || 0 },
+            reportSheet: row.has_report ? { title: row.spreadsheet_title || '', lastPushedAt: row.last_pushed_at || null, error: row.report_error || null } : null,
+            ga4: row.property_id ? { propertyId: row.property_id, lastSyncedAt: row.ga4_last || null, error: row.ga4_error || null } : null,
+          }));
+        } catch { advertisers = null; }
+      }
+      return sendJson(res, 200, { serviceAccount: Boolean(googleServiceAccount()), leadSheets, reportSheets, ga4, advertisers });
     }
 
     // ---- 데이터 수집 현황 -----------------------------------------------------------

@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-18-data-auto-collection',
+    date: '2026-12-18',
+    time: '20:59',
+    type: '개선',
+    area: '설정',
+    title: '데이터 자동 수집 화면을 실제 수집 일정에 맞게 정리',
+    details: [
+      '개발 단계 문구(저비용 수집 원칙, Apps Script 연결 필요, 광고 API 미연동)와 브라우저에만 저장되던 수집 설정을 걷어냈어요.',
+      '전체 수집(매일 9시·18시)과 오늘 숫자 새로고침(8~23시 매시 20분·50분), 메타 잠재고객 시트 보내기(매시 10분·40분)를 마지막 실행 결과와 함께 보여 줘요.',
+      '상단에서 고른 광고주 기준으로 매체별 최근 수집 결과와 시트 데일리 보고·GA4 연결 상태를 보여 줘요.',
+      "'+ 수집 설정' 버튼은 '수집 현황·재수집'으로 바꿨어요.",
+    ],
+  },
+  {
     id: '2026-12-18-integration-settings',
     date: '2026-12-18',
     time: '20:49',

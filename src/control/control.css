@@ -32,3 +32,7 @@ a.ctrl-work-integration-row{color:inherit;text-decoration:none;transition:border
 a.ctrl-work-integration-row:hover{border-color:#c7d2fe;background:#fafaff}
 .ctrl-integration-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 @media(max-width:700px){.ctrl-work-integration-row{flex-wrap:wrap;row-gap:8px}.ctrl-work-integration-row>div{flex:1 1 calc(100% - 46px)}.ctrl-work-integration-row>.ctrl-status{margin-left:40px}.ctrl-integration-actions>.btn{flex:1 1 0;justify-content:center}}
+/* 데이터 자동 수집 화면 */
+.data-auto-collection-page .btn{display:inline-flex;align-items:center;gap:6px}
+.data-auto-collection-page .ctrl-work-integration-row>div>span{overflow-wrap:anywhere}
+.data-auto-collection-page .ctrl-panel .ctrl-muted{margin:12px 0 0}
