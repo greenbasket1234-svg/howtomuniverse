@@ -55,3 +55,22 @@ export function guessKpiMode(revenue: number): KpiMode {
 
 export const KPI_MODE_LABEL: Record<KpiMode, string> = { revenue: '매출·ROAS', db: 'DB 수·DB당 단가' };
 export const KPI_SOURCE_LABEL: Record<KpiSource, string> = { kpi: 'KPI 관리 목표', preset: '광고주 운영 유형', auto: '데이터로 자동 판단', manual: '직접 선택' };
+
+/**
+ * 화면에 보이는 광고주들이 모두 DB형인지 판단합니다(대시보드 상단 지표용).
+ * 광고비나 매출이 있는 광고주만 봅니다(데이터 없는 광고주가 섞여 판단을 흐리지 않도록).
+ * 하나도 없으면 광고주가 하나일 때만 그 광고주로 판단합니다.
+ * 모두 DB형이면 {mode:'db'}, 하나라도 매출형이거나 판단할 광고주가 없으면 null(기존 전환·ROAS 화면 유지).
+ */
+export function scopeDbKpi(
+  items: { name: string; spend: number; revenue: number }[],
+  configured: (name: string) => { mode: KpiMode; source: KpiSource } | null = configuredKpiMode,
+): { mode: 'db'; source: KpiSource | 'mixed'; name: string | null } | null {
+  const active = items.filter(i => i.spend > 0 || i.revenue > 0);
+  const scope = active.length ? active : items.length === 1 ? items : [];
+  if (!scope.length) return null;
+  const decided = scope.map(i => configured(i.name) || { mode: guessKpiMode(i.revenue), source: 'auto' as KpiSource });
+  if (!decided.every(d => d.mode === 'db')) return null;
+  const sources = new Set(decided.map(d => d.source));
+  return { mode: 'db', source: sources.size === 1 ? decided[0].source : 'mixed', name: scope.length === 1 ? scope[0].name : null };
+}

@@ -13,6 +13,7 @@ import { getBudgetStatus } from '../types/common';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { useAdvertisers } from '../hooks/useAdvertisers';
+import { scopeDbKpi, KPI_SOURCE_LABEL } from '../utils/kpiMode';
 import { salesChannelOf, salesChannelRuleFor, salesRuleAdvertisersInScope, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
 
 // 매체 계정 연동에서 실제로 동기화된 dailyMetrics를, 이 화면이 원래 쓰던 liveReports와
@@ -264,6 +265,15 @@ export function DashboardOverviewPage(){
   },[selectedReports,dates]);
   const chartDates=useMemo(()=>dates.map(d=>{const [,m,day]=d.split('-');return `${Number(m)}/${Number(day)}`;}),[dates]);
   const cpa=conversions?periodSpend/conversions:null; const roas=computeMetric('roas',total);
+  // KPI가 DB(리드) 수집인 광고주(다방이사 등)만 보고 있으면 상단 '전환·ROAS' 칸 대신 'DB 수·DB 단가'를 보여줍니다.
+  // 판단 순서는 캠페인 관리와 같습니다: KPI 관리 목표 → 광고주 운영 유형 → 매출 유무(이번 달 매출까지 봄).
+  // DB 수는 매체가 보고한 DB 전환(메타 잠재고객·네이버 DB 전환 등, 아래 성과 표의 'DB'와 같은 값)이고, 구매는 넣지 않습니다.
+  const monthRevenueById=useMemo(()=>{const m=new Map<string,number>();for(const r of allMonthRows)m.set(String(r.advertiserId),(m.get(String(r.advertiserId))||0)+(Number(r.revenue)||0));return m;},[allMonthRows]);
+  const dbKpi=useMemo(()=>salesActive?null:scopeDbKpi(brandSummaries.map(b=>({name:b.report.config.brandName,spend:b.total.spend??0,revenue:(b.total.revenue??0)+(monthRevenueById.get(String(b.report.config.brandId))||0)}))),[salesActive,brandSummaries,monthRevenueById]);
+  const dbCount=total.dbCount??0;
+  const dbCpa=dbCount?periodSpend/dbCount:null;
+  const dbRate=total.clicks?dbCount/total.clicks*100:null;
+  const dbKpiNote=dbKpi?(dbKpi.name?`${dbKpi.name}: DB 수·DB 단가 기준 (판단 근거: ${dbKpi.source==='mixed'?'여러 기준':KPI_SOURCE_LABEL[dbKpi.source]}).`:'지금 보이는 광고주가 모두 DB 수집형이라 DB 수·DB 단가 기준으로 보여줍니다.'):'';
 
   // TOP5 매체 순위: ROAS가 있으면 ROAS 기준, 없으면 CPA(낮을수록 좋음) 기준으로 정렬합니다.
   // 효율 순으로 정렬합니다. ROAS(매출 있는 광고주·매체)와 CPA(DB 전환 중심)는 단위가 달라 직접 비교할 수 없으므로,
@@ -330,7 +340,7 @@ export function DashboardOverviewPage(){
   const dashboardInsights=useMemo(()=>{
     const analysis:string[]=[]; const problems:string[]=[]; const actions:string[]=[];
     if(periodSpend<=0){ analysis.push('이 기간에는 집계된 데이터가 없습니다.'); return {analysis,problems,actions}; }
-    analysis.push(`이 기간 총 광고비는 ${money(periodSpend)}, 전환은 ${conversions.toLocaleString()}건, 평균 CPA는 ${cpa!=null?money(cpa):'-'}입니다.`);
+    analysis.push(dbKpi?`이 기간 총 광고비는 ${money(periodSpend)}, DB는 ${dbCount.toLocaleString()}건, DB 단가는 ${dbCpa!=null?money(dbCpa):'-'}입니다.`:`이 기간 총 광고비는 ${money(periodSpend)}, 전환은 ${conversions.toLocaleString()}건, 평균 CPA는 ${cpa!=null?money(cpa):'-'}입니다.`);
     if(rankedPlatforms.length>=2){
       const best=rankedPlatforms[0], worst=rankedPlatforms[rankedPlatforms.length-1];
       analysis.push(`매체 중에서는 ${best.name}의 효율이 가장 좋고, ${worst.name}이 상대적으로 낮습니다.`);
@@ -353,7 +363,7 @@ export function DashboardOverviewPage(){
       if(rankedPlatforms[0]) actions.push(`효율이 가장 좋은 ${rankedPlatforms[0].name} 위주로 예산 증액 테스트를 검토해 볼 수 있습니다.`);
     }
     return {analysis,problems,actions};
-  },[periodSpend,conversions,cpa,rankedPlatforms,platformMap,rankMetric]);
+  },[periodSpend,conversions,cpa,rankedPlatforms,platformMap,rankMetric,dbKpi,dbCount,dbCpa]);
 
   // 기간별 보기: 선택 구간이 14일 이하면 하루씩, 그보다 길면 7일 단위로 묶어서 보여줍니다.
   const periodBuckets=useMemo(()=>{
@@ -413,7 +423,7 @@ export function DashboardOverviewPage(){
   // 주소로 바로 들어온 경우에도 탭이 드릴다운 종류와 맞게 보이도록 맞춥니다.
   useEffect(()=>{if(perfDrill)setModeState(perfDrill.kind==='media'?'media':'account');},[perfDrill?.kind]);
   const open=(title:string,body:React.ReactNode)=>setModal({title,body});
-  const aiText=`선택 기간 광고비는 ${money(periodSpend)}, 전환은 ${conversions.toLocaleString()}건입니다. ${roas!=null?`통합 ROAS는 ${roas.toFixed(0)}%입니다.`:'매출 추적 데이터가 부족합니다.'}`;
+  const aiText=dbKpi?`선택 기간 광고비는 ${money(periodSpend)}, DB는 ${dbCount.toLocaleString()}건, DB 단가는 ${dbCpa!=null?money(dbCpa):'-'}입니다.`:`선택 기간 광고비는 ${money(periodSpend)}, 전환은 ${conversions.toLocaleString()}건입니다. ${roas!=null?`통합 ROAS는 ${roas.toFixed(0)}%입니다.`:'매출 추적 데이터가 부족합니다.'}`;
 
   return <div className="dashboard-v2">
     <header className="dashboard-v2-header">
@@ -435,8 +445,13 @@ export function DashboardOverviewPage(){
     <section className="metric-grid-v2">
       <button className="metric-card-v2" onClick={()=>open('선택 기간 광고비',<p>선택한 광고주와 기간의 모든 매체 광고비 합계입니다.</p>)}><div className="metric-icon spend">₩</div><div><span>{salesActive?`${SALES_CHANNEL_LABEL[salesFilter as SalesChannel]} `:''}선택 기간 광고비</span><strong>{money(periodSpend)}</strong><small>매체 통합 지출</small></div><ArrowUpRight size={16}/></button>
       <button className="metric-card-v2" onClick={()=>open('이번 달 광고비',<p>{filterValue.trim()||selectedId!=='all'?'현재 선택된 광고주 범위의 이번 달 누적 광고비입니다.':'등록된 전체 광고주의 이번 달 누적 광고비입니다.'}</p>)}><div className="metric-icon month">M</div><div><span>이번 달 광고비</span><strong>{money(monthSpend)}</strong><small>월 예산 대비 자동 집계</small></div><ArrowUpRight size={16}/></button>
+      {dbKpi?<>
+      <button className="metric-card-v2" onClick={()=>open('DB 수',<><p>매체에서 잡힌 DB(잠재고객·상담 신청 등) 전환 수입니다. 아래 성과 표의 'DB'와 같은 값이고, 구매 전환은 넣지 않습니다.</p><p>{dbKpiNote} 매출·ROAS로 보고 싶으면 KPI 관리에서 목표를 ROAS로 바꿔 주세요.</p></>)}><div className="metric-icon conversion">✓</div><div><span>DB 수</span><strong>{dbCount.toLocaleString()}건</strong><small>{dbRate!=null?`클릭 대비 ${dbRate.toFixed(2)}%`:'클릭 데이터 대기'}</small></div><ArrowUpRight size={16}/></button>
+      <button className="metric-card-v2" onClick={()=>open('DB 단가',<><p>광고비 ÷ DB 수로 계산합니다. DB 1건을 얻는 데 든 광고비입니다.</p><p>{dbKpiNote}</p></>)}><div className="metric-icon roas">₩</div><div><span>DB 단가</span><strong>{dbCpa!=null?money(dbCpa):'-'}</strong><small>{dbCpa!=null?'DB 1건당 광고비':'DB 데이터 대기'}</small></div><ArrowUpRight size={16}/></button>
+      </>:<>
       <button className="metric-card-v2" onClick={()=>open('전환 성과',<p>DB, 예약, 구매 등 연결된 전환 이벤트를 합산합니다.</p>)}><div className="metric-icon conversion">✓</div><div><span>전환</span><strong>{conversions.toLocaleString()}건</strong><small>{cpa!=null?`평균 CPA ${money(cpa)}`:'CPA 계산 대기'}</small></div><ArrowUpRight size={16}/></button>
       <button className="metric-card-v2" onClick={()=>open('ROAS 성과',<p>전환매출 ÷ 광고비 × 100으로 계산됩니다.</p>)}><div className="metric-icon roas">%</div><div><span>{salesActive?`${SALES_CHANNEL_LABEL[salesFilter as SalesChannel]} `:''}ROAS</span><strong>{roas!=null?`${roas.toFixed(0)}%`:'-'}</strong><small>{revenue?`전환매출 ${money(revenue)}`:'매출 데이터 대기'}</small></div><ArrowUpRight size={16}/></button>
+      </>}
     </section>
 
     <div className="dashboard-primary-grid">
@@ -445,7 +460,7 @@ export function DashboardOverviewPage(){
         <div className="ai-summary-box"><Sparkles size={18}/><div><strong>핵심 진단</strong><p>{aiText}</p></div></div>
         <div className="ai-insight-grid">
           <article><span className="insight-status good">잘되는 점</span><p>전환이 발생한 매체는 CTR과 CPC 흐름이 안정적입니다. 고성과 캠페인의 예산 유지가 적절합니다.</p></article>
-          <article><span className="insight-status warning">점검 필요</span><p>{cpa!=null?`평균 CPA ${money(cpa)}를 기준으로 목표 대비 높은 매체를 점검하세요.`:'전환 추적이 없는 매체는 데이터 연결이 필요합니다.'}</p></article>
+          <article><span className="insight-status warning">점검 필요</span><p>{dbKpi?(dbCpa!=null?`DB 단가 ${money(dbCpa)}를 기준으로 목표보다 높은 매체를 점검하세요.`:'DB 전환 추적이 없는 매체는 데이터 연결이 필요합니다.'):cpa!=null?`평균 CPA ${money(cpa)}를 기준으로 목표 대비 높은 매체를 점검하세요.`:'전환 추적이 없는 매체는 데이터 연결이 필요합니다.'}</p></article>
           <article><span className="insight-status action">추천 조치</span><ol>{dashboardInsights.actions.length?dashboardInsights.actions.slice(0,3).map((a,i)=><li key={i}>{a}</li>):[<li key="a">고성과 매체 예산 10~20% 증액 검토</li>,<li key="b">전환 없는 매체는 3일 관찰 후 감액</li>,<li key="c">CTR 하락 소재는 새 버전으로 교체</li>]}</ol></article>
         </div>
       </section>
