@@ -75,22 +75,6 @@ AD_COPY_AI_MODEL=gpt-4o-mini   (생략 가능)
 
 ---
 
-## 5. (참고용 — 기존 코드에 원래 있던 기능)
-
-### Notion으로 보고서 내보내기
-```
-NOTION_API_TOKEN=발급받은토큰
-NOTION_PARENT_PAGE_ID=보고서를저장할상위페이지ID
-```
-[Notion Integrations](https://www.notion.so/my-integrations)에서 발급, 해당 페이지에 연동 앱을 초대해야 합니다.
-
-### Google Sheets 웹훅 내보내기
-```
-GOOGLE_SHEETS_WEBHOOK_URL=Apps Script 웹앱URL
-```
-
----
-
 ## 네이버 검색광고 API
 
 이건 전역 환경변수가 아니라 **광고주마다** 광고주 정보 화면에서 직접 등록합니다

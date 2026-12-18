@@ -24,7 +24,6 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
-import { DEFAULT_REPORT_INTEGRATION_SETTINGS, loadReportIntegrationSettings, saveReportIntegrationSettings, type ReportIntegrationSettings } from '../data/reportIntegrations';
 import { universePermissionItems } from '../data/universeMenu';
 import { BASE_ADVERTISERS, loadExtraAdvertisers } from '../features/reports/reportCore';
 import { deleteAdvertiserSetting, loadAdvertiserSettings, saveAdvertiserSetting, AD_PLATFORM_OPTIONS, AD_PLACEMENT_OPTIONS, AD_TYPE_OPTIONS, type AdvertiserPreset, type AdvertiserSetting } from '../utils/advertiserSettings';
@@ -40,7 +39,6 @@ type SettingsSectionKey =
   | 'users-permissions'
   | 'notifications'
   | 'data-collection'
-  | 'report-integrations'
   | 'db-integrations'
   | 'proposal-settings'
   | 'backup';
@@ -58,7 +56,6 @@ const sections: SettingsSection[] = [
   { key: 'users-permissions', title: '사용자 권한', description: '관리자, 운영자, 조회 전용 및 한정 전용 역할의 메뉴 권한을 관리합니다.', icon: UserCog },
   { key: 'notifications', title: '알림 설정', description: '수집 실패, 예산 초과, 성과 급락 알림 채널과 수신 대상을 설정합니다.', icon: BellRing },
   { key: 'data-collection', title: '데이터 수집 시간', description: '전일 데이터 수집과 오전 7시 완료 기준, 재수집 정책을 관리합니다.', icon: Clock3 },
-  { key: 'report-integrations', title: '보고서 외부 연동', description: '생성 보고서를 Google Sheets, Notion, Excel, PDF 일일보고로 전송하고 저장합니다.', icon: Database },
   { key: 'db-integrations', title: 'DB·Google Sheets 연동', description: '광고주별 Google Sheets의 DB·유효 DB·계약 집계 데이터를 HOWTOM 유니버스로 가져옵니다.', icon: Database },
   { key: 'proposal-settings', title: '제안 계산 기준', description: '다음달 제안서의 신규 매체 예산 비율, 증액·감액 폭 등 계산 기준값을 조정합니다.', icon: SlidersHorizontal },
   { key: 'backup', title: '데이터 백업·복원', description: '저장된 전체 데이터를 파일로 백업하고, 필요할 때 복원합니다.', icon: Database },
@@ -156,7 +153,7 @@ export function SettingsDetailPage() {
   return (
     <div className="settings-detail-page">
       <div className="settings-detail-topline">
-        <Link to={sectionKey === 'report-integrations' || sectionKey === 'proposal-settings' ? '/settings/control/reports' : '/settings'} className="settings-back"><ChevronLeft size={16}/> 설정으로 돌아가기</Link>
+        <Link to={sectionKey === 'proposal-settings' ? '/settings/control/reports' : '/settings'} className="settings-back"><ChevronLeft size={16}/> 설정으로 돌아가기</Link>
         {saved && <span className="settings-save-toast">설정이 저장되었습니다.</span>}
       </div>
       <div className="settings-detail-header">
@@ -189,7 +186,6 @@ function getSubmenu(key: SettingsSectionKey): string[] {
     'users-permissions': ['사용자 목록', '역할 권한'],
     notifications: ['알림 채널', '알림 조건', '수신 대상'],
     'data-collection': ['수집 시간', '재시도 정책', '완료 기준'],
-    'report-integrations': ['Google Sheets', 'Notion', 'PDF 및 파일'],
     'db-integrations': ['Google Sheets 연결', '동기화 정책', '데이터 기준'],
     'proposal-settings': ['예산 배분 비율', '증액·감액 기준'],
     backup: ['전체 백업', '복원', '저장 공간'],
@@ -220,7 +216,6 @@ function renderSettingsContent(key: SettingsSectionKey) {
   if (key === 'users-permissions') return <PermissionSettings/>;
   if (key === 'notifications') return <NotificationSettings/>;
   if (key === 'data-collection') return <DataCollectionSettings/>;
-  if (key === 'report-integrations') return <ReportIntegrationSettingsPanel/>;
   if (key === 'db-integrations') return <DbIntegrationSettingsPanel/>;
   if (key === 'proposal-settings') return <ProposalCalculationSettingsPanel/>;
   return <BackupRestoreSettings/>;
@@ -410,72 +405,6 @@ function DataCollectionSettings() {
   </>;
 }
 
-
-function ReportIntegrationSettingsPanel() {
-  const [settings, setSettings] = useState<ReportIntegrationSettings>(() => loadReportIntegrationSettings());
-  const [message, setMessage] = useState('');
-  const update = <K extends keyof ReportIntegrationSettings,>(section: K, patch: Partial<ReportIntegrationSettings[K]>) => {
-    setSettings((current) => ({ ...current, [section]: { ...current[section], ...patch } }));
-  };
-  const saveAll = () => {
-    saveReportIntegrationSettings(settings);
-    setMessage('보고서 연동 설정이 저장되었습니다.');
-    window.setTimeout(() => setMessage(''), 2200);
-  };
-  const restore = () => {
-    setSettings(DEFAULT_REPORT_INTEGRATION_SETTINGS);
-    saveReportIntegrationSettings(DEFAULT_REPORT_INTEGRATION_SETTINGS);
-    setMessage('기본 연동 설정으로 복원했습니다.');
-    window.setTimeout(() => setMessage(''), 2200);
-  };
-  const testWebhook = async (kind: 'googleSheets' | 'notion') => {
-    const endpoint = kind === 'googleSheets' ? settings.googleSheets.webhookUrl.trim() : settings.notion.webhookUrl.trim();
-    if (!endpoint) {
-      setMessage(kind === 'googleSheets' ? 'Google Apps Script 웹앱 URL을 입력하세요.' : 'Notion Webhook URL을 입력하거나 서버 환경변수를 설정하세요.');
-      return;
-    }
-    try {
-      const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: 'ad-control-center', test: true, sentAt: new Date().toISOString() }) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      setMessage(`${kind === 'googleSheets' ? 'Google Sheets' : 'Notion'} 테스트 전송에 성공했습니다.`);
-    } catch (error) {
-      setMessage(`테스트 실패: ${error instanceof Error ? error.message : '연결을 확인하세요.'}`);
-    }
-    window.setTimeout(() => setMessage(''), 3200);
-  };
-  return <>
-    {message && <div className="save-toast">{message}</div>}
-    <SectionCard id="setting-0" title="Google Sheets 연동" description="보고서 생성 후 매체별 성과와 선택 지표를 시트 표로 추가합니다.">
-      <label className="setting-toggle-row"><span><strong>Google Sheets 사용</strong><small>생성된 보고서의 Google Sheets 전송 버튼을 활성화합니다.</small></span><button type="button" className={`switch ${settings.googleSheets.enabled?'on':''}`} aria-pressed={settings.googleSheets.enabled} onClick={()=>update('googleSheets',{enabled:!settings.googleSheets.enabled})}><i/></button></label>
-      <div className="settings-form-grid cols-2">
-        <Field label="Apps Script 웹앱 URL" hint="Google Apps Script를 Web App으로 배포한 /exec 주소"><input value={settings.googleSheets.webhookUrl} onChange={(e)=>update('googleSheets',{webhookUrl:e.target.value})} placeholder="https://script.google.com/macros/s/.../exec"/></Field>
-        <Field label="스프레드시트 ID" hint="Apps Script 또는 서버 연동에서 사용할 대상 시트 ID"><input value={settings.googleSheets.spreadsheetId} onChange={(e)=>update('googleSheets',{spreadsheetId:e.target.value})} placeholder="1AbC..."/></Field>
-        <Field label="시트명"><input value={settings.googleSheets.sheetName} onChange={(e)=>update('googleSheets',{sheetName:e.target.value})}/></Field>
-        <Field label="생성 시 자동 전송"><select value={settings.googleSheets.autoSync?'사용':'사용 안 함'} onChange={(e)=>update('googleSheets',{autoSync:e.target.value==='사용'})}><option>사용 안 함</option><option>사용</option></select></Field>
-      </div>
-      <div className="inline-actions"><button className="btn btn-secondary" onClick={()=>testWebhook('googleSheets')}>연동 테스트</button><a className="btn btn-secondary" href="https://script.google.com/" target="_blank" rel="noreferrer">Apps Script 열기</a></div>
-    </SectionCard>
-    <SectionCard id="setting-1" title="Notion 연동" description="일일보고를 Notion 페이지 또는 데이터 소스에 생성합니다.">
-      <label className="setting-toggle-row"><span><strong>Notion 사용</strong><small>토큰은 브라우저에 저장하지 않고 서버 환경변수 또는 안전한 Webhook에서 관리하세요.</small></span><button type="button" className={`switch ${settings.notion.enabled?'on':''}`} aria-pressed={settings.notion.enabled} onClick={()=>update('notion',{enabled:!settings.notion.enabled})}><i/></button></label>
-      <div className="settings-form-grid cols-2">
-        <Field label="Notion Webhook URL" hint="Make, Zapier, n8n 또는 자체 서버 Webhook URL"><input value={settings.notion.webhookUrl} onChange={(e)=>update('notion',{webhookUrl:e.target.value})} placeholder="https://.../notion-report"/></Field>
-        <Field label="데이터 소스 또는 페이지 ID"><input value={settings.notion.dataSourceId} onChange={(e)=>update('notion',{dataSourceId:e.target.value})} placeholder="Notion 대상 ID"/></Field>
-        <Field label="생성 시 자동 전송"><select value={settings.notion.autoSync?'사용':'사용 안 함'} onChange={(e)=>update('notion',{autoSync:e.target.value==='사용'})}><option>사용 안 함</option><option>사용</option></select></Field>
-      </div>
-      <div className="inline-actions"><button className="btn btn-secondary" onClick={()=>testWebhook('notion')}>연동 테스트</button><a className="btn btn-secondary" href="https://www.notion.so/my-integrations" target="_blank" rel="noreferrer">Notion 연동 관리</a></div>
-    </SectionCard>
-    <SectionCard id="setting-2" title="PDF 및 파일 출력" description="Excel, CSV, PDF 일일보고의 기본 출력 방식을 관리합니다.">
-      <div className="settings-form-grid cols-2">
-        <Field label="PDF 방향"><select value={settings.pdf.landscape?'가로':'세로'} onChange={(e)=>update('pdf',{landscape:e.target.value==='가로'})}><option>가로</option><option>세로</option></select></Field>
-        <Field label="파일명 템플릿"><input value={settings.pdf.fileNameTemplate} onChange={(e)=>update('pdf',{fileNameTemplate:e.target.value})}/></Field>
-      </div>
-      <label className="setting-toggle-row"><span><strong>표지 포함</strong></span><button type="button" className={`switch ${settings.pdf.includeCover?'on':''}`} aria-pressed={settings.pdf.includeCover} onClick={()=>update('pdf',{includeCover:!settings.pdf.includeCover})}><i/></button></label>
-      <label className="setting-toggle-row"><span><strong>생성 시 PDF 자동 열기</strong></span><button type="button" className={`switch ${settings.pdf.autoGenerate?'on':''}`} aria-pressed={settings.pdf.autoGenerate} onClick={()=>update('pdf',{autoGenerate:!settings.pdf.autoGenerate})}><i/></button></label>
-      <div className="integration-format-list"><span>Excel(.xlsx)</span><span>CSV(.csv)</span><span>PDF 인쇄</span><span>Google Sheets</span><span>Notion</span></div>
-      <div className="inline-actions"><button className="btn btn-primary" onClick={saveAll}><Save size={14}/> 연동 설정 저장</button><button className="btn btn-secondary" onClick={restore}><RotateCcw size={14}/> 기본값 복원</button></div>
-    </SectionCard>
-  </>;
-}
 
 function ProposalCalculationSettingsPanel() {
   const [settings, setSettings] = useState<ProposalCalculationSettings>(() => loadProposalSettings());

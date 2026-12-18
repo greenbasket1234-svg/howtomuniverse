@@ -4385,62 +4385,6 @@ function readJson(req) {
   });
 }
 
-async function forwardWebhook(url, payload) {
-  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-  const text = await response.text();
-  if (!response.ok) throw new Error(text || `Webhook HTTP ${response.status}`);
-  try { return JSON.parse(text); } catch { return { ok: true, response: text }; }
-}
-
-function notionText(content) {
-  return [{ type: 'text', text: { content: String(content).slice(0, 1900) } }];
-}
-
-function notionParagraph(content) {
-  return { object: 'block', type: 'paragraph', paragraph: { rich_text: notionText(content) } };
-}
-
-function notionHeading(content, level = 2) {
-  const type = `heading_${level}`;
-  return { object: 'block', type, [type]: { rich_text: notionText(content) } };
-}
-
-
-
-async function createNotionPage(payload) {
-  const token = process.env.NOTION_API_TOKEN;
-  const pageId = process.env.NOTION_PARENT_PAGE_ID || payload?.notion?.dataSourceId;
-  if (!token || !pageId) throw new Error('NOTION_API_TOKEN과 NOTION_PARENT_PAGE_ID를 서버 환경변수에 설정하세요.');
-  const report = payload.report;
-  const children = [
-    notionParagraph(`${report.advertiser} · ${report.period} · ${report.createdAt}`),
-    notionHeading('핵심 지표', 2),
-    notionParagraph(`총 광고비: ₩${Math.round(report.summary.spend).toLocaleString()} | 총 DB: ${report.summary.db.toLocaleString()} | 총 매출: ₩${Math.round(report.summary.sales).toLocaleString()} | ROAS: ${Math.round(report.summary.roas)}%`),
-    notionHeading('매체별 성과', 2),
-    ...report.channelRows.map((row) => notionParagraph(`${row.channel} | 노출 ${row.impressions.toLocaleString()} | 클릭 ${row.clicks.toLocaleString()} | 광고비 ₩${row.spend.toLocaleString()} | DB ${row.db} | 매출 ₩${row.sales.toLocaleString()} | ROAS ${Math.round(row.roas)}%`)),
-    notionHeading('주요 인사이트', 2),
-    ...report.insights.map((item) => ({ object: 'block', type: 'bulleted_list_item', bulleted_list_item: { rich_text: notionText(item) } })),
-    notionHeading('다음 액션', 2),
-    ...report.actions.map((item) => ({ object: 'block', type: 'to_do', to_do: { rich_text: notionText(item), checked: false } })),
-  ];
-  const response = await fetch('https://api.notion.com/v1/pages', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Notion-Version': process.env.NOTION_VERSION || '2026-03-11',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      parent: { type: 'page_id', page_id: pageId },
-      properties: { title: { type: 'title', title: notionText(report.title) } },
-      children,
-    }),
-  });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.message || `Notion HTTP ${response.status}`);
-  return { ok: true, id: body.id, url: body.url };
-}
-
 // 90일 초과 등 오래 걸리는 동기화를 백그라운드에서 실행할 때, 진행 중인 작업을 추적합니다.
 // key = `${advertiserId}|${channel}` → { startedAt, days }
 const activeBackgroundSyncs = new Map();
@@ -9842,16 +9786,6 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 200, { rows });
     }
 
-    if (req.method === 'POST' && pathname === '/api/integrations/google-sheets') {
-      const payload = await readJson(req); const url = process.env.GOOGLE_SHEETS_WEBHOOK_URL;
-      if (!url) throw new Error('GOOGLE_SHEETS_WEBHOOK_URL 환경변수를 설정하거나 환경설정에 Apps Script URL을 입력하세요.');
-      const result = await forwardWebhook(url, payload); return sendJson(res, 200, { ok: true, result });
-    }
-    if (req.method === 'POST' && pathname === '/api/integrations/notion') {
-      const payload = await readJson(req);
-      if (process.env.NOTION_WEBHOOK_URL) { const result = await forwardWebhook(process.env.NOTION_WEBHOOK_URL, payload); return sendJson(res, 200, { ok: true, result }); }
-      const result = await createNotionPage(payload); return sendJson(res, 200, result);
-    }
     return sendJson(res, 404, { error: 'API 경로를 찾을 수 없습니다.' });
   } catch (error) {
     return sendJson(res, 500, { error: error instanceof Error ? error.message : '처리에 실패했습니다.' });

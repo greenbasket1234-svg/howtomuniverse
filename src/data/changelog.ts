@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-18-remove-report-integrations',
+    date: '2026-12-18',
+    time: '22:07',
+    type: '변경',
+    area: '설정 · 보고서 관리',
+    title: '작동하지 않던 보고서 외부 연동 화면을 없애고 구글 시트 저장은 시트 데일리 보고로 통일',
+    details: [
+      '설정 > 보고서 외부 연동(Google Sheets·Notion·PDF 및 파일)을 없앴어요. 설정이 브라우저에만 저장되고 대부분 어디서도 쓰이지 않던 화면이에요.',
+      '보고서 관리의 \'구글 시트에 저장\' 버튼은 이제 시트 데일리 보고로 가요. 서버 계정으로 광고주 시트에 미리 보고 보내는 방식이에요.',
+      '메뉴에 없던 예전 보고서 만들기·DB 관리 화면과 임의 숫자로 보고서를 만들던 코드도 함께 지웠어요.',
+      '보고서 관리의 PDF 인쇄·저장은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-18-remove-metric-settings',
     date: '2026-12-18',
     time: '21:25',

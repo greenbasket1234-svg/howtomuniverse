@@ -18,8 +18,6 @@ import { buildDailyTrendData } from '../utils/chartDataTransform';
 import { MonthlyReportBuilder } from '../components/monthlyReport/MonthlyReportBuilder';
 import { evaluateFormula, useReportMetricCatalog } from '../utils/metricCatalog';
 import { MetricCatalogManager } from '../components/reports/MetricCatalogManager';
-import { loadReportIntegrationSettings } from '../data/reportIntegrations';
-import { sendRowToGoogleSheet } from '../utils/googleSheetSync';
 import {
   ALL_REPORT_METRICS,
   BASE_ADVERTISERS,
@@ -896,43 +894,7 @@ export function AdvertiserDailyReportPage() {
     setTab('preview');
   };
 
-  const [sheetSyncStatus, setSheetSyncStatus] = useState('');
   const [chartPlatform, setChartPlatform] = useState('전체');
-  // 지금 화면에 보이는 기간(일별/주별/월별 선택에 따라 다름)의 매체별 데이터를 구글 시트로 전송합니다.
-  // 환경설정 > 보고서 외부 연동에서 등록한 Apps Script 웹앱 URL로 날짜 x 매체 조합마다 한 번씩 보냅니다.
-  const sendToGoogleSheet = async () => {
-    if (currentIsSample) {
-      setSheetSyncStatus('테스트 샘플 데이터는 실제 구글 시트로 전송할 수 없습니다. 실제 보고서를 열어 다시 시도해 주세요.');
-      setTimeout(() => setSheetSyncStatus(''), 4200);
-      return;
-    }
-    const settings = loadReportIntegrationSettings();
-    const url = settings.googleSheets.webhookUrl.trim();
-    if (!url) { setSheetSyncStatus('환경설정 > 보고서 외부 연동에서 Apps Script 웹앱 URL을 먼저 등록해 주세요.'); setTimeout(() => setSheetSyncStatus(''), 3600); return; }
-    const indexes = visibleDayIndexes ?? allMonthDays.map((_, i) => i);
-    const platforms = Array.from(new Set(rows.filter(r => r.platform).map(r => r.platform as string)));
-    const pick = (platform: string, metric: MetricKey) => rows.find(r => r.platform === platform && r.metric === metric && !r.derived);
-    let sent = 0, failed = 0;
-    setSheetSyncStatus('구글 시트로 전송하는 중...');
-    for (const platform of platforms) {
-      const spendRow = pick(platform, 'spend'), impRow = pick(platform, 'impressions'), clickRow = pick(platform, 'clicks'), leadRow = pick(platform, 'leads'), revRow = pick(platform, 'revenue');
-      for (const i of indexes) {
-        const spend = spendRow?.values[i] ?? 0;
-        const revenue = revRow?.values[i] ?? 0;
-        if (spend === 0 && revenue === 0 && (impRow?.values[i] ?? 0) === 0 && (clickRow?.values[i] ?? 0) === 0 && (leadRow?.values[i] ?? 0) === 0) continue; // 데이터 없는 날은 건너뜁니다.
-        const payload = {
-          date: allMonthDays[i]?.iso ?? '', advertiser: advertiserName, platform,
-          spend, impressions: impRow?.values[i] ?? 0, clicks: clickRow?.values[i] ?? 0,
-          db: leadRow?.values[i] ?? 0, contract: 0, revenue,
-          roas: spend > 0 ? Math.round((revenue / spend) * 1000) / 10 : 0,
-        };
-        const result = await sendRowToGoogleSheet(url, payload);
-        if (result.ok) sent += 1; else failed += 1;
-      }
-    }
-    setSheetSyncStatus(failed === 0 ? `${sent}건을 구글 시트에 전송했습니다.` : `${sent}건 전송, ${failed}건 실패했습니다. URL과 배포 상태를 확인해 주세요.`);
-    setTimeout(() => setSheetSyncStatus(''), 4200);
-  };
 
   const saveGenerated = (targetPeriodType: 'daily' | 'weekly' | 'monthly', requestedName: string) => {
     const periodView = resolvePeriodView(targetPeriodType);
@@ -1228,7 +1190,7 @@ export function AdvertiserDailyReportPage() {
             }}><Download size={15}/> PDF 저장</button>
             <button className="btn secondary" onClick={syncApiData} disabled={syncingApi}><RefreshCw size={15} className={syncingApi ? 'is-spinning' : ''}/> API 자동수집</button>
             <button className="btn primary" onClick={() => requestGeneratedSave()}><Save size={15}/> 생성 저장</button>
-            <button className="btn secondary" onClick={sendToGoogleSheet}><Upload size={15}/> 구글 시트에 저장</button>
+            <Link className="btn secondary" to="/sheet-report" title="시트 데일리 보고에서 광고주 시트로 미리 보고 보내요"><Upload size={15}/> 구글 시트에 저장</Link>
           </div>
         }
       />
@@ -1282,7 +1244,6 @@ export function AdvertiserDailyReportPage() {
       )}
 
       {notice && <div className="daily-report-notice"><CheckCircle2 size={16}/>{notice}</div>}
-      {sheetSyncStatus && <div className="daily-report-notice"><Upload size={16}/>{sheetSyncStatus}</div>}
 
       <section className="card daily-report-control-card">
         <div className="daily-report-control-grid">
