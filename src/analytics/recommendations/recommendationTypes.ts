@@ -75,6 +75,8 @@ export type SuggestedAction = {
   to: string;
 };
 
+export type RecommendationItem = { label: string; detail: string };
+
 export type Recommendation = {
   recommendationId: string;
   advertiserName: string;
@@ -100,6 +102,12 @@ export type Recommendation = {
   suggestedActions: SuggestedAction[];
   /** 계산 가능한 경우에만 채움 - 없으면 화면에서 절대 추정치를 만들어내지 않습니다. */
   estimatedImpact?: string;
+  /** 광고주 ID(상단 광고주 선택과 맞추는 데 씁니다). */
+  advertiserId?: string;
+  /** 묶음 추천(광고그룹 단위 키워드·소재, 전환 없는 캠페인 안의 키워드·소재)에 들어간 항목 목록입니다. */
+  items?: RecommendationItem[];
+  /** items 목록 제목(예: "걸린 키워드"). */
+  itemsTitle?: string;
   insufficientData: boolean;
   createdAt: string;
 };

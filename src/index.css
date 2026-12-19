@@ -3288,3 +3288,17 @@ body{font-size:15.5px;line-height:1.55}
   .naver-bid-table tr{position:relative}
   .naver-bid-table td.naver-bid-actions{position:absolute;top:10px;right:12px}
 }
+
+/* AI 추천 점검 후보: 광고주·우선순위별 묶음, 묶음 카드 안 키워드·소재 목록 (2026-12-19) */
+.ai-rec-advertiser{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:0 12px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:8px;font-size:13.5px;white-space:nowrap}
+.ai-rec-advertiser small{color:#64748b;font-size:12px}
+.ai-rec-sections{display:flex;flex-direction:column;gap:22px}
+.ai-rec-section-title{font-size:14.5px;margin:0 0 10px;display:flex;align-items:center;gap:6px}
+.ai-rec-section-title span{font-size:12.5px;font-weight:600;color:var(--text-secondary);background:var(--bg-subtle,#f1f5f9);border-radius:999px;padding:1px 8px}
+.ai-rec-more{margin-top:10px;width:100%;justify-content:center}
+.ai-rec-items{margin:6px 0 10px;padding:8px 10px;border:1px solid var(--border,#e2e8f0);border-radius:8px;background:var(--bg-subtle,#f8fafc)}
+.ai-rec-items-title{font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:4px}
+.ai-rec-items ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.ai-rec-items li{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px}
+.ai-rec-items li span{color:var(--text-secondary);font-size:12.5px}
+.ai-rec-items .btn-link{background:none;border:0;padding:4px 0 0;color:var(--accent,#2563eb);font-size:12.5px;cursor:pointer}

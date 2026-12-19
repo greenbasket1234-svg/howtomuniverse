@@ -11,7 +11,7 @@ import { guessCampaignTypeGroup, resolveCampaignTypeRules } from './campaignType
 export type AIRecommendationContext = {
   advertiser: string;
   period: string;
-  recommendations: Pick<Recommendation, 'title' | 'summary' | 'type' | 'priorityLabel' | 'evidence' | 'confidence' | 'advertiserName' | 'targetLabel' | 'targetType' | 'mediaName' | 'metrics' | 'campaignType' | 'campaignName' | 'adgroupName'>[];
+  recommendations: Pick<Recommendation, 'title' | 'summary' | 'type' | 'priorityLabel' | 'evidence' | 'confidence' | 'advertiserName' | 'targetLabel' | 'targetType' | 'mediaName' | 'metrics' | 'campaignType' | 'campaignName' | 'adgroupName' | 'items' | 'itemsTitle'>[];
 };
 
 export function buildAIRecommendationContext(
@@ -23,10 +23,12 @@ export function buildAIRecommendationContext(
   return {
     advertiser,
     period,
-    recommendations: recommendations.map(({ title, summary, type, priorityLabel, evidence, confidence, advertiserName, targetLabel, targetType, mediaName, campaignType, campaignName, adgroupName, metrics }) => ({
+    recommendations: recommendations.map(({ title, summary, type, priorityLabel, evidence, confidence, advertiserName, targetLabel, targetType, mediaName, campaignType, campaignName, adgroupName, metrics, items, itemsTitle }) => ({
       title, summary, type, priorityLabel, evidence, confidence, advertiserName, targetLabel, targetType, mediaName,
       // campaignType을 포함해야 AI가 트래픽·전환 구분 기준을 올바르게 적용할 수 있습니다.
       campaignType, campaignName, adgroupName, metrics,
+      // 광고그룹 단위로 묶은 키워드·소재 추천은 어떤 항목이 걸렸는지 함께 넘깁니다.
+      ...(items?.length ? { items: items.slice(0, 10), itemsTitle } : {}),
     })),
     guidelines,
   };
@@ -111,7 +113,10 @@ export function buildAIRecommendationPrompt(context: AIRecommendationContext, gu
 
 function formatRecommendation(rec: AIRecommendationContext['recommendations'][number]): string {
   const targetKind = rec.targetType ? TARGET_TYPE_LABEL[rec.targetType] || rec.targetType : '';
-  const target = rec.targetLabel ? `${targetKind ? `${targetKind} "` : ''}${rec.targetLabel}${targetKind ? '"' : ''}` : '';
+  const grouped = !!rec.items?.length && rec.targetType !== 'campaign';
+  const target = grouped
+    ? `${rec.adgroupName ? `광고그룹 "${rec.adgroupName}" ` : ''}${rec.targetLabel}`
+    : rec.targetLabel ? `${targetKind ? `${targetKind} "` : ''}${rec.targetLabel}${targetKind ? '"' : ''}` : '';
   const media = rec.mediaName ? ` (${rec.mediaName})` : '';
   const metricsText = rec.metrics?.length ? rec.metrics.map(m => `${m.label}=${m.detail}`).join(', ') : '';
   const campaignName = rec.campaignName || (rec.targetType === 'campaign' ? rec.targetLabel : '');
@@ -128,5 +133,6 @@ function formatRecommendation(rec: AIRecommendationContext['recommendations'][nu
     `  ${typeParts}`,
     metricsText ? `  지표: ${metricsText}` : '',
     `  근거: ${rec.evidence.join(' / ')}`,
+    rec.items?.length ? `  ${rec.itemsTitle || '포함 항목'}: ${rec.items.map(i => `${i.label}(${i.detail})`).join('; ')}` : '',
   ].filter(Boolean).join('\n');
 }
