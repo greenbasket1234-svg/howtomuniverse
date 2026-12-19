@@ -32,6 +32,7 @@ import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, va
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
+import { canViewLedger, canEditLedger, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
@@ -7682,6 +7683,236 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         await addLog({ action: 'advertiser_contact_deleted', advertiserId: String(existing.rows[0].advertiser_id), contactName: existing.rows[0].name || '', actorId: requester.id, actorName: actorNameOf(requester) });
         return sendJson(res, 200, { ok: true });
       }
+    }
+
+    // ── 광고주 > 광고계정 장부: 네이버웍스 게시판 "광고관리"를 옮긴 장부(유니버스 광고주와 따로) ──
+    // 전체 광고주를 맡은 회사 직원만 봅니다(수수료 정보가 있어 광고주 계정·일부 광고주 담당 팀원은 못 봐요).
+    if (pathname === '/api/ad-ledger' || pathname.startsWith('/api/ad-ledger/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!canViewLedger(requester, hasPermission)) return sendJson(res, 403, { error: '광고계정 장부는 전체 광고주를 맡은 회사 직원만 볼 수 있어요.' });
+      const canEdit = canEditLedger(requester, hasPermission);
+      const tenantId = await getCurrentTenantId();
+      const actor = { actorId: requester.id, actorName: actorNameOf(requester) };
+      const ENTRY_SELECT = `SELECT e.*, p.name AS partner_name, p.kind AS partner_kind, a.name AS linked_advertiser_name
+          FROM ad_ledger_entries e
+          LEFT JOIN ad_ledger_partners p ON p.id = e.partner_id
+          LEFT JOIN advertisers a ON a.id = e.advertiser_id`;
+      const loadEntry = async id => {
+        if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+        const r = await pgPool.query(`${ENTRY_SELECT} WHERE e.id = $1 AND e.tenant_id = $2`, [id, tenantId]);
+        return r.rows[0] ? entryFromRow(r.rows[0]) : null;
+      };
+      const loadPartners = async () => {
+        const r = await pgPool.query(
+          `SELECT p.id, p.name, p.kind, p.note, (SELECT count(*)::int FROM ad_ledger_entries e WHERE e.partner_id = p.id) AS entry_count
+             FROM ad_ledger_partners p WHERE p.tenant_id = $1 ORDER BY p.name`, [tenantId]);
+        return r.rows.map(p => ({ id: String(p.id), name: p.name, kind: p.kind, note: p.note || '', entryCount: p.entry_count }));
+      };
+      // 저장 전 확인: 연결할 유니버스 광고주·영업 경로가 이 회사 것인지
+      const checkRefs = async value => {
+        if (value.advertiserId) {
+          const a = await pgPool.query('SELECT 1 FROM advertisers WHERE id = $1 AND tenant_id = $2', [value.advertiserId, tenantId]);
+          if (!a.rows[0]) return '연결할 유니버스 광고주를 찾을 수 없어요.';
+        }
+        if (value.partnerId) {
+          const p = await pgPool.query('SELECT 1 FROM ad_ledger_partners WHERE id = $1 AND tenant_id = $2', [value.partnerId, tenantId]);
+          if (!p.rows[0]) return '영업 경로를 찾을 수 없어요.';
+        }
+        return '';
+      };
+      const duplicateMessage = '같은 매체에 같은 계정 아이디가 이미 장부에 있어요.';
+      const logLink = async (before, after, entry) => {
+        if ((before || '') === (after || '')) return;
+        if (before) await addLog({ action: 'ad_ledger_unlinked', advertiserId: String(before), media: entry.media, advertiserName: entry.advertiserName, accountNo: entry.accountNo, ...actor });
+        if (after) await addLog({ action: 'ad_ledger_linked', advertiserId: String(after), media: entry.media, advertiserName: entry.advertiserName, accountNo: entry.accountNo, ...actor });
+      };
+
+      if (req.method === 'GET' && pathname === '/api/ad-ledger') {
+        const r = await pgPool.query(`${ENTRY_SELECT} WHERE e.tenant_id = $1 ORDER BY e.registered_on DESC NULLS LAST, e.created_at DESC`, [tenantId]);
+        const adv = await pgPool.query('SELECT id, name FROM advertisers WHERE tenant_id = $1 ORDER BY name', [tenantId]);
+        return sendJson(res, 200, {
+          items: r.rows.map(entryFromRow),
+          partners: await loadPartners(),
+          advertisers: adv.rows.map(a => ({ id: String(a.id), name: a.name })),
+          canEdit,
+        });
+      }
+      if (req.method === 'GET' && pathname === '/api/ad-ledger/history') {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const r = await pgPool.query(
+          `SELECT id, action, data, created_at AS "createdAt" FROM activity_logs
+            WHERE tenant_id = $1 AND action LIKE 'ad_ledger_%' AND action = ANY($2::text[])
+              AND ($3::bigint IS NULL OR id < $3::bigint)
+            ORDER BY id DESC LIMIT $4`,
+          [tenantId, LEDGER_HISTORY_ACTIONS, parseBeforeId(q.get('before')), LEDGER_HISTORY_PAGE_SIZE + 1]);
+        const items = r.rows.slice(0, LEDGER_HISTORY_PAGE_SIZE).map(describeLedgerHistory);
+        return sendJson(res, 200, { items, nextBefore: r.rows.length > LEDGER_HISTORY_PAGE_SIZE ? items[items.length - 1].id : null });
+      }
+      if (req.method === 'POST' && pathname === '/api/ad-ledger/export') {
+        const body = await readJson(req);
+        const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(id => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 20000) : [];
+        const r = ids.length
+          ? await pgPool.query(`${ENTRY_SELECT} WHERE e.tenant_id = $1 AND e.id = ANY($2::uuid[]) ORDER BY e.registered_on DESC NULLS LAST, e.created_at DESC`, [tenantId, ids])
+          : { rows: [] };
+        const table = ledgerExportTable(r.rows.map(entryFromRow));
+        const sheet = XLSX.utils.aoa_to_sheet(table);
+        sheet['!cols'] = table[0].map((h, i) => ({ wch: [8, 24, 22, 14][i] || 14 }));
+        const book = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book, sheet, '광고계정 장부');
+        const out = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+        const fileName = `광고계정장부_${kstToday()}.xlsx`;
+        res.writeHead(200, {
+          ...SECURITY_HEADERS, 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control': 'no-store',
+          'Content-Disposition': `attachment; filename="ad-ledger.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        });
+        res.end(out);
+        return;
+      }
+      if (req.method !== 'GET' && !canEdit) return sendJson(res, 403, { error: '광고계정 장부를 고칠 권한이 없어요(광고주 관리 권한 필요).' });
+
+      // 게시판 제목 붙여넣기: 미리보기(저장 안 함)와 가져오기(같은 글을 서버가 다시 읽어 저장)
+      if (req.method === 'POST' && (pathname === '/api/ad-ledger/import/preview' || pathname === '/api/ad-ledger/import')) {
+        const body = await readJson(req);
+        const text = String(body.text ?? '').slice(0, 300_000);
+        const { rows, skipped } = parseBoardPaste(text);
+        const existing = await pgPool.query(`SELECT lower(media) AS m, account_no FROM ad_ledger_entries WHERE tenant_id = $1 AND account_no IS NOT NULL AND account_no <> ''`, [tenantId]);
+        const seen = new Set(existing.rows.map(x => `${x.m}|${x.account_no}`));
+        // 계정 아이디가 없는 줄은 같은 게시판 제목을 이미 가져왔는지로 거릅니다(같은 글을 두 번 붙여 넣어도 두 번 들어가지 않게).
+        const importedTexts = await pgPool.query(`SELECT source_text FROM ad_ledger_entries WHERE tenant_id = $1 AND source = 'import' AND source_text IS NOT NULL`, [tenantId]);
+        const seenTexts = new Set(importedTexts.rows.map(x => x.source_text));
+        const partnerRows = await pgPool.query('SELECT id, lower(name) AS n FROM ad_ledger_partners WHERE tenant_id = $1', [tenantId]);
+        const partnerIds = new Map(partnerRows.rows.map(p => [p.n, String(p.id)]));
+        const checked = rows.map(row => {
+          const key = `${row.media.toLowerCase()}|${row.accountNo}`;
+          const duplicate = row.accountNo ? seen.has(key) : seenTexts.has(row.sourceText);
+          if (row.accountNo) seen.add(key); else seenTexts.add(row.sourceText);
+          const invalid = !row.media || !row.advertiserName;
+          return { ...row, duplicate, invalid, partnerIsNew: Boolean(row.partnerName) && !partnerIds.has(row.partnerName.toLowerCase()) };
+        });
+        if (pathname === '/api/ad-ledger/import/preview') return sendJson(res, 200, { rows: checked, skipped });
+        const toSave = checked.filter(r => !r.duplicate && !r.invalid);
+        const client = await pgPool.connect();
+        let saved = 0;
+        try {
+          await client.query('BEGIN');
+          for (const name of [...new Set(toSave.map(r => r.partnerName).filter(Boolean))]) {
+            if (partnerIds.has(name.toLowerCase())) continue;
+            const p = await client.query(
+              `INSERT INTO ad_ledger_partners (tenant_id, name, kind) VALUES ($1, $2, 'unknown')
+               ON CONFLICT (tenant_id, lower(name)) DO UPDATE SET name = ad_ledger_partners.name RETURNING id`, [tenantId, name]);
+            partnerIds.set(name.toLowerCase(), String(p.rows[0].id));
+          }
+          for (const r of toSave) {
+            const ins = await client.query(
+              `INSERT INTO ad_ledger_entries (tenant_id, media, advertiser_name, login_id, account_no, tax_invoice, partner_id, commission_mode,
+                 commission_recipient, registered_by, registered_on, source, source_text, created_by)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'import',$12,$13)
+               ON CONFLICT DO NOTHING RETURNING id`,
+              [tenantId, r.media, r.advertiserName, r.loginId || null, r.accountNo || null, r.taxInvoice,
+                r.partnerName ? partnerIds.get(r.partnerName.toLowerCase()) : null, r.commissionMode,
+                r.commissionMode === 'none' ? null : (r.commissionRecipient || null), r.registeredBy || null, r.registeredOn || null,
+                r.sourceText, actor.actorName]);
+            if (ins.rows[0]) saved += 1;
+          }
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw error;
+        } finally {
+          client.release();
+        }
+        const skippedDup = checked.length - saved - checked.filter(r => r.invalid).length;
+        await addLog({ action: 'ad_ledger_imported', count: saved, skipped: skippedDup, ...actor });
+        return sendJson(res, 200, { saved, duplicates: skippedDup, invalid: checked.filter(r => r.invalid).length, unreadLines: skipped.length });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ad-ledger') {
+        const body = await readJson(req);
+        const { value, error } = normalizeEntryInput(body);
+        if (error) return sendJson(res, 400, { error });
+        const refError = await checkRefs(value);
+        if (refError) return sendJson(res, 400, { error: refError });
+        let id;
+        try {
+          const ins = await pgPool.query(
+            `INSERT INTO ad_ledger_entries (tenant_id, media, advertiser_name, login_id, account_no, tax_invoice, partner_id, commission_mode,
+               commission_recipient, status, memo, registered_by, registered_on, advertiser_id, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13::date, (now() AT TIME ZONE 'Asia/Seoul')::date),$14,$15) RETURNING id`,
+            [tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxInvoice, value.partnerId, value.commissionMode,
+              value.commissionRecipient, value.status, value.memo, value.registeredBy || actor.actorName, value.registeredOn, value.advertiserId, actor.actorName]);
+          id = String(ins.rows[0].id);
+        } catch (err) {
+          if (err?.code === '23505') return sendJson(res, 409, { error: duplicateMessage });
+          throw err;
+        }
+        const entry = await loadEntry(id);
+        await addLog({ action: 'ad_ledger_created', entryId: id, media: entry.media, advertiserName: entry.advertiserName, accountNo: entry.accountNo, ...actor });
+        await logLink('', entry.advertiserId, entry);
+        return sendJson(res, 201, entry);
+      }
+
+      const partnerMatch = pathname.match(/^\/api\/ad-ledger\/partners(?:\/([^/]+))?$/);
+      if (partnerMatch) {
+        const partnerId = partnerMatch[1] || '';
+        if (partnerId && !/^[0-9a-f-]{36}$/i.test(partnerId)) return sendJson(res, 404, { error: '영업 경로를 찾을 수 없어요.' });
+        if (req.method === 'DELETE' && partnerId) {
+          const del = await pgPool.query('DELETE FROM ad_ledger_partners WHERE id = $1 AND tenant_id = $2 RETURNING name', [partnerId, tenantId]);
+          if (!del.rows[0]) return sendJson(res, 404, { error: '영업 경로를 찾을 수 없어요.' });
+          await addLog({ action: 'ad_ledger_partner_deleted', partnerName: del.rows[0].name, ...actor });
+          return sendJson(res, 200, { ok: true, partners: await loadPartners() });
+        }
+        if ((req.method === 'POST' && !partnerId) || (req.method === 'PATCH' && partnerId)) {
+          const { value, error } = normalizePartnerInput(await readJson(req));
+          if (error) return sendJson(res, 400, { error });
+          try {
+            const r = partnerId
+              ? await pgPool.query('UPDATE ad_ledger_partners SET name=$3, kind=$4, note=$5, updated_at=now() WHERE id=$1 AND tenant_id=$2 RETURNING id', [partnerId, tenantId, value.name, value.kind, value.note])
+              : await pgPool.query('INSERT INTO ad_ledger_partners (tenant_id, name, kind, note) VALUES ($1,$2,$3,$4) RETURNING id', [tenantId, value.name, value.kind, value.note]);
+            if (!r.rows[0]) return sendJson(res, 404, { error: '영업 경로를 찾을 수 없어요.' });
+          } catch (err) {
+            if (err?.code === '23505') return sendJson(res, 409, { error: '같은 이름의 영업 경로가 이미 있어요.' });
+            throw err;
+          }
+          await addLog({ action: 'ad_ledger_partner_saved', partnerName: value.name, kind: value.kind, ...actor });
+          return sendJson(res, 200, { ok: true, partners: await loadPartners() });
+        }
+        return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+      }
+
+      const entryMatch = pathname.match(/^\/api\/ad-ledger\/([^/]+)$/);
+      if (entryMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+        const before = await loadEntry(entryMatch[1]);
+        if (!before) return sendJson(res, 404, { error: '장부에서 찾을 수 없어요.' });
+        if (req.method === 'DELETE') {
+          await pgPool.query('DELETE FROM ad_ledger_entries WHERE id = $1 AND tenant_id = $2', [before.id, tenantId]);
+          await addLog({ action: 'ad_ledger_deleted', entryId: before.id, media: before.media, advertiserName: before.advertiserName, accountNo: before.accountNo, ...actor });
+          await logLink(before.advertiserId, '', before);
+          return sendJson(res, 200, { ok: true });
+        }
+        const { value, error } = normalizeEntryInput(await readJson(req));
+        if (error) return sendJson(res, 400, { error });
+        const refError = await checkRefs(value);
+        if (refError) return sendJson(res, 400, { error: refError });
+        try {
+          await pgPool.query(
+            `UPDATE ad_ledger_entries SET media=$3, advertiser_name=$4, login_id=$5, account_no=$6, tax_invoice=$7, partner_id=$8, commission_mode=$9,
+               commission_recipient=$10, status=$11, memo=$12, registered_by=$13, registered_on=COALESCE($14::date, registered_on), advertiser_id=$15, updated_at=now()
+             WHERE id=$1 AND tenant_id=$2`,
+            [before.id, tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxInvoice, value.partnerId, value.commissionMode,
+              value.commissionRecipient, value.status, value.memo, value.registeredBy, value.registeredOn, value.advertiserId]);
+        } catch (err) {
+          if (err?.code === '23505') return sendJson(res, 409, { error: duplicateMessage });
+          throw err;
+        }
+        const entry = await loadEntry(before.id);
+        const changes = changedFields(before, entry);
+        if (changes.length) await addLog({ action: 'ad_ledger_updated', entryId: before.id, media: entry.media, advertiserName: entry.advertiserName, accountNo: entry.accountNo, changes, ...actor });
+        await logLink(before.advertiserId, entry.advertiserId, entry);
+        return sendJson(res, 200, entry);
+      }
+      return sendJson(res, 404, { error: '없는 요청입니다.' });
     }
 
     if (pathname.startsWith('/api/advertiser-accounts')) {

@@ -1225,3 +1225,44 @@ CREATE TABLE IF NOT EXISTS ai_call_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_call_logs_tenant ON ai_call_logs(tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ai_call_logs_advertiser ON ai_call_logs(advertiser_id, created_at DESC);
+
+-- ============================================================
+-- 광고주 > 광고계정 장부 (네이버웍스 게시판 "광고관리"를 옮김)
+-- 유니버스 광고주(advertisers)와 따로 관리합니다. 한 줄 = 광고계정 하나.
+-- 필요할 때만 advertiser_id로 유니버스 광고주와 연결합니다. (lib/adLedger.mjs)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ad_ledger_partners (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'unknown',
+  note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_ledger_partners_name ON ad_ledger_partners (tenant_id, lower(name));
+CREATE TABLE IF NOT EXISTS ad_ledger_entries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  media TEXT NOT NULL,
+  advertiser_name TEXT NOT NULL,
+  login_id TEXT,
+  account_no TEXT,
+  tax_invoice BOOLEAN NOT NULL DEFAULT false,
+  partner_id UUID REFERENCES ad_ledger_partners(id) ON DELETE SET NULL,
+  commission_mode TEXT NOT NULL DEFAULT 'none',
+  commission_recipient TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  memo TEXT,
+  registered_by TEXT,
+  registered_on DATE,
+  advertiser_id UUID REFERENCES advertisers(id) ON DELETE SET NULL,
+  source TEXT NOT NULL DEFAULT 'manual',
+  source_text TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ad_ledger_entries_tenant ON ad_ledger_entries (tenant_id, registered_on DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_ledger_media_account ON ad_ledger_entries (tenant_id, lower(media), account_no) WHERE account_no IS NOT NULL AND account_no <> '';
+CREATE INDEX IF NOT EXISTS idx_activity_logs_ad_ledger ON activity_logs (tenant_id, id DESC) WHERE action LIKE 'ad_ledger_%';

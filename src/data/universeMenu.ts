@@ -197,6 +197,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'advertiser-owner', label: '담당자', path: '/advertisers/contacts' },
         { key: 'admin-advertisers', label: '광고주 계정 관리', path: '/admin/advertisers' },
       ] },
+      { key: 'ad-ledger', label: '광고계정 장부', path: '/advertisers/ledger', icon: 'ad-accounts' },
       { key: 'advertiser-subscription', label: '계약·구독', path: '/advertisers/subscription', icon: 'settlement' },
       { key: 'advertiser-approval', label: '승인·공유 자료', path: '/advertisers/approvals', icon: 'approval', tabs: [
         { key: 'advertiser-approval', label: '승인 요청', path: '/advertisers/approvals' },

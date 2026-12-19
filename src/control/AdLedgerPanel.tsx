@@ -1,0 +1,350 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { ClipboardPaste, FileSpreadsheet, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { PageHeader } from '../components/PageHeader';
+import { ModalPortal } from '../components/ModalPortal';
+import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
+import {
+  adLedgerApi, COMMISSION_LABEL, emptyLedgerFilters, emptyLedgerInput, filterLedgerEntries, groupLedgerEntries, PARTNER_KIND_LABEL, STATUS_LABEL,
+  type LedgerData, type LedgerEntry, type LedgerEntryInput, type LedgerFilters, type LedgerHistoryItem, type LedgerPartner,
+  type LedgerPartnerKind, type LedgerPreviewRow,
+} from './adLedgerApi';
+
+const MEDIA_SUGGESTIONS = ['네이버', 'GFA', 'advoost', '구글', 'Meta', '카카오', '당근', '틱톡'];
+const KINDS: LedgerPartnerKind[] = ['agency', 'internal', 'freelancer', 'unknown'];
+const NEW_PARTNER = '__new';
+
+function errorText(error: unknown, fallback: string) {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+function when(value: string | null) {
+  if (!value) return '-';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '-' : d.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+function commissionText(e: Pick<LedgerEntry, 'commissionMode' | 'commissionRecipient'>) {
+  if (e.commissionMode === 'none') return '없음';
+  return `${e.commissionRecipient || '받는 사람 미정'} · ${COMMISSION_LABEL[e.commissionMode]}`;
+}
+
+type Tab = 'entries' | 'partners' | 'history';
+
+/** 광고주 > 광고계정 장부: 네이버웍스 게시판 "광고관리"를 옮긴 장부. 유니버스 광고주와 따로 관리합니다. */
+export function AdLedgerPanel() {
+  const [tab, setTab] = useState<Tab>('entries');
+  const [data, setData] = useState<LedgerData | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [filters, setFilters] = useState<LedgerFilters>(emptyLedgerFilters);
+  const [grouped, setGrouped] = useState(true);
+  const [editing, setEditing] = useState<{ id: string; input: LedgerEntryInput } | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [exporting, setExporting] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoadError('');
+    try { setData(await adLedgerApi.list()); }
+    catch (error) { setLoadError(errorText(error, '장부를 불러오지 못했어요.')); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const items = data?.items ?? [];
+  const partners = data?.partners ?? [];
+  const canEdit = Boolean(data?.canEdit);
+  const shown = useMemo(() => filterLedgerEntries(items, filters), [items, filters]);
+  const mediaOptions = useMemo(() => [...new Set(items.map(e => e.media))].sort(), [items]);
+  const recipients = useMemo(() => [...new Set(items.map(e => e.commissionRecipient).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [items]);
+  const groups = useMemo(() => groupLedgerEntries(shown), [shown]);
+  const filtered = Object.values(filters).some(Boolean);
+  const setF = (patch: Partial<LedgerFilters>) => setFilters(prev => ({ ...prev, ...patch }));
+
+  const startEdit = (e: LedgerEntry) => setEditing({ id: e.id, input: {
+    media: e.media, advertiserName: e.advertiserName, loginId: e.loginId, accountNo: e.accountNo, taxInvoice: e.taxInvoice, partnerId: e.partnerId,
+    commissionMode: e.commissionMode, commissionRecipient: e.commissionRecipient, status: e.status, memo: e.memo, registeredBy: e.registeredBy,
+    registeredOn: e.registeredOn, advertiserId: e.advertiserId,
+  } });
+  const remove = async (e: LedgerEntry) => {
+    if (!window.confirm(`${e.media} · ${e.advertiserName}${e.accountNo ? ` (${e.accountNo})` : ''}을(를) 장부에서 지울까요?\n지우면 되돌릴 수 없어요. 기록을 남기려면 상태를 '중지'로 바꿔 주세요.`)) return;
+    try { await adLedgerApi.remove(e.id); setNotice('장부에서 지웠어요.'); await load(); }
+    catch (error) { setNotice(''); window.alert(errorText(error, '지우지 못했어요.')); }
+  };
+  const exportShown = async () => {
+    setExporting(true);
+    try { await adLedgerApi.exportXlsx(shown.map(e => e.id)); }
+    catch (error) { window.alert(errorText(error, '내려받지 못했어요.')); }
+    finally { setExporting(false); }
+  };
+
+  const row = (e: LedgerEntry, inGroup: boolean) => <tr key={e.id} className={e.status === 'stopped' ? 'ad-ledger-stopped' : undefined}>
+    <td>{inGroup ? e.advertiserName : <b>{e.advertiserName}</b>}{e.loginId && e.loginId !== e.advertiserName && <span className="ctrl-cell-sub">{e.loginId}</span>}</td>
+    <td><b>{e.media}</b></td>
+    <td>{e.accountNo || <span className="ctrl-muted">-</span>}</td>
+    <td>{e.taxInvoice ? <ControlStatus tone="info">받음</ControlStatus> : <span className="ctrl-muted">안 받음</span>}</td>
+    <td>{e.partnerName || <span className="ctrl-muted">-</span>}{e.partnerName && <span className="ctrl-cell-sub">{PARTNER_KIND_LABEL[e.partnerKind || 'unknown']}</span>}</td>
+    <td>{commissionText(e)}</td>
+    <td>{e.status === 'active' ? <ControlStatus tone="success">운영 중</ControlStatus> : <ControlStatus tone="neutral">중지</ControlStatus>}</td>
+    <td>{e.registeredOn || '-'}{e.registeredBy && <span className="ctrl-cell-sub">{e.registeredBy}</span>}</td>
+    <td>{e.advertiserLinkedName ? <ControlStatus tone="info">{e.advertiserLinkedName}</ControlStatus> : <span className="ctrl-muted">-</span>}</td>
+    <td>{e.memo ? <span className="ad-ledger-memo" title={e.memo}>{e.memo}</span> : ''}</td>
+    {canEdit && <td><div className="ctrl-row-actions">
+      <button type="button" className="icon-btn" aria-label={`${e.advertiserName} 고치기`} onClick={() => startEdit(e)}><Pencil size={15}/></button>
+      <button type="button" className="icon-btn danger" aria-label={`${e.advertiserName} 지우기`} onClick={() => void remove(e)}><Trash2 size={15}/></button>
+    </div></td>}
+  </tr>;
+  const colCount = canEdit ? 11 : 10;
+
+  return <div className="ctrl-page ad-ledger" data-no-action-modal>
+    <PageHeader title="광고계정 장부" description="네이버웍스 게시판에 올리던 광고계정 등록을 여기서 관리해요. 유니버스에 등록한 광고주와는 따로예요. 유니버스를 쓰는 광고주만 연결해 두면 돼요."/>
+    <div className="ctrl-chip-row" role="tablist" aria-label="장부 화면">
+      {([['entries', `장부 ${items.length}건`], ['partners', `영업 경로 ${partners.length}곳`], ['history', '변경 기록']] as Array<[Tab, string]>).map(([key, label]) =>
+        <button type="button" role="tab" aria-selected={tab === key} key={key} className={`ctrl-chip${tab === key ? ' active' : ''}`} onClick={() => setTab(key)}>{label}</button>)}
+    </div>
+    {loadError && <div className="ctrl-form-error">{loadError}</div>}
+    {notice && <div className="ctrl-notice">{notice}</div>}
+
+    {tab === 'entries' && <ControlPanel
+      title="광고계정"
+      description="한 줄이 광고계정 하나예요. 같은 계정 아이디는 매체가 달라도 한 광고주로 묶어 보여요."
+      actions={<>
+        <button type="button" className="btn secondary" disabled={exporting || !shown.length} onClick={() => void exportShown()}><FileSpreadsheet size={15}/> {exporting ? '만드는 중…' : `엑셀 (${shown.length}건)`}</button>
+        {canEdit && <button type="button" className="btn secondary" onClick={() => setImportOpen(true)}><ClipboardPaste size={15}/> 게시판에서 가져오기</button>}
+        {canEdit && <button type="button" className="btn primary" onClick={() => setEditing({ id: '', input: emptyLedgerInput() })}><Plus size={15}/> 계정 추가</button>}
+      </>}>
+      <div className="ad-ledger-filters">
+        <input value={filters.query} onChange={e => setF({ query: e.target.value })} placeholder="광고주·아이디·메모 검색" aria-label="검색"/>
+        <select value={filters.media} onChange={e => setF({ media: e.target.value })} aria-label="매체"><option value="">매체 전체</option>{mediaOptions.map(m => <option key={m}>{m}</option>)}</select>
+        <select value={filters.partnerId} onChange={e => setF({ partnerId: e.target.value })} aria-label="영업 경로"><option value="">영업 경로 전체</option><option value="__none">영업 경로 없음</option>{partners.map(p => <option key={p.id} value={p.id}>{p.name} ({PARTNER_KIND_LABEL[p.kind]})</option>)}</select>
+        <select value={filters.tax} onChange={e => setF({ tax: e.target.value as LedgerFilters['tax'] })} aria-label="세금계산서"><option value="">세금계산서 전체</option><option value="yes">받음</option><option value="no">안 받음</option></select>
+        <select value={filters.commission} onChange={e => setF({ commission: e.target.value as LedgerFilters['commission'] })} aria-label="수수료"><option value="">수수료 전체</option><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option></select>
+        <select value={filters.recipient} onChange={e => setF({ recipient: e.target.value })} aria-label="수수료 받는 사람"><option value="">받는 사람 전체</option>{recipients.map(r => <option key={r}>{r}</option>)}</select>
+        <select value={filters.status} onChange={e => setF({ status: e.target.value as LedgerFilters['status'] })} aria-label="상태"><option value="">상태 전체</option><option value="active">운영 중</option><option value="stopped">중지</option></select>
+        <label className="ad-ledger-toggle"><input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)}/> 광고주별로 묶기</label>
+        {filtered && <button type="button" className="btn secondary mini" onClick={() => setFilters(emptyLedgerFilters)}><X size={13}/> 필터 지우기</button>}
+      </div>
+      {!data && !loadError && <ControlEmpty>불러오는 중...</ControlEmpty>}
+      {data && !items.length && <ControlEmpty>아직 장부가 비어 있어요. {canEdit ? '"게시판에서 가져오기"로 네이버웍스 게시판 제목을 붙여 넣으면 한 번에 옮길 수 있어요.' : ''}</ControlEmpty>}
+      {data && items.length > 0 && !shown.length && <ControlEmpty>조건에 맞는 계정이 없어요.</ControlEmpty>}
+      {shown.length > 0 && <div className="ctrl-table-wrap" data-no-universal-filter>
+        <table className="ctrl-table wide ad-ledger-table">
+          <thead><tr><th>광고주</th><th>매체</th><th>계정 아이디</th><th>세금계산서</th><th>영업 경로</th><th>수수료</th><th>상태</th><th>등록</th><th>유니버스</th><th>메모</th>{canEdit && <th>관리</th>}</tr></thead>
+          <tbody>
+            {grouped
+              ? groups.map(g => [
+                g.entries.length > 1 && <tr key={`${g.key}-head`} className="ad-ledger-group"><td colSpan={colCount}><b>{g.title}</b>{g.accountNo && <span> · {g.accountNo}</span>}<span className="ctrl-muted"> · 매체 {g.entries.length}개 ({g.entries.map(e => e.media).join(', ')})</span></td></tr>,
+                ...g.entries.map(e => row(e, g.entries.length > 1)),
+              ])
+              : shown.map(e => row(e, false))}
+          </tbody>
+        </table>
+      </div>}
+    </ControlPanel>}
+
+    {tab === 'partners' && <PartnersPanel partners={partners} canEdit={canEdit} onChanged={next => setData(d => (d ? { ...d, partners: next } : d))} onEntriesStale={load}/>}
+    {tab === 'history' && <HistoryPanel/>}
+
+    {editing && data && <EntryModal
+      initial={editing.input}
+      isNew={!editing.id}
+      partners={partners}
+      advertisers={data.advertisers}
+      onClose={() => setEditing(null)}
+      onSave={async (input, newPartner) => {
+        let next = input;
+        if (newPartner) {
+          const r = await adLedgerApi.savePartner(newPartner);
+          const created = r.partners.find(p => p.name.toLowerCase() === newPartner.name.trim().toLowerCase());
+          next = { ...input, partnerId: created?.id || '' };
+        }
+        if (editing.id) await adLedgerApi.update(editing.id, next);
+        else await adLedgerApi.create(next);
+        setEditing(null);
+        setNotice(editing.id ? '장부를 고쳤어요.' : '장부에 추가했어요.');
+        await load();
+      }}/>}
+    {importOpen && <ImportModal onClose={() => setImportOpen(false)} onDone={async message => { setImportOpen(false); setNotice(message); await load(); }}/>}
+  </div>;
+}
+
+function EntryModal({ initial, isNew, partners, advertisers, onClose, onSave }: {
+  initial: LedgerEntryInput;
+  isNew: boolean;
+  partners: LedgerPartner[];
+  advertisers: Array<{ id: string; name: string }>;
+  onClose: () => void;
+  onSave: (input: LedgerEntryInput, newPartner: { name: string; kind: LedgerPartnerKind } | null) => Promise<void>;
+}) {
+  const [v, setV] = useState<LedgerEntryInput>(initial);
+  const [partnerChoice, setPartnerChoice] = useState(initial.partnerId);
+  const [newPartner, setNewPartner] = useState<{ name: string; kind: LedgerPartnerKind }>({ name: '', kind: 'agency' });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const set = (patch: Partial<LedgerEntryInput>) => setV(prev => ({ ...prev, ...patch }));
+
+  const submit = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!v.media.trim()) { setError('매체를 입력해 주세요.'); return; }
+    if (!v.advertiserName.trim()) { setError('광고주 이름을 입력해 주세요.'); return; }
+    const adding = partnerChoice === NEW_PARTNER;
+    if (adding && !newPartner.name.trim()) { setError('새 영업 경로 이름을 입력해 주세요.'); return; }
+    setError(''); setSaving(true);
+    try { await onSave({ ...v, partnerId: adding ? '' : partnerChoice }, adding ? newPartner : null); }
+    catch (err) { setError(errorText(err, '저장하지 못했어요.')); }
+    finally { setSaving(false); }
+  };
+
+  return <ModalPortal onClose={onClose} wide>
+    <form onSubmit={submit} className="ad-ledger-modal" data-no-action-modal>
+      <div className="modal-head"><div><h3>{isNew ? '광고계정 추가' : '광고계정 고치기'}</h3><p>네이버웍스 게시판 한 줄과 같은 내용이에요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
+      {error && <div className="ctrl-form-error">{error}</div>}
+      <div className="ctrl-form-grid">
+        <label>매체<input list="ad-ledger-media" value={v.media} onChange={e => set({ media: e.target.value })} placeholder="예: 네이버, GFA, advoost" required/></label>
+        <datalist id="ad-ledger-media">{MEDIA_SUGGESTIONS.map(m => <option key={m} value={m}/>)}</datalist>
+        <label>광고주 이름<input value={v.advertiserName} onChange={e => set({ advertiserName: e.target.value })} placeholder="회사명이나 로그인 ID" required/></label>
+        <label>로그인 ID (선택)<input value={v.loginId} onChange={e => set({ loginId: e.target.value })} placeholder="예: barewall"/></label>
+        <label>광고주 계정 아이디<input value={v.accountNo} onChange={e => set({ accountNo: e.target.value })} placeholder="예: 1933239"/></label>
+        <label className="ad-ledger-check"><input type="checkbox" checked={v.taxInvoice} onChange={e => set({ taxInvoice: e.target.checked })}/> 세금계산서 받음</label>
+        <label>상태<select value={v.status} onChange={e => set({ status: e.target.value as LedgerEntryInput['status'] })}><option value="active">{STATUS_LABEL.active}</option><option value="stopped">{STATUS_LABEL.stopped}</option></select></label>
+        <label>영업 경로<select value={partnerChoice} onChange={e => setPartnerChoice(e.target.value)}>
+          <option value="">없음</option>
+          {partners.map(p => <option key={p.id} value={p.id}>{p.name} ({PARTNER_KIND_LABEL[p.kind]})</option>)}
+          <option value={NEW_PARTNER}>+ 새로 추가</option>
+        </select></label>
+        {partnerChoice === NEW_PARTNER
+          ? <div className="ad-ledger-new-partner">
+            <label>새 영업 경로 이름<input value={newPartner.name} onChange={e => setNewPartner(p => ({ ...p, name: e.target.value }))} placeholder="예: 아토모스"/></label>
+            <label>구분<select value={newPartner.kind} onChange={e => setNewPartner(p => ({ ...p, kind: e.target.value as LedgerPartnerKind }))}>{KINDS.map(k => <option key={k} value={k}>{PARTNER_KIND_LABEL[k]}</option>)}</select></label>
+          </div>
+          : <span/>}
+        <label>수수료<select value={v.commissionMode} onChange={e => set({ commissionMode: e.target.value as LedgerEntryInput['commissionMode'] })}><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option></select></label>
+        <label>수수료 받는 사람<input value={v.commissionRecipient} disabled={v.commissionMode === 'none'} onChange={e => set({ commissionRecipient: e.target.value })} placeholder="예: 이선훈"/></label>
+        <label>등록한 사람<input value={v.registeredBy} onChange={e => set({ registeredBy: e.target.value })} placeholder={isNew ? '비우면 내 이름' : ''}/></label>
+        <label>등록일<input type="date" value={v.registeredOn} onChange={e => set({ registeredOn: e.target.value })}/></label>
+        <label>유니버스 광고주 연결<select value={v.advertiserId} onChange={e => set({ advertiserId: e.target.value })}><option value="">연결 안 함</option>{advertisers.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        <label className="ad-ledger-wide">메모<textarea rows={2} value={v.memo} onChange={e => set({ memo: e.target.value })}/></label>
+      </div>
+      <div className="modal-actions"><button type="button" className="btn secondary" onClick={onClose}>취소</button><button type="submit" className="btn primary" disabled={saving}>{saving ? '저장 중…' : '저장'}</button></div>
+    </form>
+  </ModalPortal>;
+}
+
+function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => Promise<void> }) {
+  const [text, setText] = useState('');
+  const [preview, setPreview] = useState<{ rows: LedgerPreviewRow[]; skipped: string[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const ready = preview?.rows.filter(r => !r.duplicate && !r.invalid) ?? [];
+
+  const runPreview = async () => {
+    setBusy(true); setError('');
+    try { setPreview(await adLedgerApi.preview(text)); }
+    catch (err) { setError(errorText(err, '미리보기를 만들지 못했어요.')); }
+    finally { setBusy(false); }
+  };
+  const runImport = async () => {
+    setBusy(true); setError('');
+    try {
+      const r = await adLedgerApi.importText(text);
+      const extra = [r.duplicates ? `이미 있는 ${r.duplicates}건은 건너뛰었어요.` : '', r.invalid ? `칸이 빠진 ${r.invalid}건은 넣지 않았어요.` : ''].filter(Boolean).join(' ');
+      await onDone(`게시판에서 ${r.saved}건을 장부에 넣었어요.${extra ? ` ${extra}` : ''}`);
+    } catch (err) { setError(errorText(err, '가져오지 못했어요.')); setBusy(false); }
+  };
+
+  return <ModalPortal onClose={onClose} wide>
+    <div data-no-action-modal>
+      <div className="modal-head"><div><h3>게시판에서 가져오기</h3><p>네이버웍스 "광고관리" 게시판 제목을 줄마다 붙여 넣어 주세요. 올린 사람·날짜 줄이 같이 붙어도 괜찮아요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
+      {error && <div className="ctrl-form-error">{error}</div>}
+      <textarea className="ad-ledger-paste" rows={7} value={text} onChange={e => { setText(e.target.value); setPreview(null); }}
+        placeholder={'네이버 / 주식회사 수림굴비 / 1933239 / yes / 아토모스 / 이선훈 수수료지급\n이선훈 · 2026. 12. 18 · 읽음 2\nGFA / (주)아트뮤코리아 / barewall (208737) / 1809312 / yes / 이상근 / 이주연 개인지급'}/>
+      {preview && <>
+        <p className="ctrl-muted">새로 넣을 계정 {ready.length}건 · 이미 있음 {preview.rows.filter(r => r.duplicate).length}건 · 칸이 빠짐 {preview.rows.filter(r => r.invalid).length}건{preview.skipped.length ? ` · 읽지 못한 줄 ${preview.skipped.length}개` : ''}</p>
+        <div className="ctrl-table-wrap ad-ledger-preview" data-no-universal-filter>
+          <table className="ctrl-table wide">
+            <thead><tr><th>결과</th><th>매체</th><th>광고주</th><th>계정 아이디</th><th>세금계산서</th><th>영업 경로</th><th>수수료</th><th>등록</th></tr></thead>
+            <tbody>{preview.rows.map((r, i) => <tr key={i}>
+              <td>{r.invalid ? <ControlStatus tone="danger">칸 빠짐</ControlStatus> : r.duplicate ? <ControlStatus tone="neutral">이미 있음</ControlStatus> : <ControlStatus tone="success">새로 넣음</ControlStatus>}
+                {r.warnings.map(w => <span key={w} className="ctrl-cell-sub">{w}</span>)}</td>
+              <td>{r.media}</td>
+              <td><b>{r.advertiserName}</b>{r.loginId && r.loginId !== r.advertiserName && <span className="ctrl-cell-sub">{r.loginId}</span>}</td>
+              <td>{r.accountNo}</td>
+              <td>{r.taxInvoice ? '받음' : '안 받음'}</td>
+              <td>{r.partnerName || '-'}{r.partnerIsNew && <span className="ctrl-cell-sub">새 영업 경로(미분류)로 추가</span>}</td>
+              <td>{commissionText(r)}</td>
+              <td>{r.registeredOn || '-'}{r.registeredBy && <span className="ctrl-cell-sub">{r.registeredBy}</span>}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        {preview.skipped.length > 0 && <details className="ctrl-muted"><summary>읽지 못한 줄 보기</summary>{preview.skipped.map((s, i) => <div key={i}>{s}</div>)}</details>}
+      </>}
+      <div className="modal-actions">
+        <button type="button" className="btn secondary" onClick={onClose}>취소</button>
+        {!preview
+          ? <button type="button" className="btn primary" disabled={busy || !text.trim()} onClick={() => void runPreview()}>{busy ? '읽는 중…' : '미리보기'}</button>
+          : <button type="button" className="btn primary" disabled={busy || !ready.length} onClick={() => void runImport()}>{busy ? '넣는 중…' : `${ready.length}건 장부에 넣기`}</button>}
+      </div>
+    </div>
+  </ModalPortal>;
+}
+
+function PartnersPanel({ partners, canEdit, onChanged, onEntriesStale }: { partners: LedgerPartner[]; canEdit: boolean; onChanged: (next: LedgerPartner[]) => void; onEntriesStale: () => Promise<void> }) {
+  const [draft, setDraft] = useState<{ name: string; kind: LedgerPartnerKind }>({ name: '', kind: 'agency' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const save = async (input: { name: string; kind: LedgerPartnerKind; note?: string }, id?: string) => {
+    if (!input.name.trim()) { setError('이름을 입력해 주세요.'); return; }
+    setError(''); setBusy(id || 'new');
+    try { onChanged((await adLedgerApi.savePartner(input, id)).partners); if (!id) setDraft({ name: '', kind: 'agency' }); await onEntriesStale(); }
+    catch (err) { setError(errorText(err, '저장하지 못했어요.')); }
+    finally { setBusy(''); }
+  };
+  const remove = async (p: LedgerPartner) => {
+    if (!window.confirm(`영업 경로 ${p.name}을(를) 지울까요?${p.entryCount ? `\n이 경로로 적힌 계정 ${p.entryCount}건은 영업 경로가 비어요.` : ''}`)) return;
+    setBusy(p.id);
+    try { onChanged((await adLedgerApi.removePartner(p.id)).partners); await onEntriesStale(); }
+    catch (err) { setError(errorText(err, '지우지 못했어요.')); }
+    finally { setBusy(''); }
+  };
+  return <ControlPanel title="영업 경로" description="대대행사·내부 영업자·프리랜서 이름 목록이에요. 게시판에서 가져온 새 이름은 미분류로 들어오니 구분을 골라 주세요.">
+    {error && <div className="ctrl-form-error">{error}</div>}
+    {canEdit && <div className="ctrl-inline-form">
+      <input value={draft.name} onChange={e => setDraft(d => ({ ...d, name: e.target.value }))} placeholder="이름 (예: 아토모스)" aria-label="영업 경로 이름"/>
+      <select value={draft.kind} onChange={e => setDraft(d => ({ ...d, kind: e.target.value as LedgerPartnerKind }))} aria-label="구분">{KINDS.map(k => <option key={k} value={k}>{PARTNER_KIND_LABEL[k]}</option>)}</select>
+      <button type="button" className="btn primary" disabled={busy === 'new'} onClick={() => void save(draft)}><Plus size={14}/> 추가</button>
+    </div>}
+    <div className="ctrl-list">
+      {partners.map(p => <div className="ctrl-list-row" key={p.id}>
+        <div><b>{p.name}</b><small>계정 {p.entryCount}건</small></div>
+        <div className="ctrl-row-actions">
+          {canEdit
+            ? <select className="ctrl-select ad-ledger-kind" value={p.kind} disabled={busy === p.id} aria-label={`${p.name} 구분`} onChange={e => void save({ name: p.name, kind: e.target.value as LedgerPartnerKind, note: p.note }, p.id)}>{KINDS.map(k => <option key={k} value={k}>{PARTNER_KIND_LABEL[k]}</option>)}</select>
+            : <ControlStatus tone={p.kind === 'unknown' ? 'warning' : 'info'}>{PARTNER_KIND_LABEL[p.kind]}</ControlStatus>}
+          {canEdit && <button type="button" className="icon-btn danger" aria-label={`${p.name} 지우기`} disabled={busy === p.id} onClick={() => void remove(p)}><Trash2 size={15}/></button>}
+        </div>
+      </div>)}
+      {!partners.length && <ControlEmpty>아직 영업 경로가 없어요.</ControlEmpty>}
+    </div>
+  </ControlPanel>;
+}
+
+function HistoryPanel() {
+  const [items, setItems] = useState<LedgerHistoryItem[]>([]);
+  const [nextBefore, setNextBefore] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const fetchPage = useCallback(async (before?: string) => {
+    setLoading(true); setError('');
+    try {
+      const page = await adLedgerApi.history(before);
+      setItems(prev => (before ? [...prev, ...page.items] : page.items)); setNextBefore(page.nextBefore);
+    } catch (err) { setError(errorText(err, '변경 기록을 불러오지 못했어요.')); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void fetchPage(); }, [fetchPage]);
+  return <ControlPanel title="변경 기록" description="장부를 넣고 고치고 지운 기록이에요. 서버에 저장되고 고치거나 지울 수 없어요.">
+    {error && <div className="ctrl-form-error">{error}</div>}
+    <div className="ctrl-timeline">
+      {items.map(e => <div key={e.id}><time>{when(e.createdAt)}</time><div><b>{e.title}</b>{e.detail && <small>{e.detail}</small>}<small>처리: {e.actor}</small></div><span/></div>)}
+    </div>
+    {loading && <ControlEmpty>불러오는 중...</ControlEmpty>}
+    {!loading && !items.length && !error && <ControlEmpty>아직 기록이 없어요.</ControlEmpty>}
+    {nextBefore && !loading && <div className="ctrl-action-line"><button type="button" className="btn secondary" onClick={() => void fetchPage(nextBefore)}>더 보기</button></div>}
+  </ControlPanel>;
+}

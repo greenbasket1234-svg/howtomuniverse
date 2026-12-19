@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import {
+  parseBoardTitle, parseBoardPaste, parseCommission, normalizeMedia, normalizeEntryInput, normalizePartnerInput,
+  canViewLedger, canEditLedger, changedFields, entryFromRow, ledgerExportTable, describeLedgerHistory,
+} from '../../lib/adLedger.mjs';
+import { describeAdvertiserActivity, ADVERTISER_ACTIVITY_ACTIONS } from '../../lib/advertiserActivity.mjs';
+import { filterLedgerEntries, groupLedgerEntries, emptyLedgerFilters, type LedgerEntry } from '../control/adLedgerApi';
+
+describe('게시판 제목 읽기', () => {
+  it('6칸: 매체 / 회사명 / 계정 아이디 / yes / 영업 경로 / 수수료', () => {
+    const r = parseBoardTitle('네이버 / 주식회사 수림굴비 / 1933239 / yes / 아토모스 / 이선훈 수수료지급')!;
+    expect(r).toMatchObject({
+      media: '네이버', advertiserName: '주식회사 수림굴비', loginId: '', accountNo: '1933239', taxInvoice: true,
+      partnerName: '아토모스', commissionMode: 'fee', commissionRecipient: '이선훈',
+    });
+    expect(r.warnings).toEqual([]);
+  });
+  it('로그인 ID만 있는 줄과 X(수수료 없음)', () => {
+    const r = parseBoardTitle('• advoost / kyulegoeun_bc:naver / 261365 / yes / 크레티즈 / X')!;
+    expect(r).toMatchObject({ media: 'advoost', advertiserName: 'kyulegoeun_bc:naver', loginId: 'kyulegoeun_bc:naver', accountNo: '261365', partnerName: '크레티즈', commissionMode: 'none', commissionRecipient: '' });
+  });
+  it('7칸: 회사명과 로그인 ID가 따로 있고 개인지급', () => {
+    const r = parseBoardTitle('GFA / (주)아트뮤코리아 / barewall (208737) / 1809312 / yes / 이상근 / 이주연 개인지급')!;
+    expect(r).toMatchObject({ media: 'GFA', advertiserName: '(주)아트뮤코리아', loginId: 'barewall (208737)', accountNo: '1809312', taxInvoice: true, partnerName: '이상근', commissionMode: 'personal', commissionRecipient: '이주연' });
+  });
+  it('세금계산서 안 받음(no)', () => {
+    const r = parseBoardTitle('네이버 / 미담상회 / 722851 / no / 아토모스 / X')!;
+    expect(r.taxInvoice).toBe(false);
+    expect(r.partnerName).toBe('아토모스');
+  });
+  it('yes 칸이 없으면 안내를 붙이고 순서대로 읽음', () => {
+    const r = parseBoardTitle('네이버 / 미담상회 / 722851 / 아토모스 / X')!;
+    expect(r).toMatchObject({ accountNo: '722851', partnerName: '아토모스', taxInvoice: false, commissionMode: 'none' });
+    expect(r.warnings.length).toBeGreaterThan(0);
+  });
+  it('슬래시가 없으면 읽지 않음', () => {
+    expect(parseBoardTitle('이선훈 · 2026. 12. 18 · 읽음 2')).toBeNull();
+    expect(parseBoardTitle('그냥 메모')).toBeNull();
+  });
+  it('모르는 수수료 문구는 받는 사람에 그대로 남기고 알림', () => {
+    const r = parseBoardTitle('네이버 / A사 / 1 / yes / B / 월 10만원')!;
+    expect(r.commissionMode).toBe('fee');
+    expect(r.commissionRecipient).toBe('월 10만원');
+    expect(r.warnings.some(w => w.includes('수수료'))).toBe(true);
+  });
+});
+
+describe('붙여넣기 여러 줄', () => {
+  it('올린 사람·날짜 줄을 바로 위 제목에 붙이고 빈 줄·읽음 줄은 무시', () => {
+    const text = [
+      '네이버 / 주식회사 수림굴비 / 1933239 / yes / 아토모스 / 이선훈 수수료지급',
+      '',
+      '이선훈 · 2026. 12. 18 · 읽음 2',
+      '• GFA / kyulegoeun_bc:naver / 261365 / yes / 크레티즈 / X',
+      '이선훈 · 2026. 12. 9 · 읽음 1',
+      '광고관리',
+    ].join('\n');
+    const { rows, skipped } = parseBoardPaste(text);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ registeredBy: '이선훈', registeredOn: '2026-12-18' });
+    expect(rows[1]).toMatchObject({ media: 'GFA', registeredOn: '2026-12-09' });
+    expect(skipped).toEqual(['광고관리']);
+  });
+});
+
+describe('칸 값 정리', () => {
+  it('매체 표기 맞추기', () => {
+    expect(normalizeMedia('NAVER')).toBe('네이버');
+    expect(normalizeMedia('gfa')).toBe('GFA');
+    expect(normalizeMedia('애드부스트')).toBe('advoost');
+    expect(normalizeMedia('토스')).toBe('토스');
+  });
+  it('수수료', () => {
+    expect(parseCommission('X')).toMatchObject({ mode: 'none' });
+    expect(parseCommission('이선훈 수수료지급')).toMatchObject({ mode: 'fee', recipient: '이선훈' });
+    expect(parseCommission('이주연 개인 지급')).toMatchObject({ mode: 'personal', recipient: '이주연' });
+  });
+  it('저장 값 검사', () => {
+    expect(normalizeEntryInput({ media: '', advertiserName: 'A' }).error).toBeTruthy();
+    expect(normalizeEntryInput({ media: '네이버', advertiserName: '' }).error).toBeTruthy();
+    expect(normalizeEntryInput({ media: '네이버', advertiserName: 'A', registeredOn: '2026-13-40' }).error).toBeTruthy();
+    expect(normalizeEntryInput({ media: '네이버', advertiserName: 'A', advertiserId: 'nope' }).error).toBeTruthy();
+    const ok = normalizeEntryInput({ media: 'naver', advertiserName: ' A사 ', commissionMode: 'none', commissionRecipient: '누구', taxInvoice: true, status: 'weird' });
+    expect(ok.value).toMatchObject({ media: '네이버', advertiserName: 'A사', commissionRecipient: null, taxInvoice: true, status: 'active' });
+    expect(normalizePartnerInput({ name: '아토모스', kind: 'agency' }).value).toMatchObject({ name: '아토모스', kind: 'agency' });
+    expect(normalizePartnerInput({ name: 'x', kind: 'hack' }).value?.kind).toBe('unknown');
+    expect(normalizePartnerInput({ name: ' ' }).error).toBeTruthy();
+  });
+});
+
+describe('누가 보나', () => {
+  const has = (keys: string[]) => (_u: unknown, k: string) => keys.includes(k);
+  it('전체 광고주 직원만, 광고주 계정·일부 담당 팀원은 못 봄', () => {
+    expect(canViewLedger({ isOwner: true }, has([]))).toBe(true);
+    expect(canViewLedger({ advertiserIds: null }, has(['advertisers.view']))).toBe(true);
+    expect(canViewLedger({ advertiserIds: ['a1'] }, has(['advertisers.manage']))).toBe(false);
+    expect(canViewLedger({ isAdvertiserAccount: true, advertiserIds: ['a1'] }, has(['advertisers.manage']))).toBe(false);
+    expect(canViewLedger({ advertiserIds: null }, has([]))).toBe(false);
+    expect(canViewLedger(null, has([]))).toBe(false);
+  });
+  it('고치기는 광고주 관리 권한', () => {
+    expect(canEditLedger({ advertiserIds: null }, has(['advertisers.view']))).toBe(false);
+    expect(canEditLedger({ advertiserIds: null }, has(['advertisers.manage']))).toBe(true);
+    expect(canEditLedger({ isOwner: true }, has([]))).toBe(true);
+  });
+});
+
+describe('기록·엑셀', () => {
+  const row = {
+    id: 'e1', media: '네이버', advertiser_name: 'A사', login_id: null, account_no: '123', tax_invoice: true, partner_id: 'p1',
+    partner_name: '아토모스', partner_kind: 'agency', commission_mode: 'fee', commission_recipient: '이선훈', status: 'active', memo: '=1+1',
+    registered_by: '이선훈', registered_on: new Date(2026, 11, 18), advertiser_id: null, linked_advertiser_name: null, source: 'import',
+  };
+  it('행 변환과 바뀐 칸', () => {
+    const e = entryFromRow(row);
+    expect(e).toMatchObject({ registeredOn: '2026-12-18', loginId: '', partnerName: '아토모스', taxInvoice: true });
+    expect(changedFields(e, { ...e, status: 'stopped', memo: '새 메모' })).toEqual(['상태', '메모']);
+    expect(changedFields(e, { ...e })).toEqual([]);
+  });
+  it('엑셀은 수식이 되지 않게 글자로', () => {
+    const table = ledgerExportTable([entryFromRow(row)]);
+    expect(table[0][0]).toBe('매체');
+    expect(table[1]).toContain("'=1+1");
+    expect(table[1][4]).toBe('받음');
+    expect(table[1][6]).toBe('대대행사');
+  });
+  it('변경 기록 문장', () => {
+    expect(describeLedgerHistory({ id: 3, action: 'ad_ledger_imported', data: { count: 5, skipped: 2, actorName: '하우투엠' } }))
+      .toMatchObject({ title: '게시판에서 5건 가져옴', detail: '같은 매체·계정 아이디가 있어 2건 건너뜀', actor: '하우투엠' });
+    expect(describeLedgerHistory({ id: 4, action: 'ad_ledger_updated', data: { media: '네이버', advertiserName: 'A사', accountNo: '123', changes: ['상태'] } }).title).toBe('네이버 · A사 · 123 수정');
+  });
+  it('유니버스 광고주 활동 기록에 연결이 보임', () => {
+    expect(ADVERTISER_ACTIVITY_ACTIONS).toContain('ad_ledger_linked');
+    const d = describeAdvertiserActivity({ id: 1, action: 'ad_ledger_linked', data: { media: 'GFA', advertiserName: 'A사', accountNo: '9', actorName: '하우투엠' } });
+    expect(d).toMatchObject({ category: 'connection', title: '광고계정 장부와 연결', detail: 'GFA · A사 · 9' });
+  });
+});
+
+describe('화면 필터·묶기', () => {
+  const base: LedgerEntry = {
+    id: '1', media: '네이버', advertiserName: 'kyulegoeun_bc:naver', loginId: 'kyulegoeun_bc:naver', accountNo: '261365', taxInvoice: true,
+    partnerId: 'p2', partnerName: '크레티즈', partnerKind: 'agency', commissionMode: 'none', commissionRecipient: '', status: 'active',
+    memo: '', registeredBy: '이선훈', registeredOn: '2026-12-09', advertiserId: '', advertiserLinkedName: '', source: 'import',
+  };
+  const list: LedgerEntry[] = [
+    base,
+    { ...base, id: '2', media: 'GFA' },
+    { ...base, id: '3', media: 'advoost' },
+    { ...base, id: '4', media: '네이버', advertiserName: '주식회사 수림굴비', loginId: '', accountNo: '1933239', partnerId: 'p1', partnerName: '아토모스', commissionMode: 'fee', commissionRecipient: '이선훈' },
+    { ...base, id: '5', media: 'GFA', advertiserName: '미담상회', accountNo: '', taxInvoice: false, partnerId: '', partnerName: '', status: 'stopped' },
+  ];
+  it('같은 계정 아이디는 한 광고주로', () => {
+    const g = groupLedgerEntries(list);
+    expect(g).toHaveLength(3);
+    expect(g[0].entries.map(e => e.media)).toEqual(['네이버', 'GFA', 'advoost']);
+  });
+  it('필터', () => {
+    expect(filterLedgerEntries(list, { ...emptyLedgerFilters, media: 'GFA' }).map(e => e.id)).toEqual(['2', '5']);
+    expect(filterLedgerEntries(list, { ...emptyLedgerFilters, tax: 'no' }).map(e => e.id)).toEqual(['5']);
+    expect(filterLedgerEntries(list, { ...emptyLedgerFilters, recipient: '이선훈' }).map(e => e.id)).toEqual(['4']);
+    expect(filterLedgerEntries(list, { ...emptyLedgerFilters, partnerId: '__none' }).map(e => e.id)).toEqual(['5']);
+    expect(filterLedgerEntries(list, { ...emptyLedgerFilters, status: 'stopped' }).map(e => e.id)).toEqual(['5']);
+    expect(filterLedgerEntries(list, { ...emptyLedgerFilters, query: '수림' }).map(e => e.id)).toEqual(['4']);
+  });
+});

@@ -28,6 +28,7 @@ import {
 } from '../control/controlStore';
 import { AdvertiserContactsPanel } from '../control/AdvertiserContactsPanel';
 import { AdvertiserActivityPanel } from '../control/AdvertiserActivityPanel';
+import { AdLedgerPanel } from '../control/AdLedgerPanel';
 import { BackendBadge, ControlEmpty, ControlKpi, ControlPanel, ControlStatus, DemoBadge } from '../control/ControlUi';
 
 function useControlRevision(){
@@ -106,6 +107,7 @@ export function AdvertiserSharedMaterialsPage(){
 
 /** 활동 기록: 서버에 추가만 되는 기록(activity_logs), 상단 광고주 선택을 따릅니다. */
 export function AdvertiserActivityPage(){ return <AdvertiserActivityPanel/>; }
+export function AdLedgerPage(){ return <AdLedgerPanel/>; }
 
 export function AdvertiserAccountsAdminPage(){
   const [advertisersList]=useAdvertisers();
