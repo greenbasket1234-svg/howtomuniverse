@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseSpreadsheetId, normalizeSheetName, sheetColumnOptions, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range,
   syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, DEFAULT_SHEET_NAME,
+  isRetryableSheetStatus, isRepeatableSheetCall, SHEET_RETRY_DELAYS_MS,
 } from '../../lib/metaLeadSheets.mjs';
 import { sheetColumnOptions as clientOptions } from '../utils/metaLeadsApi';
 
@@ -10,6 +11,18 @@ const questions = [{ key: 'full_name', label: '이름', type: 'FULL_NAME' }, { k
 const ID = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-ab';
 
 describe('metaLeadSheets', () => {
+  it('구글 일시 오류(429·5xx·연결 끊김)만 다시 보냄', () => {
+    for (const st of [429, 500, 502, 503, 504, 0, undefined]) expect(isRetryableSheetStatus(st)).toBe(true);
+    for (const st of [400, 401, 403, 404]) expect(isRetryableSheetStatus(st)).toBe(false);
+    expect(SHEET_RETRY_DELAYS_MS.length).toBeGreaterThan(0);
+  });
+  it('다시 보내도 줄이 겹치지 않는 호출만 다시 보냄', () => {
+    expect(isRepeatableSheetCall('GET', 'abc/values/x')).toBe(true);
+    expect(isRepeatableSheetCall('PUT', "abc/values/'t'!A5:C5?valueInputOption=RAW")).toBe(true);
+    expect(isRepeatableSheetCall('POST', 'abc/values:batchUpdate')).toBe(true);
+    expect(isRepeatableSheetCall('POST', 'abc:batchUpdate')).toBe(false);
+    expect(isRepeatableSheetCall('POST', 'abc/values/x:append?valueInputOption=RAW')).toBe(false);
+  });
   it('시트 주소나 ID에서 ID만 꺼냄', () => {
     expect(parseSpreadsheetId(`https://docs.google.com/spreadsheets/d/${ID}/edit#gid=0`)).toBe(ID);
     expect(parseSpreadsheetId(ID)).toBe(ID);

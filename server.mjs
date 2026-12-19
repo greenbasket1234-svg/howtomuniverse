@@ -20,7 +20,7 @@ import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTIO
 import { GA4_SCOPE, GA4_NOTE, GA4_REFRESH_MS, normalizeGa4PropertyId, ga4MonthRange, ga4ReportBody, parseGa4DailyRows, ga4ErrorMessage } from './lib/ga4.mjs';
 import { normalizeRevenueBasis, monthsBetween, storeRevenueFromGrid, mergeStoreRevenue, KPI_REVENUE_BASIS_LABEL, STORE_REVENUE_CACHE_MS } from './lib/kpiRevenueBasis.mjs';
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
-import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader } from './lib/metaLeadSheets.mjs';
+import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader, SHEET_RETRY_DELAYS_MS, isRetryableSheetStatus, isRepeatableSheetCall } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
 import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
 import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds } from './lib/kakaoMoment.mjs';
@@ -1721,19 +1721,37 @@ async function googleServiceToken(scope = GOOGLE_SHEETS_SCOPE) {
 }
 function googleSheetsToken() { return googleServiceToken(GOOGLE_SHEETS_SCOPE); }
 
+/**
+ * 구글 시트 API 호출. 구글 쪽 일시 오류(429·5xx·연결 끊김)면 같은 요청을 몇 번 더 보냅니다.
+ * 다시 보내도 결과가 같은 호출(읽기, 정해진 칸에 쓰기)만 다시 보내서 시트에 줄이 겹쳐 들어가지 않아요.
+ */
 async function sheetsApi(method, pathAndQuery, body) {
   const token = await googleSheetsToken();
-  const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${pathAndQuery}`, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const sa = googleServiceAccount();
-    throw Object.assign(new Error(sheetErrorMessage(res.status, data?.error?.message, sa?.clientEmail)), { status: res.status });
+  const repeatable = isRepeatableSheetCall(method, pathAndQuery);
+  for (let attempt = 0; ; attempt += 1) {
+    let res = null;
+    let data = {};
+    try {
+      res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${pathAndQuery}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      data = await res.json().catch(() => ({}));
+    } catch (e) {
+      // 연결이 끊겼을 때: 다시 보내도 되는 호출이면 잠깐 뒤 다시, 아니면 그대로 오류로 알립니다.
+      if (!repeatable || attempt >= SHEET_RETRY_DELAYS_MS.length) {
+        throw Object.assign(new Error(sheetErrorMessage(0, e?.message || String(e), googleServiceAccount()?.clientEmail)), { status: 0 });
+      }
+    }
+    if (res?.ok) return data;
+    if (res && (!repeatable || !isRetryableSheetStatus(res.status) || attempt >= SHEET_RETRY_DELAYS_MS.length)) {
+      const sa = googleServiceAccount();
+      throw Object.assign(new Error(sheetErrorMessage(res.status, data?.error?.message, sa?.clientEmail)), { status: res.status });
+    }
+    console.warn(`[구글 시트] 일시 오류(${res?.status || '연결 실패'}) - ${SHEET_RETRY_DELAYS_MS[attempt] / 1000}초 뒤 다시 보냅니다(${attempt + 1}/${SHEET_RETRY_DELAYS_MS.length}).`);
+    await new Promise(r => setTimeout(r, SHEET_RETRY_DELAYS_MS[attempt]));
   }
-  return data;
 }
 
 /** 시트 제목과 탭 목록 */
