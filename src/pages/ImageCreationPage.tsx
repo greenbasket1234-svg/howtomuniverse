@@ -5,19 +5,24 @@ import { PageHeader } from '../components/PageHeader';
 import { loadProjects, patchProject } from '../utils/contentStore';
 import { createAssetsFromFiles, patchAsset } from '../utils/assetStore';
 import { useAdvertisers } from '../hooks/useAdvertisers';
-import { imageApi, type GeneratedImage, type ImagePlanInput } from '../features/image/imageApi';
+import { imageApi, type GeneratedImage, type ImageAiStatus, type ImagePlanInput } from '../features/image/imageApi';
 
 const VISUAL_TYPES = ['제품 단독컷', '모델 착용컷', '라이프스타일', '비교·후기형', '인포그래픽', '일러스트'];
 const RATIOS = [{ key: '1:1', label: '1:1 정방형' }, { key: '9:16', label: '9:16 세로(스토리/릴스)' }, { key: '16:9', label: '16:9 가로' }];
 
 /** data:URL(base64) 또는 원격 URL을 실제 File 객체로 바꿉니다 - 기존 자산관리 업로드 파이프라인을 그대로 재사용하기 위해서입니다. */
+function imageSrc(image: GeneratedImage): string {
+  return image.url || `data:${image.mimeType || 'image/png'};base64,${image.base64}`;
+}
+
 async function toFile(image: GeneratedImage, index: number): Promise<File> {
-  const name = `ai-image-${Date.now()}-${index}.png`;
+  const mime = image.mimeType || 'image/png';
+  const name = `ai-image-${Date.now()}-${index}.${mime === 'image/jpeg' ? 'jpg' : 'png'}`;
   if (image.base64) {
     const bin = atob(image.base64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new File([bytes], name, { type: 'image/png' });
+    return new File([bytes], name, { type: mime });
   }
   if (image.url) {
     const res = await fetch(image.url);
@@ -39,7 +44,7 @@ export function ImageCreationPage() {
     background: project?.imagePlan?.background || '', mainText: project?.imagePlan?.mainText || '',
     ratio: project?.imagePlan?.ratio || '1:1', extraPrompt: '',
   }));
-  const [aiStatus, setAiStatus] = useState<{ configured: boolean; provider: string | null } | null>(null);
+  const [aiStatus, setAiStatus] = useState<ImageAiStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [results, setResults] = useState<GeneratedImage[]>([]);
@@ -98,7 +103,7 @@ export function ImageCreationPage() {
       action={project ? <Link className="btn secondary" to={`/content/ad-creation?project=${encodeURIComponent(project.projectId)}`}><ChevronLeft size={14} /> 광고 제작으로 돌아가기</Link> : undefined}
     />
     {project && <div className="content-source-brief-sm"><ImagePlus size={16} /><span><b>{project.title}</b>{advertiser ? ` · ${advertiser.name}` : ''}의 이미지 기획에서 넘어왔습니다.</span></div>}
-    {aiStatus && !aiStatus.configured && <div className="content-notice warning"><AlertTriangle size={15} /> AI 이미지 생성이 아직 연결되지 않았습니다(관리자가 서버에 이미지 AI API를 연결하면 사용할 수 있습니다). 아래 기획 내용은 저장되며, 연결 후 바로 생성을 시도할 수 있습니다.</div>}
+    {aiStatus && !aiStatus.configured && <div className="content-notice warning"><AlertTriangle size={15} /> AI 이미지 생성이 아직 연결되지 않았어요. 관리자가 서버에 무료 이미지 연결(Cloudflare)을 넣으면 바로 쓸 수 있어요.</div>}
     {notice && <div className="content-notice">{notice}</div>}
     {error && <div className="content-notice danger">{error}</div>}
 
@@ -112,6 +117,7 @@ export function ImageCreationPage() {
         <label className="span2">메인 문구(참고용)<input value={plan.mainText} onChange={e => patch('mainText', e.target.value)} placeholder="이미지 안에 들어갔으면 하는 문구 - AI 텍스트 렌더링은 부정확할 수 있습니다" /></label>
         <label className="span2">추가 요청<textarea rows={3} value={plan.extraPrompt} onChange={e => patch('extraPrompt', e.target.value)} placeholder="색감, 조명, 분위기, 참고 레퍼런스 등 자유롭게 적어주세요" /></label>
       </div>
+      {aiStatus?.squareOnly && <small className="image-creation-hint">무료 연결은 하루 약 170장까지 만들 수 있고, 이미지는 1:1 정방형으로 나와요. 다른 비율을 고르면 가운데에 피사체를 두어 잘라 쓰기 좋게 만들어요. 한글 문구는 이미지 안에 넣지 못해요.</small>}
       <div className="content-final-actions">
         <button className="btn primary" onClick={generate} disabled={loading}><Sparkles size={15} /> {loading ? '생성 중...' : 'AI 이미지 생성'}</button>
       </div>
@@ -122,7 +128,7 @@ export function ImageCreationPage() {
       <div className="image-creation-results">
         {results.map((img, i) => (
           <article key={i} className="image-creation-result">
-            {img.url || img.base64 ? <img src={img.url || `data:image/png;base64,${img.base64}`} alt={`생성 이미지 ${i + 1}`} /> : <div className="image-creation-noimg">이미지 없음</div>}
+            {img.url || img.base64 ? <img src={imageSrc(img)} alt={`생성 이미지 ${i + 1}`} /> : <div className="image-creation-noimg">이미지 없음</div>}
             <p>{img.revisedPrompt}</p>
             <div className="content-final-actions">
               {img.url && <a className="btn secondary" href={img.url} target="_blank" rel="noreferrer"><Download size={14} /> 원본 보기</a>}

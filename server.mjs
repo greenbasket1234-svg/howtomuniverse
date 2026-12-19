@@ -7,6 +7,7 @@ import dns from 'node:dns';
 import { fileURLToPath } from 'node:url';
 import { buildReferenceConnectors } from './lib/referenceConnectors.mjs';
 import { classifyNaverConversionType } from './lib/naverConversionTypes.mjs';
+import { cloudflareImageConfig, generateCloudflareImage, resolveImageProvider, IMAGE_NOT_CONNECTED_MESSAGE } from './lib/imageAi.mjs';
 import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser, advertiserScopeOf, scopedAdvertiserClause, normalizeAdvertiserIds, validAdvertiserAccountScope, withStaffBasePermissions } from './lib/authHelpers.mjs';
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
@@ -3638,14 +3639,14 @@ async function naverFetchDailyMetrics(credentials, since, until) {
 /* ========================================================================
    이미지 소재 제작 — 외부 AI 이미지 생성 API 연동
    -----------------------------------------------------------------------
-   - IMAGE_AI_PROVIDER 가 설정되어 있지 않으면(기본값) 미구현 상태로, 화면에는
-     "AI 이미지 생성이 아직 연결되지 않았습니다"가 정직하게 표시됩니다.
-   - 'openai' | 'custom' 중 하나로 설정하면 실제 외부 AI가 이미지를 생성합니다.
+   - 기본: CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_AI_TOKEN 이 있으면 Cloudflare Workers AI
+     FLUX(무료, 하루 약 170장, 1:1만)로 만듭니다. 자세한 건 lib/imageAi.mjs.
+   - Cloudflare 값이 없을 때만 IMAGE_AI_PROVIDER('openai' | 'custom')를 봅니다.
+     openai(유료)는 IMAGE_AI_MODEL을 직접 적어야 씁니다(dall-e-3는 내려감).
    - custom은 IMAGE_AI_API_URL 로 { prompt, size, plan } 을 POST하고
-     { images: [{ url }] } 형태의 JSON을 그대로 돌려주는 사내/외부 엔드포인트를
-     붙일 때 사용합니다. (블로그 원고 생성과 동일한 설계 패턴입니다.)
+     { images: [{ url }] } 형태의 JSON을 돌려주는 엔드포인트를 붙일 때 씁니다.
+   - 아무것도 없으면 "무료 이미지 연결이 아직 설정되지 않았어요"를 보여 줍니다.
    ======================================================================== */
-const IMAGE_AI_PROVIDER = (process.env.IMAGE_AI_PROVIDER || '').trim().toLowerCase();
 const IMAGE_AI_API_KEY = process.env.IMAGE_AI_API_KEY || '';
 const IMAGE_AI_API_URL = process.env.IMAGE_AI_API_URL || '';
 const IMAGE_AI_MODEL = process.env.IMAGE_AI_MODEL || '';
@@ -3687,14 +3688,13 @@ function matchWeatherRules(weather, rules, industry) {
   });
 }
 
-function imageAiConfigured() {
-  if (IMAGE_AI_PROVIDER === 'openai') return Boolean(IMAGE_AI_API_KEY);
-  if (IMAGE_AI_PROVIDER === 'custom') return Boolean(IMAGE_AI_API_URL);
-  return false;
-}
+function imageAiProvider() { return resolveImageProvider(process.env); }
+function imageAiConfigured() { return Boolean(imageAiProvider()); }
 
 function imageAiStatus() {
-  return { configured: imageAiConfigured(), provider: IMAGE_AI_PROVIDER || null };
+  const provider = imageAiProvider();
+  // squareOnly: 무료 FLUX는 1:1만 만들어요(화면에서 비율 안내용).
+  return { configured: Boolean(provider), provider, squareOnly: provider === 'cloudflare' };
 }
 
 /** 이미지 기획(표현방식·피사체·배경·문구·비율)을 하나의 생성 프롬프트 문장으로 정리합니다. */
@@ -3714,12 +3714,17 @@ const IMAGE_SIZE_BY_RATIO = { '1:1': '1024x1024', '9:16': '1024x1792', '16:9': '
 async function callExternalImageAi(plan) {
   const prompt = buildImageAiPrompt(plan);
   const size = IMAGE_SIZE_BY_RATIO[plan.ratio] || '1024x1024';
+  const provider = imageAiProvider();
 
-  if (IMAGE_AI_PROVIDER === 'openai') {
+  if (provider === 'cloudflare') {
+    return generateCloudflareImage(plan, cloudflareImageConfig(process.env));
+  }
+
+  if (provider === 'openai') {
     const res = await fetch('https://api.openai.com/v1/images/generations', {
       method: 'POST',
       headers: { Authorization: `Bearer ${IMAGE_AI_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: IMAGE_AI_MODEL || 'dall-e-3', prompt, size, n: 1 }),
+      body: JSON.stringify({ model: IMAGE_AI_MODEL, prompt, size, n: 1 }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data?.error?.message || `OpenAI API HTTP ${res.status}`);
@@ -3728,7 +3733,7 @@ async function callExternalImageAi(plan) {
     return { images, prompt };
   }
 
-  if (IMAGE_AI_PROVIDER === 'custom') {
+  if (provider === 'custom') {
     const res = await fetch(IMAGE_AI_API_URL, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt, size, plan }),
@@ -3739,7 +3744,7 @@ async function callExternalImageAi(plan) {
     return { images: data.images.map(img => ({ url: img.url || null, base64: img.base64 || null, revisedPrompt: img.revisedPrompt || prompt })), prompt };
   }
 
-  throw new Error('IMAGE_AI_PROVIDER가 설정되지 않았습니다.');
+  throw new Error(IMAGE_NOT_CONNECTED_MESSAGE);
 }
 
 /* ========================================================================
@@ -8849,7 +8854,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 200, imageAiStatus());
     }
     if (req.method === 'POST' && pathname === '/api/images/generate') {
-      if (!imageAiConfigured()) return sendJson(res, 400, { error: 'AI 이미지 생성이 아직 연결되지 않았습니다(IMAGE_AI_PROVIDER 미설정).', configured: false });
+      if (!imageAiConfigured()) return sendJson(res, 400, { error: IMAGE_NOT_CONNECTED_MESSAGE, configured: false });
       const body = await readJson(req);
       const plan = {
         visualType: cleanText(body.visualType || '', 60), subject: cleanText(body.subject || '', 200),
@@ -8858,9 +8863,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       };
       try {
         const result = await callExternalImageAi(plan);
-        return sendJson(res, 200, { generator: IMAGE_AI_PROVIDER, images: result.images, prompt: result.prompt });
+        return sendJson(res, 200, { generator: imageAiProvider(), images: result.images, prompt: result.prompt });
       } catch (err) {
-        return sendJson(res, 502, { error: err instanceof Error ? err.message : 'AI 이미지 생성에 실패했습니다.' });
+        return sendJson(res, err?.status === 429 ? 429 : 502, { error: err instanceof Error ? err.message : 'AI 이미지 생성에 실패했습니다.' });
       }
     }
 

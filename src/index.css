@@ -2205,6 +2205,7 @@ body{font-size:15.5px;line-height:1.55}
 .content-source-brief-sm{display:flex;align-items:center;gap:9px;padding:10px 14px;background:#f4f6ff;border:1px solid #dce5ff;border-radius:10px;color:#334155;font-size:13.5px}
 .content-source-brief-sm svg{flex:0 0 auto;color:#3858cc}
 .image-creation-results{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+.image-creation-hint{display:block;margin-top:10px;color:#64748b;font-size:12.5px;line-height:1.5}
 .image-creation-result{border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#fff}
 .image-creation-result img{width:100%;height:220px;object-fit:cover;display:block;background:#f8fafc}
 .image-creation-noimg{width:100%;height:220px;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#94a3b8;font-size:13px}

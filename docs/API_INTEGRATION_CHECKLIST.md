@@ -42,11 +42,20 @@ ANTHROPIC_MODEL=claude-sonnet-4-6   (생략 가능)
 
 **안 하면**: 이미지 기획 입력은 그대로 저장되고, "AI 이미지 생성" 버튼만 "아직 연결되지 않았습니다" 안내가 뜹니다.
 
-**하려면** (OpenAI DALL-E 3 기준):
+**하려면** (기본: Cloudflare Workers AI FLUX, 무료):
+```
+CLOUDFLARE_ACCOUNT_ID=클라우드플레어 계정 ID
+CLOUDFLARE_AI_TOKEN=Workers AI 권한이 있는 API 토큰
+```
+- 무료 계정은 하루 10,000 뉴런 무료, 1:1 한 장에 약 58 뉴런이라 하루 약 170장. 매일 한국 시간 오전 9시(00:00 UTC)에 다시 채워집니다.
+- 1:1 정방형만 만들고, 한국어 입력은 같은 계정의 번역 모델로 영어로 바꿔 보냅니다. 이미지 안 한글 문구는 넣지 못합니다.
+- Cloudflare 값이 있으면 아래 설정보다 우선합니다.
+
+유료 OpenAI 이미지 모델을 쓰려면(Cloudflare 값이 없을 때만, 모델 이름 필수 - dall-e-3는 내려감):
 ```
 IMAGE_AI_PROVIDER=openai
 IMAGE_AI_API_KEY=발급받은키
-IMAGE_AI_MODEL=dall-e-3   (생략 가능)
+IMAGE_AI_MODEL=사용할 모델 이름
 ```
 자체 이미지 생성 서버가 있다면:
 ```

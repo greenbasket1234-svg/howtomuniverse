@@ -9,10 +9,11 @@ export type ImagePlanInput = {
   extraPrompt?: string;
 };
 
-export type GeneratedImage = { url: string | null; base64: string | null; revisedPrompt: string };
+export type GeneratedImage = { url: string | null; base64: string | null; mimeType?: string; revisedPrompt: string };
+export type ImageAiStatus = { configured: boolean; provider: string | null; squareOnly?: boolean };
 
 export const imageApi = {
-  aiStatus: () => apiFetch<{ configured: boolean; provider: string | null }>('/images/ai-status'),
+  aiStatus: () => apiFetch<ImageAiStatus>('/images/ai-status'),
   generate: (plan: ImagePlanInput) =>
     apiFetch<{ generator: string; images: GeneratedImage[]; prompt: string }>('/images/generate', {
       method: 'POST',
