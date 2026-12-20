@@ -14,7 +14,8 @@ import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { scopeCampaignsToAdvertiserFilter } from '../utils/campaignAdvertiser';
 import { apiFetch } from '../hooks/useApi';
-import { automationApi, ruleScheduleSummary, type AutomationRule } from '../automation/automationApi';
+import { automationApi, ruleScheduleSummary, nextRunAt, type AutomationRule } from '../automation/automationApi';
+import { useAutomationAdvertiserScope } from '../automation/advertiserScope';
 import { metricQuery } from '../hooks/useMetrics';
 import type { CampaignMetricRow } from '../types/metrics';
 import { splitHighLowPerformers } from '../utils/performanceScoring';
@@ -50,6 +51,10 @@ export function CampaignManagementPage() {
   const [autoRules,setAutoRules]=useState<AutomationRule[]>([]);
   const reloadAutoRules=()=>{automationApi.rules.list('campaign').then(setAutoRules).catch(()=>setAutoRules([]));};
   useEffect(()=>{reloadAutoRules();},[]);
+  // 아래 "AI 예약 · 대기 N건"과 위 "예약 대기" 카드는 상단에서 고른 광고주의 예약만 셉니다.
+  // 예전엔 대기 건수는 모든 광고주 예약을 세고, 예약 대기 카드는 쓰이지 않는 캠페인 상태값을 세서 늘 0이었습니다(2026-12-20).
+  const advScope=useAutomationAdvertiserScope();
+  const scopedAutoRules=useMemo(()=>autoRules.filter(advScope.rule),[autoRules,advScope]);
   const rulesFor=(row:Campaign)=>autoRules.filter(r=>String(r.config?.targetId)===String(row.id)&&r.config?.channel===row.platform);
   const rulesForId=(targetId:string)=>autoRules.filter(r=>String(r.config?.targetId)===String(targetId));
   const ruleText=(list:AutomationRule[])=>list.length===0?'':`${ruleScheduleSummary(list[0])} · ${list[0].config?.action==='on'?'켜기':list[0].config?.action==='off'?'끄기':'예산 변경'}${list.length>1?` 외 ${list.length-1}개`:''}`;
@@ -286,7 +291,7 @@ export function CampaignManagementPage() {
   const stats = {
     total: filtered.length,
     on: filtered.filter(r=>r.status==='on').length,
-    scheduled: filtered.filter(r=>r.status==='scheduled').length,
+    scheduled: scopedAutoRules.filter(r=>r.enabled&&nextRunAt(r)).length,
     issue: filtered.filter(r=>['error','unsupported'].includes(r.status)).length,
   };
 
@@ -314,7 +319,7 @@ export function CampaignManagementPage() {
         : <div className="card">{loaded?<>캠페인을 찾을 수 없습니다. 목록이 바뀌었거나 접근 권한이 없을 수 있습니다. <button className="btn" onClick={closeCampaign}>캠페인 전체로</button></>:'캠페인 불러오는 중...'}</div>}
       {scheduleModal}
       {drillCampaign&&<><div style={{height:72}} aria-hidden/>
-        <CampaignAiChat key={`${drillCampaign.platform}~${drillCampaign.id}`} scope="adset" scopeName={drillCampaign.name} getCampaigns={getDrillTargets} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={autoRules} onChanged={reloadAutoRules}/></>}
+        <CampaignAiChat key={`${drillCampaign.platform}~${drillCampaign.id}`} scope="adset" scopeName={drillCampaign.name} getCampaigns={getDrillTargets} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={scopedAutoRules} onChanged={reloadAutoRules}/></>}
     </div>;
   }
 
@@ -477,7 +482,7 @@ export function CampaignManagementPage() {
     </div>}
     {scheduleModal}
     <div style={{height:72}} aria-hidden/>
-    <CampaignAiChat getCampaigns={getChatCampaigns} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={autoRules} onChanged={reloadAutoRules}/>
+    <CampaignAiChat getCampaigns={getChatCampaigns} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={scopedAutoRules} onChanged={reloadAutoRules}/>
   </div>
 }
 

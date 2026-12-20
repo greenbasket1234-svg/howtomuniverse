@@ -38,3 +38,24 @@ describe('자동화 화면 상단 광고주 선택 따라가기', () => {
     expect(s.rule(rule('zz', '다방이사'))).toBe(false);
   });
 });
+
+import { latestRunByRule, ruleState } from '../automation/ruleState';
+describe('예약 상태(캠페인 상태와 별개)', () => {
+  const base = { id: 'r1', tenant_id: 't', type: 'campaign', advertiser_id: 'a1', name: 'x', created_at: '', updated_at: '' } as const;
+  it('켜진 예약은 ON', () => {
+    expect(ruleState({ ...base, enabled: true, last_run_at: null, config: { cadence: 'once', action: 'on' } } as AutomationRule).key).toBe('active');
+  });
+  it('실행이 끝난 1회 예약은 중지가 아니라 실행 완료', () => {
+    const st = ruleState({ ...base, enabled: false, last_run_at: '2026-12-20T04:00:05Z', config: { cadence: 'once', action: 'on' } } as AutomationRule);
+    expect(st.key).toBe('done');
+    expect(st.label).toBe('실행 완료');
+  });
+  it('마지막 실행이 실패면 실행 실패', () => {
+    const r = { ...base, enabled: false, last_run_at: '2026-12-20T04:00:05Z', config: { cadence: 'once' } } as AutomationRule;
+    const runs = [{ id: 'u1', rule_id: 'r1', status: 'success', started_at: '2026-12-19T04:00:00Z' }, { id: 'u2', rule_id: 'r1', status: 'failed', started_at: '2026-12-20T04:00:00Z' }] as AutomationRun[];
+    expect(ruleState(r, latestRunByRule(runs).get('r1')).key).toBe('failed');
+  });
+  it('사람이 끈 반복 예약은 중지', () => {
+    expect(ruleState({ ...base, enabled: false, last_run_at: '2026-12-19T04:00:00Z', config: { cadence: 'daily' } } as AutomationRule).key).toBe('paused');
+  });
+});

@@ -5,8 +5,9 @@ import { PageHeader } from '../components/PageHeader';
 import { ChannelTag } from '../components/ChannelTag';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { AdvertiserScopeBadge, useAutomationAdvertiserScope } from '../automation/advertiserScope';
+import { latestRunByRule, ruleActionLabel, ruleState } from '../automation/ruleState';
 import { apiFetch } from '../hooks/useApi';
-import { automationApi, ruleScheduleSummary, nextRunAt, occurrencesInRange, type AutomationRule, type AutomationRuleType } from '../automation/automationApi';
+import { automationApi, ruleScheduleSummary, nextRunAt, occurrencesInRange, type AutomationRule, type AutomationRuleType, type AutomationRun } from '../automation/automationApi';
 import type { CreativeMetricRow } from '../types/metrics';
 
 const typeLabel: Record<AutomationRuleType, string> = { report: '보고서 자동 생성', 'ad-copy': '광고 문구 자동 생성', notification: '알림 자동화', workflow: '작업 흐름', campaign: '캠페인·소재·키워드 ON/OFF' };
@@ -19,7 +20,13 @@ export function ScheduledJobsPage() {
   const [advs] = useAdvertisers();
   const advScope = useAutomationAdvertiserScope();
   const [allRules, setRules] = useState<AutomationRule[]>([]);
-  const reload = async () => { try { setRules(await automationApi.rules.list()); } catch { setRules([]); } };
+  const [runs, setRuns] = useState<AutomationRun[]>([]);
+  const reload = async () => {
+    try { setRules(await automationApi.rules.list()); } catch { setRules([]); }
+    try { setRuns(await automationApi.runs.list()); } catch { setRuns([]); }
+  };
+  const lastRuns = useMemo(() => latestRunByRule(runs), [runs]);
+  const stateOf = (rule: AutomationRule) => ruleState(rule, lastRuns.get(rule.id));
   useEffect(() => { void reload(); }, []);
   // 광고주는 상단 광고주 선택을 그대로 따릅니다(예전엔 이 화면에만 따로 "전체 광고주" 칸이 있었음, 2026-12-20).
   const rules = useMemo(() => allRules.filter(advScope.rule), [allRules, advScope]);
@@ -34,14 +41,14 @@ export function ScheduledJobsPage() {
 
   const [scope, setScope] = useState<'today' | 'week' | 'all'>('week');
   const [typeFilter, setTypeFilter] = useState<'all' | AutomationRuleType>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'paused'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'done' | 'paused'>('all');
   const [view, setView] = useState<'list' | 'calendar' | 'timeline'>('list');
 
   const now = new Date(); const weekEnd = new Date(now); weekEnd.setDate(now.getDate() + 7);
   const withNext = useMemo(() => rules.map(r => ({ rule: r, next: nextRunAt(r) })), [rules]);
   const filtered = withNext.filter(({ rule, next }) => {
     if (typeFilter !== 'all' && rule.type !== typeFilter) return false;
-    if (statusFilter !== 'all' && (rule.enabled ? 'active' : 'paused') !== statusFilter) return false;
+    if (statusFilter !== 'all') { const k = stateOf(rule).key; if ((statusFilter === 'done' ? (k === 'done' || k === 'failed') : k === statusFilter) === false) return false; }
     if (scope === 'all' || !next) return true;
     if (scope === 'today') return todayKey(next) === todayKey(now);
     return next <= weekEnd;
@@ -101,11 +108,11 @@ export function ScheduledJobsPage() {
       <div className="segmented"><button className={scope === 'today' ? 'active' : ''} onClick={() => setScope('today')}>오늘</button><button className={scope === 'week' ? 'active' : ''} onClick={() => setScope('week')}>이번 주</button><button className={scope === 'all' ? 'active' : ''} onClick={() => setScope('all')}>전체</button></div>
       <AdvertiserScopeBadge scope={advScope} />
       <select value={typeFilter} onChange={e => setTypeFilter(e.target.value as any)}><option value="all">전체 유형</option>{Object.entries(typeLabel).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-      <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as any)}><option value="all">전체 상태</option><option value="active">ON</option><option value="paused">중지</option></select>
+      <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as any)}><option value="all">전체 상태</option><option value="active">ON(실행 대기)</option><option value="done">실행 완료</option><option value="paused">중지</option></select>
       <div className="auto-view-buttons"><button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}><List size={15} />목록</button><button className={view === 'calendar' ? 'active' : ''} onClick={() => setView('calendar')}><CalendarDays size={15} />캘린더</button><button className={view === 'timeline' ? 'active' : ''} onClick={() => setView('timeline')}><Clock3 size={15} />타임라인</button></div>
     </div></div>
 
-    {view === 'list' && <section className="card auto-panel" style={{ padding: 0 }}><div className="table-scroll"><table className="data-table auto-table"><thead><tr><th>작업</th><th>매체</th><th>대상</th><th>광고주</th><th>유형</th><th>실행 주기</th><th>다음 실행</th><th>상태</th><th>작업</th></tr></thead><tbody>
+    {view === 'list' && <section className="card auto-panel" style={{ padding: 0 }}><div className="table-scroll"><table className="data-table auto-table"><thead><tr><th>작업</th><th>매체</th><th>대상</th><th>광고주</th><th>유형</th><th>실행 주기</th><th>다음 실행</th><th>예약 상태</th><th>작업</th></tr></thead><tbody>
       {filtered.length === 0 ? <tr><td colSpan={9} className="auto-table-empty">{advScope.active ? `${advScope.label}의 ` : ''}조건에 맞는 예약 작업이 없습니다.</td></tr> : filtered.map(({ rule, next }) => {
         const cfg = rule.config || {};
         const creative = creativeFor(rule);
@@ -115,13 +122,13 @@ export function ScheduledJobsPage() {
         <td>{rule.type === 'campaign' && cfg.targetType ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {creative && (creative.thumbnailUrl ? <img src={creative.thumbnailUrl} alt="" style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'cover' }} /> : <span style={{ width: 32, height: 32, borderRadius: 6, background: '#eef1f5', display: 'inline-block' }} />)}
-            <div><span className="auto-target-type">{targetTypeLabel[cfg.targetType] || cfg.targetType}</span><br /><small>{cfg.targetName || cfg.targetId}</small></div>
+            <div><span className="auto-target-type">{targetTypeLabel[cfg.targetType] || cfg.targetType}</span>{ruleActionLabel(rule) && <span className={`auto-action-pill ${cfg.action || ''}`}>{ruleActionLabel(rule)}</span>}<br /><small>{cfg.targetName || cfg.targetId}</small></div>
             {cfg.targetType === 'creative' && <Link className="icon-btn" title="소재 관리에서 보기" to={`/creatives/library?q=${encodeURIComponent(cfg.targetName || cfg.targetId || '')}`}><ExternalLink size={14} /></Link>}
           </div>
         ) : '-'}</td>
         <td>{rule.config?.advertiserName || (rule.advertiser_id ? advs.find(a => a.id === rule.advertiser_id)?.name : '전체') || '-'}</td>
         <td>{typeLabel[rule.type]}</td>
-        <td>{ruleScheduleSummary(rule)}</td><td>{next ? fmtDateTime(next) : '-'}</td><td><span className={`auto-state ${rule.enabled ? 'active' : 'paused'}`}>{rule.enabled ? 'ON' : '중지'}</span></td>
+        <td>{ruleScheduleSummary(rule)}</td><td>{next ? fmtDateTime(next) : '-'}</td><td>{(() => { const st = stateOf(rule); return <span className={`auto-state ${st.key}`} title={st.key === 'done' || st.key === 'failed' ? '1회 예약은 실행되고 나면 예약이 끝나요. 캠페인이 켜졌는지는 캠페인 관리에서 봐요.' : undefined}>{st.label}{st.at ? ` · ${fmtDateTime(st.at)}` : ''}</span>; })()}</td>
         <td><div className="row-actions">{rule.type === 'campaign' ? <>
           <button className="btn secondary mini" disabled={runningId === rule.id} onClick={() => runNow(rule)}>{runningId === rule.id ? '실행 중...' : '지금 실행'}</button>
           <button className="icon-btn" title={rule.enabled ? '일시중지' : '활성화'} onClick={() => toggle(rule)}>{rule.enabled ? <Pause size={15} /> : <Play size={15} />}</button>

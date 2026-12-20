@@ -7,6 +7,7 @@ import { automationApi, ruleScheduleSummary, nextRunAt, type AutomationRule, typ
 import { contentStudioPath } from '../data/universeMenu';
 import { CampaignRunRetry } from '../automation/CampaignRunRetry';
 import { AdvertiserScopeBadge, useAutomationAdvertiserScope } from '../automation/advertiserScope';
+import { latestRunByRule, ruleState } from '../automation/ruleState';
 
 function dayKey(value: string | Date) {
   const d = value instanceof Date ? value : new Date(value); if (Number.isNaN(+d)) return '';
@@ -28,6 +29,7 @@ export function AutomationOverviewPage() {
   const scope = useAutomationAdvertiserScope();
   const rules = useMemo(() => allRules.filter(scope.rule), [allRules, scope]);
   const runs = useMemo(() => allRuns.filter(scope.run), [allRuns, scope]);
+  const lastRuns = useMemo(() => latestRunByRule(allRuns), [allRuns]);
   const blogs = useMemo(() => allBlogs.filter(b => scope.matches(b.advertiserId, b.advertiserName)), [allBlogs, scope]);
   const [autoSync, setAutoSync] = useState<{ enabled: boolean; hoursKst: number[]; lastRunAt: string | null; lastResult: any } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,7 +50,8 @@ export function AutomationOverviewPage() {
   const today = dayKey(new Date());
   const todayRuns = runs.filter(r => dayKey(r.started_at) === today);
   const active = rules.filter(r => r.enabled);
-  const paused = rules.filter(r => !r.enabled);
+  // 실행이 끝난 1회 예약은 '일시중지'가 아니라 '실행 완료'라서 빼고 셉니다.
+  const paused = rules.filter(r => ruleState(r, lastRuns.get(r.id)).key === 'paused');
   const failures = todayRuns.filter(r => r.status === 'failed');
   const successes = todayRuns.filter(r => r.status === 'success');
   const withNext = useMemo(() => active.map(r => ({ rule: r, at: nextRunAt(r) })).filter(x => x.at).sort((a, b) => +a.at! - +b.at!), [active]);
@@ -106,11 +109,11 @@ export function AutomationOverviewPage() {
     {issues.length > 0 && <section className="card auto-panel auto-issue-panel"><div className="auto-panel-head"><div><h3>자동화 확인 필요 {issues.length}건</h3><p>오늘 실패한 실행 기록입니다.</p></div></div>{issues.map((issue, i) => <div className="auto-issue-row" key={`${issue.title}-${i}`}><XCircle size={17} /><div><b>{issue.title}</b><small>{issue.detail}</small><CampaignRunRetry run={issue.run} rules={rules} runs={runs} onDone={() => void reload()} /></div><Link to={issue.link}>확인</Link></div>)}</section>}
 
     <section className="card auto-panel"><div className="auto-panel-head"><div><h3>자동화 전체</h3><p>자동화 현황에서는 설정을 중복 편집하지 않고 각 관리 화면으로 이동합니다.</p></div><span>{rules.length + blogs.length}개</span></div>
-      <div className="table-scroll"><table className="data-table auto-table"><thead><tr><th>자동화</th><th>유형</th><th>광고주</th><th>주기</th><th>다음 실행</th><th>상태</th><th></th></tr></thead><tbody>
+      <div className="table-scroll"><table className="data-table auto-table"><thead><tr><th>자동화</th><th>유형</th><th>광고주</th><th>주기</th><th>다음 실행</th><th>예약 상태</th><th></th></tr></thead><tbody>
         {rules.length === 0 && blogs.length === 0 ? <tr><td colSpan={7} className="auto-table-empty">등록된 자동화가 없습니다.</td></tr> : null}
         {blogs.map(b => <tr key={`blog-${b.id}`}><td><b>{b.title}</b></td><td>블로그 발행</td><td>{b.advertiserName || '전체'}</td><td>콘텐츠 제작소{b.platform ? ` · ${b.platform}` : ''}</td><td>{fmtDateTime(new Date(b.publishedAt))} 발행</td><td><span className="auto-state active">발행</span></td><td><a href={studioBlogUrl(b.id)} target="_blank" rel="noopener noreferrer">관리</a></td></tr>)}
         {rules.map(r => { const n = nextRunAt(r); return (
-          <tr key={r.id}><td><b>{r.name}</b></td><td>{typeLabel[r.type] || r.type}</td><td>{r.config?.advertiserName || '전체'}</td><td>{ruleScheduleSummary(r)}</td><td>{n ? fmtDateTime(n) : '-'}</td><td><span className={`auto-state ${r.enabled ? 'active' : 'paused'}`}>{r.enabled ? 'ON' : '일시중지'}</span></td><td><Link to={routeFor[r.type]}>관리</Link></td></tr>
+          <tr key={r.id}><td><b>{r.name}</b></td><td>{typeLabel[r.type] || r.type}</td><td>{r.config?.advertiserName || '전체'}</td><td>{ruleScheduleSummary(r)}</td><td>{n ? fmtDateTime(n) : '-'}</td><td>{(() => { const st = ruleState(r, lastRuns.get(r.id)); return <span className={`auto-state ${st.key}`}>{st.key === 'paused' ? '일시중지' : st.label}{st.at ? ` · ${fmtDateTime(st.at)}` : ''}</span>; })()}</td><td><Link to={routeFor[r.type]}>관리</Link></td></tr>
         ); })}
       </tbody></table></div>
     </section>
