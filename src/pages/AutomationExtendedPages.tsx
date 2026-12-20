@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { isAdvertiserScoped } from '../hooks/useOwnAdvertiser';
 import { automationApi, type AutomationRule, type AutomationRun, type AutomationNotification } from '../automation/automationApi';
 import { CampaignRunRetry } from '../automation/CampaignRunRetry';
+import { AdvertiserScopeBadge, useAutomationAdvertiserScope } from '../automation/advertiserScope';
 import { checkReportReadiness, generateReportsNow, previousMonthKey } from '../automation/report/reportAutomation';
 
 const fmt = (value?: string | null) => { if (!value) return '-'; const d = new Date(value); return Number.isNaN(+d) ? '-' : `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -15,18 +16,25 @@ function useRules(type: AutomationRule['type']) {
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const reload = async () => { try { setRules(await automationApi.rules.list(type)); } catch { setRules([]); } };
   useEffect(() => { void reload(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
-  return { rules, reload };
+  // 상단 광고주 선택을 따릅니다(골랐으면 그 광고주 규칙만).
+  const scope = useAutomationAdvertiserScope();
+  const scoped = useMemo(() => rules.filter(scope.rule), [rules, scope]);
+  return { rules: scoped, reload };
 }
 function useRuns(ruleType?: string) {
   const [runs, setRuns] = useState<AutomationRun[]>([]);
   const reload = async () => { try { setRuns(await automationApi.runs.list()); } catch { setRuns([]); } };
   useEffect(() => { void reload(); }, []);
-  return { runs: ruleType ? runs.filter(r => r.rule_type === ruleType) : runs, reload };
+  const scope = useAutomationAdvertiserScope();
+  const scoped = useMemo(() => runs.filter(r => (!ruleType || r.rule_type === ruleType) && scope.run(r)), [runs, ruleType, scope]);
+  return { runs: scoped, reload };
 }
 
 function Header({ title, desc, action }: { title: string; desc: string; action?: React.ReactNode }) {
+  const scope = useAutomationAdvertiserScope();
   return <><div className="auto28-head"><div><h1>{title}</h1><p>{desc}</p></div>{action}</div>
-    <div className="auto28-note"><b>서버 자동화 적용됨</b><span>규칙은 서버 DB에 저장되어 팀 전체가 공유하고, 서버 스케줄러가 예약 시각에 자동으로 실행합니다.</span></div></>;
+    <div className="auto28-note"><b>서버 자동화 적용됨</b><span>규칙은 서버 DB에 저장되어 팀 전체가 공유하고, 서버 스케줄러가 예약 시각에 자동으로 실행합니다.</span></div>
+    <div className="automation-scope-row"><AdvertiserScopeBadge scope={scope} /></div></>;
 }
 function Pill({ children, tone = 'gray' }: { children: React.ReactNode; tone?: string }) { return <span className={`auto28-pill ${tone}`}>{children}</span>; }
 function Kpis({ items }: { items: { label: string; value: string | number; sub?: string }[] }) {
@@ -168,8 +176,10 @@ function AdCopyRuleModal({ value, onClose, onSaved }: { value: AutomationRule | 
 const triggerLabels: Record<string, string> = { performance_anomaly: '성과 이상', kpi_miss: 'KPI 미달', budget_pacing: '예산 소진', data_collection_failed: '데이터 수집 실패', automation_failed: '자동화 실패', review_required: '검토 요청', manual: '수동' };
 export function NotificationAutomationPage() {
   const { rules, reload } = useRules('notification');
-  const [notices, setNotices] = useState<AutomationNotification[]>([]);
+  const [allNotices, setNotices] = useState<AutomationNotification[]>([]);
   const reloadNotices = async () => { try { setNotices(await automationApi.notifications.list()); } catch { setNotices([]); } };
+  const scope = useAutomationAdvertiserScope();
+  const notices = useMemo(() => allNotices.filter(scope.notice), [allNotices, scope]);
   useEffect(() => { void reloadNotices(); }, []);
   const [editing, setEditing] = useState<AutomationRule | 'new' | null>(null);
   return <div className="auto28-page">

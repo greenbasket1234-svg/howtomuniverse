@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-20-automation-advertiser-scope',
+    date: '2026-12-20',
+    time: '14:00',
+    type: '수정',
+    area: 'AI·자동화 > 자동화',
+    title: '자동화 화면이 상단에서 고른 광고주 것만 보여요',
+    details: [
+      '예약 작업: 화면 안의 "전체 광고주" 칸을 없애고 상단 광고주 선택을 따라요. 목록·캘린더·타임라인 모두 같은 기준이에요.',
+      '현황·작업 흐름·알림·광고 문구·보고서·실행 기록도 상단에서 고른 광고주의 규칙·실행 기록·알림만 보여요(요약 숫자도 그 기준).',
+      '광고주를 고르면 광고주가 정해지지 않은 공통 규칙은 숨겨요. 상단을 비우면 전부 보여요.',
+    ],
+  },
+  {
     id: '2026-12-20-ad-ledger',
     date: '2026-12-20',
     time: '00:32',

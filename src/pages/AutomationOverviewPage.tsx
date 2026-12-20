@@ -6,6 +6,7 @@ import { apiFetch } from '../hooks/useApi';
 import { automationApi, ruleScheduleSummary, nextRunAt, type AutomationRule, type AutomationRun, type BlogPublication } from '../automation/automationApi';
 import { contentStudioPath } from '../data/universeMenu';
 import { CampaignRunRetry } from '../automation/CampaignRunRetry';
+import { AdvertiserScopeBadge, useAutomationAdvertiserScope } from '../automation/advertiserScope';
 
 function dayKey(value: string | Date) {
   const d = value instanceof Date ? value : new Date(value); if (Number.isNaN(+d)) return '';
@@ -20,9 +21,14 @@ function fmtTime(d: Date) { return `${String(d.getHours()).padStart(2, '0')}:${S
 function fmtDateTime(d: Date) { return `${d.getMonth() + 1}/${d.getDate()} ${fmtTime(d)}`; }
 
 export function AutomationOverviewPage() {
-  const [rules, setRules] = useState<AutomationRule[]>([]);
-  const [runs, setRuns] = useState<AutomationRun[]>([]);
-  const [blogs, setBlogs] = useState<BlogPublication[]>([]);
+  const [allRules, setRules] = useState<AutomationRule[]>([]);
+  const [allRuns, setRuns] = useState<AutomationRun[]>([]);
+  const [allBlogs, setBlogs] = useState<BlogPublication[]>([]);
+  // 상단 광고주 선택을 따릅니다(골랐으면 그 광고주 규칙·실행 기록·블로그만, 2026-12-20).
+  const scope = useAutomationAdvertiserScope();
+  const rules = useMemo(() => allRules.filter(scope.rule), [allRules, scope]);
+  const runs = useMemo(() => allRuns.filter(scope.run), [allRuns, scope]);
+  const blogs = useMemo(() => allBlogs.filter(b => scope.matches(b.advertiserId, b.advertiserName)), [allBlogs, scope]);
   const [autoSync, setAutoSync] = useState<{ enabled: boolean; hoursKst: number[]; lastRunAt: string | null; lastResult: any } | null>(null);
   const [loading, setLoading] = useState(true);
   const reload = async () => {
@@ -63,6 +69,7 @@ export function AutomationOverviewPage() {
 
   return <div className="automation-engine-page">
     <PageHeader title="자동화 현황" description="서버에 저장된 자동화 규칙의 활성 상태, 오늘 실행 기록, 다음 실행과 확인 필요 항목을 한 화면에서 봅니다." action={<button className="btn secondary" onClick={reload} disabled={loading}><RefreshCw size={15} /> 새로고침</button>} />
+    <div className="automation-scope-row"><AdvertiserScopeBadge scope={scope} /></div>
     <div className="automation-pre-revenue-note"><b>서버 스케줄러 연동됨</b><span>여기 표시되는 실행 기록·다음 실행은 실제 서버에서 벌어진(또는 벌어질) 일입니다. 보고서·작업흐름은 아직 자동 실행 준비 중입니다.</span></div>
     <div className="auto-kpi-grid">
       <div className="auto-kpi-card"><span>활성 자동화</span><strong>{active.length}개</strong><small>전체 {rules.length}개 중</small></div>

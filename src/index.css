@@ -3293,6 +3293,9 @@ body{font-size:15.5px;line-height:1.55}
 /* AI 추천 점검 후보: 광고주·우선순위별 묶음, 묶음 카드 안 키워드·소재 목록 (2026-12-19) */
 .ai-rec-advertiser{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:0 12px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:8px;font-size:13.5px;white-space:nowrap}
 .ai-rec-advertiser small{color:#64748b;font-size:12px}
+/* 자동화 화면: 상단 광고주 선택 표시(2026-12-20) */
+.automation-scope-row{display:flex;margin:0 0 4px}
+.automation-scope-badge{max-width:100%}
 .ai-rec-sections{display:flex;flex-direction:column;gap:22px}
 .ai-rec-section-title{font-size:14.5px;margin:0 0 10px;display:flex;align-items:center;gap:6px}
 .ai-rec-section-title span{font-size:12.5px;font-weight:600;color:var(--text-secondary);background:var(--bg-subtle,#f1f5f9);border-radius:999px;padding:1px 8px}

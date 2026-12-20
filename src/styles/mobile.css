@@ -228,4 +228,5 @@
   .hx-shell .page-content .ai-rec-filters>.ai-rec-advertiser{grid-column:1/-1;white-space:normal;min-width:0}
   .hx-shell .page-content .ai-rec-filters>.ai-rec-deep-dive{grid-column:1/-1;margin-left:0!important;justify-content:center}
   .hx-shell .page-content .ai-rec-items li{flex-direction:column;gap:1px}
+  .hx-shell .page-content .automation-scope-badge{white-space:normal;min-width:0;width:100%}
 }

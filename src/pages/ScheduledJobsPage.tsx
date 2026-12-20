@@ -4,7 +4,7 @@ import { CalendarDays, List, Clock3, Pause, Play, Trash2, ExternalLink } from 'l
 import { PageHeader } from '../components/PageHeader';
 import { ChannelTag } from '../components/ChannelTag';
 import { useAdvertisers } from '../hooks/useAdvertisers';
-import { useAuth } from '../context/AuthContext';
+import { AdvertiserScopeBadge, useAutomationAdvertiserScope } from '../automation/advertiserScope';
 import { apiFetch } from '../hooks/useApi';
 import { automationApi, ruleScheduleSummary, nextRunAt, occurrencesInRange, type AutomationRule, type AutomationRuleType } from '../automation/automationApi';
 import type { CreativeMetricRow } from '../types/metrics';
@@ -17,10 +17,12 @@ function fmtDateTime(d: Date) { return `${d.getMonth() + 1}/${d.getDate()}(${['�
 
 export function ScheduledJobsPage() {
   const [advs] = useAdvertisers();
-  const {isAdmin} = useAuth();
-  const [rules, setRules] = useState<AutomationRule[]>([]);
+  const advScope = useAutomationAdvertiserScope();
+  const [allRules, setRules] = useState<AutomationRule[]>([]);
   const reload = async () => { try { setRules(await automationApi.rules.list()); } catch { setRules([]); } };
   useEffect(() => { void reload(); }, []);
+  // 광고주는 상단 광고주 선택을 그대로 따릅니다(예전엔 이 화면에만 따로 "전체 광고주" 칸이 있었음, 2026-12-20).
+  const rules = useMemo(() => allRules.filter(advScope.rule), [allRules, advScope]);
   // 소재(이미지·영상) 예약은 썸네일을 보여주기 위해 소재 성과 데이터와 매칭합니다.
   const [creativeRows, setCreativeRows] = useState<CreativeMetricRow[]>([]);
   useEffect(() => { apiFetch<{ rows: CreativeMetricRow[] }>('/metrics/creatives').then(r => setCreativeRows(r.rows || [])).catch(() => setCreativeRows([])); }, []);
@@ -33,9 +35,6 @@ export function ScheduledJobsPage() {
   const [scope, setScope] = useState<'today' | 'week' | 'all'>('week');
   const [typeFilter, setTypeFilter] = useState<'all' | AutomationRuleType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'paused'>('all');
-  const [advertiser, setAdvertiser] = useState('all');
-  // 비어드민: 광고주 목록이 로드되면 자동 선택합니다.
-  useEffect(()=>{ if(!isAdmin && advs.length===1 && advertiser==='all') setAdvertiser(advs[0].id); },[isAdmin,advs.length,advertiser]);
   const [view, setView] = useState<'list' | 'calendar' | 'timeline'>('list');
 
   const now = new Date(); const weekEnd = new Date(now); weekEnd.setDate(now.getDate() + 7);
@@ -43,7 +42,6 @@ export function ScheduledJobsPage() {
   const filtered = withNext.filter(({ rule, next }) => {
     if (typeFilter !== 'all' && rule.type !== typeFilter) return false;
     if (statusFilter !== 'all' && (rule.enabled ? 'active' : 'paused') !== statusFilter) return false;
-    if (advertiser !== 'all' && rule.advertiser_id !== advertiser) return false;
     if (scope === 'all' || !next) return true;
     if (scope === 'today') return todayKey(next) === todayKey(now);
     return next <= weekEnd;
@@ -55,7 +53,6 @@ export function ScheduledJobsPage() {
     if (!rule.enabled) return false; // 중지된 예약은 실제로 실행되지 않으므로, 상태 필터와 무관하게 캘린더에서 항상 제외합니다.
     if (typeFilter !== 'all' && rule.type !== typeFilter) return false;
     if (statusFilter !== 'all' && (rule.enabled ? 'active' : 'paused') !== statusFilter) return false;
-    if (advertiser !== 'all' && rule.advertiser_id !== advertiser) return false;
     return true;
   });
   const calendarGrid = useMemo(() => {
@@ -102,16 +99,14 @@ export function ScheduledJobsPage() {
     {notice && <div className="auto28-note"><span>{notice}</span></div>}
     <div className="card auto-filter-card"><div className="auto-filter-row">
       <div className="segmented"><button className={scope === 'today' ? 'active' : ''} onClick={() => setScope('today')}>오늘</button><button className={scope === 'week' ? 'active' : ''} onClick={() => setScope('week')}>이번 주</button><button className={scope === 'all' ? 'active' : ''} onClick={() => setScope('all')}>전체</button></div>
-      {(!isAdmin && advs.length===1)
-        ? <span style={{display:'inline-flex',alignItems:'center',height:32,padding:'0 12px',background:'#eff6ff',color:'#1d4ed8',border:'1px solid #bfdbfe',borderRadius:6,fontSize:13,fontWeight:700,whiteSpace:'nowrap'}}>{advs[0]?.name}</span>
-        : <select value={advertiser} onChange={e => setAdvertiser(e.target.value)}><option value="all">전체 광고주</option>{advs.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>}
+      <AdvertiserScopeBadge scope={advScope} />
       <select value={typeFilter} onChange={e => setTypeFilter(e.target.value as any)}><option value="all">전체 유형</option>{Object.entries(typeLabel).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as any)}><option value="all">전체 상태</option><option value="active">ON</option><option value="paused">중지</option></select>
       <div className="auto-view-buttons"><button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}><List size={15} />목록</button><button className={view === 'calendar' ? 'active' : ''} onClick={() => setView('calendar')}><CalendarDays size={15} />캘린더</button><button className={view === 'timeline' ? 'active' : ''} onClick={() => setView('timeline')}><Clock3 size={15} />타임라인</button></div>
     </div></div>
 
     {view === 'list' && <section className="card auto-panel" style={{ padding: 0 }}><div className="table-scroll"><table className="data-table auto-table"><thead><tr><th>작업</th><th>매체</th><th>대상</th><th>광고주</th><th>유형</th><th>실행 주기</th><th>다음 실행</th><th>상태</th><th>작업</th></tr></thead><tbody>
-      {filtered.length === 0 ? <tr><td colSpan={9} className="auto-table-empty">조건에 맞는 예약 작업이 없습니다.</td></tr> : filtered.map(({ rule, next }) => {
+      {filtered.length === 0 ? <tr><td colSpan={9} className="auto-table-empty">{advScope.active ? `${advScope.label}의 ` : ''}조건에 맞는 예약 작업이 없습니다.</td></tr> : filtered.map(({ rule, next }) => {
         const cfg = rule.config || {};
         const creative = creativeFor(rule);
         return <tr key={rule.id}>
