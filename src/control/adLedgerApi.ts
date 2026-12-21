@@ -34,10 +34,12 @@ export type LedgerEntry = {
   businessNo: string;
   /** 수수료율(%) 글자. 없으면 '' */
   commissionRate: string;
+  /** 이 계정만 영업 경로 수수료율이 다를 때(%) */
+  partnerRate: string;
 };
 
 export type LedgerEntryInput = Pick<LedgerEntry,
-  'media' | 'advertiserName' | 'loginId' | 'accountNo' | 'taxMode' | 'partnerId' | 'commissionMode' | 'commissionRecipient' | 'status' | 'memo' | 'registeredBy' | 'registeredOn' | 'advertiserId' | 'businessNo' | 'commissionRate'>;
+  'media' | 'advertiserName' | 'loginId' | 'accountNo' | 'taxMode' | 'partnerId' | 'commissionMode' | 'commissionRecipient' | 'status' | 'memo' | 'registeredBy' | 'registeredOn' | 'advertiserId' | 'businessNo' | 'commissionRate' | 'partnerRate'>;
 
 export type LedgerPartner = { id: string; name: string; kind: LedgerPartnerKind; note: string; entryCount: number };
 export type LedgerData = { items: LedgerEntry[]; partners: LedgerPartner[]; advertisers: Array<{ id: string; name: string }>; canEdit: boolean };
@@ -116,7 +118,7 @@ export const adLedgerApi = {
 
 export const emptyLedgerInput = (): LedgerEntryInput => ({
   media: '', advertiserName: '', loginId: '', accountNo: '', taxMode: 'no', partnerId: '', commissionMode: 'none',
-  commissionRecipient: '', status: 'active', memo: '', registeredBy: '', registeredOn: '', advertiserId: '', businessNo: '', commissionRate: '',
+  commissionRecipient: '', status: 'active', memo: '', registeredBy: '', registeredOn: '', advertiserId: '', businessNo: '', commissionRate: '', partnerRate: '',
 });
 
 /** 광고주 이름을 견줄 때 쓰는 값: 대소문자·띄어쓰기·(주)/주식회사 차이 무시 */

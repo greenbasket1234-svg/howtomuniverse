@@ -1307,4 +1307,60 @@ CREATE TABLE IF NOT EXISTS ad_ledger_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_ad_ledger_requests_tenant ON ad_ledger_requests (tenant_id, status, requested_on DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_ledger_requests_post ON ad_ledger_requests (tenant_id, source_post_id) WHERE source_post_id IS NOT NULL;
+-- 12-21 정산: 영업 경로별 매체 수수료율 { 매체: { rate, feeRate } }과 지급 방식(business/personal), 계정별 예외 율
+ALTER TABLE ad_ledger_partners ADD COLUMN IF NOT EXISTS rates JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE ad_ledger_partners ADD COLUMN IF NOT EXISTS pay_mode TEXT;
+ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS partner_rate NUMERIC(6,2);
+-- 월 정산: 프로텔컴 파일(정산·수수료정산·세금계산서 위임)과 직접 입력한 줄. 마감하면 계산 결과를 result에 남깁니다.
+CREATE TABLE IF NOT EXISTS settlement_months (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  month TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  house_rates JSONB NOT NULL DEFAULT '{}'::jsonb,
+  rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+  files JSONB NOT NULL DEFAULT '{}'::jsonb,
+  result JSONB,
+  closed_by TEXT,
+  closed_at TIMESTAMPTZ,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_settlement_months ON settlement_months (tenant_id, month);
+CREATE TABLE IF NOT EXISTS settlement_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  month_id UUID NOT NULL REFERENCES settlement_months(id) ON DELETE CASCADE,
+  source TEXT NOT NULL DEFAULT 'protelcom',
+  media TEXT NOT NULL DEFAULT '',
+  product TEXT NOT NULL DEFAULT '',
+  advertiser_name TEXT NOT NULL DEFAULT '',
+  account_no TEXT NOT NULL DEFAULT '',
+  amount BIGINT NOT NULL DEFAULT 0,
+  vat BIGINT NOT NULL DEFAULT 0,
+  house_rate NUMERIC(6,2),
+  entry_id UUID REFERENCES ad_ledger_entries(id) ON DELETE SET NULL,
+  memo TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_settlement_items_month ON settlement_items (month_id);
+CREATE TABLE IF NOT EXISTS settlement_tax_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  month_id UUID NOT NULL REFERENCES settlement_months(id) ON DELETE CASCADE,
+  media TEXT NOT NULL DEFAULT '',
+  product TEXT NOT NULL DEFAULT '',
+  account_no TEXT NOT NULL DEFAULT '',
+  account_name TEXT NOT NULL DEFAULT '',
+  supply BIGINT NOT NULL DEFAULT 0,
+  vat BIGINT NOT NULL DEFAULT 0,
+  total BIGINT NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending',
+  memo TEXT,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_settlement_tax_items_month ON settlement_tax_items (month_id);
 CREATE INDEX IF NOT EXISTS idx_activity_logs_ad_ledger ON activity_logs (tenant_id, id DESC) WHERE action LIKE 'ad_ledger_%';

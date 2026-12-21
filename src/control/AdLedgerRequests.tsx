@@ -183,7 +183,7 @@ function defaultPayload(k: RequestKind): AnyPayload {
 }
 
 /** 장부 계정 고르기: 검색해서 고름 */
-function EntryPicker({ entries, value, onChange, optional }: { entries: LedgerEntry[]; value: string; onChange: (e: LedgerEntry | null) => void; optional?: boolean }) {
+export function EntryPicker({ entries, value, onChange, optional }: { entries: LedgerEntry[]; value: string; onChange: (e: LedgerEntry | null) => void; optional?: boolean }) {
   const [q, setQ] = useState('');
   const picked = entries.find(e => e.id === value) || null;
   const needle = q.trim().toLowerCase();

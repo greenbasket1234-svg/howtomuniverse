@@ -73,7 +73,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
   const startEdit = (e: LedgerEntry) => setEditing({ id: e.id, input: {
     media: e.media, advertiserName: e.advertiserName, loginId: e.loginId, accountNo: e.accountNo, taxMode: e.taxMode, partnerId: e.partnerId,
     commissionMode: e.commissionMode, commissionRecipient: e.commissionRecipient, status: e.status, memo: e.memo, registeredBy: e.registeredBy,
-    registeredOn: e.registeredOn, advertiserId: e.advertiserId, businessNo: e.businessNo, commissionRate: e.commissionRate,
+    registeredOn: e.registeredOn, advertiserId: e.advertiserId, businessNo: e.businessNo, commissionRate: e.commissionRate, partnerRate: e.partnerRate ?? '',
   } });
   const remove = async (e: LedgerEntry) => {
     if (!window.confirm(`${e.media} · ${e.advertiserName}${e.accountNo ? ` (${e.accountNo})` : ''}을(를) 장부에서 지울까요?\n지우면 되돌릴 수 없어요. 기록을 남기려면 상태를 '중지'로 바꿔 주세요.`)) return;
@@ -228,6 +228,7 @@ function EntryModal({ initial, isNew, partners, advertisers, onClose, onSave }: 
             <label>구분<select value={newPartner.kind} onChange={e => setNewPartner(p => ({ ...p, kind: e.target.value as LedgerPartnerKind }))}>{KINDS.map(k => <option key={k} value={k}>{PARTNER_KIND_LABEL[k]}</option>)}</select></label>
           </div>
           : <span/>}
+        <label>영업 경로 수수료율(예외, %)<input value={v.partnerRate} inputMode="decimal" onChange={e => set({ partnerRate: e.target.value })} placeholder="비우면 수수료율 표대로"/></label>
         <label>수수료<select value={v.commissionMode} onChange={e => set({ commissionMode: e.target.value as LedgerEntryInput['commissionMode'] })}><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select></label>
         <label>수수료 받는 사람<input value={v.commissionRecipient} disabled={v.commissionMode === 'none'} onChange={e => set({ commissionRecipient: e.target.value })} placeholder="예: 이선훈"/></label>
         <label>수수료율(%)<input value={v.commissionRate} inputMode="decimal" disabled={v.commissionMode === 'none'} onChange={e => set({ commissionRate: e.target.value })} placeholder="예: 5"/></label>

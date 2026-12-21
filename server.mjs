@@ -33,6 +33,7 @@ import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, va
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
+import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { canViewLedger, canEditLedger, planLedgerCleanup, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
@@ -7885,9 +7886,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       };
       const loadPartners = async () => {
         const r = await pgPool.query(
-          `SELECT p.id, p.name, p.kind, p.note, (SELECT count(*)::int FROM ad_ledger_entries e WHERE e.partner_id = p.id) AS entry_count
+          `SELECT p.id, p.name, p.kind, p.note, p.rates, p.pay_mode, (SELECT count(*)::int FROM ad_ledger_entries e WHERE e.partner_id = p.id) AS entry_count
              FROM ad_ledger_partners p WHERE p.tenant_id = $1 ORDER BY p.name`, [tenantId]);
-        return r.rows.map(p => ({ id: String(p.id), name: p.name, kind: p.kind, note: p.note || '', entryCount: p.entry_count }));
+        return r.rows.map(p => ({ id: String(p.id), name: p.name, kind: p.kind, note: p.note || '', entryCount: p.entry_count, rates: p.rates || {}, payMode: p.pay_mode || '' }));
       };
       // 저장 전 확인: 연결할 유니버스 광고주·영업 경로가 이 회사 것인지
       const checkRefs = async value => {
@@ -8292,11 +8293,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         try {
           const ins = await pgPool.query(
             `INSERT INTO ad_ledger_entries (tenant_id, media, advertiser_name, login_id, account_no, tax_invoice, partner_id, commission_mode,
-               commission_recipient, status, memo, registered_by, registered_on, advertiser_id, created_by, tax_mode, business_no, commission_rate)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13::date, (now() AT TIME ZONE 'Asia/Seoul')::date),$14,$15,$16,$17,$18) RETURNING id`,
+               commission_recipient, status, memo, registered_by, registered_on, advertiser_id, created_by, tax_mode, business_no, commission_rate, partner_rate)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13::date, (now() AT TIME ZONE 'Asia/Seoul')::date),$14,$15,$16,$17,$18,$19) RETURNING id`,
             [tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxMode === 'yes', value.partnerId, value.commissionMode,
               value.commissionRecipient, value.status, value.memo, value.registeredBy || actor.actorName, value.registeredOn, value.advertiserId, actor.actorName, value.taxMode,
-              value.businessNo, value.commissionRate]);
+              value.businessNo, value.commissionRate, value.partnerRate]);
           id = String(ins.rows[0].id);
         } catch (err) {
           if (err?.code === '23505') return sendJson(res, 409, { error: duplicateMessage });
@@ -8354,11 +8355,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           await pgPool.query(
             `UPDATE ad_ledger_entries SET media=$3, advertiser_name=$4, login_id=$5, account_no=$6, tax_invoice=$7, partner_id=$8, commission_mode=$9,
                commission_recipient=$10, status=$11, memo=$12, registered_by=$13, registered_on=COALESCE($14::date, registered_on), advertiser_id=$15, tax_mode=$16,
-               business_no=$17, commission_rate=$18, updated_at=now()
+               business_no=$17, commission_rate=$18, partner_rate=$19, updated_at=now()
              WHERE id=$1 AND tenant_id=$2`,
             [before.id, tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxMode === 'yes', value.partnerId, value.commissionMode,
               value.commissionRecipient, value.status, value.memo, value.registeredBy, value.registeredOn, value.advertiserId, value.taxMode,
-              value.businessNo, value.commissionRate]);
+              value.businessNo, value.commissionRate, value.partnerRate]);
         } catch (err) {
           if (err?.code === '23505') return sendJson(res, 409, { error: duplicateMessage });
           throw err;
@@ -8370,6 +8371,217 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         return sendJson(res, 200, entry);
       }
       return sendJson(res, 404, { error: '없는 요청입니다.' });
+    }
+
+    // ---- 업무 > 정산(월 정산: 프로텔컴 파일 → 매출보고·수수료정산·영업수당·세금계산서 발행 목록) ----
+    if (pathname === '/api/settlement' || pathname.startsWith('/api/settlement/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!canViewLedger(requester, hasPermission)) return sendJson(res, 403, { error: '정산은 전체 광고주를 맡은 회사 직원만 볼 수 있어요.' });
+      const canEdit = canEditLedger(requester, hasPermission);
+      const tenantId = await getCurrentTenantId();
+      const actor = { actorId: requester.id, actorName: actorNameOf(requester) };
+      const loadLedger = async () => {
+        const e = await pgPool.query(
+          `SELECT e.*, p.name AS partner_name, p.kind AS partner_kind FROM ad_ledger_entries e LEFT JOIN ad_ledger_partners p ON p.id = e.partner_id WHERE e.tenant_id = $1`, [tenantId]);
+        const p = await pgPool.query('SELECT id, name, kind, rates, pay_mode FROM ad_ledger_partners WHERE tenant_id = $1 ORDER BY name', [tenantId]);
+        return {
+          entries: e.rows.map(entryFromRow),
+          partners: p.rows.map(x => ({ id: String(x.id), name: x.name, kind: x.kind, rates: x.rates || {}, payMode: x.pay_mode || '' })),
+        };
+      };
+      const loadMonth = async month => {
+        const m = await pgPool.query('SELECT * FROM settlement_months WHERE tenant_id = $1 AND month = $2', [tenantId, month]);
+        if (!m.rows[0]) return null;
+        const row = m.rows[0];
+        const items = await pgPool.query('SELECT * FROM settlement_items WHERE month_id = $1 ORDER BY source, created_at, id', [row.id]);
+        const tax = await pgPool.query('SELECT * FROM settlement_tax_items WHERE month_id = $1 ORDER BY media, account_name, id', [row.id]);
+        return {
+          id: String(row.id), month: row.month, status: row.status, houseRates: row.house_rates || {}, rules: row.rules || {}, files: row.files || {},
+          result: row.result || null, closedBy: row.closed_by || '', closedAt: row.closed_at,
+          items: items.rows.map(i => ({
+            id: String(i.id), source: i.source, media: i.media, product: i.product, advertiserName: i.advertiser_name, accountNo: i.account_no,
+            amount: Number(i.amount), vat: Number(i.vat), houseRate: i.house_rate === null ? null : Number(i.house_rate), entryId: i.entry_id ? String(i.entry_id) : '', memo: i.memo || '',
+          })),
+          taxItems: tax.rows.map(t => ({
+            id: String(t.id), media: t.media, product: t.product, accountNo: t.account_no, accountName: t.account_name, supply: Number(t.supply), vat: Number(t.vat),
+            total: Number(t.total), status: t.status, memo: t.memo || '',
+          })),
+        };
+      };
+      const view = async month => {
+        const m = await loadMonth(month);
+        if (!m) return null;
+        if (m.status === 'closed' && m.result) return { month: { ...m, result: undefined }, computed: m.result, canEdit };
+        const ledger = await loadLedger();
+        const computed = computeSettlement(m, ledger.entries, ledger.partners);
+        return { month: { ...m, result: undefined }, computed, canEdit };
+      };
+
+      if (req.method === 'GET' && pathname === '/api/settlement/months') {
+        const r = await pgPool.query(
+          `SELECT m.month, m.status, m.files, m.closed_at, (SELECT count(*)::int FROM settlement_items i WHERE i.month_id = m.id) AS items,
+              (SELECT coalesce(sum(amount),0)::bigint FROM settlement_items i WHERE i.month_id = m.id) AS amount
+             FROM settlement_months m WHERE m.tenant_id = $1 ORDER BY m.month DESC`, [tenantId]);
+        return sendJson(res, 200, { items: r.rows.map(x => ({ month: x.month, status: x.status, files: x.files || {}, closedAt: x.closed_at, items: x.items, amount: Number(x.amount) })), canEdit });
+      }
+      if (req.method === 'GET' && pathname === '/api/settlement/partners') {
+        const ledger = await loadLedger();
+        return sendJson(res, 200, { partners: ledger.partners, media: SETTLEMENT_MEDIA, canEdit });
+      }
+      const monthMatch = pathname.match(/^\/api\/settlement\/months\/(20\d{2}-\d{2})(?:\/(.+))?$/);
+      if (req.method === 'GET' && monthMatch && !monthMatch[2]) {
+        const v = await view(monthMatch[1]);
+        return v ? sendJsonCompressed(req, res, 200, v) : sendJson(res, 404, { error: '이 달의 정산이 아직 없어요.' });
+      }
+      if (req.method === 'GET' && monthMatch && monthMatch[2] === 'export') {
+        const v = await view(monthMatch[1]);
+        if (!v) return sendJson(res, 404, { error: '이 달의 정산이 아직 없어요.' });
+        const book = XLSX.utils.book_new();
+        for (const [name, rows] of settlementSheets(v.month, v.computed)) {
+          const sheet = XLSX.utils.aoa_to_sheet(rows);
+          sheet['!cols'] = (rows[2] || rows[0] || []).map(() => ({ wch: 16 }));
+          XLSX.utils.book_append_sheet(book, sheet, name);
+        }
+        const out = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+        const fileName = `정산_${monthMatch[1]}.xlsx`;
+        res.writeHead(200, {
+          ...SECURITY_HEADERS, 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control': 'no-store',
+          'Content-Disposition': `attachment; filename="settlement.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        });
+        res.end(out);
+        return;
+      }
+      if (!canEdit) return sendJson(res, 403, { error: '정산을 고칠 권한이 없어요(광고주 관리 권한 필요).' });
+
+      const ratesMatch = pathname.match(/^\/api\/settlement\/partners\/([0-9a-f-]{36})$/i);
+      if (req.method === 'PUT' && ratesMatch) {
+        const { value, error } = normalizePartnerRates(await readJson(req));
+        if (error) return sendJson(res, 400, { error });
+        const r = await pgPool.query('UPDATE ad_ledger_partners SET rates=$3, pay_mode=$4, updated_at=now() WHERE id=$1 AND tenant_id=$2 RETURNING name',
+          [ratesMatch[1], tenantId, JSON.stringify(value.rates), value.payMode || null]);
+        if (!r.rows[0]) return sendJson(res, 404, { error: '영업 경로를 찾을 수 없어요.' });
+        await addLog({ action: 'settlement_rates_saved', partnerName: r.rows[0].name, ...actor });
+        const ledger = await loadLedger();
+        return sendJson(res, 200, { partners: ledger.partners });
+      }
+      if (req.method === 'POST' && pathname === '/api/settlement/months') {
+        const month = validMonth((await readJson(req)).month);
+        if (!month) return sendJson(res, 400, { error: '월을 골라 주세요(예: 2026-11).' });
+        await pgPool.query(`INSERT INTO settlement_months (tenant_id, month, created_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [tenantId, month, actor.actorName]);
+        return sendJson(res, 200, await view(month));
+      }
+      if (!monthMatch) return sendJson(res, 404, { error: '없는 요청입니다.' });
+      const month = monthMatch[1];
+      const sub = monthMatch[2] || '';
+      const m = await loadMonth(month);
+      if (!m) return sendJson(res, 404, { error: '이 달의 정산이 아직 없어요.' });
+      if (sub === 'reopen' && req.method === 'POST') {
+        await pgPool.query(`UPDATE settlement_months SET status='open', result=NULL, closed_by=NULL, closed_at=NULL, updated_at=now() WHERE id=$1`, [m.id]);
+        await addLog({ action: 'settlement_reopened', month, ...actor });
+        return sendJson(res, 200, await view(month));
+      }
+      if (m.status === 'closed') return sendJson(res, 409, { error: '마감한 달이에요. 고치려면 먼저 마감을 풀어 주세요.' });
+      if (sub === 'close' && req.method === 'POST') {
+        const ledger = await loadLedger();
+        const computed = computeSettlement(m, ledger.entries, ledger.partners);
+        await pgPool.query(`UPDATE settlement_months SET status='closed', result=$2, closed_by=$3, closed_at=now(), updated_at=now() WHERE id=$1`,
+          [m.id, JSON.stringify(computed), actor.actorName]);
+        await addLog({ action: 'settlement_closed', month, ...actor });
+        return sendJson(res, 200, await view(month));
+      }
+      if (sub === 'upload' && req.method === 'POST') {
+        const body = await readJson(req);
+        const rows = Array.isArray(body.rows) ? body.rows.slice(0, 20000).map(r => (Array.isArray(r) ? r.slice(0, 60).map(c => String(c ?? '').slice(0, 300)) : [])) : [];
+        const parsed = parseProtelcomTable(rows);
+        if (!parsed.kind) return sendJson(res, 400, { error: '프로텔컴 정산·수수료정산·세금계산서 위임 파일 중 어느 것인지 알아보지 못했어요. 머리줄(매체·상품·광고주·계정·광고금액 등)이 있는 파일인지 확인해 주세요.' });
+        if (parsed.month && parsed.month !== month) return sendJson(res, 400, { error: `파일은 ${parsed.month.replace('-', '년 ')}월분이에요. ${month.replace('-', '년 ')}월 정산에 올리려면 맞는 달의 파일을 골라 주세요.` });
+        const fileLabel = { spend: '정산', rates: '수수료정산', tax: '세금계산서 위임' }[parsed.kind];
+        const client = await pgPool.connect();
+        let count = 0;
+        try {
+          await client.query('BEGIN');
+          if (parsed.kind === 'spend') {
+            await client.query(`DELETE FROM settlement_items WHERE month_id = $1 AND source = 'protelcom'`, [m.id]);
+            for (const it of parsed.items) {
+              await client.query(
+                `INSERT INTO settlement_items (tenant_id, month_id, source, media, product, advertiser_name, account_no, amount, vat, created_by)
+                 VALUES ($1,$2,'protelcom',$3,$4,$5,$6,$7,$8,$9)`,
+                [tenantId, m.id, it.media, it.product, it.advertiserName, it.accountNo, it.amount, it.vat, actor.actorName]);
+              count += 1;
+            }
+          } else if (parsed.kind === 'rates') {
+            await client.query('UPDATE settlement_months SET house_rates=$2 WHERE id=$1', [m.id, JSON.stringify(parsed.rates)]);
+            count = Object.keys(parsed.rates).length;
+          } else {
+            // 다시 올려도 이미 적어 둔 발행 상태·메모는 계정·광고명이 같으면 그대로 둡니다.
+            const keep = new Map(m.taxItems.map(t => [`${t.accountNo}|${t.product}|${t.supply}`, t]));
+            await client.query('DELETE FROM settlement_tax_items WHERE month_id = $1', [m.id]);
+            for (const it of parsed.items) {
+              const old = keep.get(`${it.accountNo}|${it.product}|${it.supply}`);
+              await client.query(
+                `INSERT INTO settlement_tax_items (tenant_id, month_id, media, product, account_no, account_name, supply, vat, total, status, memo, updated_by)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+                [tenantId, m.id, it.media, it.product, it.accountNo, it.accountName, it.supply, it.vat, it.total, old?.status || 'pending', old?.memo || it.memo || null, actor.actorName]);
+              count += 1;
+            }
+          }
+          const files = { ...m.files, [parsed.kind]: { name: String(body.fileName || '').slice(0, 120), at: new Date().toISOString(), by: actor.actorName, count } };
+          await client.query('UPDATE settlement_months SET files=$2, updated_at=now() WHERE id=$1', [m.id, JSON.stringify(files)]);
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw error;
+        } finally {
+          client.release();
+        }
+        await addLog({ action: 'settlement_uploaded', month, fileLabel, count, ...actor });
+        return sendJson(res, 200, { ...(await view(month)), uploaded: { kind: parsed.kind, label: fileLabel, count } });
+      }
+      if (sub === 'items' && req.method === 'POST') {
+        const { value, error } = normalizeManualItem(await readJson(req));
+        if (error) return sendJson(res, 400, { error });
+        await pgPool.query(
+          `INSERT INTO settlement_items (tenant_id, month_id, source, media, product, advertiser_name, account_no, amount, vat, house_rate, entry_id, memo, created_by)
+           VALUES ($1,$2,'manual',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [tenantId, m.id, value.media, value.product, value.advertiserName, value.accountNo, value.amount, value.vat, value.houseRate, value.entryId, value.memo || null, actor.actorName]);
+        return sendJson(res, 200, await view(month));
+      }
+      const itemMatch = sub.match(/^items\/([0-9a-f-]{36})$/i);
+      if (itemMatch && req.method === 'DELETE') {
+        await pgPool.query(`DELETE FROM settlement_items WHERE id = $1 AND month_id = $2 AND source = 'manual'`, [itemMatch[1], m.id]);
+        return sendJson(res, 200, await view(month));
+      }
+      if (itemMatch && req.method === 'PATCH') {
+        // 장부와 못 맞춘 줄을 장부 계정에 직접 잇기(entryId), 메모
+        const body = await readJson(req);
+        const entryId = /^[0-9a-f-]{36}$/i.test(String(body.entryId || '')) ? String(body.entryId) : null;
+        await pgPool.query('UPDATE settlement_items SET entry_id=$3, memo=COALESCE($4, memo) WHERE id=$1 AND month_id=$2',
+          [itemMatch[1], m.id, entryId, body.memo === undefined ? null : String(body.memo).slice(0, 300)]);
+        return sendJson(res, 200, await view(month));
+      }
+      const taxMatch = sub.match(/^tax\/([0-9a-f-]{36})$/i);
+      if (taxMatch && req.method === 'PATCH') {
+        const body = await readJson(req);
+        const status = TAX_STATUSES.includes(body.status) ? body.status : 'pending';
+        await pgPool.query('UPDATE settlement_tax_items SET status=$3, memo=$4, updated_by=$5, updated_at=now() WHERE id=$1 AND month_id=$2',
+          [taxMatch[1], m.id, status, String(body.memo ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) || null, actor.actorName]);
+        return sendJson(res, 200, await view(month));
+      }
+      if (sub === 'rules' && req.method === 'PUT') {
+        const body = await readJson(req);
+        const rules = {};
+        for (const k of Object.keys(DEFAULT_ALLOWANCE_RULES)) {
+          const n = Number(body?.rules?.[k]);
+          if (body?.rules?.[k] !== undefined && body?.rules?.[k] !== '' && Number.isFinite(n) && n >= 0) rules[k] = n;
+        }
+        const houseRates = {};
+        for (const [k, v] of Object.entries(body?.houseRates || {})) { const n = Number(v); if (Number.isFinite(n) && n >= 0 && n <= 100) houseRates[String(k).slice(0, 60)] = n; }
+        await pgPool.query('UPDATE settlement_months SET rules=$2, house_rates=$3, updated_at=now() WHERE id=$1', [m.id, JSON.stringify(rules), JSON.stringify(houseRates)]);
+        return sendJson(res, 200, await view(month));
+      }
+      return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
     }
 
     if (pathname.startsWith('/api/advertiser-accounts')) {

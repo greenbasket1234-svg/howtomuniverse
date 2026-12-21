@@ -226,7 +226,11 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'work-requests-commission', label: '수수료지급', path: '/work/requests/commission' },
         { key: 'work-requests-funds', label: '광고비 입출금', path: '/work/requests/funds' },
       ] },
-      { key: 'commission-settlement', label: '정산', path: '/commission-settlement', icon: 'settlement' },
+      { key: 'commission-settlement', label: '정산', path: '/work/settlement', icon: 'settlement', tabs: [
+        { key: 'commission-settlement', label: '월 정산', path: '/work/settlement' },
+        { key: 'settlement-rates', label: '수수료율', path: '/work/settlement/rates' },
+        { key: 'commission-settlement-legacy', label: '예전 수당 계산', path: '/commission-settlement' },
+      ] },
     ],
   },
   {
