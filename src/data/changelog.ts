@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-21-settlement-rate-import',
     date: '2026-12-21',
-    time: '17:40',
+    time: '17:17',
     type: '추가',
     area: '업무 > 정산 > 수수료율',
     title: '수수료정산 엑셀에서 수수료율·구분·지급 방식 한 번에 채우기',
