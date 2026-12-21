@@ -4516,6 +4516,40 @@ async function handleAuth(req, res, pathname) {
     return true;
   }
 
+  // 설정 > 내 정보: 로그인한 팀원·광고주 계정이 현재 비밀번호를 확인한 뒤 직접 비밀번호를 바꿉니다.
+  // 바꾸면 다른 기기·탭의 로그인은 끊기고, 지금 화면에는 새 토큰을 내려 줘서 계속 쓸 수 있습니다.
+  if (req.method === 'POST' && pathname === '/api/auth/change-password') {
+    const user = await resolveRequestUser(req);
+    const payload = verifyToken(bearerToken(req));
+    if (!user || !payload) { sendJson(res, 401, { error: '인증이 만료되었거나 유효하지 않습니다.' }); return true; }
+    if (user.isOwner) { sendJson(res, 400, { error: '최초 관리자 계정의 비밀번호는 Railway 환경변수(HOWTOM_ADMIN_PASSWORD)에서 바꿔야 합니다.', code: 'OWNER_ENV_PASSWORD' }); return true; }
+    if (!pgPool) { sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' }); return true; }
+    const ip = getClientIp(req);
+    if (!checkLoginRateLimit(ip)) { sendJson(res, 429, { error: '시도가 너무 많습니다. 잠시 후 다시 시도하세요.' }); return true; }
+    let body;
+    try { body = await readJson(req); } catch (e) { sendJson(res, 400, { error: e instanceof Error ? e.message : '요청 본문이 올바르지 않습니다.' }); return true; }
+    const currentPassword = String(body.currentPassword ?? '');
+    const newPassword = String(body.newPassword ?? '');
+    if (!currentPassword) { sendJson(res, 400, { error: '현재 비밀번호를 입력하세요.' }); return true; }
+    if (newPassword.length < 8) { sendJson(res, 400, { error: '새 비밀번호는 8자 이상이어야 합니다.' }); return true; }
+    if (newPassword.length > 200) { sendJson(res, 400, { error: '새 비밀번호가 너무 깁니다.' }); return true; }
+    if (newPassword === currentPassword) { sendJson(res, 400, { error: '지금 비밀번호와 다른 비밀번호를 입력하세요.' }); return true; }
+    const row = (await pgPool.query('SELECT id, email, password_hash FROM app_users WHERE id = $1', [user.id])).rows[0];
+    if (!row || !row.password_hash || !verifyUserPassword(currentPassword, row.password_hash)) {
+      addLog({ action: 'password_change_failed', email: user.email, ip, result: 'fail' });
+      sendJson(res, 400, { error: '현재 비밀번호가 올바르지 않습니다.', code: 'WRONG_PASSWORD' });
+      return true;
+    }
+    const upd = await pgPool.query('UPDATE app_users SET password_hash=$2, session_revoked_at=now(), updated_at=now() WHERE id=$1 RETURNING session_revoked_at', [row.id, hashUserPassword(newPassword)]);
+    // 끊은 시각과 같은 초에 만든 토큰도 거부되므로, 새 토큰은 그 다음 초로 발급합니다.
+    const revokedSec = Math.floor(new Date(upd.rows[0].session_revoked_at).getTime() / 1000);
+    const issuedAt = Math.max(Math.floor(Date.now() / 1000), revokedSec + 1);
+    const token = signToken(sessionClaims({ sub: row.id, email: row.email }, issuedAt, SESSION_IDLE_SECONDS, payload.auth_time ?? issuedAt));
+    addLog({ action: 'password_changed', email: user.email, ip, result: 'success' });
+    sendJson(res, 200, { ok: true, token, session: sessionInfo(SESSION_IDLE_SECONDS) });
+    return true;
+  }
+
   if (req.method === 'POST' && pathname === '/api/auth/signup') {
     // 공개 회원가입 - 누구나 신청은 할 수 있지만, 관리자가 승인(active로 전환)하기 전까지는
     // 로그인이 되지 않습니다(status='pending'). 승인 시점에 역할·담당 광고주 범위를 정합니다.

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { apiFetch } from '../hooks/useApi';
+import { useAuth } from '../context/AuthContext';
 import { DEFAULT_CAMPAIGN_TYPE_RULES, isUncustomizedCampaignTypeRules, missingDefaultCampaignTypeRules, resolveCampaignTypeRules } from '../ai/campaignTypeRules';
 import {
   BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, HardDrive, KeyRound, MessageSquare, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
@@ -79,7 +80,32 @@ function renderSection(key:ControlSettingsKey){
 function AccountSettings(){
   const user=loadControlUsers()[0];const memberships=loadMemberships().filter(m=>m.userId===user?.userId);const roles=loadRoles();const [name,setName]=useState(user?.name||'');const [email,setEmail]=useState(user?.email||'');const [title,setTitle]=useState(user?.title||'');const roleNames=roles.filter(r=>memberships.some(m=>m.roleIds.includes(r.roleId))).map(r=>r.name);
   const save=()=>{if(!user){toastSaveError(undefined,'저장할 사용자 정보가 없습니다.');return;}void runSave(()=>upsertControlUser({...user,name,email,title}),'내 정보가 저장되었습니다.');};
-  return <div className="ctrl-grid-2"><ControlPanel title="프로필" description="데모 모드에서는 브라우저 로컬 프로필만 변경합니다."><div className="ctrl-form-grid"><label>이름<input value={name} onChange={e=>setName(e.target.value)}/></label><label>이메일<input value={email} onChange={e=>setEmail(e.target.value)}/></label><label>직책<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>계정 상태<input value={user?.isDemo?'데모 사용자':'활성'} disabled/></label></div><button className="btn primary" onClick={save}><Save size={14}/> 저장</button></ControlPanel><ControlPanel title="내 권한" description="실제 로그인 계정과 권한은 서버 인증 구축 후 강제됩니다."><div className="ctrl-info-list"><div><span>역할</span><b>{roleNames.join(', ')||'미설정'}</b></div><div><span>담당 광고주</span><b>{memberships.some(m=>!m.advertiserIds?.length)?'전체':`${new Set(memberships.flatMap(m=>m.advertiserIds||[])).size}곳`}</b></div><div><span>최근 로그인</span><b>{user?.lastLoginAt?new Date(user.lastLoginAt).toLocaleString('ko-KR'):'데모 세션'}</b></div><div><span>비밀번호 변경</span><BackendBadge/></div></div></ControlPanel></div>
+  return <div className="ctrl-grid-2"><ControlPanel title="프로필" description="데모 모드에서는 브라우저 로컬 프로필만 변경합니다."><div className="ctrl-form-grid"><label>이름<input value={name} onChange={e=>setName(e.target.value)}/></label><label>이메일<input value={email} onChange={e=>setEmail(e.target.value)}/></label><label>직책<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>계정 상태<input value={user?.isDemo?'데모 사용자':'활성'} disabled/></label></div><button className="btn primary" onClick={save}><Save size={14}/> 저장</button></ControlPanel><ControlPanel title="내 권한" description="실제 로그인 계정과 권한은 서버 인증 구축 후 강제됩니다."><div className="ctrl-info-list"><div><span>역할</span><b>{roleNames.join(', ')||'미설정'}</b></div><div><span>담당 광고주</span><b>{memberships.some(m=>!m.advertiserIds?.length)?'전체':`${new Set(memberships.flatMap(m=>m.advertiserIds||[])).size}곳`}</b></div><div><span>최근 로그인</span><b>{user?.lastLoginAt?new Date(user.lastLoginAt).toLocaleString('ko-KR'):'데모 세션'}</b></div><div><span>비밀번호 변경</span><b>아래에서 변경</b></div></div></ControlPanel><PasswordChangePanel/></div>
+}
+
+// 설정 > 내 정보: 로그인한 계정이 현재 비밀번호를 확인한 뒤 직접 새 비밀번호로 바꿉니다.
+function PasswordChangePanel(){
+  const {user,replaceToken}=useAuth();
+  const [current,setCurrent]=useState('');const [next,setNext]=useState('');const [confirm,setConfirm]=useState('');
+  const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [done,setDone]=useState('');
+  if(user?.isOwner)return <ControlPanel title="비밀번호 변경" description="최초 관리자 계정은 서버 환경변수로 로그인합니다."><div className="ctrl-muted">이 계정의 비밀번호는 Railway 환경변수 HOWTOM_ADMIN_PASSWORD를 바꾸면 변경돼요. 팀원·광고주 계정은 여기서 직접 바꿀 수 있어요.</div></ControlPanel>;
+  const submit=async(e:FormEvent)=>{
+    e.preventDefault();setError('');setDone('');
+    if(!current){setError('현재 비밀번호를 입력하세요.');return;}
+    if(next.length<8){setError('새 비밀번호는 8자 이상이어야 합니다.');return;}
+    if(next!==confirm){setError('새 비밀번호 확인이 일치하지 않습니다.');return;}
+    if(next===current){setError('지금 비밀번호와 다른 비밀번호를 입력하세요.');return;}
+    setBusy(true);
+    try{
+      const r=await apiFetch<{ok:boolean;token?:string}>('/auth/change-password',{method:'POST',body:JSON.stringify({currentPassword:current,newPassword:next})});
+      if(r.token)replaceToken(r.token);
+      setCurrent('');setNext('');setConfirm('');
+      setDone('비밀번호를 바꿨어요. 다른 기기·브라우저의 로그인은 끊겼으니 새 비밀번호로 다시 로그인하세요.');
+      toastSaved('비밀번호가 변경되었습니다.');
+    }catch(err){setError(err instanceof Error?err.message:'비밀번호를 바꾸지 못했습니다.');}
+    finally{setBusy(false);}
+  };
+  return <ControlPanel title="비밀번호 변경" description="현재 비밀번호를 확인한 뒤 새 비밀번호로 바꿉니다. 바꾸면 다른 기기의 로그인은 끊겨요."><form onSubmit={submit}>{error&&<div className="ctrl-form-error">{error}</div>}{done&&<div className="ctrl-notice">{done}</div>}<div className="ctrl-form-grid"><label>현재 비밀번호<input type="password" autoComplete="current-password" value={current} onChange={e=>setCurrent(e.target.value)}/></label><span/><label>새 비밀번호 (8자 이상)<input type="password" autoComplete="new-password" value={next} onChange={e=>setNext(e.target.value)}/></label><label>새 비밀번호 확인<input type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)}/></label></div><button className="btn primary" type="submit" disabled={busy}><KeyRound size={14}/> {busy?'변경 중…':'비밀번호 변경'}</button></form></ControlPanel>;
 }
 
 function CompanySettings(){

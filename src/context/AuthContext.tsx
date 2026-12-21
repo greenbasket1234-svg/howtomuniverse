@@ -47,6 +47,8 @@ type AuthContextValue = AuthState & {
    * 관리자가 구독 등급을 바꾸면 재로그인 없이 반영되어야 하는데, 로그인 시점에
    * 받은 값이 화면엔 그대로 남아있을 수 있어 화면 이동 시 이걸로 다시 확인합니다. */
   refreshUser: () => Promise<void>;
+  /** 비밀번호를 바꾼 뒤 서버가 새로 내려준 토큰으로 지금 로그인을 이어 갑니다. */
+  replaceToken: (token: string) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -189,10 +191,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch { /* 네트워크 오류는 조용히 무시 */ }
   }, []);
 
+  const replaceToken = useCallback((token: string) => {
+    if (!token) return;
+    localStorage.setItem(TOKEN_KEY, token);
+    recordActivity();
+    setState(s => ({ ...s, token }));
+  }, []);
+
   const hasPermission = useCallback((key: string) => Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes(key)), [state.user]);
 
   return (
-    <AuthContext.Provider value={{ ...state, login, logout, refreshSession, hasPermission, refreshUser, isAdmin: Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes('admin.system.manage')) }}>
+    <AuthContext.Provider value={{ ...state, login, logout, refreshSession, hasPermission, refreshUser, replaceToken, isAdmin: Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes('admin.system.manage')) }}>
       {children}
     </AuthContext.Provider>
   );

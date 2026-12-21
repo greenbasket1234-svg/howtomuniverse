@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-21-my-password-change',
+    date: '2026-12-21',
+    time: '17:41',
+    type: '추가',
+    area: '설정',
+    title: '내 정보에서 비밀번호 직접 변경',
+    details: [
+      '설정 > 내 정보에 "비밀번호 변경" 칸을 추가했어요. 현재 비밀번호를 확인한 뒤 새 비밀번호(8자 이상)로 바꿉니다.',
+      '바꾸면 다른 기기·브라우저의 로그인은 끊기고, 지금 화면은 로그인이 그대로 유지돼요.',
+      '최초 관리자 계정은 환경변수(HOWTOM_ADMIN_PASSWORD)로 로그인하므로 여기서 바꾸지 않고 안내만 보여요.',
+    ],
+  },
+  {
     id: '2026-12-21-settlement-role-dup',
     date: '2026-12-21',
     time: '17:35',
