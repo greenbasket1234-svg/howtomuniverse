@@ -7,6 +7,7 @@ import { subscriptionApi, SUBSCRIPTION_REQUESTS_CHANGED } from '../utils/subscri
 import { loadMenuVisibility } from '../control/controlStore';
 import { useAutomationPlan } from '../utils/automationPlan';
 import { CLICK_GUARD_PLAN_NOTICE, LEADS_PLAN_NOTICE } from '../features/paidPlan/PaidPlanNotice';
+import { adRequestsApi, LEDGER_REQUESTS_CHANGED } from '../control/adRequestsApi';
 
 /** 광고주 계정(유료 플랜 확인 대상)에게만 보이는 '내 계정 > 구독·플랜' 메뉴. 구독 상품을 비교하고 신청합니다. */
 export const MY_PLAN_GROUP: UniverseMenuGroup = {
@@ -31,6 +32,23 @@ function usePendingSubscriptionRequests(enabled: boolean): number {
   return count;
 }
 
+/** 회사 직원: 업무 > 요청의 처리할(요청됨) 건수. 요청 메뉴 옆 숫자로 보여줍니다. */
+function usePendingLedgerRequests(enabled: boolean): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!enabled) { setCount(0); return; }
+    let alive = true;
+    const load = () => adRequestsApi.pendingCount()
+      .then(r => { if (alive) setCount(r.pending || 0); })
+      .catch(() => { if (alive) setCount(0); });
+    void load();
+    window.addEventListener('focus', load);
+    window.addEventListener(LEDGER_REQUESTS_CHANGED, load);
+    return () => { alive = false; window.removeEventListener('focus', load); window.removeEventListener(LEDGER_REQUESTS_CHANGED, load); };
+  }, [enabled]);
+  return count;
+}
+
 /** 어드민 전용 메뉴 항목 key 목록 — 비어드민 계정에서는 숨깁니다. */
 export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
 
@@ -49,6 +67,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   const leadsLocked = Boolean(user?.isAdvertiserAccount) && !plan.leadsAllowed;
   // 부정클릭차단: '부정클릭차단' 구독이 없는 광고주 계정·광고주 한 곳 팀원은 잠그고 구독 안내를 띄웁니다.
   const clickGuardLocked = plan.gated && !plan.clickGuardAllowed;
+  const pendingLedgerRequests = usePendingLedgerRequests(Boolean(user && !user.isAdvertiserAccount && (isAdmin || staff)));
   const pendingRequests = usePendingSubscriptionRequests(Boolean(user && !plan.gated && !user.isAdvertiserAccount && hasPermission('admin.plans.manage')));
 
   // 관리자 > 메뉴 노출 설정을 실제로 반영합니다. 라우트 자체는 지우지 않고 사이드바
@@ -105,7 +124,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .map(item => (paidLocked && !item.locked && item.tabs?.some(tab => tab.paid) ? { ...item, tabs: item.tabs.map(tab => (tab.paid ? { ...tab, locked: true } : tab)) } : item))
         .map(item => (item.key === 'db-data' && leadsLocked ? { ...item, locked: true, lockNotice: LEADS_PLAN_NOTICE } : item))
         .map(item => (item.key === 'click-guard' && clickGuardLocked ? { ...item, locked: true, lockNotice: CLICK_GUARD_PLAN_NOTICE } : item))
-        .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item)),
+        .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item))
+        .map(item => (item.key === 'work-requests' && pendingLedgerRequests > 0 ? { ...item, badge: String(pendingLedgerRequests) } : item)),
     }));
-  }, [isAdmin, staff, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests]);
+  }, [isAdmin, staff, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests]);
 }

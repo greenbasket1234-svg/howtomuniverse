@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STAFF_BASE_PERMISSIONS, isFullScopeStaff as serverIsStaff, withStaffBasePermissions } from '../../lib/authHelpers.mjs';
 import { isFullScopeStaff } from '../utils/staffAccess';
-import { isAdminOnlyPath, universeMenuGroups } from '../data/universeMenu';
+import { activeUniverseGroup, isAdminOnlyPath, universeMenuGroups, universeMenuTabsFor } from '../data/universeMenu';
 
 describe('회사 직원 기본 권한', () => {
   it('전체 광고주를 담당하는 내부 계정은 광고주·설정 권한을 늘 갖는다', () => {
@@ -45,5 +45,22 @@ describe('직원 메뉴', () => {
     expect(isAdminOnlyPath('/admin/plans')).toBe(false);
     expect(isAdminOnlyPath('/admin/payments')).toBe(false);
     expect(isAdminOnlyPath('/admin/plans/x')).toBe(true);
+  });
+});
+
+describe('업무 메뉴', () => {
+  it('장부·요청·정산은 업무 메뉴에 있고 직원만 본다', () => {
+    const work = universeMenuGroups.find(g => g.key === 'work')!;
+    expect(work.staffOnly).toBe(true);
+    expect(work.items.map(i => i.key)).toEqual(['ad-ledger', 'work-requests', 'commission-settlement']);
+    const all = universeMenuGroups.flatMap(g => g.items.flatMap(i => [i.key, ...(i.tabs ?? []).map(t => t.key)]));
+    expect(all.filter(k => k === 'ad-ledger')).toHaveLength(2); // 메뉴 하나 + 첫 탭
+    expect(all.filter(k => k === 'commission-settlement')).toHaveLength(1);
+    expect(universeMenuGroups.find(g => g.key === 'advertisers')!.items.some(i => i.key === 'ad-ledger')).toBe(false);
+  });
+  it('업무 화면 주소는 업무 메뉴로', () => {
+    for (const p of ['/work/ledger', '/work/ledger/history', '/work/requests', '/work/requests/funds', '/commission-settlement']) expect(activeUniverseGroup(p)).toBe('work');
+    expect(universeMenuTabsFor('/work/requests/commission')?.map(t => t.label)).toEqual(['전체', '신규·이관', '내용 변경', '수수료지급', '광고비 입출금']);
+    expect(universeMenuTabsFor('/work/ledger/partners')?.map(t => t.label)).toEqual(['장부', '영업 경로', '변경 기록']);
   });
 });

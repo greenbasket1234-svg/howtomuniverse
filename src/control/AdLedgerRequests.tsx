@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Check, Eye, FileArchive, FileSpreadsheet, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { ModalPortal } from '../components/ModalPortal';
+import { PageHeader } from '../components/PageHeader';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import { LedgerPager } from './LedgerPager';
-import { COMMISSION_LABEL, LEDGER_PAGE_SIZE, STATUS_LABEL, TAX_LABEL, type LedgerCommissionMode, type LedgerEntry, type LedgerPartner, type LedgerTaxMode } from './adLedgerApi';
+import { adLedgerApi, COMMISSION_LABEL, LEDGER_PAGE_SIZE, STATUS_LABEL, TAX_LABEL, type LedgerCommissionMode, type LedgerEntry, type LedgerPartner, type LedgerTaxMode } from './adLedgerApi';
 import {
-  adRequestsApi, emptyRequestFilters, filterRequests, FUNDS_TYPE_LABEL, fundsTotals, readBoardBackupPosts, REQUEST_KIND_LABEL, REQUEST_STATUS_LABEL, requestSummary,
+  adRequestsApi, emptyRequestFilters, notifyLedgerRequestsChanged, filterRequests, FUNDS_TYPE_LABEL, fundsTotals, readBoardBackupPosts, REQUEST_KIND_LABEL, REQUEST_STATUS_LABEL, requestSummary,
   type AnyPayload, type BoardPost, type FundsType, type LedgerRequest, type RequestFilters, type RequestImportPreview, type RequestKind, type RequestStatus,
 } from './adRequestsApi';
 
@@ -28,18 +30,37 @@ function entryLabel(e: LedgerEntry) {
   return [e.media, e.advertiserName, e.accountNo].filter(Boolean).join(' · ');
 }
 
-/** 장부 > 요청 탭 */
-export function AdLedgerRequests({ entries, partners, canEdit, query, onLedgerChanged, onPendingCount }: {
+/** 업무 > 요청 화면. kind가 있으면 그 종류만(메뉴 탭), 주소의 ?q=는 검색어(장부의 요청 내역 버튼). */
+export function AdLedgerRequestsPage({ kind }: { kind?: RequestKind }) {
+  const [params] = useSearchParams();
+  const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [partners, setPartners] = useState<LedgerPartner[]>([]);
+  const [canEdit, setCanEdit] = useState(false);
+  const [error, setError] = useState('');
+  const loadLedger = useCallback(async () => {
+    try { const d = await adLedgerApi.list(); setEntries(d.items); setPartners(d.partners); setCanEdit(d.canEdit); }
+    catch (err) { setError(errorText(err, '장부를 불러오지 못했어요.')); }
+  }, []);
+  useEffect(() => { void loadLedger(); }, [loadLedger]);
+  return <div className="ctrl-page ad-ledger" data-no-action-modal>
+    <PageHeader title={kind ? `요청 · ${REQUEST_KIND_LABEL[kind]}` : '요청'} description="네이버웍스 정산 게시판(신규·이관 신청, 내용 변경, 수수료지급, 광고비 입출금)을 옮겼어요. 처리 완료를 누르면 신규·변경·수수료 요청은 광고계정 장부에 바로 반영돼요."/>
+    {error && <div className="ctrl-form-error">{error}</div>}
+    <AdLedgerRequests kind={kind} entries={entries} partners={partners} canEdit={canEdit} query={params.get('q') || ''} onLedgerChanged={loadLedger}/>
+  </div>;
+}
+
+/** 요청 목록(종류 하나 또는 전체) */
+export function AdLedgerRequests({ kind, entries, partners, canEdit, query, onLedgerChanged }: {
+  kind?: RequestKind;
   entries: LedgerEntry[];
   partners: LedgerPartner[];
   canEdit: boolean;
   query: string;
   onLedgerChanged: () => Promise<void>;
-  onPendingCount: (n: number) => void;
 }) {
   const [items, setItems] = useState<LedgerRequest[] | null>(null);
   const [loadError, setLoadError] = useState('');
-  const [filters, setFilters] = useState<RequestFilters>(emptyRequestFilters);
+  const [filters, setFilters] = useState<RequestFilters>({ ...emptyRequestFilters, kind: kind || '' });
   const [page, setPage] = useState(1);
   const [notice, setNotice] = useState('');
   const [form, setForm] = useState<{ id: string; kind: RequestKind; entryId: string; payload: AnyPayload; memo: string } | null>(null);
@@ -55,9 +76,9 @@ export function AdLedgerRequests({ entries, partners, canEdit, query, onLedgerCh
   }, []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { setFilters(f => ({ ...f, query })); }, [query]);
-  const all = items ?? [];
-  const pending = all.filter(r => r.status === 'pending').length;
-  useEffect(() => { onPendingCount(pending); }, [pending, onPendingCount]);
+  useEffect(() => { setFilters(f => ({ ...f, kind: kind || '' })); }, [kind]);
+  const all = useMemo(() => items ?? [], [items]);
+  const pending = all.filter(r => r.status === 'pending' && (!kind || r.kind === kind)).length;
 
   const shown = useMemo(() => filterRequests(all, filters), [all, filters]);
   useEffect(() => { setPage(1); }, [filters]);
@@ -65,9 +86,8 @@ export function AdLedgerRequests({ entries, partners, canEdit, query, onLedgerCh
   const safePage = Math.min(page, pageCount);
   const pageItems = shown.slice((safePage - 1) * LEDGER_PAGE_SIZE, safePage * LEDGER_PAGE_SIZE);
   const totals = useMemo(() => fundsTotals(shown), [shown]);
-  const kindCount = (k: RequestKind) => all.filter(r => r.kind === k).length;
   const setF = (patch: Partial<RequestFilters>) => setFilters(prev => ({ ...prev, ...patch }));
-  const filtered = Object.values(filters).some(Boolean);
+  const filtered = Boolean(filters.query || filters.status || filters.month);
 
   const complete = async (r: LedgerRequest) => {
     const what = r.kind === 'new' ? '장부에 새 줄이 생겨요.' : r.kind === 'change' ? '장부 계정에 바뀐 칸이 반영돼요.' : r.kind === 'commission' ? (r.entryId ? '장부 계정의 수수료 칸이 바뀌어요.' : '장부 계정을 고르지 않아 장부는 그대로예요.') : '장부는 그대로예요.';
@@ -76,6 +96,7 @@ export function AdLedgerRequests({ entries, partners, canEdit, query, onLedgerCh
     try {
       const res = await adRequestsApi.complete(r.id);
       setNotice(`처리 완료로 바꿨어요. ${res.applied}.`);
+      notifyLedgerRequestsChanged();
       await load();
       if (r.kind !== 'funds') await onLedgerChanged();
     } catch (error) { window.alert(errorText(error, '처리하지 못했어요.')); }
@@ -85,14 +106,14 @@ export function AdLedgerRequests({ entries, partners, canEdit, query, onLedgerCh
     const reason = window.prompt(`"${r.title}" 요청을 반려할까요? 사유를 적어 주세요(비워도 돼요).`, '');
     if (reason === null) return;
     setBusy(r.id);
-    try { await adRequestsApi.reject(r.id, reason); setNotice('반려했어요.'); await load(); }
+    try { await adRequestsApi.reject(r.id, reason); setNotice('반려했어요.'); notifyLedgerRequestsChanged(); await load(); }
     catch (error) { window.alert(errorText(error, '반려하지 못했어요.')); }
     finally { setBusy(''); }
   };
   const remove = async (r: LedgerRequest) => {
     if (!window.confirm(`"${r.title}" 요청을 지울까요? 되돌릴 수 없어요.`)) return;
     setBusy(r.id);
-    try { await adRequestsApi.remove(r.id); setNotice('요청을 지웠어요.'); await load(); }
+    try { await adRequestsApi.remove(r.id); setNotice('요청을 지웠어요.'); notifyLedgerRequestsChanged(); await load(); }
     catch (error) { window.alert(errorText(error, '지우지 못했어요.')); }
     finally { setBusy(''); }
   };
@@ -105,27 +126,23 @@ export function AdLedgerRequests({ entries, partners, canEdit, query, onLedgerCh
   const months = useMemo(() => [...new Set(all.map(r => r.requestedOn.slice(0, 7)).filter(Boolean))].sort().reverse(), [all]);
 
   return <ControlPanel
-    title="요청"
-    description="네이버웍스 정산 게시판(신규·이관 신청, 내용 변경, 수수료지급, 광고비 입출금)을 옮겼어요. 처리 완료를 누르면 신규·변경·수수료 요청은 장부에 바로 반영돼요."
+    title={kind ? REQUEST_KIND_LABEL[kind] : '전체 요청'}
+    description={kind ? `${REQUEST_KIND_LABEL[kind]} 요청 ${all.filter(r => r.kind === kind).length}건` : `요청 ${all.length}건`}
     actions={<>
       <button type="button" className="btn secondary" disabled={exporting || !shown.length} onClick={() => void exportShown()}><FileSpreadsheet size={15}/> {exporting ? '만드는 중…' : `엑셀 (${shown.length}건)`}</button>
       {canEdit && <button type="button" className="btn secondary" onClick={() => setImportOpen(true)}><FileArchive size={15}/> 게시판 백업에서 가져오기</button>}
-      {canEdit && <button type="button" className="btn primary" onClick={() => setForm({ id: '', kind: 'funds', entryId: '', payload: { type: 'charge', vat: 'included' }, memo: '' })}><Plus size={15}/> 요청 쓰기</button>}
+      {canEdit && <button type="button" className="btn primary" onClick={() => setForm({ id: '', kind: kind || 'funds', entryId: '', payload: defaultPayload(kind || 'funds'), memo: '' })}><Plus size={15}/> 요청 쓰기</button>}
     </>}>
     {loadError && <div className="ctrl-form-error">{loadError}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
     {pending > 0 && filters.status !== 'pending' && <button type="button" className="ad-req-pending" onClick={() => setF({ status: 'pending' })}>처리할 요청이 {pending}건 있어요. 모아 보기</button>}
-    <div className="ctrl-chip-row" role="tablist" aria-label="요청 종류">
-      <button type="button" className={`ctrl-chip${!filters.kind ? ' active' : ''}`} onClick={() => setF({ kind: '' })}>전체 {all.length}</button>
-      {KINDS.map(k => <button type="button" key={k} className={`ctrl-chip${filters.kind === k ? ' active' : ''}`} onClick={() => setF({ kind: k })}>{REQUEST_KIND_LABEL[k]} {kindCount(k)}</button>)}
-    </div>
     <div className="ad-ledger-filters">
       <input value={filters.query} onChange={e => setF({ query: e.target.value })} placeholder="광고주·계정 아이디·사람 검색" aria-label="검색"/>
       <select value={filters.status} onChange={e => setF({ status: e.target.value as RequestFilters['status'] })} aria-label="상태"><option value="">상태 전체</option>{(Object.keys(REQUEST_STATUS_LABEL) as RequestStatus[]).map(s => <option key={s} value={s}>{REQUEST_STATUS_LABEL[s]}</option>)}</select>
       <select value={filters.month} onChange={e => setF({ month: e.target.value })} aria-label="요청 월"><option value="">기간 전체</option>{months.map(m => <option key={m} value={m}>{m.replace('-', '년 ')}월</option>)}</select>
-      {filtered && <button type="button" className="btn secondary mini" onClick={() => setFilters(emptyRequestFilters)}><X size={13}/> 필터 지우기</button>}
+      {filtered && <button type="button" className="btn secondary mini" onClick={() => setFilters({ ...emptyRequestFilters, kind: kind || '' })}><X size={13}/> 필터 지우기</button>}
     </div>
-    {Object.keys(totals).length > 0 && (filters.kind === 'funds' || filters.month) && <p className="ad-req-totals">
+    {Object.keys(totals).length > 0 && (kind === 'funds' || filters.month) && <p className="ad-req-totals">
       광고비 입출금 합계(반려 제외): {FUNDS_TYPES.filter(t => totals[t]).map(t => `${FUNDS_TYPE_LABEL[t]} ${won(totals[t] || 0)}`).join(' · ')}
     </p>}
     {!items && !loadError && <ControlEmpty>불러오는 중...</ControlEmpty>}
@@ -155,10 +172,14 @@ export function AdLedgerRequests({ entries, partners, canEdit, query, onLedgerCh
     </div>}
     {shown.length > 0 && <LedgerPager page={safePage} pageCount={pageCount} total={shown.length} onGo={n => setPage(Math.min(Math.max(1, n), pageCount))}/>}
 
-    {form && <RequestForm initial={form} entries={entries} partners={partners} onClose={() => setForm(null)} onSaved={async message => { setForm(null); setNotice(message); await load(); }}/>}
+    {form && <RequestForm initial={form} entries={entries} partners={partners} onClose={() => setForm(null)} onSaved={async message => { setForm(null); setNotice(message); notifyLedgerRequestsChanged(); await load(); }}/>}
     {viewing && <RequestDetail id={viewing} onClose={() => setViewing(null)}/>}
     {importOpen && <RequestImportModal onClose={() => setImportOpen(false)} onDone={async message => { setImportOpen(false); setNotice(message); await load(); }}/>}
   </ControlPanel>;
+}
+
+function defaultPayload(k: RequestKind): AnyPayload {
+  return k === 'funds' ? { type: 'charge', vat: 'included' } : k === 'new' ? { transfer: 'new', taxMode: 'yes', commissionMode: 'none' } : k === 'commission' ? { payMode: 'business' } : { changes: {} };
 }
 
 /** 장부 계정 고르기: 검색해서 고름 */
@@ -218,7 +239,7 @@ function RequestForm({ initial, entries, partners, onClose, onSaved }: {
   };
   const switchKind = (k: RequestKind) => {
     setKind(k); setError('');
-    setP(k === 'funds' ? { type: 'charge', vat: 'included' } : k === 'new' ? { transfer: 'new', taxMode: 'yes', commissionMode: 'none' } : k === 'commission' ? { payMode: 'business' } : { changes: {} });
+    setP(defaultPayload(k));
     setEntryId('');
   };
 

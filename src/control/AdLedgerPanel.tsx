@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ClipboardPaste, FileArchive, FileSpreadsheet, Inbox, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import { AdLedgerRequests } from './AdLedgerRequests';
+import { useNavigate } from 'react-router-dom';
 import { LedgerPager } from './LedgerPager';
 import { PageHeader } from '../components/PageHeader';
 import { ModalPortal } from '../components/ModalPortal';
@@ -28,11 +28,12 @@ function commissionText(e: Pick<LedgerEntry, 'commissionMode' | 'commissionRecip
   return `${e.commissionRecipient || '받는 사람 미정'} · ${COMMISSION_LABEL[e.commissionMode]}${e.commissionRate ? ` · ${e.commissionRate}%` : ''}`;
 }
 
-type Tab = 'entries' | 'requests' | 'partners' | 'history';
+export type LedgerView = 'entries' | 'partners' | 'history';
 
 /** 광고주 > 광고계정 장부: 네이버웍스 게시판 "광고관리"를 옮긴 장부. 유니버스 광고주와 따로 관리합니다. */
-export function AdLedgerPanel() {
-  const [tab, setTab] = useState<Tab>('entries');
+export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
+  const tab = view;
+  const navigate = useNavigate();
   const [data, setData] = useState<LedgerData | null>(null);
   const [loadError, setLoadError] = useState('');
   const [filters, setFilters] = useState<LedgerFilters>(emptyLedgerFilters);
@@ -42,8 +43,6 @@ export function AdLedgerPanel() {
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [requestQuery, setRequestQuery] = useState('');
-  const [pendingCount, setPendingCount] = useState(0);
 
   const load = useCallback(async () => {
     setLoadError('');
@@ -100,7 +99,7 @@ export function AdLedgerPanel() {
     <td>{e.advertiserLinkedName ? <ControlStatus tone="info">{e.advertiserLinkedName}</ControlStatus> : <span className="ctrl-muted">-</span>}</td>
     <td>{e.memo ? <span className="ad-ledger-memo" title={e.memo}>{e.memo}</span> : ''}</td>
     {canEdit && <td><div className="ctrl-row-actions">
-      <button type="button" className="icon-btn" aria-label={`${e.advertiserName} 요청 내역`} title="이 계정의 요청 내역" onClick={() => { setRequestQuery(e.accountNo || e.advertiserName); setTab('requests'); }}><Inbox size={15}/></button>
+      <button type="button" className="icon-btn" aria-label={`${e.advertiserName} 요청 내역`} title="이 계정의 요청 내역" onClick={() => navigate(`/work/requests?q=${encodeURIComponent(e.accountNo || e.advertiserName)}`)}><Inbox size={15}/></button>
       <button type="button" className="icon-btn" aria-label={`${e.advertiserName} 고치기`} onClick={() => startEdit(e)}><Pencil size={15}/></button>
       <button type="button" className="icon-btn danger" aria-label={`${e.advertiserName} 지우기`} onClick={() => void remove(e)}><Trash2 size={15}/></button>
     </div></td>}
@@ -109,10 +108,6 @@ export function AdLedgerPanel() {
 
   return <div className="ctrl-page ad-ledger" data-no-action-modal>
     <PageHeader title="광고계정 장부" description="네이버웍스 게시판에 올리던 광고계정 등록을 여기서 관리해요. 유니버스에 등록한 광고주와는 따로예요. 유니버스를 쓰는 광고주만 연결해 두면 돼요."/>
-    <div className="ctrl-chip-row" role="tablist" aria-label="장부 화면">
-      {([['entries', `장부 ${items.length}건`], ['requests', pendingCount ? `요청 · 처리할 ${pendingCount}건` : '요청'], ['partners', `영업 경로 ${partners.length}곳`], ['history', '변경 기록']] as Array<[Tab, string]>).map(([key, label]) =>
-        <button type="button" role="tab" aria-selected={tab === key} key={key} className={`ctrl-chip${tab === key ? ' active' : ''}`} onClick={() => { if (key === 'requests') setRequestQuery(''); setTab(key); }}>{label}</button>)}
-    </div>
     {loadError && <div className="ctrl-form-error">{loadError}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
 
@@ -154,7 +149,6 @@ export function AdLedgerPanel() {
       {shown.length > 0 && <LedgerPager page={safePage} pageCount={pageCount} total={shown.length} onGo={goPage}/>}
     </ControlPanel>}
 
-    {data && <div hidden={tab !== 'requests'}><AdLedgerRequests entries={items} partners={partners} canEdit={canEdit} query={requestQuery} onLedgerChanged={load} onPendingCount={setPendingCount}/></div>}
     {tab === 'partners' && <PartnersPanel partners={partners} canEdit={canEdit} onChanged={next => setData(d => (d ? { ...d, partners: next } : d))} onEntriesStale={load}/>}
     {tab === 'history' && <HistoryPanel/>}
 

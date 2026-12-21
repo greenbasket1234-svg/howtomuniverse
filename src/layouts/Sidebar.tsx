@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
-  CalendarDays, ChevronDown, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images,
+  CalendarDays, ChevronDown, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images,
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
   Receipt, Settings, ShieldCheck, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
 } from 'lucide-react';
@@ -24,6 +24,7 @@ const GROUP_ICONS: Record<UniverseMenuGroup['key'], LucideIcon> = {
   automation: Zap,
   plus: Gem,
   advertisers: Users,
+  work: ClipboardList,
   settings: Settings,
   admin: Settings,
 };
@@ -65,7 +66,7 @@ function MenuItemIcon({ icon, brandIcons }: { icon?: string; brandIcons?: string
 }
 
 /** '광고주'·'설정'은 운영 메뉴와 성격이 달라 사이드바 아래쪽 "관리" 묶음으로 나눠 보여줍니다. */
-const MANAGE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['advertisers', 'settings', 'admin']);
+const MANAGE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['advertisers', 'work', 'settings', 'admin']);
 
 const cleanLabel = (label: string) => label.replace(/\s*↗\s*$/, '');
 
@@ -271,7 +272,7 @@ export function Sidebar() {
                   >
                     <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
                     <span>{label}</span>
-                    {item.badge && <em className="hx-sub-badge" aria-label={item.key === 'advertiser-subscription' ? `처리할 구독 신청 ${item.badge}건` : undefined}>{item.badge}</em>}
+                    {item.badge && <em className="hx-sub-badge" aria-label={item.key === 'advertiser-subscription' ? `처리할 구독 신청 ${item.badge}건` : item.key === 'work-requests' ? `처리할 요청 ${item.badge}건` : undefined}>{item.badge}</em>}
                   </Link>
                 </li>
               );

@@ -42,7 +42,7 @@ export function contentStudioPath(path: string) {
 }
 
 export type UniverseMenuGroup = {
-  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'settings' | 'admin';
+  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin';
   label: string;
   path: string;
   planet: 'earth' | 'jupiter' | 'neptune' | 'saturn' | 'mars' | 'uranus' | 'venus' | 'mercury' | 'pluto';
@@ -53,7 +53,7 @@ export type UniverseMenuGroup = {
 };
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
-export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '설정'] as const;
+export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '업무', '설정'] as const;
 
 /**
  * 2026-12-17 메뉴 간소화 전의 대메뉴 이름. 메뉴 노출 설정은 대메뉴 이름으로 저장돼 있어서,
@@ -197,7 +197,6 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'advertiser-owner', label: '담당자', path: '/advertisers/contacts' },
         { key: 'admin-advertisers', label: '광고주 계정 관리', path: '/admin/advertisers' },
       ] },
-      { key: 'ad-ledger', label: '광고계정 장부', path: '/advertisers/ledger', icon: 'ad-accounts' },
       { key: 'advertiser-subscription', label: '계약·구독', path: '/advertisers/subscription', icon: 'settlement' },
       { key: 'advertiser-approval', label: '승인·공유 자료', path: '/advertisers/approvals', icon: 'approval', tabs: [
         { key: 'advertiser-approval', label: '승인 요청', path: '/advertisers/approvals' },
@@ -208,6 +207,26 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'advertiser-portal', label: '접속 화면 미리보기', path: '/advertisers/portal-preview' },
       ] },
       { key: 'advertiser-activity', label: '활동 기록', path: '/advertisers/activity', icon: 'history' },
+    ],
+  },
+  {
+    // 2026-12-21: 네이버웍스에서 쓰던 회사 내부 업무(광고계정 장부, 정산 게시판 요청, 수수료 정산)를 모은 메뉴입니다.
+    // 유니버스 광고주(광고주 메뉴)와 따로 둡니다. 회사 직원만 보입니다.
+    key: 'work', label: '업무', path: '/work/ledger', planet: 'earth', staffOnly: true,
+    items: [
+      { key: 'ad-ledger', label: '광고계정 장부', path: '/work/ledger', icon: 'ad-accounts', tabs: [
+        { key: 'ad-ledger', label: '장부', path: '/work/ledger' },
+        { key: 'ad-ledger-partners', label: '영업 경로', path: '/work/ledger/partners' },
+        { key: 'ad-ledger-history', label: '변경 기록', path: '/work/ledger/history' },
+      ] },
+      { key: 'work-requests', label: '요청', path: '/work/requests', icon: 'approval', tabs: [
+        { key: 'work-requests', label: '전체', path: '/work/requests' },
+        { key: 'work-requests-new', label: '신규·이관', path: '/work/requests/new' },
+        { key: 'work-requests-change', label: '내용 변경', path: '/work/requests/change' },
+        { key: 'work-requests-commission', label: '수수료지급', path: '/work/requests/commission' },
+        { key: 'work-requests-funds', label: '광고비 입출금', path: '/work/requests/funds' },
+      ] },
+      { key: 'commission-settlement', label: '정산', path: '/commission-settlement', icon: 'settlement' },
     ],
   },
   {
@@ -241,11 +260,10 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'settings-content', label: '콘텐츠 설정', path: '/settings/control/content' },
         { key: 'settings-automation', label: '자동화 설정', path: '/settings/control/automation' },
       ] },
-      { key: 'settings-subscription', label: '구독·결제·수수료', path: '/settings/control/subscription', icon: 'settlement', tabs: [
+      { key: 'settings-subscription', label: '구독·결제', path: '/settings/control/subscription', icon: 'settlement', tabs: [
         { key: 'settings-subscription', label: '구독 결제', path: '/settings/control/subscription' },
         { key: 'admin-plans', label: '구독 상품', path: '/admin/plans' },
         { key: 'admin-payments', label: '결제 내역', path: '/admin/payments' },
-        { key: 'commission-settlement', label: '수당 수수료', path: '/commission-settlement' },
       ] },
       { key: 'settings-inquiries', label: '홈페이지 문의', path: '/settings/inquiries', icon: 'alerts-logs' },
       { key: 'settings-storage', label: '저장 공간·백업', path: '/settings/control/storage', icon: 'folder', tabs: [
@@ -364,6 +382,7 @@ export function activeUniverseGroup(pathname: string): UniverseMenuGroup['key'] 
   // /ad-accounts/connections, /ad-accounts/data-sync는 설정 > 매체 계정 연동 화면의 "열기" 버튼이
   // 유일한 진입점이라 '설정' 그룹으로 둡니다.
   if (pathname.startsWith('/ad-accounts')) return 'settings';
+  if (pathname === '/work' || pathname.startsWith('/work/') || pathname.startsWith('/commission-settlement')) return 'work';
   if (pathname.startsWith('/advertisers') || pathname.startsWith('/approval-queue') || pathname.startsWith('/shared-links') || pathname.startsWith('/settings/advertisers')) return 'advertisers';
   if (pathname.startsWith('/settings')) return 'settings';
   return 'operations';

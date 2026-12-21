@@ -239,7 +239,7 @@ export function AdvertiserSubscriptionsPage() {
 
           <section className="card hx-sub26-panel">
             <h3>구독 상품</h3>
-            <p className="pro26-muted">설정 &gt; 구독·결제·수수료 &gt; 구독 상품에서 만든 상품을 적용하면, 그 상품의 월 한도와 자동화 사용이 아래 기능 권한에 들어가요.</p>
+            <p className="pro26-muted">설정 &gt; 구독·결제 &gt; 구독 상품에서 만든 상품을 적용하면, 그 상품의 월 한도와 자동화 사용이 아래 기능 권한에 들어가요.</p>
             <div className="hx-sub26-apply">
               <select value={planToApply} onChange={e => setPlanToApply(e.target.value)} aria-label="적용할 상품">
                 <option value="">적용할 상품 선택</option>

@@ -107,7 +107,7 @@ export function AdvertiserSharedMaterialsPage(){
 
 /** 활동 기록: 서버에 추가만 되는 기록(activity_logs), 상단 광고주 선택을 따릅니다. */
 export function AdvertiserActivityPage(){ return <AdvertiserActivityPanel/>; }
-export function AdLedgerPage(){ return <AdLedgerPanel/>; }
+export function AdLedgerPage({view='entries'}:{view?:'entries'|'partners'|'history'}){ return <AdLedgerPanel view={view}/>; }
 
 export function AdvertiserAccountsAdminPage(){
   const [advertisersList]=useAdvertisers();

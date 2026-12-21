@@ -7940,6 +7940,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           const r = await pgPool.query(`${REQ_SELECT}${withText ? ', r.original_text' : ''} ${REQ_FROM} WHERE r.id = $1 AND r.tenant_id = $2`, [id, tenantId]);
           return r.rows[0] ? requestFromRow(r.rows[0], withText) : null;
         };
+        if (req.method === 'GET' && pathname === '/api/ad-ledger/requests/pending-count') {
+          const r = await pgPool.query(`SELECT count(*)::int AS n FROM ad_ledger_requests WHERE tenant_id = $1 AND status = 'pending'`, [tenantId]);
+          return sendJson(res, 200, { pending: r.rows[0]?.n || 0 });
+        }
         if (req.method === 'GET' && pathname === '/api/ad-ledger/requests') {
           const r = await pgPool.query(`${REQ_SELECT} ${REQ_FROM} WHERE r.tenant_id = $1 ORDER BY r.requested_on DESC NULLS LAST, r.created_at DESC`, [tenantId]);
           return sendJsonCompressed(req, res, 200, { items: r.rows.map(x => requestFromRow(x)), canEdit });
