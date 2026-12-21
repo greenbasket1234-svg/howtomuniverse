@@ -30,10 +30,14 @@ export type LedgerEntry = {
   advertiserId: string;
   advertiserLinkedName: string;
   source: 'manual' | 'import';
+  /** 사업자등록번호 123-45-67890 */
+  businessNo: string;
+  /** 수수료율(%) 글자. 없으면 '' */
+  commissionRate: string;
 };
 
 export type LedgerEntryInput = Pick<LedgerEntry,
-  'media' | 'advertiserName' | 'loginId' | 'accountNo' | 'taxMode' | 'partnerId' | 'commissionMode' | 'commissionRecipient' | 'status' | 'memo' | 'registeredBy' | 'registeredOn' | 'advertiserId'>;
+  'media' | 'advertiserName' | 'loginId' | 'accountNo' | 'taxMode' | 'partnerId' | 'commissionMode' | 'commissionRecipient' | 'status' | 'memo' | 'registeredBy' | 'registeredOn' | 'advertiserId' | 'businessNo' | 'commissionRate'>;
 
 export type LedgerPartner = { id: string; name: string; kind: LedgerPartnerKind; note: string; entryCount: number };
 export type LedgerData = { items: LedgerEntry[]; partners: LedgerPartner[]; advertisers: Array<{ id: string; name: string }>; canEdit: boolean };
@@ -112,10 +116,9 @@ export const adLedgerApi = {
 
 export const emptyLedgerInput = (): LedgerEntryInput => ({
   media: '', advertiserName: '', loginId: '', accountNo: '', taxMode: 'no', partnerId: '', commissionMode: 'none',
-  commissionRecipient: '', status: 'active', memo: '', registeredBy: '', registeredOn: '', advertiserId: '',
+  commissionRecipient: '', status: 'active', memo: '', registeredBy: '', registeredOn: '', advertiserId: '', businessNo: '', commissionRate: '',
 });
 
-/** 같은 계정 아이디(없으면 광고주 이름)끼리 묶습니다. 매체가 달라도 같은 광고주로 봅니다. */
 /** 광고주 이름을 견줄 때 쓰는 값: 대소문자·띄어쓰기·(주)/주식회사 차이 무시 */
 export function advertiserKey(name: string) {
   return name.toLowerCase().replace(/\(주\)|㈜|주식회사|\(유\)|유한회사/g, '').replace(/[\s\u200b-\u200d\ufeff\u00a0]+/g, '');
@@ -162,7 +165,7 @@ export function filterLedgerEntries(entries: LedgerEntry[], f: LedgerFilters, du
     if (f.recipient && e.commissionRecipient !== f.recipient) return false;
     if (f.status && e.status !== f.status) return false;
     if (!needle) return true;
-    return [e.media, e.advertiserName, e.loginId, e.accountNo, e.partnerName, e.commissionRecipient, e.memo, e.registeredBy, e.advertiserLinkedName]
+    return [e.media, e.advertiserName, e.loginId, e.accountNo, e.partnerName, e.commissionRecipient, e.memo, e.registeredBy, e.advertiserLinkedName, e.businessNo || '']
       .some(v => v.toLowerCase().includes(needle));
   });
 }
@@ -192,7 +195,7 @@ export function boardBackupListToText(html: string, parse: (h: string) => Docume
 export async function readBoardBackupZip(file: Blob) {
   const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(file);
-  const lists = Object.keys(zip.files).filter(name => /(^|\/)data\/articles\/[^/]+\/index\.html$/.test(name));
+  const lists = Object.keys(zip.files).filter(name => /(^|\/)\d{6,}\/index\.html$/.test(name));
   const texts: string[] = [];
   for (const name of lists) texts.push(boardBackupListToText(await zip.files[name].async('string')));
   return { text: texts.filter(Boolean).join('\n'), boards: lists.length };

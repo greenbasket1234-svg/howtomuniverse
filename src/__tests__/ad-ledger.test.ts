@@ -187,8 +187,9 @@ describe('기록·엑셀', () => {
     const table = ledgerExportTable([entryFromRow(row)]);
     expect(table[0][0]).toBe('매체');
     expect(table[1]).toContain("'=1+1");
-    expect(table[1][4]).toBe('받음');
-    expect(table[1][6]).toBe('대대행사');
+    expect(table[0][2]).toBe('사업자등록번호');
+    expect(table[1][5]).toBe('받음');
+    expect(table[1][7]).toBe('대대행사');
   });
   it('변경 기록 문장', () => {
     expect(describeLedgerHistory({ id: 3, action: 'ad_ledger_imported', data: { count: 5, skipped: 2, actorName: '하우투엠' } }))

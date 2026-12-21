@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { ClipboardPaste, FileArchive, FileSpreadsheet, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { ClipboardPaste, FileArchive, FileSpreadsheet, Inbox, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { AdLedgerRequests } from './AdLedgerRequests';
+import { LedgerPager } from './LedgerPager';
 import { PageHeader } from '../components/PageHeader';
 import { ModalPortal } from '../components/ModalPortal';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
@@ -21,12 +23,12 @@ function when(value: string | null) {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? '-' : d.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
-function commissionText(e: Pick<LedgerEntry, 'commissionMode' | 'commissionRecipient'>) {
+function commissionText(e: Pick<LedgerEntry, 'commissionMode' | 'commissionRecipient'> & { commissionRate?: string }) {
   if (e.commissionMode === 'none') return '없음';
-  return `${e.commissionRecipient || '받는 사람 미정'} · ${COMMISSION_LABEL[e.commissionMode]}`;
+  return `${e.commissionRecipient || '받는 사람 미정'} · ${COMMISSION_LABEL[e.commissionMode]}${e.commissionRate ? ` · ${e.commissionRate}%` : ''}`;
 }
 
-type Tab = 'entries' | 'partners' | 'history';
+type Tab = 'entries' | 'requests' | 'partners' | 'history';
 
 /** 광고주 > 광고계정 장부: 네이버웍스 게시판 "광고관리"를 옮긴 장부. 유니버스 광고주와 따로 관리합니다. */
 export function AdLedgerPanel() {
@@ -40,6 +42,8 @@ export function AdLedgerPanel() {
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [requestQuery, setRequestQuery] = useState('');
+  const [pendingCount, setPendingCount] = useState(0);
 
   const load = useCallback(async () => {
     setLoadError('');
@@ -70,7 +74,7 @@ export function AdLedgerPanel() {
   const startEdit = (e: LedgerEntry) => setEditing({ id: e.id, input: {
     media: e.media, advertiserName: e.advertiserName, loginId: e.loginId, accountNo: e.accountNo, taxMode: e.taxMode, partnerId: e.partnerId,
     commissionMode: e.commissionMode, commissionRecipient: e.commissionRecipient, status: e.status, memo: e.memo, registeredBy: e.registeredBy,
-    registeredOn: e.registeredOn, advertiserId: e.advertiserId,
+    registeredOn: e.registeredOn, advertiserId: e.advertiserId, businessNo: e.businessNo, commissionRate: e.commissionRate,
   } });
   const remove = async (e: LedgerEntry) => {
     if (!window.confirm(`${e.media} · ${e.advertiserName}${e.accountNo ? ` (${e.accountNo})` : ''}을(를) 장부에서 지울까요?\n지우면 되돌릴 수 없어요. 기록을 남기려면 상태를 '중지'로 바꿔 주세요.`)) return;
@@ -85,7 +89,7 @@ export function AdLedgerPanel() {
   };
 
   const row = (e: LedgerEntry, inGroup: boolean) => <tr key={e.id} className={e.status === 'stopped' ? 'ad-ledger-stopped' : undefined}>
-    <td>{inGroup ? e.advertiserName : <b>{e.advertiserName}</b>}{e.loginId && e.loginId !== e.advertiserName && <span className="ctrl-cell-sub">{e.loginId}</span>}</td>
+    <td>{inGroup ? e.advertiserName : <b>{e.advertiserName}</b>}{e.loginId && e.loginId !== e.advertiserName && <span className="ctrl-cell-sub">{e.loginId}</span>}{e.businessNo && <span className="ctrl-cell-sub">사업자 {e.businessNo}</span>}</td>
     <td><b>{e.media}</b></td>
     <td>{e.accountNo || <span className="ctrl-muted">-</span>}{duplicateIds.has(e.id) && <span className="ad-ledger-dup" title="같은 매체에 같은 계정 아이디인 줄이 또 있어요. 확인하고 필요 없는 줄을 지워 주세요.">중복 의심</span>}</td>
     <td>{e.taxMode === 'yes' ? <ControlStatus tone="info">받음</ControlStatus> : e.taxMode === 'delegated' ? <ControlStatus tone="neutral">위임</ControlStatus> : <span className="ctrl-muted">안 받음</span>}</td>
@@ -96,6 +100,7 @@ export function AdLedgerPanel() {
     <td>{e.advertiserLinkedName ? <ControlStatus tone="info">{e.advertiserLinkedName}</ControlStatus> : <span className="ctrl-muted">-</span>}</td>
     <td>{e.memo ? <span className="ad-ledger-memo" title={e.memo}>{e.memo}</span> : ''}</td>
     {canEdit && <td><div className="ctrl-row-actions">
+      <button type="button" className="icon-btn" aria-label={`${e.advertiserName} 요청 내역`} title="이 계정의 요청 내역" onClick={() => { setRequestQuery(e.accountNo || e.advertiserName); setTab('requests'); }}><Inbox size={15}/></button>
       <button type="button" className="icon-btn" aria-label={`${e.advertiserName} 고치기`} onClick={() => startEdit(e)}><Pencil size={15}/></button>
       <button type="button" className="icon-btn danger" aria-label={`${e.advertiserName} 지우기`} onClick={() => void remove(e)}><Trash2 size={15}/></button>
     </div></td>}
@@ -105,8 +110,8 @@ export function AdLedgerPanel() {
   return <div className="ctrl-page ad-ledger" data-no-action-modal>
     <PageHeader title="광고계정 장부" description="네이버웍스 게시판에 올리던 광고계정 등록을 여기서 관리해요. 유니버스에 등록한 광고주와는 따로예요. 유니버스를 쓰는 광고주만 연결해 두면 돼요."/>
     <div className="ctrl-chip-row" role="tablist" aria-label="장부 화면">
-      {([['entries', `장부 ${items.length}건`], ['partners', `영업 경로 ${partners.length}곳`], ['history', '변경 기록']] as Array<[Tab, string]>).map(([key, label]) =>
-        <button type="button" role="tab" aria-selected={tab === key} key={key} className={`ctrl-chip${tab === key ? ' active' : ''}`} onClick={() => setTab(key)}>{label}</button>)}
+      {([['entries', `장부 ${items.length}건`], ['requests', pendingCount ? `요청 · 처리할 ${pendingCount}건` : '요청'], ['partners', `영업 경로 ${partners.length}곳`], ['history', '변경 기록']] as Array<[Tab, string]>).map(([key, label]) =>
+        <button type="button" role="tab" aria-selected={tab === key} key={key} className={`ctrl-chip${tab === key ? ' active' : ''}`} onClick={() => { if (key === 'requests') setRequestQuery(''); setTab(key); }}>{label}</button>)}
     </div>
     {loadError && <div className="ctrl-form-error">{loadError}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
@@ -149,6 +154,7 @@ export function AdLedgerPanel() {
       {shown.length > 0 && <LedgerPager page={safePage} pageCount={pageCount} total={shown.length} onGo={goPage}/>}
     </ControlPanel>}
 
+    {data && <div hidden={tab !== 'requests'}><AdLedgerRequests entries={items} partners={partners} canEdit={canEdit} query={requestQuery} onLedgerChanged={load} onPendingCount={setPendingCount}/></div>}
     {tab === 'partners' && <PartnersPanel partners={partners} canEdit={canEdit} onChanged={next => setData(d => (d ? { ...d, partners: next } : d))} onEntriesStale={load}/>}
     {tab === 'history' && <HistoryPanel/>}
 
@@ -176,21 +182,6 @@ export function AdLedgerPanel() {
   </div>;
 }
 
-/** 쪽 넘기기: 처음·이전·번호(앞뒤 2쪽)·다음·끝 */
-function LedgerPager({ page, pageCount, total, onGo }: { page: number; pageCount: number; total: number; onGo: (n: number) => void }) {
-  if (pageCount <= 1) return <p className="ctrl-muted ad-ledger-pager-info">전체 {total}건</p>;
-  const from = Math.max(1, Math.min(page - 2, pageCount - 4));
-  const nums = Array.from({ length: Math.min(5, pageCount) }, (_, i) => from + i);
-  return <nav className="ad-ledger-pager" aria-label="장부 쪽 넘기기">
-    <button type="button" className="btn secondary mini" disabled={page === 1} onClick={() => onGo(1)} aria-label="첫 쪽">«</button>
-    <button type="button" className="btn secondary mini" disabled={page === 1} onClick={() => onGo(page - 1)} aria-label="이전 쪽">‹</button>
-    {nums.map(n => <button type="button" key={n} className={`btn mini ${n === page ? 'primary' : 'secondary'}`} aria-current={n === page ? 'page' : undefined} onClick={() => onGo(n)}>{n}</button>)}
-    <button type="button" className="btn secondary mini" disabled={page === pageCount} onClick={() => onGo(page + 1)} aria-label="다음 쪽">›</button>
-    <button type="button" className="btn secondary mini" disabled={page === pageCount} onClick={() => onGo(pageCount)} aria-label="마지막 쪽">»</button>
-    <span className="ctrl-muted">{page} / {pageCount}쪽 · 전체 {total}건</span>
-  </nav>;
-}
-
 function EntryModal({ initial, isNew, partners, advertisers, onClose, onSave }: {
   initial: LedgerEntryInput;
   isNew: boolean;
@@ -210,6 +201,7 @@ function EntryModal({ initial, isNew, partners, advertisers, onClose, onSave }: 
     ev.preventDefault();
     if (!v.media.trim()) { setError('매체를 입력해 주세요.'); return; }
     if (!v.advertiserName.trim()) { setError('광고주 이름을 입력해 주세요.'); return; }
+    if (v.businessNo.trim() && v.businessNo.replace(/\D/g, '').length !== 10) { setError('사업자등록번호는 숫자 10자리로 입력해 주세요(예: 123-45-67890).'); return; }
     const adding = partnerChoice === NEW_PARTNER;
     if (adding && !newPartner.name.trim()) { setError('새 영업 경로 이름을 입력해 주세요.'); return; }
     setError(''); setSaving(true);
@@ -228,6 +220,7 @@ function EntryModal({ initial, isNew, partners, advertisers, onClose, onSave }: 
         <label>광고주 이름<input value={v.advertiserName} onChange={e => set({ advertiserName: e.target.value })} placeholder="회사명이나 로그인 ID" required/></label>
         <label>로그인 ID (선택)<input value={v.loginId} onChange={e => set({ loginId: e.target.value })} placeholder="예: barewall"/></label>
         <label>광고주 계정 아이디<input value={v.accountNo} onChange={e => set({ accountNo: e.target.value })} placeholder="예: 1933239"/></label>
+        <label>사업자등록번호 (선택)<input value={v.businessNo} inputMode="numeric" onChange={e => set({ businessNo: e.target.value })} placeholder="예: 123-45-67890"/></label>
         <label>세금계산서<select value={v.taxMode} onChange={e => set({ taxMode: e.target.value as LedgerTaxMode })}>{(Object.keys(TAX_LABEL) as LedgerTaxMode[]).map(k => <option key={k} value={k}>{TAX_LABEL[k]}</option>)}</select></label>
         <label>상태<select value={v.status} onChange={e => set({ status: e.target.value as LedgerEntryInput['status'] })}><option value="active">{STATUS_LABEL.active}</option><option value="stopped">{STATUS_LABEL.stopped}</option></select></label>
         <label>영업 경로<select value={partnerChoice} onChange={e => setPartnerChoice(e.target.value)}>
@@ -243,6 +236,7 @@ function EntryModal({ initial, isNew, partners, advertisers, onClose, onSave }: 
           : <span/>}
         <label>수수료<select value={v.commissionMode} onChange={e => set({ commissionMode: e.target.value as LedgerEntryInput['commissionMode'] })}><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select></label>
         <label>수수료 받는 사람<input value={v.commissionRecipient} disabled={v.commissionMode === 'none'} onChange={e => set({ commissionRecipient: e.target.value })} placeholder="예: 이선훈"/></label>
+        <label>수수료율(%)<input value={v.commissionRate} inputMode="decimal" disabled={v.commissionMode === 'none'} onChange={e => set({ commissionRate: e.target.value })} placeholder="예: 5"/></label>
         <label>등록한 사람<input value={v.registeredBy} onChange={e => set({ registeredBy: e.target.value })} placeholder={isNew ? '비우면 내 이름' : ''}/></label>
         <label>등록일<input type="date" value={v.registeredOn} onChange={e => set({ registeredOn: e.target.value })}/></label>
         <label>유니버스 광고주 연결<select value={v.advertiserId} onChange={e => set({ advertiserId: e.target.value })}><option value="">연결 안 함</option>{advertisers.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>

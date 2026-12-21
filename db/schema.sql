@@ -1274,4 +1274,33 @@ CREATE INDEX IF NOT EXISTS idx_ad_ledger_media_account ON ad_ledger_entries (ten
 ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS source_post_id TEXT;
 ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS source_part INT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_ad_ledger_source_post ON ad_ledger_entries (tenant_id, source_post_id, source_part) WHERE source_post_id IS NOT NULL;
+-- 12-21: 사업자등록번호(123-45-67890)와 수수료율(%)
+ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS business_no TEXT;
+ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS commission_rate NUMERIC(6,2);
+-- 장부 요청: 네이버웍스 정산 게시판 4개(신규·이관 신청, 내용 변경, 수수료지급, 광고비 입출금)를 옮긴 것.
+-- 처리 완료하면 신규·변경·수수료 요청은 장부에 반영합니다(payload에 종류별 칸).
+CREATE TABLE IF NOT EXISTS ad_ledger_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  entry_id UUID REFERENCES ad_ledger_entries(id) ON DELETE SET NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  title TEXT NOT NULL DEFAULT '',
+  memo TEXT,
+  amount BIGINT,
+  requested_by TEXT,
+  requested_on DATE,
+  handled_by TEXT,
+  handled_at TIMESTAMPTZ,
+  reject_reason TEXT,
+  source TEXT NOT NULL DEFAULT 'manual',
+  source_post_id TEXT,
+  original_text TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ad_ledger_requests_tenant ON ad_ledger_requests (tenant_id, status, requested_on DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_ledger_requests_post ON ad_ledger_requests (tenant_id, source_post_id) WHERE source_post_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_activity_logs_ad_ledger ON activity_logs (tenant_id, id DESC) WHERE action LIKE 'ad_ledger_%';
