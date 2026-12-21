@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-21-settlement',
     date: '2026-12-21',
-    time: '17:00',
+    time: '16:47',
     type: '추가',
     area: '업무 > 정산',
     title: '프로텔컴 월 정산 파일로 매출보고·수수료정산·영업수당·세금계산서 발행 목록 만들기',
