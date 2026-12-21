@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Check, Eye, Lock, Plus, Save, Trash2, Users, X } from 'lucide-react';
+import { Check, Eye, Lock, LogOut, Plus, Save, Trash2, Users, X } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { HowtomBrandMark } from '../layouts/Sidebar';
 import { useAdvertisers } from '../hooks/useAdvertisers';
@@ -117,6 +117,7 @@ export function AdvertiserAccountsAdminPage(){
   const [email,setEmail]=useState('');const [name,setName]=useState('');const [initialPassword,setInitialPassword]=useState('');
   const [formError,setFormError]=useState('');
   const [notice,setNotice]=useState('');
+  const [editingId,setEditingId]=useState<string|null>(null);
 
   const reload=async()=>{
     setLoading(true);
@@ -125,6 +126,13 @@ export function AdvertiserAccountsAdminPage(){
     finally{ setLoading(false); }
   };
   useEffect(()=>{ void reload(); },[]);
+  // 버튼 동작은 실패하면 알려 주고, 성공·실패와 상관없이 목록을 다시 읽습니다.
+  const act=async(fn:()=>Promise<unknown>,done?:string)=>{
+    setNotice('');
+    try{ await fn(); if(done)setNotice(done); }
+    catch(e){ alert(e instanceof Error?e.message:'처리하지 못했습니다.'); }
+    await reload();
+  };
 
   const addAccount=async()=>{
     setFormError('');setNotice('');
@@ -138,24 +146,34 @@ export function AdvertiserAccountsAdminPage(){
       await reload();
     }catch(e){ setFormError(e instanceof Error?e.message:'발급에 실패했습니다.'); }
   };
-  const toggleStatus=async(a:AdvertiserAccountRow)=>{ await advertiserAccountApi.patch(a.id,{status:a.status==='disabled'?'active':'disabled'}); await reload(); };
-  const removeAccount=async(a:AdvertiserAccountRow)=>{
-    if(!confirm(`${a.email} 계정을 완전히 삭제할까요? 되돌릴 수 없습니다.`))return;
-    await advertiserAccountApi.remove(a.id); await reload();
+  const toggleStatus=(a:AdvertiserAccountRow)=>{
+    if(a.status!=='disabled'&&!confirm(`${a.name}(${a.email}) 계정을 사용 중지할까요?\n지금 로그인돼 있는 모든 기기에서 바로 로그아웃되고, 다시 켜기 전까지 로그인할 수 없어요.`))return;
+    void act(()=>advertiserAccountApi.patch(a.id,{status:a.status==='disabled'?'active':'disabled'}));
   };
-  const resetPassword=async(a:AdvertiserAccountRow)=>{
+  const signOut=(a:AdvertiserAccountRow)=>{
+    if(!confirm(`${a.name}(${a.email})을 모든 기기에서 로그아웃시킬까요? 계정은 그대로 쓸 수 있고 다시 로그인하면 돼요.`))return;
+    void act(()=>advertiserAccountApi.signOut(a.id),`${a.email} 계정을 모든 기기에서 로그아웃시켰어요.`);
+  };
+  const removeAccount=(a:AdvertiserAccountRow)=>{
+    if(!confirm(`${a.email} 계정을 완전히 삭제할까요? 되돌릴 수 없습니다.`))return;
+    void act(()=>advertiserAccountApi.remove(a.id));
+  };
+  const resetPassword=(a:AdvertiserAccountRow)=>{
     const newPassword=prompt('새 비밀번호를 입력하세요(8자 이상). 광고주에게 직접 전달해주세요.');
     if(!newPassword)return;
     if(newPassword.length<8){alert('비밀번호는 8자 이상이어야 합니다.');return;}
-    await advertiserAccountApi.patch(a.id,{resetPassword:newPassword});
-    setNotice(`${a.email}의 비밀번호를 재설정했습니다.`);
+    void act(()=>advertiserAccountApi.patch(a.id,{resetPassword:newPassword}),`${a.email}의 비밀번호를 재설정했습니다. 이 계정은 모든 기기에서 로그아웃됐어요.`);
+  };
+  const changeAdvertiser=(a:AdvertiserAccountRow,nextId:string)=>{
+    if(!nextId||nextId===a.advertiser_id)return;
+    if(!confirm('이 광고주 계정이 볼 광고주를 바꿀까요? 바꾸면 이전 광고주 정보는 더 이상 볼 수 없습니다.'))return;
+    void act(()=>advertiserAccountApi.patch(a.id,{advertiserId:nextId}),`${a.email} 계정이 볼 광고주를 바꿨어요.`);
   };
 
   return <div className="ctrl-page">
-    <PageHeader title="광고주 포털 계정" description="광고주 본인이 로그인해서 자기 데이터만 보는 계정입니다. 내부 팀원 계정(설정 > 사용자 관리)과는 완전히 별개입니다."/>
+    <PageHeader title="광고주 포털 계정" description="광고주 본인이 로그인해서 자기 데이터만 보는 계정입니다. 회사 직원 계정(설정 > 팀원 관리)과는 따로 관리해요."/>
     <ControlPanel title="계정 발급" description="이메일·이름·초기 비밀번호를 정해서 발급하면, 그 계정으로 광고주 포털에 바로 로그인할 수 있습니다(이메일 발송 인프라가 없어 초기 비밀번호를 직접 전달해주세요)." actions={<BackendBadge/>}>
       {formError&&<div className="ctrl-form-error">{formError}</div>}
-      {notice&&<div className="ctrl-notice">{notice}</div>}
       <div className="ctrl-inline-form">
         <AdvertiserSelect value={advertiserId} onChange={setAdvertiserId}/>
         <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="이메일"/>
@@ -164,22 +182,28 @@ export function AdvertiserAccountsAdminPage(){
         <button className="btn primary" onClick={addAccount}><Plus size={14}/> 발급</button>
       </div>
     </ControlPanel>
-    <ControlPanel title="발급된 계정 목록" description="">
+    <ControlPanel title={`발급된 계정 (${accounts.length}개)`} description="사용 중지하면 그 계정은 모든 기기에서 즉시 로그아웃되고 다시 로그인할 수 없어요.">
+      {notice&&<div className="ctrl-notice">{notice}</div>}
       <div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>담당자</th><th>이메일</th><th>광고주</th><th>상태</th><th>마지막 로그인</th><th>계정 제어</th></tr></thead><tbody>
-        {loading?<tr><td colSpan={6}>불러오는 중...</td></tr>:accounts.length===0?<tr><td colSpan={6}>아직 발급된 계정이 없습니다.</td></tr>:accounts.map(a=>
-          <tr key={a.id}>
+        {loading?<tr><td colSpan={6}>불러오는 중...</td></tr>:accounts.length===0?<tr><td colSpan={6}>아직 발급된 계정이 없습니다.</td></tr>:accounts.map(a=>{
+          const editing=editingId===a.id;
+          return <tr key={a.id}>
             <td><b>{a.name}</b></td>
             <td>{a.email}</td>
-            <td>{a.advertiser_name}</td>
+            <td>{editing
+              ?<select value={a.advertiser_id||''} onChange={e=>changeAdvertiser(a,e.target.value)} aria-label="볼 광고주">{!a.advertiser_id&&<option value="">광고주 선택</option>}{advertisersList.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
+              :(a.advertiser_name||'-')}</td>
             <td><ControlStatus tone={a.status==='active'?'success':'warning'}>{a.status==='active'?'활성':a.status==='invited'?'초대됨':'중지됨'}</ControlStatus></td>
             <td>{date(a.last_login_at||undefined)}</td>
-            <td>
-              <button className="btn secondary sm" onClick={()=>toggleStatus(a)}>{a.status==='disabled'?'재활성화':'사용 중지'}</button>
+            <td className="team-actions">
+              <button className="btn secondary sm" onClick={()=>setEditingId(editing?null:a.id)}>{editing?'닫기':'광고주 변경'}</button>
+              <button className="btn secondary sm" onClick={()=>toggleStatus(a)}>{a.status==='disabled'?'다시 사용':'사용 중지'}</button>
+              {a.status==='active'&&<button className="btn secondary sm" onClick={()=>signOut(a)} title="모든 기기에서 로그아웃"><LogOut size={13}/> 로그아웃</button>}
               <button className="btn secondary sm" onClick={()=>resetPassword(a)}>비밀번호 재설정</button>
               <button className="btn secondary sm" onClick={()=>removeAccount(a)}><Trash2 size={13}/> 삭제</button>
             </td>
-          </tr>
-        )}
+          </tr>;
+        })}
       </tbody></table></div>
     </ControlPanel>
   </div>;

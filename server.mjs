@@ -7182,7 +7182,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
              u.invited_at, u.invite_expires_at, u.invited_by,
              m.role_ids, m.advertiser_ids
            FROM app_users u LEFT JOIN app_memberships m ON m.user_id = u.id
-           WHERE u.tenant_id = $1 ORDER BY u.created_at ASC`, [tenantId]);
+           WHERE u.tenant_id = $1 AND u.is_advertiser_account = false ORDER BY u.created_at ASC`, [tenantId]);
+        // 팀원 관리에는 회사 직원 계정만 보여 줍니다. 광고주가 로그인하는 계정은 광고주 > 포털 계정(/api/advertiser-accounts)에서 관리합니다.
         return sendJson(res, 200, { items: rows.rows, inviteMail: inviteMailConfigured() });
       }
 
@@ -7986,17 +7987,42 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           throw error;
         }
       }
+      // 이 광고주 계정의 모든 로그인을 지금 끊기(계정은 그대로, 다시 로그인하면 됨).
+      const advertiserSignOutMatch = pathname.match(/^\/api\/advertiser-accounts\/([^/]+)\/sign-out$/);
+      if (req.method === 'POST' && advertiserSignOutMatch) {
+        if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
+        const accountId = advertiserSignOutMatch[1];
+        const existing = await pgPool.query(
+          `SELECT u.email, m.advertiser_ids FROM app_users u JOIN app_memberships m ON m.user_id=u.id WHERE u.id::text=$1 AND u.tenant_id=$2 AND u.is_advertiser_account=true`,
+          [accountId, tenantId]
+        );
+        if (!existing.rows[0]) return sendJson(res, 404, { error: '계정을 찾을 수 없습니다.' });
+        if (!canAccessAdvertiser(requester, (existing.rows[0].advertiser_ids || [])[0])) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        await pgPool.query(`UPDATE app_users SET session_revoked_at=now(), updated_at=now() WHERE id::text=$1 AND tenant_id=$2 AND is_advertiser_account=true`, [accountId, tenantId]);
+        await addLog({ action: 'sessions_revoked', advertiserId: String((existing.rows[0].advertiser_ids || [])[0] || ''), email: existing.rows[0].email, targetUserId: accountId, actorId: requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, 200, { ok: true });
+      }
       const advertiserAccountMatch = pathname.match(/^\/api\/advertiser-accounts\/([^/]+)$/);
       if (req.method === 'PATCH' && advertiserAccountMatch) {
         if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
         const accountId = advertiserAccountMatch[1];
         const existing = await pgPool.query(
-          `SELECT u.email, m.advertiser_ids FROM app_users u JOIN app_memberships m ON m.user_id=u.id WHERE u.id=$1 AND u.tenant_id=$2 AND u.is_advertiser_account=true`,
+          `SELECT u.email, u.name, m.advertiser_ids FROM app_users u JOIN app_memberships m ON m.user_id=u.id WHERE u.id=$1 AND u.tenant_id=$2 AND u.is_advertiser_account=true`,
           [accountId, tenantId]
         );
         if (!existing.rows[0]) return sendJson(res, 404, { error: '계정을 찾을 수 없습니다.' });
         if (!canAccessAdvertiser(requester, (existing.rows[0].advertiser_ids || [])[0])) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
         const body = await readJson(req);
+        // 볼 광고주 바꾸기: 광고주 계정은 항상 광고주 1곳만 봅니다(예전 팀원 관리 > 역할·범위에 있던 기능).
+        let nextAdvertiserId = null;
+        if (body.advertiserId !== undefined) {
+          nextAdvertiserId = cleanText(body.advertiserId || '', 120);
+          if (!nextAdvertiserId) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+          if (!canAccessAdvertiser(requester, nextAdvertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+          const adv = await pgPool.query('SELECT 1 FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [nextAdvertiserId, tenantId]);
+          if (!adv.rows.length) return sendJson(res, 400, { error: '광고주를 찾을 수 없습니다.' });
+          if ((existing.rows[0].advertiser_ids || [])[0] === nextAdvertiserId) nextAdvertiserId = null;
+        }
         const sets = []; const params = [];
         if (body.status && ['active', 'disabled'].includes(body.status)) {
           params.push(body.status); sets.push(`status = $${params.length}`);
@@ -8008,9 +8034,18 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           params.push(hashUserPassword(newPassword)); sets.push(`password_hash = $${params.length}`);
           sets.push('session_revoked_at = now()');
         }
-        if (!sets.length) return sendJson(res, 400, { error: '변경할 내용이 없습니다.' });
-        params.push(accountId, tenantId);
-        await pgPool.query(`UPDATE app_users SET ${sets.join(', ')}, updated_at = now() WHERE id = $${params.length - 1} AND tenant_id = $${params.length}`, params);
+        if (!sets.length && !nextAdvertiserId) {
+          if (body.advertiserId !== undefined) return sendJson(res, 200, { ok: true });
+          return sendJson(res, 400, { error: '변경할 내용이 없습니다.' });
+        }
+        if (sets.length) {
+          params.push(accountId, tenantId);
+          await pgPool.query(`UPDATE app_users SET ${sets.join(', ')}, updated_at = now() WHERE id = $${params.length - 1} AND tenant_id = $${params.length}`, params);
+        }
+        if (nextAdvertiserId) {
+          await pgPool.query('UPDATE app_memberships SET advertiser_ids = $1::uuid[], updated_at = now() WHERE user_id = $2', [[nextAdvertiserId], accountId]);
+          await logScopeChange({ targetUserId: accountId, targetName: existing.rows[0].name, before: existing.rows[0].advertiser_ids ?? [], after: [nextAdvertiserId], requester });
+        }
         const accountLog = { advertiserId: String((existing.rows[0].advertiser_ids || [])[0] || ''), email: existing.rows[0].email, targetUserId: accountId, actorId: requester.id, actorName: actorNameOf(requester) };
         if (body.status === 'disabled' || body.status === 'active') await addLog({ action: body.status === 'disabled' ? 'advertiser_account_disabled' : 'advertiser_account_enabled', ...accountLog });
         if (body.resetPassword) await addLog({ action: 'advertiser_account_password_reset', ...accountLog });

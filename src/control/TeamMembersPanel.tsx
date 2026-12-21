@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Copy, LogOut, Mail, Plus, RefreshCw, Trash2, UserPlus } from 'lucide-react';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useAuth } from '../context/AuthContext';
@@ -57,7 +58,8 @@ export function TeamMembersPanel() {
     setError('');
     try {
       const [u, r] = await Promise.all([teamApi.listUsersWithMeta(), teamApi.listRoles()]);
-      setUsers(u.items); setMailOn(Boolean(u.inviteMail)); setRoles(r);
+      // 회사 직원 계정만. 광고주 포털 계정은 광고주 > 포털 계정에서 관리합니다(서버도 직원만 보내지만 한 번 더 거릅니다).
+      setUsers(u.items.filter(x => !x.is_advertiser_account)); setMailOn(Boolean(u.inviteMail)); setRoles(r);
     } catch (e) { setError(e instanceof Error ? e.message : '불러오기에 실패했습니다.'); }
     finally { setLoading(false); }
   };
@@ -115,15 +117,8 @@ export function TeamMembersPanel() {
     const next = has ? (u.role_ids || []).filter(r => r !== rid) : [...(u.role_ids || []), rid];
     void act(() => teamApi.patchUser(u.id, { roleIds: next }));
   };
-  const setUserScopeAll = (u: TeamUserRow) => { if (u.is_advertiser_account) return; void act(() => teamApi.patchUser(u.id, { advertiserIds: null })); };
+  const setUserScopeAll = (u: TeamUserRow) => { void act(() => teamApi.patchUser(u.id, { advertiserIds: null })); };
   const toggleAdvertiserScope = (u: TeamUserRow, advertiserId: string) => {
-    // 광고주 계정은 광고주 1곳만: 다른 광고주를 누르면 그 1곳으로 바꿉니다(비우거나 여럿으로 넓히지 않음).
-    if (u.is_advertiser_account) {
-      if ((u.advertiser_ids || [])[0] === advertiserId) return;
-      if (!confirm('이 광고주 계정이 볼 광고주를 바꿀까요? 바꾸면 이전 광고주 정보는 더 이상 볼 수 없습니다.')) return;
-      void act(() => teamApi.patchUser(u.id, { advertiserIds: [advertiserId] }));
-      return;
-    }
     const current = u.advertiser_ids || [];
     const next = current.includes(advertiserId) ? current.filter(a => a !== advertiserId) : [...current, advertiserId];
     void act(() => teamApi.patchUser(u.id, { advertiserIds: next }));
@@ -187,17 +182,18 @@ export function TeamMembersPanel() {
       {invite && <InviteLinkBox result={invite} onClose={() => setInvite(null)} />}
     </ControlPanel>
 
-    <ControlPanel title={`팀원 (${listUsers.length}명)`} description="사용 중지하면 그 팀원은 모든 기기에서 즉시 로그아웃되고 다시 로그인할 수 없어요. 퇴사자는 사용 중지해 두면 기록은 남고 접근만 막혀요.">
+    <ControlPanel title={`팀원 (${listUsers.length}명)`} description="회사 직원 계정만 보여요. 사용 중지하면 그 팀원은 모든 기기에서 즉시 로그아웃되고 다시 로그인할 수 없어요. 퇴사자는 사용 중지해 두면 기록은 남고 접근만 막혀요.">
       {error && <div className="ctrl-form-error">{error}</div>}
+      <p className="ctrl-muted team-mail-hint">광고주가 로그인하는 계정은 <Link to="/advertisers/portal-accounts">광고주 &gt; 포털 계정</Link>에서 발급·사용 중지·로그아웃·삭제해요.</p>
       <div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>팀원</th><th>역할</th><th>담당 광고주</th><th>상태</th><th>최근 로그인</th><th>관리</th></tr></thead><tbody>
         {loading ? <tr><td colSpan={6}>불러오는 중...</td></tr> : listUsers.map(u => {
           const isEditing = editingUserId === u.id; const st = statusLabel(u);
           const advNames = (u.advertiser_ids || []).map(id => advertisers.find(a => a.id === id)?.name || '삭제된 광고주');
           return <Fragment key={u.id}>
             <tr>
-              <td><b>{u.name}</b>{u.title && <small className="ctrl-cell-sub">{u.title}</small>}<small className="ctrl-cell-sub">{u.email}</small>{u.is_owner && <small className="ctrl-cell-sub">최초 관리자</small>}{u.is_advertiser_account && <small className="ctrl-cell-sub">광고주 계정</small>}{isMe(u) && <small className="ctrl-cell-sub">나</small>}</td>
+              <td><b>{u.name}</b>{u.title && <small className="ctrl-cell-sub">{u.title}</small>}<small className="ctrl-cell-sub">{u.email}</small>{u.is_owner && <small className="ctrl-cell-sub">최초 관리자</small>}{isMe(u) && <small className="ctrl-cell-sub">나</small>}</td>
               <td>{roles.filter(r => (u.role_ids || []).includes(r.id)).map(r => r.name).join(', ') || '-'}</td>
-              <td>{!advNames.length ? (u.is_advertiser_account ? '-' : '전체') : advNames.join(', ')}</td>
+              <td>{!advNames.length ? '전체' : advNames.join(', ')}</td>
               <td><ControlStatus tone={st.tone}>{st.text}</ControlStatus>{u.status === 'invited' && u.invite_expires_at && <small className="ctrl-cell-sub">링크 만료 {fmt(u.invite_expires_at)}</small>}</td>
               <td>{fmt(u.last_login_at)}</td>
               <td className="team-actions">
@@ -212,13 +208,13 @@ export function TeamMembersPanel() {
             </tr>
             {isEditing && <tr className="ctrl-user-edit-row"><td colSpan={6}>
               <div className="ctrl-user-edit-panel">
-                <div><b>역할 (눌러서 배정/해제)</b><div className="ctrl-chip-row">{roles.filter(r => u.is_advertiser_account || r.scope !== 'advertiser').map(r => { const has = (u.role_ids || []).includes(r.id); return <button key={r.id} type="button" className={`ctrl-chip${has ? ' active' : ''}`} onClick={() => toggleRole(u, r.id)}>{r.name}</button>; })}</div></div>
+                <div><b>역할 (눌러서 배정/해제)</b><div className="ctrl-chip-row">{internalRoles.map(r => { const has = (u.role_ids || []).includes(r.id); return <button key={r.id} type="button" className={`ctrl-chip${has ? ' active' : ''}`} onClick={() => toggleRole(u, r.id)}>{r.name}</button>; })}</div></div>
                 <div><b>담당 광고주 범위</b>
                   <div className="ctrl-chip-row">
-                    {!u.is_advertiser_account && <button type="button" className={`ctrl-chip${!u.advertiser_ids?.length ? ' active' : ''}`} onClick={() => setUserScopeAll(u)}>전체 광고주</button>}
+                    <button type="button" className={`ctrl-chip${!u.advertiser_ids?.length ? ' active' : ''}`} onClick={() => setUserScopeAll(u)}>전체 광고주</button>
                     {advertisers.map(a => { const has = (u.advertiser_ids || []).includes(a.id); return <button key={a.id} type="button" className={`ctrl-chip${has ? ' active' : ''}`} onClick={() => toggleAdvertiserScope(u, a.id)}>{a.name}</button>; })}
                   </div>
-                  <small className="ctrl-cell-sub">{u.is_advertiser_account ? '광고주 계정은 광고주 1곳만 볼 수 있어요. 다른 광고주를 누르면 그 광고주로 바뀝니다.' : '개별 광고주를 하나라도 고르면 "전체 광고주"에서 그 목록으로 범위가 좁혀져요.'}</small>
+                  <small className="ctrl-cell-sub">개별 광고주를 하나라도 고르면 "전체 광고주"에서 그 목록으로 범위가 좁혀져요.</small>
                 </div>
               </div>
             </td></tr>}
