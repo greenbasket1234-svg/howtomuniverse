@@ -1267,5 +1267,11 @@ CREATE TABLE IF NOT EXISTS ad_ledger_entries (
 ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS tax_mode TEXT NOT NULL DEFAULT 'no';
 UPDATE ad_ledger_entries SET tax_mode = 'yes' WHERE tax_invoice AND tax_mode = 'no';
 CREATE INDEX IF NOT EXISTS idx_ad_ledger_entries_tenant ON ad_ledger_entries (tenant_id, registered_on DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_ledger_media_account ON ad_ledger_entries (tenant_id, lower(media), account_no) WHERE account_no IS NOT NULL AND account_no <> '';
+-- 12-21: 같은 매체·계정 아이디라도 줄을 합치거나 건너뛰지 않아요(화면에 "중복 의심"으로 표시하고 사람이 지움).
+DROP INDEX IF EXISTS uq_ad_ledger_media_account;
+CREATE INDEX IF NOT EXISTS idx_ad_ledger_media_account ON ad_ledger_entries (tenant_id, lower(media), account_no);
+-- 게시판 글 번호와 한 글 안의 순서(한 글에 계정·매체가 여럿이면 여러 줄). 같은 백업을 다시 올리면 빠진 줄만 채워요.
+ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS source_post_id TEXT;
+ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS source_part INT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_ad_ledger_source_post ON ad_ledger_entries (tenant_id, source_post_id, source_part) WHERE source_post_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_activity_logs_ad_ledger ON activity_logs (tenant_id, id DESC) WHERE action LIKE 'ad_ledger_%';

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   parseBoardTitle, parseBoardPaste, parseCommission, normalizeMedia, normalizeEntryInput, normalizePartnerInput,
-  canViewLedger, canEditLedger, changedFields, planLedgerCleanup, entryFromRow, ledgerExportTable, describeLedgerHistory,
+  canViewLedger, canEditLedger, changedFields, planLedgerCleanup, planBoardImport, expandBoardRow, duplicateIds, entryFromRow, ledgerExportTable, describeLedgerHistory,
 } from '../../lib/adLedger.mjs';
 import { describeAdvertiserActivity, ADVERTISER_ACTIVITY_ACTIONS } from '../../lib/advertiserActivity.mjs';
-import { filterLedgerEntries, groupLedgerEntries, emptyLedgerFilters, paginateLedgerGroups, type LedgerEntry } from '../control/adLedgerApi';
+import { filterLedgerEntries, groupLedgerEntries, ledgerDuplicateIds, emptyLedgerFilters, paginateLedgerGroups, type LedgerEntry } from '../control/adLedgerApi';
 
 describe('게시판 제목 읽기', () => {
   it('6칸: 매체 / 회사명 / 계정 아이디 / yes / 영업 경로 / 수수료', () => {
@@ -126,7 +126,7 @@ describe('매체 이름과 장부 정리', () => {
     loginId: '', taxMode: 'yes', partnerId: '', partnerName: '이선훈', partnerKind: 'unknown', commissionMode: 'none', commissionRecipient: '',
     status: 'active', memo: '', registeredBy: '', registeredOn: '', advertiserId: '', advertiserLinkedName: '',
   };
-  it('가져온 줄을 다시 읽고 같은 계정을 합침', () => {
+  it('가져온 줄을 다시 읽되 줄을 합치거나 지우지 않음', () => {
     const t0 = '2026-12-21T01:00:00Z';
     const rows = [
       // 예전 방식으로 들어간 줄(매체에 % 그대로, 등록일 없음)
@@ -140,16 +140,17 @@ describe('매체 이름과 장부 정리', () => {
       { ...base, id: 'manual', media: '페이스북 15%', advertiserName: 'B사', accountNo: '9', source: 'manual', sourceText: '', createdAt: t0, updatedAt: t0 },
     ];
     const plan = planLedgerCleanup(rows);
-    expect(plan.deletes.map(d => d.id)).toEqual(['old']);
-    expect(plan.deletes[0].keepId).toBe('new');
+    expect(plan.deletes).toEqual([]);
     const byId = Object.fromEntries(plan.updates.map(u => [u.id, u]));
-    expect(byId.new.after).toMatchObject({ media: 'Meta, 구글', registeredOn: '2026-12-07' });
+    // 한 글에 매체가 둘인 줄은 여기서 고치지 않고, 백업 zip을 다시 올릴 때 매체마다 한 줄로 나눠요.
+    expect(byId.old).toBeUndefined();
+    expect(byId.new).toBeUndefined();
     expect(byId.deleg.after).toMatchObject({ taxMode: 'delegated', partnerName: '아토모스', commissionMode: 'none', commissionRecipient: '' });
     expect(byId.edited).toBeUndefined();
     expect(plan.editedSkipped).toBe(1);
     expect(byId.manual.after).toMatchObject({ media: 'Meta', memo: '매체 칸: 페이스북 15%' });
     expect(plan.partnerNames).toContain('아토모스');
-    expect(planLedgerCleanup(rows.map(r => ({ ...r, ...(plan.updates.find(u => u.id === r.id)?.after ?? {}) })).filter(r => r.id !== 'old')).updates.filter(u => u.id !== 'manual')).toEqual([]);
+    expect(planLedgerCleanup(rows.map(r => ({ ...r, ...(plan.updates.find(u => u.id === r.id)?.after ?? {}) }))).updates.filter(u => u.id !== 'manual')).toEqual([]);
   });
 });
 
@@ -214,12 +215,17 @@ describe('화면 필터·묶기', () => {
     { ...base, id: '4', media: '네이버', advertiserName: '주식회사 수림굴비', loginId: '', accountNo: '1933239', partnerId: 'p1', partnerName: '아토모스', commissionMode: 'fee', commissionRecipient: '이선훈' },
     { ...base, id: '5', media: 'GFA', advertiserName: '미담상회', accountNo: '', taxMode: 'no', partnerId: '', partnerName: '', status: 'stopped' },
   ];
-  it('같은 계정 아이디는 한 광고주로', () => {
+  it('같은 광고주 이름은 한 묶음', () => {
     const g = groupLedgerEntries(list);
     expect(g).toHaveLength(3);
     expect(g[0].entries.map(e => e.media)).toEqual(['네이버', 'GFA', 'advoost']);
   });
-  it('계정 아이디가 같아도 광고주 이름이 다르면 따로 묶음', () => {
+  it('광고주 이름이 같으면 계정 아이디가 달라도 한 묶음, 이름이 다르면 따로', () => {
+    const same = groupLedgerEntries([
+      { ...base, id: 'a', advertiserName: '땡큐파머스', media: 'Meta', accountNo: '406545493512006' },
+      { ...base, id: 'b', advertiserName: '(주) 땡큐파머스', media: '구글', accountNo: '756-704-4709' },
+    ]);
+    expect(same).toHaveLength(1);
     const g = groupLedgerEntries([
       { ...base, id: 'a', advertiserName: '대감님김치', accountNo: '2046156' },
       { ...base, id: 'b', advertiserName: '수라상김치', accountNo: '2046156', media: 'GFA' },
@@ -241,5 +247,72 @@ describe('화면 필터·묶기', () => {
     expect(filterLedgerEntries(list, { ...emptyLedgerFilters, partnerId: '__none' }).map(e => e.id)).toEqual(['5']);
     expect(filterLedgerEntries(list, { ...emptyLedgerFilters, status: 'stopped' }).map(e => e.id)).toEqual(['5']);
     expect(filterLedgerEntries(list, { ...emptyLedgerFilters, query: '수림' }).map(e => e.id)).toEqual(['4']);
+  });
+  it('중복 의심: 같은 매체·계정 아이디가 두 줄 이상일 때만, 지우지 않고 표시', () => {
+    const rows = [...list, { ...base, id: '6', media: '네이버', advertiserName: '다른 이름' }];
+    expect([...ledgerDuplicateIds(rows)].sort()).toEqual(['1', '6']);
+    expect([...ledgerDuplicateIds(list)]).toEqual([]);
+    expect(filterLedgerEntries(rows, { ...emptyLedgerFilters, duplicate: 'only' }).map(e => e.id)).toEqual(['1', '6']);
+  });
+});
+
+describe('한 글 = 계정마다 한 줄, 다시 올리면 빠진 줄만', () => {
+  it('매체가 둘이면 매체마다 한 줄', () => {
+    const { rows } = parseBoardPaste('페이스북,구글10% / 땡큐파머스 /406545493512006 / yes / 이선훈 / x\n이선훈 · 2026. 12. 07 · 글 4070000000216499145');
+    expect(rows.map(r => [r.media, r.accountNo, r.part, r.postId, r.registeredOn])).toEqual([
+      ['Meta', '406545493512006', 0, '4070000000216499145', '2026-12-07'],
+      ['구글', '406545493512006', 1, '4070000000216499145', '2026-12-07'],
+    ]);
+    expect(rows[0].warnings.join()).toContain('매체 2개');
+  });
+  it('계정이 둘이면 계정마다 한 줄', () => {
+    const r = parseBoardTitle('네이버 / 광주대성학원: heeasu(756744), 디퀀텀: azterran33(2899697) (아이디 2개) / yes / 돌체파르니엔테 / 이선훈 수수료지급')!;
+    expect(expandBoardRow(r).map(x => [x.advertiserName, x.loginId, x.accountNo, x.partnerName, x.commissionMode])).toEqual([
+      ['광주대성학원', 'heeasu', '756744', '돌체파르니엔테', 'fee'],
+      ['디퀀텀', 'azterran33', '2899697', '돌체파르니엔테', 'fee'],
+    ]);
+  });
+  it('보통 글은 그대로 한 줄', () => {
+    const r = parseBoardTitle('네이버 / 주식회사 수림굴비 / 1933239 / yes / 아토모스 / 이선훈 수수료지급')!;
+    expect(expandBoardRow(r)).toHaveLength(1);
+  });
+  it('같은 계정 아이디가 이미 있어도 건너뛰지 않고 넣음(중복 의심), 같은 글은 다시 넣지 않음', () => {
+    const text = [
+      '네이버 / 굿엔카 / 742647589515343 / yes / 아토모스 / X', 'a · 2026. 12. 1 · 글 1000001',
+      '네이버 / 렌다다이렉트 / 742647589515343 / yes / 아토모스 / X', 'a · 2025. 3. 1 · 글 1000002',
+    ].join('\n');
+    const { rows } = parseBoardPaste(text);
+    const first = planBoardImport(rows, []);
+    expect(first.statuses).toEqual(['new', 'new']);
+    expect(first.sameAccount).toEqual([false, true]);
+    const existing = rows.map((r, i) => ({ id: String(i), media: r.media, accountNo: r.accountNo, sourceText: r.sourceText, registeredOn: r.registeredOn, postId: r.postId, part: r.part }));
+    expect(planBoardImport(rows, existing).statuses).toEqual(['already', 'already']);
+  });
+  it('글 번호 없이 들어간 예전 줄은 이어 두고, 빠진 줄만 새로 넣음', () => {
+    const t0 = '2026-12-21T01:00:00Z';
+    const { rows } = parseBoardPaste('페이스북,구글10% / 땡큐파머스 /406545493512006 / yes / 이선훈 / x\n이선훈 · 2026. 12. 07 · 글 4070000000216499145\n네이버 / 수림굴비 / 1933239 / yes / 아토모스 / X\nb · 2026. 12. 08 · 글 4070000000000000002');
+    const existing = [
+      { id: 'old', media: 'Meta, 구글', accountNo: '406545493512006', sourceText: '페이스북,구글10% / 땡큐파머스 /406545493512006 / yes / 이선훈 / x', registeredOn: '2026-12-07', postId: '', part: 0, source: 'import', createdAt: t0, updatedAt: t0 },
+    ];
+    const plan = planBoardImport(rows, existing);
+    expect(plan.statuses).toEqual(['link', 'new', 'new']);
+    expect(plan.links).toEqual([expect.objectContaining({ id: 'old', refresh: true })]);
+    expect(plan.inserts.map(r => r.media)).toEqual(['구글', '네이버']);
+  });
+  it('붙여넣기(글 번호 없음): 같은 제목이 있으면 그 글 전체를 건너뜀', () => {
+    const { rows } = parseBoardPaste('페이스북,구글 / 땡큐파머스 / 1 / yes / 이선훈 / x');
+    expect(planBoardImport(rows, [{ id: 'x', media: 'Meta', accountNo: '1', sourceText: '페이스북,구글 / 땡큐파머스 / 1 / yes / 이선훈 / x', registeredOn: '', postId: '', part: 0 }]).statuses).toEqual(['already', 'already']);
+  });
+  it('서버 쪽 중복 의심 계산도 같음', () => {
+    expect([...duplicateIds([{ id: 'a', media: 'GFA', accountNo: '1' }, { id: 'b', media: 'gfa', accountNo: '1' }, { id: 'c', media: 'GFA', accountNo: '' }])]).toEqual(['a', 'b']);
+  });
+});
+
+describe('글자가 깨진 채 들어간 예전 줄', () => {
+  it('깨진 자리(�)를 빼고 같은 제목·같은 날이면 그 줄과 이어 둠', () => {
+    const { rows } = parseBoardPaste('GFA / 닥터디엣 / 22349 / yes / 아토모스 / X\nㄱ · 2024. 02. 19 · 글 4070000000133349884');
+    const existing = [{ id: 'g', media: 'GFA', accountNo: '22349', sourceText: 'GFA / 닥터디엣 / 22349 / yes / 아토모\ufffd\ufffd / X', registeredOn: '2024-02-19', postId: '', part: 0 }];
+    expect(planBoardImport(rows, existing).links).toEqual([expect.objectContaining({ id: 'g' })]);
+    expect(planBoardImport(rows, [{ ...existing[0], registeredOn: '2023-01-01' }]).statuses).toEqual(['new']);
   });
 });

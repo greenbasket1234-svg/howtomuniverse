@@ -53,10 +53,14 @@ export type LedgerPreviewRow = {
   sourceText: string;
   warnings: string[];
   duplicate: boolean;
+  /** new: 새로 넣음 · link: 예전 줄에 글 번호만 붙임 · already: 이미 있음 */
+  status?: 'new' | 'link' | 'already';
+  /** 같은 매체·계정 아이디가 장부에 이미 있음(넣기는 하고 중복 의심으로 표시) */
+  sameAccount?: boolean;
   invalid: boolean;
   partnerIsNew: boolean;
 };
-export type LedgerImportResult = { saved: number; duplicates: number; invalid: number; unreadLines: number };
+export type LedgerImportResult = { saved: number; linked?: number; sameAccount?: number; duplicates: number; invalid: number; unreadLines: number };
 export type LedgerCleanupSummary = {
   total: number;
   updated: number;
@@ -112,12 +116,17 @@ export const emptyLedgerInput = (): LedgerEntryInput => ({
 });
 
 /** 같은 계정 아이디(없으면 광고주 이름)끼리 묶습니다. 매체가 달라도 같은 광고주로 봅니다. */
+/** 광고주 이름을 견줄 때 쓰는 값: 대소문자·띄어쓰기·(주)/주식회사 차이 무시 */
+export function advertiserKey(name: string) {
+  return name.toLowerCase().replace(/\(주\)|㈜|주식회사|\(유\)|유한회사/g, '').replace(/[\s\u200b-\u200d\ufeff\u00a0]+/g, '');
+}
+
+/** 광고주별 묶음: 같은 광고주 이름이면 매체·계정 아이디가 달라도 한 묶음. 이름이 없으면 계정 아이디로 묶어요. */
 export function groupLedgerEntries(entries: LedgerEntry[]) {
   const groups = new Map<string, { key: string; title: string; accountNo: string; entries: LedgerEntry[] }>();
   for (const e of entries) {
-    // 같은 계정 아이디라도 광고주 이름이 다르면(매체마다 번호 체계가 달라 겹치는 경우) 따로 묶습니다.
-    const name = e.advertiserName.trim().toLowerCase();
-    const key = e.accountNo ? `no:${e.accountNo}|${name}` : `name:${name}`;
+    const name = advertiserKey(e.advertiserName);
+    const key = name ? `name:${name}` : `no:${e.accountNo}`;
     const g = groups.get(key);
     if (g) g.entries.push(e);
     else groups.set(key, { key, title: e.advertiserName, accountNo: e.accountNo, entries: [e] });
@@ -125,12 +134,27 @@ export function groupLedgerEntries(entries: LedgerEntry[]) {
   return [...groups.values()];
 }
 
-export type LedgerFilters = { query: string; media: string; partnerId: string; tax: '' | LedgerTaxMode; commission: '' | LedgerCommissionMode; recipient: string; status: '' | LedgerStatus };
-export const emptyLedgerFilters: LedgerFilters = { query: '', media: '', partnerId: '', tax: '', commission: '', recipient: '', status: '' };
+/** 중복 의심: 같은 매체·같은 계정 아이디인 줄들의 id. 지우지 않고 표시만 해요(지우기는 사람이). */
+export function ledgerDuplicateIds(entries: LedgerEntry[]) {
+  const byKey = new Map<string, string[]>();
+  for (const e of entries) {
+    if (!e.accountNo) continue;
+    const k = `${e.media.toLowerCase()}|${e.accountNo}`;
+    const list = byKey.get(k);
+    if (list) list.push(e.id); else byKey.set(k, [e.id]);
+  }
+  const out = new Set<string>();
+  for (const ids of byKey.values()) if (ids.length > 1) ids.forEach(id => out.add(id));
+  return out;
+}
 
-export function filterLedgerEntries(entries: LedgerEntry[], f: LedgerFilters) {
+export type LedgerFilters = { query: string; media: string; partnerId: string; tax: '' | LedgerTaxMode; commission: '' | LedgerCommissionMode; recipient: string; status: '' | LedgerStatus; duplicate: '' | 'only' };
+export const emptyLedgerFilters: LedgerFilters = { query: '', media: '', partnerId: '', tax: '', commission: '', recipient: '', status: '', duplicate: '' };
+
+export function filterLedgerEntries(entries: LedgerEntry[], f: LedgerFilters, duplicateIds: Set<string> = ledgerDuplicateIds(entries)) {
   const needle = f.query.trim().toLowerCase();
   return entries.filter(e => {
+    if (f.duplicate === 'only' && !duplicateIds.has(e.id)) return false;
     if (f.media && e.media !== f.media) return false;
     if (f.partnerId === '__none' ? Boolean(e.partnerId) : (f.partnerId && e.partnerId !== f.partnerId)) return false;
     if (f.tax && e.taxMode !== f.tax) return false;
@@ -156,8 +180,10 @@ export function boardBackupListToText(html: string, parse: (h: string) => Docume
     lines.push(subject);
     const date = li.querySelector('.date')?.textContent?.trim() || '';
     const author = li.querySelector('.register span')?.textContent?.trim() || '';
+    // 글 번호(4070000000216499145.html): 같은 백업을 다시 올릴 때 이미 넣은 글을 알아보는 데 써요.
+    const postId = (li.querySelector('.subject a')?.getAttribute('href') || '').match(/(\d{6,30})\.html/)?.[1] || '';
     const d = date.match(/^(\d{4})\.(\d{1,2})\.(\d{1,2})/);
-    if (d && author) lines.push(`${author} · ${d[1]}. ${d[2]}. ${d[3]}`);
+    if (d) lines.push(`${author || '-'} · ${d[1]}. ${d[2]}. ${d[3]}${postId ? ` · 글 ${postId}` : ''}`);
   });
   return lines.join('\n');
 }

@@ -4,7 +4,7 @@ import { PageHeader } from '../components/PageHeader';
 import { ModalPortal } from '../components/ModalPortal';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import {
-  adLedgerApi, COMMISSION_LABEL, paginateLedgerGroups, emptyLedgerFilters, emptyLedgerInput, filterLedgerEntries, groupLedgerEntries, PARTNER_KIND_LABEL, readBoardBackupZip, STATUS_LABEL, TAX_LABEL,
+  adLedgerApi, COMMISSION_LABEL, paginateLedgerGroups, emptyLedgerFilters, emptyLedgerInput, filterLedgerEntries, groupLedgerEntries, ledgerDuplicateIds, PARTNER_KIND_LABEL, readBoardBackupZip, STATUS_LABEL, TAX_LABEL,
   type LedgerCleanupSummary, type LedgerData, type LedgerEntry, type LedgerEntryInput, type LedgerFilters, type LedgerHistoryItem, type LedgerPartner,
   type LedgerPartnerKind, type LedgerPreviewRow, type LedgerTaxMode,
 } from './adLedgerApi';
@@ -51,7 +51,8 @@ export function AdLedgerPanel() {
   const items = data?.items ?? [];
   const partners = data?.partners ?? [];
   const canEdit = Boolean(data?.canEdit);
-  const shown = useMemo(() => filterLedgerEntries(items, filters), [items, filters]);
+  const duplicateIds = useMemo(() => ledgerDuplicateIds(items), [items]);
+  const shown = useMemo(() => filterLedgerEntries(items, filters, duplicateIds), [items, filters, duplicateIds]);
   const mediaOptions = useMemo(() => [...new Set(items.map(e => e.media))].sort(), [items]);
   const recipients = useMemo(() => [...new Set(items.map(e => e.commissionRecipient).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [items]);
   const groups = useMemo(() => groupLedgerEntries(shown), [shown]);
@@ -86,7 +87,7 @@ export function AdLedgerPanel() {
   const row = (e: LedgerEntry, inGroup: boolean) => <tr key={e.id} className={e.status === 'stopped' ? 'ad-ledger-stopped' : undefined}>
     <td>{inGroup ? e.advertiserName : <b>{e.advertiserName}</b>}{e.loginId && e.loginId !== e.advertiserName && <span className="ctrl-cell-sub">{e.loginId}</span>}</td>
     <td><b>{e.media}</b></td>
-    <td>{e.accountNo || <span className="ctrl-muted">-</span>}</td>
+    <td>{e.accountNo || <span className="ctrl-muted">-</span>}{duplicateIds.has(e.id) && <span className="ad-ledger-dup" title="같은 매체에 같은 계정 아이디인 줄이 또 있어요. 확인하고 필요 없는 줄을 지워 주세요.">중복 의심</span>}</td>
     <td>{e.taxMode === 'yes' ? <ControlStatus tone="info">받음</ControlStatus> : e.taxMode === 'delegated' ? <ControlStatus tone="neutral">위임</ControlStatus> : <span className="ctrl-muted">안 받음</span>}</td>
     <td>{e.partnerName || <span className="ctrl-muted">-</span>}{e.partnerName && <span className="ctrl-cell-sub">{PARTNER_KIND_LABEL[e.partnerKind || 'unknown']}</span>}</td>
     <td>{commissionText(e)}</td>
@@ -112,7 +113,7 @@ export function AdLedgerPanel() {
 
     {tab === 'entries' && <ControlPanel
       title="광고계정"
-      description="한 줄이 광고계정 하나예요. 같은 계정 아이디는 매체가 달라도 한 광고주로 묶어 보여요."
+      description="한 줄이 광고계정 하나예요. 같은 광고주 이름은 한 묶음으로 보여요. 같은 매체·계정 아이디가 두 줄 이상이면 '중복 의심'으로 표시만 하고, 지우기는 직접 해요."
       actions={<>
         <button type="button" className="btn secondary" disabled={exporting || !shown.length} onClick={() => void exportShown()}><FileSpreadsheet size={15}/> {exporting ? '만드는 중…' : `엑셀 (${shown.length}건)`}</button>
         {canEdit && <button type="button" className="btn secondary" onClick={() => setImportOpen(true)}><ClipboardPaste size={15}/> 게시판에서 가져오기</button>}
@@ -127,6 +128,7 @@ export function AdLedgerPanel() {
         <select value={filters.commission} onChange={e => setF({ commission: e.target.value as LedgerFilters['commission'] })} aria-label="수수료"><option value="">수수료 전체</option><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select>
         <select value={filters.recipient} onChange={e => setF({ recipient: e.target.value })} aria-label="수수료 받는 사람"><option value="">받는 사람 전체</option>{recipients.map(r => <option key={r}>{r}</option>)}</select>
         <select value={filters.status} onChange={e => setF({ status: e.target.value as LedgerFilters['status'] })} aria-label="상태"><option value="">상태 전체</option><option value="active">운영 중</option><option value="stopped">중지</option></select>
+        <select value={filters.duplicate} onChange={e => setF({ duplicate: e.target.value as LedgerFilters['duplicate'] })} aria-label="중복 의심"><option value="">중복 표시 전체</option><option value="only">중복 의심만 ({duplicateIds.size})</option></select>
         <label className="ad-ledger-toggle"><input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)}/> 광고주별로 묶기</label>
         {filtered && <button type="button" className="btn secondary mini" onClick={() => setFilters(emptyLedgerFilters)}><X size={13}/> 필터 지우기</button>}
       </div>
@@ -138,7 +140,7 @@ export function AdLedgerPanel() {
           <thead><tr><th>광고주</th><th>매체</th><th>계정 아이디</th><th>세금계산서</th><th>영업 경로</th><th>수수료</th><th>상태</th><th>등록</th><th>유니버스</th><th>메모</th>{canEdit && <th>관리</th>}</tr></thead>
           <tbody>
             {pageGroups.map(g => [
-              grouped && g.entries.length > 1 && <tr key={`${g.key}-head`} className="ad-ledger-group"><td colSpan={colCount}><b>{g.title}</b>{g.accountNo && <span> · {g.accountNo}</span>}<span className="ctrl-muted"> · {g.entries.length}줄 ({[...new Set(g.entries.map(e => e.media))].join(' / ')})</span></td></tr>,
+              grouped && g.entries.length > 1 && <tr key={`${g.key}-head`} className="ad-ledger-group"><td colSpan={colCount}><b>{g.title}</b><span className="ctrl-muted"> · 계정 {g.entries.length}개 ({[...new Set(g.entries.map(e => e.media))].join(' / ')})</span></td></tr>,
               ...g.entries.map(e => row(e, grouped && g.entries.length > 1)),
             ])}
           </tbody>
@@ -256,11 +258,12 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (messag
   const [preview, setPreview] = useState<{ rows: LedgerPreviewRow[]; skipped: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const ready = preview?.rows.filter(r => !r.duplicate && !r.invalid) ?? [];
+  const ready = preview?.rows.filter(r => !r.duplicate && !r.invalid && r.status !== 'link') ?? [];
+  const linking = preview?.rows.filter(r => r.status === 'link' && !r.invalid).length ?? 0;
   const [onlyIssues, setOnlyIssues] = useState(false);
   const [zipNote, setZipNote] = useState('');
   const SHOW_MAX = 300;
-  const listed = (preview?.rows ?? []).filter(r => !onlyIssues || r.invalid || r.duplicate || r.warnings.length);
+  const listed = (preview?.rows ?? []).filter(r => !onlyIssues || r.invalid || r.sameAccount || r.warnings.length);
 
   const loadZip = async (file: File | undefined) => {
     if (!file) return;
@@ -285,7 +288,12 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (messag
     setBusy(true); setError('');
     try {
       const r = await adLedgerApi.importText(text);
-      const extra = [r.duplicates ? `이미 있는 ${r.duplicates}건은 건너뛰었어요.` : '', r.invalid ? `칸이 빠진 ${r.invalid}건은 넣지 않았어요.` : ''].filter(Boolean).join(' ');
+      const extra = [
+        r.sameAccount ? `그중 ${r.sameAccount}건은 같은 매체·계정 아이디가 이미 있어 '중복 의심'으로 표시했어요.` : '',
+        r.linked ? `예전에 넣은 ${r.linked}건은 게시판 글과 이어 두었어요.` : '',
+        r.duplicates ? `이미 있는 글 ${r.duplicates}건은 그대로 뒀어요.` : '',
+        r.invalid ? `칸이 빠진 ${r.invalid}건은 넣지 않았어요.` : '',
+      ].filter(Boolean).join(' ');
       await onDone(`게시판에서 ${r.saved}건을 장부에 넣었어요.${extra ? ` ${extra}` : ''}`);
     } catch (err) { setError(errorText(err, '가져오지 못했어요.')); setBusy(false); }
   };
@@ -301,13 +309,13 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (messag
       <textarea className="ad-ledger-paste" rows={7} value={text} onChange={e => { setText(e.target.value); setPreview(null); }}
         placeholder={'네이버 / 주식회사 수림굴비 / 1933239 / yes / 아토모스 / 이선훈 수수료지급\n이선훈 · 2026. 12. 18 · 읽음 2\nGFA / (주)아트뮤코리아 / barewall (208737) / 1809312 / yes / 이상근 / 이주연 개인지급'}/>
       {preview && <>
-        <div className="ad-ledger-preview-head"><p className="ctrl-muted">새로 넣을 계정 {ready.length}건 · 이미 있음 {preview.rows.filter(r => r.duplicate).length}건 · 칸이 빠짐 {preview.rows.filter(r => r.invalid).length}건{preview.skipped.length ? ` · 읽지 못한 줄 ${preview.skipped.length}개` : ''} · 확인할 점 있는 줄 {preview.rows.filter(r => r.warnings.length).length}건</p>
+        <div className="ad-ledger-preview-head"><p className="ctrl-muted">새로 넣을 계정 {ready.length}건{ready.filter(r => r.sameAccount).length ? ` (중복 의심 ${ready.filter(r => r.sameAccount).length}건 포함)` : ''}{linking ? ` · 예전 줄과 이어 둘 글 ${linking}건` : ''} · 이미 있음 {preview.rows.filter(r => r.duplicate).length}건 · 칸이 빠짐 {preview.rows.filter(r => r.invalid).length}건{preview.skipped.length ? ` · 읽지 못한 줄 ${preview.skipped.length}개` : ''} · 확인할 점 있는 줄 {preview.rows.filter(r => r.warnings.length).length}건</p>
           <label className="ad-ledger-toggle"><input type="checkbox" checked={onlyIssues} onChange={e => setOnlyIssues(e.target.checked)}/> 확인할 줄만 보기</label></div>
         <div className="ctrl-table-wrap ad-ledger-preview" data-no-universal-filter>
           <table className="ctrl-table wide">
             <thead><tr><th>결과</th><th>매체</th><th>광고주</th><th>계정 아이디</th><th>세금계산서</th><th>영업 경로</th><th>수수료</th><th>등록</th></tr></thead>
             <tbody>{listed.slice(0, SHOW_MAX).map((r, i) => <tr key={i}>
-              <td>{r.invalid ? <ControlStatus tone="danger">칸 빠짐</ControlStatus> : r.duplicate ? <ControlStatus tone="neutral">이미 있음</ControlStatus> : <ControlStatus tone="success">새로 넣음</ControlStatus>}
+              <td>{r.invalid ? <ControlStatus tone="danger">칸 빠짐</ControlStatus> : r.duplicate ? <ControlStatus tone="neutral">이미 있음</ControlStatus> : r.status === 'link' ? <ControlStatus tone="neutral">이어 둠</ControlStatus> : r.sameAccount ? <ControlStatus tone="warning">넣음 · 중복 의심</ControlStatus> : <ControlStatus tone="success">새로 넣음</ControlStatus>}
                 {r.warnings.map(w => <span key={w} className="ctrl-cell-sub">{w}</span>)}</td>
               <td>{r.media}</td>
               <td><b>{r.advertiserName}</b>{r.loginId && r.loginId !== r.advertiserName && <span className="ctrl-cell-sub">{r.loginId}</span>}</td>
@@ -355,17 +363,17 @@ function CleanupModal({ onClose, onDone }: { onClose: () => void; onDone: (messa
     setBusy(true); setError('');
     try {
       const r = await adLedgerApi.cleanup(true);
-      await onDone(`장부를 정리했어요. ${r.updated}줄을 고치고 같은 계정 ${r.merged}줄을 합쳤어요.${r.partnersRemoved ? ` 쓰이지 않는 영업 경로 ${r.partnersRemoved}개도 지웠어요.` : ''}`);
+      await onDone(`장부를 정리했어요. ${r.updated}줄을 고쳤어요.${r.partnersRemoved ? ` 쓰이지 않는 영업 경로 ${r.partnersRemoved}개도 지웠어요.` : ''}`);
     } catch (err) { setError(errorText(err, '정리하지 못했어요.')); setBusy(false); }
   };
-  const nothing = plan && !plan.updated && !plan.merged;
+  const nothing = plan && !plan.updated;
   return <ModalPortal onClose={onClose} wide>
     <div data-no-action-modal>
       <div className="modal-head"><div><h3>장부 정리</h3><p>게시판에서 가져온 줄을 지금 방식으로 다시 읽고, 매체 이름을 맞추고, 같은 매체·계정 아이디 줄을 하나로 합쳐요. 가져온 뒤 직접 고친 줄은 그대로 둬요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
       {busy && !plan && <ControlEmpty>정리할 내용을 살펴보는 중...</ControlEmpty>}
       {plan && <>
-        <p className="ctrl-muted">전체 {plan.total}줄 중 고칠 줄 {plan.updated}줄 · 합칠 줄 {plan.merged}줄{plan.editedSkipped ? ` · 직접 고친 줄 ${plan.editedSkipped}줄은 그대로` : ''}{plan.newPartners.length ? ` · 새 영업 경로 ${plan.newPartners.length}개(미분류)` : ''}</p>
+        <p className="ctrl-muted">전체 {plan.total}줄 중 고칠 줄 {plan.updated}줄 (줄을 합치거나 지우지 않아요){plan.editedSkipped ? ` · 직접 고친 줄 ${plan.editedSkipped}줄은 그대로` : ''}{plan.newPartners.length ? ` · 새 영업 경로 ${plan.newPartners.length}개(미분류)` : ''}</p>
         {nothing && <ControlEmpty>정리할 것이 없어요.</ControlEmpty>}
         {plan.samples.length > 0 && <div className="ad-ledger-preview ad-ledger-cleanup-list">
           {plan.samples.map((s, i) => <div key={i} className="ad-ledger-cleanup-row"><b>{s.label}</b>
@@ -373,7 +381,6 @@ function CleanupModal({ onClose, onDone }: { onClose: () => void; onDone: (messa
           </div>)}
           {plan.updated > plan.samples.length && <p className="ctrl-muted">화면에는 {plan.samples.length}줄만 보여요. 나머지 {plan.updated - plan.samples.length}줄도 함께 고쳐요.</p>}
         </div>}
-        {plan.mergedSamples.length > 0 && <details className="ctrl-muted"><summary>합칠 줄 보기 ({plan.merged}줄)</summary>{plan.mergedSamples.map((m, i) => <div key={i}>{m}</div>)}</details>}
       </>}
       <div className="modal-actions">
         <button type="button" className="btn secondary" onClick={onClose}>취소</button>

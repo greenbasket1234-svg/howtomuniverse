@@ -32,7 +32,7 @@ import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, va
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
-import { canViewLedger, canEditLedger, planLedgerCleanup, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
+import { canViewLedger, canEditLedger, planLedgerCleanup, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
@@ -4543,12 +4543,17 @@ function readJson(req) {
   // await를 거칠 때 data/end가 먼저 지나가 버려 요청이 영원히 멈춥니다(2026-12-17 30분 자동 갱신에서 발견).
   if (req.internalBody !== undefined) return Promise.resolve(req.internalBody);
   return new Promise((resolve, reject) => {
-    let raw = '';
+    // 조각(Buffer)을 모은 뒤 한 번에 글자로 바꿉니다. 조각마다 바꾸면 한글처럼 여러 바이트인 글자가
+    // 조각 경계에서 잘려 '�'로 깨집니다(2026-12-21 게시판 백업 가져오기에서 발견).
+    const chunks = [];
+    let size = 0;
     req.on('data', (chunk) => {
-      raw += chunk;
-      if (raw.length > 5_000_000) { req.destroy(); reject(new Error('요청 데이터가 너무 큽니다.')); }
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size > 15_000_000) { req.destroy(); reject(new Error('요청 데이터가 너무 큽니다.')); }
     });
     req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
       try { resolve(raw ? JSON.parse(raw) : {}); } catch { reject(new Error('JSON 형식이 올바르지 않습니다.')); }
     });
     req.on('error', reject);
@@ -7785,27 +7790,34 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const body = await readJson(req);
         const text = String(body.text ?? '').slice(0, 2_000_000);
         const { rows, skipped } = parseBoardPaste(text);
-        const existing = await pgPool.query(`SELECT lower(media) AS m, account_no FROM ad_ledger_entries WHERE tenant_id = $1 AND account_no IS NOT NULL AND account_no <> ''`, [tenantId]);
-        const seen = new Set(existing.rows.map(x => `${x.m}|${x.account_no}`));
-        // 계정 아이디가 없는 줄은 같은 게시판 제목을 이미 가져왔는지로 거릅니다(같은 글을 두 번 붙여 넣어도 두 번 들어가지 않게).
-        const importedTexts = await pgPool.query(`SELECT source_text FROM ad_ledger_entries WHERE tenant_id = $1 AND source = 'import' AND source_text IS NOT NULL`, [tenantId]);
-        const seenTexts = new Set(importedTexts.rows.map(x => x.source_text));
+        const existingRows = await pgPool.query(
+          `SELECT id, media, account_no, source_text, registered_on, source_post_id, source_part, source, created_at, updated_at
+             FROM ad_ledger_entries WHERE tenant_id = $1 ORDER BY created_at, id`, [tenantId]);
+        const existing = existingRows.rows.map(r => ({
+          id: String(r.id), media: r.media, accountNo: r.account_no || '', sourceText: r.source_text || '',
+          registeredOn: entryFromRow(r).registeredOn, postId: r.source_post_id || '', part: r.source_part || 0,
+          source: r.source, createdAt: r.created_at, updatedAt: r.updated_at,
+        }));
         const partnerRows = await pgPool.query('SELECT id, lower(name) AS n FROM ad_ledger_partners WHERE tenant_id = $1', [tenantId]);
         const partnerIds = new Map(partnerRows.rows.map(p => [p.n, String(p.id)]));
-        const checked = rows.map(row => {
-          const key = `${row.media.toLowerCase()}|${row.accountNo}`;
-          const duplicate = row.accountNo ? seen.has(key) : seenTexts.has(row.sourceText);
-          if (row.accountNo) seen.add(key); else seenTexts.add(row.sourceText);
-          const invalid = !row.media || !row.advertiserName;
-          return { ...row, duplicate, invalid, partnerIsNew: Boolean(row.partnerName) && !partnerIds.has(row.partnerName.toLowerCase()) };
-        });
+        const plan = planBoardImport(rows, existing);
+        const checked = rows.map((row, i) => ({
+          ...row,
+          status: plan.statuses[i],
+          duplicate: plan.statuses[i] === 'already',
+          sameAccount: plan.sameAccount[i],
+          invalid: !row.media || !row.advertiserName,
+          partnerIsNew: Boolean(row.partnerName) && !partnerIds.has(row.partnerName.toLowerCase()),
+        }));
         if (pathname === '/api/ad-ledger/import/preview') return sendJson(res, 200, { rows: checked, skipped });
-        const toSave = checked.filter(r => !r.duplicate && !r.invalid);
+        const toSave = checked.filter(r => r.status === 'new' && !r.invalid);
+        const links = plan.links.filter(l => l.row.media && l.row.advertiserName);
         const client = await pgPool.connect();
         let saved = 0;
+        let linked = 0;
         try {
           await client.query('BEGIN');
-          for (const name of [...new Set(toSave.map(r => r.partnerName).filter(Boolean))]) {
+          for (const name of [...new Set([...toSave, ...links.filter(l => l.refresh).map(l => l.row)].map(r => r.partnerName).filter(Boolean))]) {
             if (partnerIds.has(name.toLowerCase())) continue;
             const p = await client.query(
               `INSERT INTO ad_ledger_partners (tenant_id, name, kind) VALUES ($1, $2, 'unknown')
@@ -7815,14 +7827,33 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           for (const r of toSave) {
             const ins = await client.query(
               `INSERT INTO ad_ledger_entries (tenant_id, media, advertiser_name, login_id, account_no, tax_invoice, partner_id, commission_mode,
-                 commission_recipient, registered_by, registered_on, source, source_text, created_by, tax_mode, memo)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'import',$12,$13,$14,$15)
-               ON CONFLICT DO NOTHING RETURNING id`,
+                 commission_recipient, registered_by, registered_on, source, source_text, created_by, tax_mode, memo, source_post_id, source_part)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'import',$12,$13,$14,$15,$16,$17)
+               RETURNING id`,
               [tenantId, r.media, r.advertiserName, r.loginId || null, r.accountNo || null, r.taxMode === 'yes',
                 r.partnerName ? partnerIds.get(r.partnerName.toLowerCase()) : null, r.commissionMode,
                 r.commissionMode === 'none' ? null : (r.commissionRecipient || null), r.registeredBy || null, r.registeredOn || null,
-                r.sourceText, actor.actorName, r.taxMode, r.memo || null]);
+                r.sourceText, actor.actorName, r.taxMode, r.memo || null, r.postId || null, r.part || 0]);
             if (ins.rows[0]) saved += 1;
+          }
+          // 글 번호 없이 들어가 있던 예전 줄: 글 번호를 붙이고, 가져온 뒤 직접 고친 적 없는 줄은 지금 읽은 값으로 맞춥니다(수정 시각은 그대로).
+          for (const l of links) {
+            const r = l.row;
+            if (l.refresh) {
+              await client.query(
+                `UPDATE ad_ledger_entries SET media=$3, advertiser_name=$4, login_id=$5, account_no=$6, tax_mode=$7, tax_invoice=$8, partner_id=$9,
+                   commission_mode=$10, commission_recipient=$11, memo=$12, registered_by=COALESCE($13, registered_by), registered_on=COALESCE($14, registered_on),
+                   source_post_id=$15, source_part=$16, source_text=$17
+                 WHERE id=$1 AND tenant_id=$2`,
+                [l.id, tenantId, r.media, r.advertiserName, r.loginId || null, r.accountNo || null, r.taxMode, r.taxMode === 'yes',
+                  r.partnerName ? partnerIds.get(r.partnerName.toLowerCase()) : null, r.commissionMode,
+                  r.commissionMode === 'none' ? null : (r.commissionRecipient || null), r.memo || null, r.registeredBy || null, r.registeredOn || null,
+                  r.postId, r.part || 0, r.sourceText]);
+            } else {
+              await client.query('UPDATE ad_ledger_entries SET source_post_id=$3, source_part=$4, source_text=$5 WHERE id=$1 AND tenant_id=$2',
+                [l.id, tenantId, r.postId, r.part || 0, r.sourceText]);
+            }
+            linked += 1;
           }
           await client.query('COMMIT');
         } catch (error) {
@@ -7831,12 +7862,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         } finally {
           client.release();
         }
-        const skippedDup = checked.length - saved - checked.filter(r => r.invalid).length;
-        await addLog({ action: 'ad_ledger_imported', count: saved, skipped: skippedDup, ...actor });
-        return sendJson(res, 200, { saved, duplicates: skippedDup, invalid: checked.filter(r => r.invalid).length, unreadLines: skipped.length });
+        const already = checked.filter(r => r.status === 'already').length;
+        const sameAccount = checked.filter(r => r.status === 'new' && r.sameAccount && !r.invalid).length;
+        await addLog({ action: 'ad_ledger_imported', count: saved, skipped: already, linked, ...actor });
+        return sendJson(res, 200, { saved, linked, sameAccount, duplicates: already, invalid: checked.filter(r => r.invalid).length, unreadLines: skipped.length });
       }
 
-      // 장부 정리: 가져온 줄을 지금 읽는 방식으로 다시 읽고, 매체 이름을 맞추고, 같은 계정 줄을 합칩니다. apply가 아니면 미리보기만.
+      // 장부 정리: 가져온 줄을 지금 읽는 방식으로 다시 읽고 매체 이름을 맞춥니다. 줄을 합치거나 지우지 않아요. apply가 아니면 미리보기만.
       if (req.method === 'POST' && pathname === '/api/ad-ledger/cleanup') {
         const body = await readJson(req);
         const all = await pgPool.query(`${ENTRY_SELECT} WHERE e.tenant_id = $1`, [tenantId]);
@@ -7868,8 +7900,6 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
                ON CONFLICT (tenant_id, lower(name)) DO UPDATE SET name = ad_ledger_partners.name RETURNING id`, [tenantId, name]);
             partnerIds.set(name.toLowerCase(), String(p.rows[0].id));
           }
-          // 합칠 줄을 먼저 지워야 남길 줄을 고칠 때 같은 매체·계정 아이디가 겹치지 않아요.
-          if (plan.deletes.length) await client.query('DELETE FROM ad_ledger_entries WHERE tenant_id = $1 AND id = ANY($2::uuid[])', [tenantId, plan.deletes.map(d => d.id)]);
           for (const u of plan.updates) {
             const a = u.after;
             await client.query(
