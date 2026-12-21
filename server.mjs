@@ -208,6 +208,13 @@ function sendJson(res, status, payload) {
   res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(payload));
 }
+/** 큰 목록 응답용: 브라우저가 gzip을 받으면 압축해서 보냅니다(광고계정 장부처럼 수천 줄인 목록). */
+function sendJsonCompressed(req, res, status, payload) {
+  const body = JSON.stringify(payload);
+  if (body.length < 20_000 || !/\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) return sendJson(res, status, payload);
+  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+  res.end(zlib.gzipSync(body));
+}
 
 /* ========================================================================
    인증 백엔드 (JWT, 외부 패키지 없이 node:crypto만 사용)
@@ -7733,7 +7740,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method === 'GET' && pathname === '/api/ad-ledger') {
         const r = await pgPool.query(`${ENTRY_SELECT} WHERE e.tenant_id = $1 ORDER BY e.registered_on DESC NULLS LAST, e.created_at DESC`, [tenantId]);
         const adv = await pgPool.query('SELECT id, name FROM advertisers WHERE tenant_id = $1 ORDER BY name', [tenantId]);
-        return sendJson(res, 200, {
+        return sendJsonCompressed(req, res, 200, {
           items: r.rows.map(entryFromRow),
           partners: await loadPartners(),
           advertisers: adv.rows.map(a => ({ id: String(a.id), name: a.name })),

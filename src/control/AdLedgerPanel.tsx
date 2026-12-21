@@ -4,7 +4,7 @@ import { PageHeader } from '../components/PageHeader';
 import { ModalPortal } from '../components/ModalPortal';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import {
-  adLedgerApi, COMMISSION_LABEL, emptyLedgerFilters, emptyLedgerInput, filterLedgerEntries, groupLedgerEntries, PARTNER_KIND_LABEL, readBoardBackupZip, STATUS_LABEL, TAX_LABEL,
+  adLedgerApi, COMMISSION_LABEL, paginateLedgerGroups, emptyLedgerFilters, emptyLedgerInput, filterLedgerEntries, groupLedgerEntries, PARTNER_KIND_LABEL, readBoardBackupZip, STATUS_LABEL, TAX_LABEL,
   type LedgerCleanupSummary, type LedgerData, type LedgerEntry, type LedgerEntryInput, type LedgerFilters, type LedgerHistoryItem, type LedgerPartner,
   type LedgerPartnerKind, type LedgerPreviewRow, type LedgerTaxMode,
 } from './adLedgerApi';
@@ -55,6 +55,14 @@ export function AdLedgerPanel() {
   const mediaOptions = useMemo(() => [...new Set(items.map(e => e.media))].sort(), [items]);
   const recipients = useMemo(() => [...new Set(items.map(e => e.commissionRecipient).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [items]);
   const groups = useMemo(() => groupLedgerEntries(shown), [shown]);
+  // 한 번에 다 그리지 않고 약 20줄씩 나눠 보여줍니다. 묶어 보기일 때는 한 광고주 묶음이 두 쪽에 걸치지 않아요.
+  const pages = useMemo(() => paginateLedgerGroups(grouped ? groups : shown.map(e => ({ key: e.id, title: e.advertiserName, accountNo: e.accountNo, entries: [e] }))), [grouped, groups, shown]);
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [filters, grouped]);
+  const pageCount = Math.max(1, pages.length);
+  const safePage = Math.min(page, pageCount);
+  const pageGroups = pages[safePage - 1] ?? [];
+  const goPage = (n: number) => { setPage(Math.min(Math.max(1, n), pageCount)); document.querySelector('.ad-ledger-table')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
   const filtered = Object.values(filters).some(Boolean);
   const setF = (patch: Partial<LedgerFilters>) => setFilters(prev => ({ ...prev, ...patch }));
 
@@ -129,15 +137,14 @@ export function AdLedgerPanel() {
         <table className="ctrl-table wide ad-ledger-table">
           <thead><tr><th>광고주</th><th>매체</th><th>계정 아이디</th><th>세금계산서</th><th>영업 경로</th><th>수수료</th><th>상태</th><th>등록</th><th>유니버스</th><th>메모</th>{canEdit && <th>관리</th>}</tr></thead>
           <tbody>
-            {grouped
-              ? groups.map(g => [
-                g.entries.length > 1 && <tr key={`${g.key}-head`} className="ad-ledger-group"><td colSpan={colCount}><b>{g.title}</b>{g.accountNo && <span> · {g.accountNo}</span>}<span className="ctrl-muted"> · {g.entries.length}줄 ({[...new Set(g.entries.map(e => e.media))].join(' / ')})</span></td></tr>,
-                ...g.entries.map(e => row(e, g.entries.length > 1)),
-              ])
-              : shown.map(e => row(e, false))}
+            {pageGroups.map(g => [
+              grouped && g.entries.length > 1 && <tr key={`${g.key}-head`} className="ad-ledger-group"><td colSpan={colCount}><b>{g.title}</b>{g.accountNo && <span> · {g.accountNo}</span>}<span className="ctrl-muted"> · {g.entries.length}줄 ({[...new Set(g.entries.map(e => e.media))].join(' / ')})</span></td></tr>,
+              ...g.entries.map(e => row(e, grouped && g.entries.length > 1)),
+            ])}
           </tbody>
         </table>
       </div>}
+      {shown.length > 0 && <LedgerPager page={safePage} pageCount={pageCount} total={shown.length} onGo={goPage}/>}
     </ControlPanel>}
 
     {tab === 'partners' && <PartnersPanel partners={partners} canEdit={canEdit} onChanged={next => setData(d => (d ? { ...d, partners: next } : d))} onEntriesStale={load}/>}
@@ -165,6 +172,21 @@ export function AdLedgerPanel() {
     {cleanupOpen && <CleanupModal onClose={() => setCleanupOpen(false)} onDone={async message => { setCleanupOpen(false); setNotice(message); await load(); }}/>}
     {importOpen && <ImportModal onClose={() => setImportOpen(false)} onDone={async message => { setImportOpen(false); setNotice(message); await load(); }}/>}
   </div>;
+}
+
+/** 쪽 넘기기: 처음·이전·번호(앞뒤 2쪽)·다음·끝 */
+function LedgerPager({ page, pageCount, total, onGo }: { page: number; pageCount: number; total: number; onGo: (n: number) => void }) {
+  if (pageCount <= 1) return <p className="ctrl-muted ad-ledger-pager-info">전체 {total}건</p>;
+  const from = Math.max(1, Math.min(page - 2, pageCount - 4));
+  const nums = Array.from({ length: Math.min(5, pageCount) }, (_, i) => from + i);
+  return <nav className="ad-ledger-pager" aria-label="장부 쪽 넘기기">
+    <button type="button" className="btn secondary mini" disabled={page === 1} onClick={() => onGo(1)} aria-label="첫 쪽">«</button>
+    <button type="button" className="btn secondary mini" disabled={page === 1} onClick={() => onGo(page - 1)} aria-label="이전 쪽">‹</button>
+    {nums.map(n => <button type="button" key={n} className={`btn mini ${n === page ? 'primary' : 'secondary'}`} aria-current={n === page ? 'page' : undefined} onClick={() => onGo(n)}>{n}</button>)}
+    <button type="button" className="btn secondary mini" disabled={page === pageCount} onClick={() => onGo(page + 1)} aria-label="다음 쪽">›</button>
+    <button type="button" className="btn secondary mini" disabled={page === pageCount} onClick={() => onGo(pageCount)} aria-label="마지막 쪽">»</button>
+    <span className="ctrl-muted">{page} / {pageCount}쪽 · 전체 {total}건</span>
+  </nav>;
 }
 
 function EntryModal({ initial, isNew, partners, advertisers, onClose, onSave }: {

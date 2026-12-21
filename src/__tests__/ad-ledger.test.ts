@@ -4,7 +4,7 @@ import {
   canViewLedger, canEditLedger, changedFields, planLedgerCleanup, entryFromRow, ledgerExportTable, describeLedgerHistory,
 } from '../../lib/adLedger.mjs';
 import { describeAdvertiserActivity, ADVERTISER_ACTIVITY_ACTIONS } from '../../lib/advertiserActivity.mjs';
-import { filterLedgerEntries, groupLedgerEntries, emptyLedgerFilters, type LedgerEntry } from '../control/adLedgerApi';
+import { filterLedgerEntries, groupLedgerEntries, emptyLedgerFilters, paginateLedgerGroups, type LedgerEntry } from '../control/adLedgerApi';
 
 describe('게시판 제목 읽기', () => {
   it('6칸: 매체 / 회사명 / 계정 아이디 / yes / 영업 경로 / 수수료', () => {
@@ -218,6 +218,20 @@ describe('화면 필터·묶기', () => {
     const g = groupLedgerEntries(list);
     expect(g).toHaveLength(3);
     expect(g[0].entries.map(e => e.media)).toEqual(['네이버', 'GFA', 'advoost']);
+  });
+  it('계정 아이디가 같아도 광고주 이름이 다르면 따로 묶음', () => {
+    const g = groupLedgerEntries([
+      { ...base, id: 'a', advertiserName: '대감님김치', accountNo: '2046156' },
+      { ...base, id: 'b', advertiserName: '수라상김치', accountNo: '2046156', media: 'GFA' },
+    ]);
+    expect(g).toHaveLength(2);
+  });
+  it('쪽 나누기: 묶음이 두 쪽에 걸치지 않음', () => {
+    const groupsOf = (sizes: number[]) => sizes.map((n, i) => ({ key: String(i), entries: Array.from({ length: n }, (_, j) => j) }));
+    const pages = paginateLedgerGroups(groupsOf([1, 1, 3, 15, 2, 1, 25, 1]), 20);
+    expect(pages.map(p => p.map(g => g.entries.length))).toEqual([[1, 1, 3, 15], [2, 1], [25], [1]]);
+    expect(paginateLedgerGroups([], 20)).toEqual([]);
+    expect(paginateLedgerGroups(groupsOf(Array(45).fill(1)), 20).map(p => p.length)).toEqual([20, 20, 5]);
   });
   it('필터', () => {
     expect(filterLedgerEntries(list, { ...emptyLedgerFilters, media: 'GFA' }).map(e => e.id)).toEqual(['2', '5']);

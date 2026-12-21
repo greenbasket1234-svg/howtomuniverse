@@ -115,7 +115,9 @@ export const emptyLedgerInput = (): LedgerEntryInput => ({
 export function groupLedgerEntries(entries: LedgerEntry[]) {
   const groups = new Map<string, { key: string; title: string; accountNo: string; entries: LedgerEntry[] }>();
   for (const e of entries) {
-    const key = e.accountNo ? `no:${e.accountNo}` : `name:${e.advertiserName.trim().toLowerCase()}`;
+    // 같은 계정 아이디라도 광고주 이름이 다르면(매체마다 번호 체계가 달라 겹치는 경우) 따로 묶습니다.
+    const name = e.advertiserName.trim().toLowerCase();
+    const key = e.accountNo ? `no:${e.accountNo}|${name}` : `name:${name}`;
     const g = groups.get(key);
     if (g) g.entries.push(e);
     else groups.set(key, { key, title: e.advertiserName, accountNo: e.accountNo, entries: [e] });
@@ -168,4 +170,22 @@ export async function readBoardBackupZip(file: Blob) {
   const texts: string[] = [];
   for (const name of lists) texts.push(boardBackupListToText(await zip.files[name].async('string')));
   return { text: texts.filter(Boolean).join('\n'), boards: lists.length };
+}
+
+export const LEDGER_PAGE_SIZE = 20;
+/**
+ * 화면 쪽 나누기. 묶어 보기일 때는 한 광고주 묶음이 두 쪽에 걸치지 않게, 쪽마다 약 pageSize줄씩 묶음 단위로 담습니다.
+ * 돌려주는 값: 쪽마다 [묶음 목록]. 묶지 않을 때는 줄마다 묶음 하나.
+ */
+export function paginateLedgerGroups<T extends { entries: unknown[] }>(groups: T[], pageSize = LEDGER_PAGE_SIZE): T[][] {
+  const pages: T[][] = [];
+  let current: T[] = [];
+  let count = 0;
+  for (const g of groups) {
+    if (current.length && count + g.entries.length > pageSize) { pages.push(current); current = []; count = 0; }
+    current.push(g);
+    count += g.entries.length;
+  }
+  if (current.length) pages.push(current);
+  return pages;
 }
