@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-21-ad-ledger-requests',
     date: '2026-12-21',
-    time: '12:20',
+    time: '12:08',
     type: '추가',
     area: '광고주 > 광고계정 장부',
     title: '장부 요청 탭(신규·이관, 내용 변경, 수수료지급, 광고비 입출금), 사업자등록번호·수수료율 칸',
