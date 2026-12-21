@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-21-settlement-role-dup',
     date: '2026-12-21',
-    time: '17:45',
+    time: '17:35',
     type: '수정',
     area: '설정 > 팀원 관리',
     title: '"정산 담당" 역할이 두 개로 보이던 문제',
