@@ -7,3 +7,12 @@ import type { AuthUser } from '../context/AuthContext';
 export function isFullScopeStaff(user: Pick<AuthUser, 'isAdvertiserAccount' | 'advertiserIds'> | null | undefined): boolean {
   return Boolean(user && !user.isAdvertiserAccount && (user.advertiserIds === null || user.advertiserIds === undefined));
 }
+
+/** 업무 > 정산 권한(서버 lib/adLedger.mjs의 SETTLEMENT_PERMISSION과 같음). 팀원 관리에서 '정산 담당' 역할로 줍니다. */
+export const SETTLEMENT_PERMISSION = 'settlement.manage';
+/** 정산을 볼 수 있는지: 최고관리자(대표)이거나, 전체 광고주를 맡은 직원 중 '정산 담당' 역할이 있는 사람 */
+export function canSeeSettlement(user: Pick<AuthUser, 'isAdvertiserAccount' | 'advertiserIds' | 'isOwner' | 'permissionKeys'> | null | undefined): boolean {
+  if (!user || user.isAdvertiserAccount) return false;
+  if (user.isOwner) return true;
+  return isFullScopeStaff(user) && Boolean(user.permissionKeys?.includes(SETTLEMENT_PERMISSION));
+}

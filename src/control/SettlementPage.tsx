@@ -2,6 +2,8 @@ import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, ty
 import { AlertTriangle, FileSpreadsheet, Lock, LockOpen, Plus, Trash2, Upload } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../components/PageHeader';
+import { useAuth } from '../context/AuthContext';
+import { canSeeSettlement } from '../utils/staffAccess';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import { adLedgerApi, PARTNER_KIND_LABEL, type LedgerEntry } from './adLedgerApi';
 import { EntryPicker } from './AdLedgerRequests';
@@ -397,4 +399,11 @@ function RateImport({ onApplied }: { onApplied: (partners: RatePartner[], messag
       </div>
     </>}
   </ControlPanel>;
+}
+
+/** 정산 화면 문지기: 대표(최고관리자)와 '정산 담당' 역할만. 서버도 같은 기준으로 막습니다. */
+export function SettlementGate({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  if (canSeeSettlement(user)) return <>{children}</>;
+  return <div className="ctrl-page"><PageHeader title="정산" description=""/><ControlEmpty>정산은 대표님과 '정산 담당' 역할이 있는 사람만 볼 수 있어요. 필요하면 대표님께 팀원 관리에서 '정산 담당' 역할을 받아 주세요.</ControlEmpty></div>;
 }

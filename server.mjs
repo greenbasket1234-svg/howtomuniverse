@@ -36,7 +36,7 @@ import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPE
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
-import { canViewLedger, canEditLedger, planLedgerCleanup, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
+import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
@@ -3950,13 +3950,25 @@ const DEFAULT_ROLE_SEED = [
 
 async function ensureDefaultRoles(tenantId) {
   const existing = await pgPool.query('SELECT count(*) FROM app_roles WHERE tenant_id = $1', [tenantId]);
-  if (Number(existing.rows[0].count) > 0) return;
-  for (const role of DEFAULT_ROLE_SEED) {
-    await pgPool.query(
-      'INSERT INTO app_roles (tenant_id, name, description, scope, permission_keys, is_system) VALUES ($1,$2,$3,$4,$5,$6)',
-      [tenantId, role.name, role.description, role.scope, role.permission_keys, role.is_system]
-    );
+  if (Number(existing.rows[0].count) === 0) {
+    for (const role of DEFAULT_ROLE_SEED) {
+      await pgPool.query(
+        'INSERT INTO app_roles (tenant_id, name, description, scope, permission_keys, is_system) VALUES ($1,$2,$3,$4,$5,$6)',
+        [tenantId, role.name, role.description, role.scope, role.permission_keys, role.is_system]
+      );
+    }
   }
+  await ensureSettlementRole(tenantId);
+}
+
+// 업무 > 정산(지급액·수수료율·영업수당)은 대표(최고관리자)와 이 역할을 함께 받은 사람만 봅니다.
+// 팀원 관리에서 사람에게 '정산 담당' 역할을 더 눌러 주면 됩니다. '관리자' 역할에도 들어 있지 않아요.
+async function ensureSettlementRole(tenantId) {
+  const existing = await pgPool.query(`SELECT 1 FROM app_roles WHERE tenant_id = $1 AND $2 = ANY(permission_keys)`, [tenantId, 'settlement.manage']);
+  if (existing.rows.length) return;
+  await pgPool.query(
+    `INSERT INTO app_roles (tenant_id, name, description, scope, permission_keys, is_system) VALUES ($1,'정산 담당','업무 > 정산(매출보고·수수료정산·영업수당·세금계산서 목록, 수수료율)을 보고 고칠 수 있습니다. 기존 역할에 더해서 배정하세요.','internal',$2,true)`,
+    [tenantId, ['settlement.manage']]);
 }
 
 // 이미 기본 역할이 세팅된(오래된) 테넌트는 ensureDefaultRoles가 통째로 건너뛰므로,
@@ -7874,6 +7886,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
       if (!canViewLedger(requester, hasPermission)) return sendJson(res, 403, { error: '광고계정 장부는 전체 광고주를 맡은 회사 직원만 볼 수 있어요.' });
       const canEdit = canEditLedger(requester, hasPermission);
+      // 영업 경로 수수료율·지급 방식·계정 예외 율은 정산 정보라 정산 담당만 보고 고칩니다.
+      const canSettle = canViewSettlement(requester, hasPermission);
       const tenantId = await getCurrentTenantId();
       const actor = { actorId: requester.id, actorName: actorNameOf(requester) };
       const ENTRY_SELECT = `SELECT e.*, p.name AS partner_name, p.kind AS partner_kind, a.name AS linked_advertiser_name
@@ -7889,7 +7903,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const r = await pgPool.query(
           `SELECT p.id, p.name, p.kind, p.note, p.rates, p.pay_mode, (SELECT count(*)::int FROM ad_ledger_entries e WHERE e.partner_id = p.id) AS entry_count
              FROM ad_ledger_partners p WHERE p.tenant_id = $1 ORDER BY p.name`, [tenantId]);
-        return r.rows.map(p => ({ id: String(p.id), name: p.name, kind: p.kind, note: p.note || '', entryCount: p.entry_count, rates: p.rates || {}, payMode: p.pay_mode || '' }));
+        return r.rows.map(p => ({ id: String(p.id), name: p.name, kind: p.kind, note: p.note || '', entryCount: p.entry_count, ...(canSettle ? { rates: p.rates || {}, payMode: p.pay_mode || '' } : {}) }));
       };
       // 저장 전 확인: 연결할 유니버스 광고주·영업 경로가 이 회사 것인지
       const checkRefs = async value => {
@@ -7914,8 +7928,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const r = await pgPool.query(`${ENTRY_SELECT} WHERE e.tenant_id = $1 ORDER BY e.registered_on DESC NULLS LAST, e.created_at DESC`, [tenantId]);
         const adv = await pgPool.query('SELECT id, name FROM advertisers WHERE tenant_id = $1 ORDER BY name', [tenantId]);
         return sendJsonCompressed(req, res, 200, {
-          items: r.rows.map(entryFromRow),
+          items: r.rows.map(entryFromRow).map(e => (canSettle ? e : { ...e, partnerRate: '' })),
           partners: await loadPartners(),
+          canSettle,
           advertisers: adv.rows.map(a => ({ id: String(a.id), name: a.name })),
           canEdit,
         });
@@ -7927,7 +7942,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             WHERE tenant_id = $1 AND action = ANY($2::text[])
               AND ($3::bigint IS NULL OR id < $3::bigint)
             ORDER BY id DESC LIMIT $4`,
-          [tenantId, LEDGER_HISTORY_ACTIONS, parseBeforeId(q.get('before')), LEDGER_HISTORY_PAGE_SIZE + 1]);
+          [tenantId, canSettle ? LEDGER_HISTORY_ACTIONS : LEDGER_HISTORY_ACTIONS.filter(a => !SETTLEMENT_HISTORY_ACTIONS.includes(a)), parseBeforeId(q.get('before')), LEDGER_HISTORY_PAGE_SIZE + 1]);
         const items = r.rows.slice(0, LEDGER_HISTORY_PAGE_SIZE).map(describeLedgerHistory);
         return sendJson(res, 200, { items, nextBefore: r.rows.length > LEDGER_HISTORY_PAGE_SIZE ? items[items.length - 1].id : null });
       }
@@ -8288,6 +8303,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const body = await readJson(req);
         const { value, error } = normalizeEntryInput(body);
         if (error) return sendJson(res, 400, { error });
+        if (!canSettle) value.partnerRate = null;
         const refError = await checkRefs(value);
         if (refError) return sendJson(res, 400, { error: refError });
         let id;
@@ -8350,6 +8366,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         }
         const { value, error } = normalizeEntryInput(await readJson(req));
         if (error) return sendJson(res, 400, { error });
+        // 정산 담당이 아니면 영업 경로 예외 율은 보지도 고치지도 않으니 저장된 값을 그대로 둡니다.
+        if (!canSettle) value.partnerRate = before.partnerRate === '' || before.partnerRate === null || before.partnerRate === undefined ? null : Number(before.partnerRate);
         const refError = await checkRefs(value);
         if (refError) return sendJson(res, 400, { error: refError });
         try {
@@ -8379,7 +8397,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
-      if (!canViewLedger(requester, hasPermission)) return sendJson(res, 403, { error: '정산은 전체 광고주를 맡은 회사 직원만 볼 수 있어요.' });
+      if (!canViewSettlement(requester, hasPermission)) return sendJson(res, 403, { error: '정산은 대표님과 정산 담당 권한이 있는 사람만 볼 수 있어요.' });
       const canEdit = canEditLedger(requester, hasPermission);
       const tenantId = await getCurrentTenantId();
       const actor = { actorId: requester.id, actorName: actorNameOf(requester) };

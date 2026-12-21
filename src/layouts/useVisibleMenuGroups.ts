@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { isAdminOnlyPath, isFullyPaidItem, isMainMenuVisible, universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu';
-import { isFullScopeStaff } from '../utils/staffAccess';
+import { canSeeSettlement, isFullScopeStaff } from '../utils/staffAccess';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
 import { subscriptionApi, SUBSCRIPTION_REQUESTS_CHANGED } from '../utils/subscriptionApi';
 import { loadMenuVisibility } from '../control/controlStore';
@@ -67,6 +67,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   const leadsLocked = Boolean(user?.isAdvertiserAccount) && !plan.leadsAllowed;
   // 부정클릭차단: '부정클릭차단' 구독이 없는 광고주 계정·광고주 한 곳 팀원은 잠그고 구독 안내를 띄웁니다.
   const clickGuardLocked = plan.gated && !plan.clickGuardAllowed;
+  const canSettle = canSeeSettlement(user);
   const pendingLedgerRequests = usePendingLedgerRequests(Boolean(user && !user.isAdvertiserAccount && (isAdmin || staff)));
   const pendingRequests = usePendingSubscriptionRequests(Boolean(user && !plan.gated && !user.isAdvertiserAccount && hasPermission('admin.plans.manage')));
 
@@ -116,6 +117,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key))
         // 백링크 자동화는 회사 직원(전체 광고주 담당) 전용입니다.
         .filter(item => item.key !== 'backlinks' || isAdmin || staff)
+        // 업무 > 정산(지급액·수수료율·영업수당)은 대표(최고관리자)와 '정산 담당' 역할만 봅니다. 서버도 같은 기준으로 막아요.
+        .filter(item => item.key !== 'commission-settlement' || canSettle)
         // 직원에게는 /admin 화면(시스템·권한 묶음·구독 상품 등)을 메뉴와 탭에서 뺍니다.
         .filter(item => isAdmin || user?.isAdvertiserAccount || !isAdminOnlyPath(item.path))
         .map(item => (isAdmin || user?.isAdvertiserAccount || !item.tabs ? item : { ...item, tabs: item.tabs.filter(tab => !isAdminOnlyPath(tab.path)) }))
@@ -127,5 +130,5 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item))
         .map(item => (item.key === 'work-requests' && pendingLedgerRequests > 0 ? { ...item, badge: String(pendingLedgerRequests) } : item)),
     }));
-  }, [isAdmin, staff, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests]);
+  }, [isAdmin, staff, canSettle, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests]);
 }

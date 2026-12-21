@@ -21,6 +21,7 @@ export const FEATURE_CATALOG: FeaturePermission[] = [
   {featureKey:'automation.manage',label:'자동화 관리',group:'AI 자동화',actions:['manage'],advertiserVisible:false},
   {featureKey:'advertisers.view',label:'광고주 열람',group:'광고주',actions:['view'],advertiserVisible:false},
   {featureKey:'advertisers.manage',label:'광고주 관리',group:'광고주',actions:['manage'],advertiserVisible:false},
+  {featureKey:'settlement.manage',label:'정산 보기·관리(지급액·수수료율·영업수당)',group:'업무',actions:['view','manage'],advertiserVisible:false},
   {featureKey:'settings.manage',label:'설정 관리',group:'설정',actions:['manage'],advertiserVisible:false},
   {featureKey:'admin.users.manage',label:'사용자 관리',group:'관리자',actions:['manage'],advertiserVisible:false},
   {featureKey:'admin.roles.manage',label:'권한 관리',group:'관리자',actions:['manage'],advertiserVisible:false},

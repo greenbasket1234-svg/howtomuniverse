@@ -105,3 +105,23 @@ describe('수수료지급(fee) 받는 사람', () => {
     expect(c.rows[0]).toMatchObject({ salesPerson: '', payee: { name: '프리', mode: 'personal', rate: 8, pay: 80_000 } });
   });
 });
+
+import { canViewSettlement } from '../../lib/adLedger.mjs';
+import { canSeeSettlement } from '../utils/staffAccess';
+describe('정산 볼 수 있는 사람', () => {
+  const hp = (u: { isOwner?: boolean; permissionKeys?: string[] }, k: string) => Boolean(u.isOwner || u.permissionKeys?.includes(k));
+  const staff = { isAdvertiserAccount: false, advertiserIds: null, permissionKeys: ['advertisers.view', 'advertisers.manage', 'admin.system.manage'] };
+  it('서버: 대표·정산 담당만', () => {
+    expect(canViewSettlement({ isOwner: true }, hp)).toBe(true);
+    expect(canViewSettlement(staff, hp)).toBe(false); // 관리자 역할이어도
+    expect(canViewSettlement({ ...staff, permissionKeys: [...staff.permissionKeys, 'settlement.manage'] }, hp)).toBe(true);
+    expect(canViewSettlement({ ...staff, advertiserIds: ['a'], permissionKeys: ['advertisers.view', 'settlement.manage'] }, hp)).toBe(false);
+    expect(canViewSettlement({ isAdvertiserAccount: true, advertiserIds: ['a'], permissionKeys: ['settlement.manage'] }, hp)).toBe(false);
+  });
+  it('화면: 같은 기준', () => {
+    expect(canSeeSettlement({ isOwner: true, isAdvertiserAccount: false, advertiserIds: null })).toBe(true);
+    expect(canSeeSettlement(staff)).toBe(false);
+    expect(canSeeSettlement({ ...staff, permissionKeys: ['settlement.manage'] })).toBe(true);
+    expect(canSeeSettlement({ ...staff, advertiserIds: ['a'], permissionKeys: ['settlement.manage'] })).toBe(false);
+  });
+});
