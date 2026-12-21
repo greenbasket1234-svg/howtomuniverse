@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-21-settlement-access',
     date: '2026-12-21',
-    time: '17:40',
+    time: '17:26',
     type: '변경',
     area: '업무 > 정산',
     title: '정산은 대표와 "정산 담당" 역할만 보고 쓰기',
