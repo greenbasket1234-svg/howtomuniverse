@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-21-settlement-role-dup',
+    date: '2026-12-21',
+    time: '17:45',
+    type: '수정',
+    area: '설정 > 팀원 관리',
+    title: '"정산 담당" 역할이 두 개로 보이던 문제',
+    details: [
+      '팀원 관리 화면이 처음 열릴 때 역할을 두 곳에서 동시에 만들어 "정산 담당"이 두 개 생겼어요. 하나로 합쳤고, 다시 겹치지 않게 고쳤어요.',
+      '합칠 때 사람에게 눌러 둔 "정산 담당"은 남은 하나로 옮겨져요.',
+    ],
+  },
+  {
     id: '2026-12-21-settlement-access',
     date: '2026-12-21',
     time: '17:26',

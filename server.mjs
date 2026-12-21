@@ -3963,12 +3963,43 @@ async function ensureDefaultRoles(tenantId) {
 
 // 업무 > 정산(지급액·수수료율·영업수당)은 대표(최고관리자)와 이 역할을 함께 받은 사람만 봅니다.
 // 팀원 관리에서 사람에게 '정산 담당' 역할을 더 눌러 주면 됩니다. '관리자' 역할에도 들어 있지 않아요.
+const settlementRoleReady = new Set();
 async function ensureSettlementRole(tenantId) {
-  const existing = await pgPool.query(`SELECT 1 FROM app_roles WHERE tenant_id = $1 AND $2 = ANY(permission_keys)`, [tenantId, 'settlement.manage']);
-  if (existing.rows.length) return;
-  await pgPool.query(
-    `INSERT INTO app_roles (tenant_id, name, description, scope, permission_keys, is_system) VALUES ($1,'정산 담당','업무 > 정산(매출보고·수수료정산·영업수당·세금계산서 목록, 수수료율)을 보고 고칠 수 있습니다. 기존 역할에 더해서 배정하세요.','internal',$2,true)`,
-    [tenantId, ['settlement.manage']]);
+  if (settlementRoleReady.has(String(tenantId))) return;
+  // 팀원 관리 화면은 사용자 목록과 역할 목록을 동시에 불러와서, 잠금 없이 만들면 같은 역할이 두 번 생깁니다(2026-12-21에 실제로 생김).
+  // 회사마다 잠금을 걸고 만들고, 이미 두 개 이상이면 가장 먼저 만든 하나로 합칩니다(배정은 그대로 옮김).
+  const client = await pgPool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`settlement-role:${tenantId}`]);
+    const roles = await client.query(
+      `SELECT id FROM app_roles WHERE tenant_id = $1 AND is_system AND name = '정산 담당' AND $2 = ANY(permission_keys) ORDER BY created_at, id`,
+      [tenantId, 'settlement.manage']);
+    if (!roles.rows.length) {
+      const other = await client.query(`SELECT 1 FROM app_roles WHERE tenant_id = $1 AND $2 = ANY(permission_keys)`, [tenantId, 'settlement.manage']);
+      if (!other.rows.length) {
+        await client.query(
+          `INSERT INTO app_roles (tenant_id, name, description, scope, permission_keys, is_system) VALUES ($1,'정산 담당','업무 > 정산(매출보고·수수료정산·영업수당·세금계산서 목록, 수수료율)을 보고 고칠 수 있습니다. 기존 역할에 더해서 배정하세요.','internal',$2,true)`,
+          [tenantId, ['settlement.manage']]);
+      }
+    } else if (roles.rows.length > 1) {
+      const keep = roles.rows[0].id;
+      for (const { id } of roles.rows.slice(1)) {
+        await client.query(
+          `UPDATE app_memberships SET role_ids = ARRAY(SELECT DISTINCT r FROM unnest(array_replace(role_ids, $2::uuid, $3::uuid)) AS r)
+            WHERE tenant_id = $1 AND $2::uuid = ANY(role_ids)`, [tenantId, id, keep]);
+        await client.query('DELETE FROM app_roles WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
+      }
+      console.log(`[역할] '정산 담당' 역할 ${roles.rows.length}개를 하나로 합쳤어요(tenant ${tenantId}).`);
+    }
+    await client.query('COMMIT');
+    settlementRoleReady.add(String(tenantId));
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[역할] 정산 담당 역할 확인 실패:', err?.message || err);
+  } finally {
+    client.release();
+  }
 }
 
 // 이미 기본 역할이 세팅된(오래된) 테넌트는 ensureDefaultRoles가 통째로 건너뛰므로,
