@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-21-work-menu',
     date: '2026-12-21',
-    time: '16:30',
+    time: '16:11',
     type: '변경',
     area: '업무',
     title: '"업무" 메뉴 새로 만듦: 광고계정 장부, 요청, 정산',
