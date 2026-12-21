@@ -73,6 +73,10 @@ ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS business_reg_no TEXT;
 -- mapIndustryToAutopostCode), 제휴사가 새 업종을 추가해주면 그 코드를 여기 직접 입력해
 -- 자동 매핑을 덮어쓸 수 있습니다.
 ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS autopost_pro_industry TEXT;
+-- 광고주 이메일 초대: 'invited'면 광고주가 초대 링크에서 자기 정보를 아직 넣지 않은 상태(정보 입력 대기).
+-- invite_email은 초대한 이메일(입력을 마치면 비움). lib/advertiserInvites.mjs 참고.
+ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS onboarding_status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS invite_email TEXT;
 
 -- ============================================================
 -- ============================================================

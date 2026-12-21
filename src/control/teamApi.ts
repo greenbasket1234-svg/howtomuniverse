@@ -86,6 +86,36 @@ export const passwordResetApi = {
     apiFetch<{ ok: true }>(`/password-reset-requests/${id}/resolve`, { method: 'POST', body: JSON.stringify(newPassword ? { newPassword } : {}) }),
 };
 
+/** 초대 링크 확인 결과. 광고주 초대면 advertiser.needsInfo가 true일 때 광고주 정보 양식을 보여줍니다. */
+export type InviteCheck = {
+  email: string;
+  name: string;
+  companyName: string;
+  expiresAt: string;
+  kind?: 'team' | 'advertiser';
+  advertiser?: { name: string; needsInfo: boolean } | null;
+};
+
+/** 광고주가 초대 링크에서 넣는 정보(서버 lib/advertiserInvites.mjs validateAdvertiserOnboarding과 같은 칸). */
+export type AdvertiserOnboardingInput = {
+  companyName: string;
+  businessRegNo: string;
+  contactName: string;
+  phone: string;
+  website: string;
+  industry: string;
+  address: string;
+};
+
+/** 광고주 이메일 초대(광고주 > 광고주 목록). invitePath는 만든 순간에만 받을 수 있습니다. */
+export const advertiserInviteApi = {
+  invite: (input: { email: string; draftName?: string }) =>
+    apiFetch<InviteResult & { advertiserId: string }>('/advertisers/invite', { method: 'POST', body: JSON.stringify(input) }),
+  reissue: (advertiserId: string, sendEmail = false) =>
+    apiFetch<InviteResult & { advertiserId: string }>(`/advertisers/${encodeURIComponent(advertiserId)}/invite-link`, { method: 'POST', body: JSON.stringify({ sendEmail }) }),
+  cancel: (advertiserId: string) => apiFetch<{ ok: true }>(`/advertisers/${encodeURIComponent(advertiserId)}/invite`, { method: 'DELETE' }),
+};
+
 // 공개(비로그인) 인증 관련 - 회원가입 신청과 비밀번호 찾기 요청. apiFetch는 401을 받으면
 // 자동으로 로그인 화면으로 보내버리므로, 여기서는 인증 헤더가 필요 없는 순수 fetch를 씁니다.
 import { API_BASE } from '../config/runtime';
@@ -98,8 +128,8 @@ async function publicPost<T>(path: string, body: unknown): Promise<T> {
 export const publicAuthApi = {
   signup: (input: { email: string; name: string; password: string }) => publicPost<{ ok: true; message: string }>('/auth/signup', input),
   requestPasswordReset: (email: string) => publicPost<{ ok: true; message: string }>('/auth/password-reset-request', { email }),
-  checkInvite: (token: string) => publicPost<{ email: string; name: string; companyName: string; expiresAt: string }>('/auth/invite/check', { token }),
-  acceptInvite: (input: { token: string; password: string; name?: string }) => publicPost<{ ok: true; email: string }>('/auth/invite/accept', input),
+  checkInvite: (token: string) => publicPost<InviteCheck>('/auth/invite/check', { token }),
+  acceptInvite: (input: { token: string; password: string; name?: string } & Partial<AdvertiserOnboardingInput>) => publicPost<{ ok: true; email: string }>('/auth/invite/accept', input),
 };
 
 /** 초대 링크(/invite#t=토큰)에서 토큰을 꺼냅니다. */

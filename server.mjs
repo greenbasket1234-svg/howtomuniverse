@@ -28,6 +28,7 @@ import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DE
 import XLSX from 'xlsx';
 import { TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
+import { ONBOARDING_INVITED, ONBOARDING_ACTIVE, normalizeEmail, validateAdvertiserOnboarding, draftAdvertiserName } from './lib/advertiserInvites.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
@@ -373,6 +374,25 @@ if (pgPool) {
     }
   };
   await ensureExtraAccountIds();
+}
+
+// 광고주 이메일 초대 칸(onboarding_status, invite_email)도 광고주 목록이 바로 읽는 칸이라 따로 다시 시도합니다.
+if (pgPool) {
+  const ensureAdvertiserOnboarding = async (attempt = 1) => {
+    const client = await pgPool.connect().catch(() => null);
+    if (!client) return;
+    try {
+      await client.query(`SET lock_timeout = '5s'`);
+      await client.query(`ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS onboarding_status TEXT NOT NULL DEFAULT 'active'`);
+      await client.query(`ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS invite_email TEXT`);
+    } catch (error) {
+      console.error(`[스키마] advertisers.onboarding_status 추가 실패(${attempt}/10) -`, error?.message || error);
+      if (attempt < 10) setTimeout(() => ensureAdvertiserOnboarding(attempt + 1), 60_000).unref?.();
+    } finally {
+      client.release();
+    }
+  };
+  await ensureAdvertiserOnboarding();
 }
 
 // 활동 기록(activity_logs)은 추가만 되게 합니다 - 수정·삭제·비우기는 DB 트리거가 막습니다(광고주 > 활동 기록, 접속·보안 기록).
@@ -4490,15 +4510,60 @@ async function handleAuth(req, res, pathname) {
     const invalidMsg = '초대 링크가 올바르지 않거나 이미 사용됐어요. 관리자에게 새 링크를 요청하세요.';
     if (!looksLikeInviteToken(token)) { sendJson(res, 404, { error: invalidMsg }); return true; }
     const found = await pgPool.query(
-      `SELECT u.id, u.email, u.name, u.status, u.invite_token_hash, u.invite_expires_at, t.name AS company_name
+      `SELECT u.id, u.tenant_id, u.email, u.name, u.status, u.invite_token_hash, u.invite_expires_at, u.is_advertiser_account, t.name AS company_name
          FROM app_users u LEFT JOIN tenants t ON t.id = u.tenant_id
         WHERE u.invite_token_hash = $1`, [hashInviteToken(token)]);
     const row = found.rows[0];
     const state = inviteState(row);
     if (state === 'invalid') { sendJson(res, 404, { error: invalidMsg }); return true; }
     if (state === 'expired') { sendJson(res, 410, { error: '초대 링크가 만료됐어요. 관리자에게 새 링크를 요청하세요.' }); return true; }
+    // 광고주 초대: 그 광고주가 아직 '정보 입력 대기'면 광고주가 자기 정보를 채우는 양식을 보여줍니다.
+    let invitedAdvertiser = null;
+    if (row.is_advertiser_account) {
+      invitedAdvertiser = (await pgPool.query(
+        `SELECT a.id, a.name, a.onboarding_status, a.invite_email FROM app_memberships m JOIN advertisers a ON a.id = ANY(m.advertiser_ids)
+          WHERE m.user_id = $1 AND a.tenant_id = $2 LIMIT 1`, [row.id, row.tenant_id])).rows[0] || null;
+    }
+    const needsAdvertiserInfo = invitedAdvertiser?.onboarding_status === ONBOARDING_INVITED;
     if (pathname === '/api/auth/invite/check') {
-      sendJson(res, 200, { email: row.email, name: row.name, companyName: row.company_name || 'HOWTOM', expiresAt: row.invite_expires_at });
+      const draftName = invitedAdvertiser && invitedAdvertiser.name !== invitedAdvertiser.invite_email && invitedAdvertiser.name !== row.email ? invitedAdvertiser.name : '';
+      sendJson(res, 200, {
+        email: row.email, name: row.is_advertiser_account && row.name === row.email ? '' : row.name, companyName: row.company_name || 'HOWTOM', expiresAt: row.invite_expires_at,
+        kind: row.is_advertiser_account ? 'advertiser' : 'team',
+        advertiser: invitedAdvertiser ? { name: needsAdvertiserInfo ? draftName : invitedAdvertiser.name, needsInfo: needsAdvertiserInfo } : null,
+      });
+      return true;
+    }
+    if (needsAdvertiserInfo) {
+      const checked = validateAdvertiserOnboarding(body);
+      if (!checked.ok) { sendJson(res, 400, { error: checked.error }); return true; }
+      const v = checked.values;
+      const client = await pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        const upd = await client.query(
+          `UPDATE app_users SET password_hash=$2, name=$3, status='active', invite_token_hash=NULL, invite_expires_at=NULL, updated_at=now()
+            WHERE id=$1 AND status='invited' AND invite_token_hash=$4 RETURNING id, email`,
+          [row.id, hashUserPassword(v.password), v.contactName, hashInviteToken(token)]);
+        if (!upd.rows.length) { await client.query('ROLLBACK'); sendJson(res, 404, { error: invalidMsg }); return true; }
+        const advUpd = await client.query(
+          `UPDATE advertisers SET name=$3, business_reg_no=$4, phone=$5, website=$6, industry=$7, address=$8, onboarding_status=$9, invite_email=NULL, updated_at=now()
+            WHERE id=$1 AND tenant_id=$2 AND onboarding_status=$10 RETURNING id`,
+          [invitedAdvertiser.id, row.tenant_id, v.companyName, v.businessRegNo, v.phone, v.website, v.industry, v.address, ONBOARDING_ACTIVE, ONBOARDING_INVITED]);
+        if (!advUpd.rows.length) { await client.query('ROLLBACK'); sendJson(res, 404, { error: invalidMsg }); return true; }
+        // 광고주 > 담당자 화면에도 이 담당자를 넣어 둡니다.
+        await client.query(
+          `INSERT INTO advertiser_contacts (tenant_id, advertiser_id, name, email, phone, note) VALUES ($1,$2,$3,$4,$5,$6)`,
+          [row.tenant_id, invitedAdvertiser.id, v.contactName, row.email, v.phone, '초대 링크에서 광고주가 직접 입력']);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+      addLog({ action: 'advertiser_invite_accepted', advertiserId: String(invitedAdvertiser.id), advertiserName: v.companyName, email: row.email, targetUserId: row.id, targetName: v.contactName, ip, result: 'success' });
+      sendJson(res, 200, { ok: true, email: row.email });
       return true;
     }
     const password = String(body.password || '');
@@ -5133,6 +5198,10 @@ async function handleApi(req, res, pathname) {
     async function pgFetchAdvertisers(tenantId, whereId) {
       const res = await pgPool.query(
         `SELECT a.id, a.name, a.monthly_budget, a.brand_color, a.industry, a.website, a.phone, a.address, a.business_reg_no, a.autopost_pro_industry,
+                a.onboarding_status, a.invite_email,
+                (SELECT u.invite_expires_at FROM app_users u JOIN app_memberships mm ON mm.user_id = u.id
+                  WHERE u.tenant_id = a.tenant_id AND u.is_advertiser_account = true AND u.status = 'invited' AND a.id = ANY(mm.advertiser_ids)
+                  ORDER BY u.invited_at DESC NULLS LAST LIMIT 1) AS invite_expires_at,
                 a.created_at, a.updated_at,
                 COALESCE(json_agg(json_build_object(
                   'channel', m.channel, 'status', m.status, 'account_id', m.account_id, 'extra_account_ids', m.extra_account_ids,
@@ -5150,6 +5219,7 @@ async function handleApi(req, res, pathname) {
         id: r.id, name: r.name, monthly_budget: Number(r.monthly_budget) || 0, brand_color: r.brand_color,
         industry: r.industry, website: r.website, phone: r.phone, address: r.address, business_reg_no: r.business_reg_no,
         autopost_pro_industry: r.autopost_pro_industry,
+        onboarding_status: r.onboarding_status || ONBOARDING_ACTIVE, invite_email: r.invite_email || null, invite_expires_at: r.invite_expires_at || null,
         created_at: r.created_at, updated_at: r.updated_at, accounts: r.accounts || [],
       }));
     }
@@ -5195,6 +5265,96 @@ async function handleApi(req, res, pathname) {
       }
       const [created] = await pgFetchAdvertisers(tenantId, newId);
       return sendJson(res, 201, redactAdvertiser(created));
+    }
+    // ── 광고주 이메일 초대: 직원은 이메일(과 가칭)만 넣고, 광고주가 초대 링크에서 자기 정보를 채웁니다 ──
+    // 입력을 마치기 전까지 광고주는 '정보 입력 대기'(onboarding_status='invited')로 목록에 보입니다.
+    const advertiserInviteCompany = async (tenantId) =>
+      (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
+    const advertiserInviteUrl = (token) => inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token);
+    if (req.method === 'POST' && pathname === '/api/advertisers/invite') {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
+      const body = await readJson(req);
+      const email = normalizeEmail(body.email);
+      if (!email) return sendJson(res, 400, { error: '광고주 이메일을 올바르게 입력하세요.' });
+      if (ADMIN_EMAIL && email === ADMIN_EMAIL.trim().toLowerCase()) return sendJson(res, 409, { error: '이 이메일은 회사 대표 계정이에요.' });
+      const tenantId = await getCurrentTenantId();
+      const existing = await pgPool.query('SELECT is_advertiser_account, status FROM app_users WHERE tenant_id=$1 AND lower(email)=lower($2)', [tenantId, email]);
+      const prev = existing.rows[0];
+      if (prev) {
+        const msg = !prev.is_advertiser_account ? '이 이메일은 회사 직원 계정으로 등록돼 있어요.'
+          : prev.status === 'invited' ? '이미 초대한 이메일이에요. 광고주 목록에서 링크를 다시 만들어 주세요.'
+          : '이미 광고주 포털 계정으로 등록된 이메일이에요.';
+        return sendJson(res, 409, { error: msg });
+      }
+      const name = draftAdvertiserName(body.draftName, email);
+      const { token, hash } = createInviteToken();
+      const expiresAt = inviteExpiresAt();
+      const roleId = await ensureAdvertiserRole(tenantId);
+      const client = await pgPool.connect();
+      let advertiserId; let userId;
+      try {
+        await client.query('BEGIN');
+        advertiserId = (await client.query(
+          `INSERT INTO advertisers (tenant_id, name, brand_color, onboarding_status, invite_email) VALUES ($1,$2,'#2563eb',$3,$4) RETURNING id`,
+          [tenantId, name, ONBOARDING_INVITED, email])).rows[0].id;
+        userId = (await client.query(
+          `INSERT INTO app_users (tenant_id, email, password_hash, name, status, is_advertiser_account, invite_token_hash, invite_expires_at, invited_by, invited_at)
+           VALUES ($1,$2,NULL,$3,'invited',true,$4,$5,$6,now()) RETURNING id`,
+          [tenantId, email, name, hash, expiresAt, requester.isOwner ? 'owner' : requester.id])).rows[0].id;
+        await client.query(`INSERT INTO app_memberships (tenant_id, user_id, role_ids, advertiser_ids) VALUES ($1,$2,$3,$4)`, [tenantId, userId, [roleId], [advertiserId]]);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        if (String(error?.message || '').includes('duplicate')) return sendJson(res, 409, { error: '이미 등록된 이메일입니다.' });
+        throw error;
+      } finally {
+        client.release();
+      }
+      const mail = await sendInviteEmail({ to: email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
+      if (!mail.sent && mail.reason !== 'not_configured') console.warn('[광고주 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
+      await addLog({ action: 'advertiser_invited', advertiserId: String(advertiserId), email, targetUserId: userId, actorId: requester.id, actorName: actorNameOf(requester), emailSent: mail.sent });
+      return sendJson(res, 201, { id: userId, advertiserId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
+    }
+    const advertiserInviteMatch = pathname.match(/^\/api\/advertisers\/([^/]+)\/(invite-link|invite)$/);
+    if (advertiserInviteMatch && ((advertiserInviteMatch[2] === 'invite-link' && req.method === 'POST') || (advertiserInviteMatch[2] === 'invite' && req.method === 'DELETE'))) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const id = decodeURIComponent(advertiserInviteMatch[1]);
+      if (!canAccessAdvertiser(requester, id)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+      if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
+      const tenantId = await getCurrentTenantId();
+      const adv = (await pgPool.query('SELECT id, name, onboarding_status, invite_email FROM advertisers WHERE id::text=$1 AND tenant_id=$2', [id, tenantId])).rows[0];
+      if (!adv) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      if (adv.onboarding_status !== ONBOARDING_INVITED) return sendJson(res, 409, { error: '이미 광고주가 정보를 입력한 광고주예요.' });
+      const invited = await pgPool.query(
+        `SELECT u.id, u.email FROM app_users u JOIN app_memberships m ON m.user_id = u.id
+          WHERE u.tenant_id=$1 AND u.is_advertiser_account=true AND u.status='invited' AND $2::uuid = ANY(m.advertiser_ids)
+          ORDER BY u.invited_at DESC NULLS LAST`, [tenantId, adv.id]);
+      if (advertiserInviteMatch[2] === 'invite') {
+        // 초대 취소: 아직 정보를 넣지 않은 광고주와 그 초대 계정을 함께 지웁니다.
+        const ids = invited.rows.map(r => r.id);
+        if (ids.length) await pgPool.query('DELETE FROM app_users WHERE tenant_id=$1 AND id = ANY($2::uuid[]) AND status=\'invited\'', [tenantId, ids]);
+        await pgPool.query('DELETE FROM advertisers WHERE id=$1 AND tenant_id=$2 AND onboarding_status=$3', [adv.id, tenantId, ONBOARDING_INVITED]);
+        await addLog({ action: 'advertiser_invite_cancelled', advertiserId: String(adv.id), advertiserName: adv.name, email: adv.invite_email || invited.rows[0]?.email || '', actorId: requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, 200, { ok: true });
+      }
+      const target = invited.rows[0];
+      if (!target) return sendJson(res, 409, { error: '이 광고주의 초대 계정이 없어요. 초대를 취소하고 다시 초대해 주세요.' });
+      const { token, hash } = createInviteToken();
+      const expiresAt = inviteExpiresAt();
+      await pgPool.query(`UPDATE app_users SET invite_token_hash=$2, invite_expires_at=$3, invited_at=now(), updated_at=now() WHERE id=$1`, [target.id, hash, expiresAt]);
+      const body = await readJson(req).catch(() => ({}));
+      let emailSent = false;
+      if (body.sendEmail) {
+        const mail = await sendInviteEmail({ to: target.email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
+        emailSent = mail.sent;
+      }
+      await addLog({ action: 'advertiser_invite_reissued', advertiserId: String(adv.id), email: target.email, targetUserId: target.id, actorId: requester.id, actorName: actorNameOf(requester), emailSent });
+      return sendJson(res, 200, { id: target.id, advertiserId: adv.id, email: target.email, invitePath: invitePath(token), expiresAt, emailSent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
     }
     const advertiserMatch = pathname.match(/^\/api\/advertisers\/([^/]+)$/);
     if (advertiserMatch && (req.method === 'PUT' || req.method === 'PATCH')) {
@@ -5277,6 +5437,11 @@ async function handleApi(req, res, pathname) {
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
       if (!canAccessAdvertiser(requester, id)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
       if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
+      // 아직 수락 안 한 광고주 초대 계정(이 광고주만 보는 계정)은 같이 지웁니다. 이미 쓰고 있는 포털 계정은 그대로 둡니다.
+      await pgPool.query(
+        `DELETE FROM app_users u USING app_memberships m
+          WHERE m.user_id = u.id AND u.tenant_id = $2 AND u.is_advertiser_account = true AND u.status = 'invited' AND m.advertiser_ids = ARRAY[$1::uuid]`,
+        [id, tenantId]).catch(error => console.warn('[광고주 삭제] 초대 계정 정리 실패:', error?.message || error));
       // ON DELETE CASCADE로 media_accounts/daily_metrics/campaign_daily_metrics/creative_daily_metrics/
       // keyword_daily_metrics/blog_projects까지 함께 삭제됩니다.
       await pgPool.query(`DELETE FROM advertisers WHERE id = $1 AND tenant_id = $2`, [id, tenantId]);

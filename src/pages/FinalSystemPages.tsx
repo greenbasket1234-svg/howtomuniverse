@@ -11,6 +11,9 @@ import { clearCreativeBrief, loadCreativeBrief } from '../utils/creativeBriefSto
 import { loadAssets } from '../utils/assetStore';
 import { apiFetch } from '../hooks/useApi';
 import { MediaLogo } from '../components/MediaLogo';
+import { advertiserInviteApi, fullInviteUrl, type InviteResult } from '../control/teamApi';
+import { ADVERTISER_INDUSTRIES } from '../data/industries';
+import { Copy, Mail, RefreshCw } from 'lucide-react';
 
 type Row = Record<string, any> & { id:number };
 /** 지금 연동 화면에서 실제로 연결할 수 있는 매체입니다(나머지는 커넥터 준비 중). AdAccountsPage의 CHANNEL_META.implemented와 같습니다. */
@@ -188,8 +191,61 @@ export function OperationsHistoryPage(){
  return <><PageHeader title="운영 이력" description="예산, 광고 상태, 소재, 보고서, 연동 변경 이력을 추적합니다."/>{filterValue&&<div className="footnote" style={{marginBottom:8}}>광고주 필터: <b>{filterValue}</b> (상단 검색에서 변경)</div>}<section className="card ops-card"><table className="ops-table"><thead><tr><th>시각</th><th>유형</th><th>광고주</th><th>대상</th><th>내용</th><th>실행자</th></tr></thead><tbody>{visible.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{j===1?<span className="status-pill success">{v}</span>:v}</td>)}</tr>)}</tbody></table>{visible.length===0&&<p className="muted">해당 광고주의 이력이 없습니다.</p>}</section></>
 }
 
+/** 광고주 초대 링크(만든 순간에만 보임). 메일 설정이 없으면 복사해서 카톡·네이버웍스로 보냅니다. */
+function AdvertiserInviteLinkBox({result}:{result:InviteResult}){
+ const url=fullInviteUrl(result.invitePath);
+ const [copied,setCopied]=useState(false);
+ const copy=async()=>{try{await navigator.clipboard.writeText(url);setCopied(true);}catch{setCopied(false);}};
+ return <div className="team-invite-result" role="status">
+   <div><b>{result.email}</b> 초대 링크가 만들어졌어요{result.emailSent?' (메일도 보냈어요)':''}.</div>
+   <small>이 링크는 지금만 볼 수 있어요. {result.validDays}일 동안 한 번만 쓸 수 있고, 광고주가 링크에서 상호·사업자등록번호·담당자·연락처를 넣고 비밀번호를 정하면 바로 로그인돼요.{!result.emailSent&&' 링크를 복사해서 카톡이나 네이버웍스로 보내 주세요.'}</small>
+   <div className="team-invite-link-row">
+     <input readOnly value={url} onFocus={e=>e.currentTarget.select()} aria-label="초대 링크"/>
+     <button type="button" className="btn primary sm" onClick={copy}><Copy size={13}/> {copied?'복사됨':'링크 복사'}</button>
+   </div>
+ </div>;
+}
+
+function inviteExpired(a:Advertiser){
+ return Boolean(a.inviteExpiresAt&&new Date(a.inviteExpiresAt).getTime()<=Date.now());
+}
+
 export function AdvertiserManagementPage(){
  const [advertisers,setAdvertisers,reloadAdvertisers]=useAdvertisers();
+ // 광고주 이메일 초대: 직원은 이메일(과 가칭)만 넣고, 광고주가 링크에서 자기 정보를 넣습니다.
+ const [inviteOpen,setInviteOpen]=useState(false);
+ const [inviteEmail,setInviteEmail]=useState('');
+ const [inviteDraftName,setInviteDraftName]=useState('');
+ const [inviteBusy,setInviteBusy]=useState(false);
+ const [inviteError,setInviteError]=useState('');
+ const [inviteResult,setInviteResult]=useState<InviteResult|null>(null);
+ const openInvite=()=>{setInviteOpen(true);setInviteEmail('');setInviteDraftName('');setInviteError('');setInviteResult(null);};
+ const closeInvite=()=>{setInviteOpen(false);setInviteResult(null);setInviteError('');};
+ const sendInvite=async(e:React.FormEvent<HTMLFormElement>)=>{
+   e.preventDefault();
+   setInviteError('');
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inviteEmail.trim())){setInviteError('광고주 이메일을 올바르게 입력하세요.');return;}
+   setInviteBusy(true);
+   try{
+     const r=await advertiserInviteApi.invite({email:inviteEmail.trim(),draftName:inviteDraftName.trim()||undefined});
+     setInviteResult(r);
+     await reloadAdvertisers();
+   }catch(error){setInviteError(error instanceof Error?error.message:'초대하지 못했어요.');}
+   setInviteBusy(false);
+ };
+ const reissueInvite=async(a:Advertiser)=>{
+   if(!confirm(`${a.inviteEmail||a.name} 초대 링크를 새로 만들까요? 이전 링크는 바로 못 쓰게 돼요.`))return;
+   try{
+     const r=await advertiserInviteApi.reissue(a.id);
+     setInviteError('');setInviteResult(r);setInviteOpen(true);
+     await reloadAdvertisers();
+   }catch(error){setToast(error instanceof Error?error.message:'링크를 다시 만들지 못했어요.');}
+ };
+ const cancelInvite=async(a:Advertiser)=>{
+   if(!confirm(`${a.inviteEmail||a.name} 초대를 취소할까요? 아직 정보를 넣지 않은 광고주와 초대 링크가 함께 지워져요.`))return;
+   try{await advertiserInviteApi.cancel(a.id);await reloadAdvertisers();setToast('초대를 취소했어요.');setTimeout(()=>setToast(''),2200);}
+   catch(error){setToast(error instanceof Error?error.message:'초대를 취소하지 못했어요.');}
+ };
  const [query,setQuery]=useState('');
  const [editing,setEditing]=useState<Advertiser|null>(null);
  const [toast,setToast]=useState('');
@@ -250,17 +306,17 @@ export function AdvertiserManagementPage(){
    }catch(error){setToast(error instanceof Error?error.message:'광고주 저장에 실패했습니다.');}
  };
  return <>
-   <PageHeader title="광고주 관리" description="광고주를 등록하면 광고계정 연동과 브랜드 예산 화면에 자동 반영됩니다." action={<Btn onClick={()=>setEditing(createBlank())}><Plus size={15}/> 광고주 등록</Btn>}/>
+   <PageHeader title="광고주 관리" description="광고주 이메일로 초대하면 광고주가 링크에서 사업자 정보를 직접 넣어요. 월 예산·브랜드 색상·매체 연동은 직원이 정해요." action={<div className="action-row compact"><button type="button" className="btn secondary" onClick={()=>setEditing(createBlank())}><Edit3 size={14}/> 직접 입력해서 등록</button><Btn onClick={openInvite}><Plus size={15}/> 광고주 등록</Btn></div>}/>
    <Toolbar query={query} setQuery={setQuery}><span className="status-pill success">등록 광고주 {advertisers.length}개</span></Toolbar>
    {toast&&<div className="save-toast"><CheckCircle2 size={16}/>{toast}</div>}
    <section className="card ops-card">
      <div className="table-scroll"><table className="ops-table"><thead><tr><th>광고주</th><th>업종</th><th>월 예산</th><th>연동 채널</th><th>브랜드 색상</th><th>관리</th></tr></thead><tbody>
        {filtered.map(r=><tr key={r.id}>
-         <td><div className="advertiser-name-cell"><span style={{background:r.color}}>{r.initial}</span><b>{r.name}</b></div></td>
+         <td><div className="advertiser-name-cell"><span style={{background:r.color}}>{r.initial}</span><b>{r.name}</b>{r.onboardingStatus==='invited'&&<span className={`status-pill ${inviteExpired(r)?'danger':'warning'}`} title={r.inviteEmail?`${r.inviteEmail}로 초대함`:undefined}>{inviteExpired(r)?'초대 만료':'정보 입력 대기'}</span>}</div>{r.onboardingStatus==='invited'&&r.inviteEmail&&r.inviteEmail!==r.name&&<small className="muted">{r.inviteEmail}</small>}</td>
          <td>{r.industry||'-'}</td><td>{`₩${r.monthlyBudget.toLocaleString()}`}</td>
          <td><button type="button" className="btn secondary sm" onClick={()=>setChannelTarget(r)} title="매체별 연동 상태 보기">{r.links.filter(link=>link.status==='연결됨').length}개 / {CHANNELS.length}개</button></td>
          <td><span className="advertiser-color-preview" style={{background:r.color}}/></td>
-         <td><div className="action-row compact"><button className="btn secondary" onClick={()=>setEditing(r)}><Edit3 size={14}/> 수정</button><button className="icon-btn danger" onClick={async()=>{if(!confirm(`${r.name} 광고주를 삭제할까요?`))return;try{await apiFetch(`/advertisers/${encodeURIComponent(r.id)}`,{method:'DELETE'});await reloadAdvertisers();}catch(error){setToast(error instanceof Error?error.message:'삭제에 실패했습니다.')}}}><Trash2 size={15}/></button></div></td>
+         <td><div className="action-row compact">{r.onboardingStatus==='invited'&&<><button type="button" className="btn secondary" onClick={()=>reissueInvite(r)} title="새 초대 링크 만들기(이전 링크는 못 씀)"><RefreshCw size={14}/> 링크 다시 만들기</button><button type="button" className="btn secondary" onClick={()=>cancelInvite(r)}>초대 취소</button></>}<button className="btn secondary" onClick={()=>setEditing(r)}><Edit3 size={14}/> 수정</button><button className="icon-btn danger" onClick={async()=>{if(!confirm(`${r.name} 광고주를 삭제할까요?`))return;try{await apiFetch(`/advertisers/${encodeURIComponent(r.id)}`,{method:'DELETE'});await reloadAdvertisers();}catch(error){setToast(error instanceof Error?error.message:'삭제에 실패했습니다.')}}}><Trash2 size={15}/></button></div></td>
        </tr>)}
        {!filtered.length&&<tr><td colSpan={6}><div className="empty-panel">검색 결과가 없습니다.</div></td></tr>}
      </tbody></table></div>
@@ -286,9 +342,20 @@ export function AdvertiserManagementPage(){
      </tbody></table></div>
      <div className="modal-actions"><button type="button" className="btn secondary" onClick={()=>setChannelTarget(null)}>닫기</button></div>
    </Modal>})()}
+   {inviteOpen&&<Modal title={inviteResult?'광고주 초대 링크':'광고주 등록 (이메일 초대)'} onClose={closeInvite}>
+     {inviteResult
+       ? <><AdvertiserInviteLinkBox result={inviteResult}/><div className="modal-actions"><button type="button" className="btn primary" onClick={closeInvite}>닫기</button></div></>
+       : <form className="final-form" onSubmit={sendInvite}>
+         <p className="muted" style={{margin:0}}>광고주 이메일만 넣으면 초대 링크가 만들어져요. 광고주가 링크에서 상호·사업자등록번호·담당자·연락처를 넣고 비밀번호를 정하면, 광고주 정보와 포털 계정이 함께 만들어져요.</p>
+         <label>광고주 이메일<input type="email" value={inviteEmail} onChange={e=>setInviteEmail(e.target.value)} required autoFocus placeholder="advertiser@example.com"/></label>
+         <label>가칭 (선택)<input value={inviteDraftName} onChange={e=>setInviteDraftName(e.target.value)} placeholder="목록에서 알아보기 쉬운 이름. 광고주가 상호를 넣으면 바뀌어요."/></label>
+         {inviteError&&<div className="final-form-meta-error">{inviteError}</div>}
+         <div className="modal-actions"><button type="button" className="btn secondary" onClick={closeInvite}>취소</button><button className="btn primary" type="submit" disabled={inviteBusy}><Mail size={15}/> {inviteBusy?'만드는 중...':'초대 링크 만들기'}</button></div>
+       </form>}
+   </Modal>}
    {editing&&<Modal title={editing.id?'광고주 수정':'광고주 등록'} onClose={()=>setEditing(null)}><form className="final-form" onSubmit={saveAdvertiser}>
      <label>광고주명<input name="name" defaultValue={editing.name} required placeholder="광고주명"/></label>
-     <label>업종<select name="industry" defaultValue={editing.industry||''}><option value="">미설정</option><option>병원·의료기관</option><option>치과</option><option>한의원</option><option>동물병원</option><option>세무사·세무법인</option><option>학원·교육</option><option>자동차·렌트·리스</option><option>이사업체</option><option>식품·쇼핑몰</option><option>부동산</option><option>법률</option><option>일반 서비스업</option></select></label>
+     <label>업종<select name="industry" defaultValue={editing.industry||''}><option value="">미설정</option>{ADVERTISER_INDUSTRIES.map(x=><option key={x}>{x}</option>)}</select></label>
      <label>홈페이지<input name="website" defaultValue={editing.website||''} placeholder="https://"/></label>
      <label>전화번호<input name="phone" defaultValue={editing.phone||''}/></label>
      <label>주소<input name="address" defaultValue={editing.address||''}/></label>

@@ -40,6 +40,10 @@ export type Advertiser = {
   // 오토포스트 Pro가 요구하는 업종 코드(영문). HOWTOM 자체 업종(위 industry, 한글)에서
   // 자동 매핑되지만, 제휴사가 새 업종을 추가해주면 여기에 직접 그 코드를 입력해 덮어씁니다.
   autopostProIndustry?: string;
+  // 이메일로 초대했고 광고주가 아직 정보를 넣지 않았으면 'invited'(광고주 목록에 '정보 입력 대기').
+  onboardingStatus?: 'invited' | 'active';
+  inviteEmail?: string;
+  inviteExpiresAt?: string;
 };
 
 export const DEFAULT_ADVERTISERS: Advertiser[] = [];
