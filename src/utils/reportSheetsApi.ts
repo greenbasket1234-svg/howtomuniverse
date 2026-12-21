@@ -39,7 +39,7 @@ export type ReportSheetGrid = {
   edits: { date: string; rowKey: string; value: number; editedBy: string | null; editedAt: string }[];
 };
 export type ReportSheetChange = { range: string; label: string; rowKey: string; date: string; before: number | null; after: number; edited: boolean };
-export type ReportSheetPushResult = { dryRun: boolean; written?: number; tabName: string; changes: ReportSheetChange[] };
+export type ReportSheetPushResult = { dryRun: boolean; written?: number; tabName: string; changes: ReportSheetChange[]; reportChecked?: boolean };
 
 const q = (advertiserId: string, extra: Record<string, string> = {}) => new URLSearchParams({ advertiserId, ...extra }).toString();
 

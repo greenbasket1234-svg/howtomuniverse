@@ -36,6 +36,7 @@ import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPE
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
+import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
 import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
@@ -5775,7 +5776,19 @@ async function handleApi(req, res, pathname) {
         if (state.sheetError || !state.layout) return sendJson(res, 400, { error: state.sheetError || '시트 구조를 읽지 못했어요.' });
         const writes = planSheetWrites(state.grid, state.layout, state.tabName, { from, to });
         if (body?.dryRun !== false) return sendJson(res, 200, { dryRun: true, tabName: state.tabName, changes: writes });
-        if (!writes.length) return sendJson(res, 200, { dryRun: false, written: 0, tabName: state.tabName, changes: [] });
+        // 업무 > 보고 체크: 시트로 보내면(바꿀 칸이 없어 이미 최신이어도) 오늘(한국 날짜) 이 광고주 칸을 자동 체크합니다.
+        // 실패해도 시트 보고는 그대로 성공입니다.
+        const tickReportCheck = async () => {
+          try {
+            await ensureReportCheckTables();
+            await markReportChecked(pgPool, { tenantId, advertiserId, date: kstDate(), source: 'sheet', checkedBy: actorName, includeAdvertiser: true });
+            return true;
+          } catch (error) {
+            console.warn('[보고 체크] 시트 보고 자동 체크 실패:', error?.message || error);
+            return false;
+          }
+        };
+        if (!writes.length) return sendJson(res, 200, { dryRun: false, written: 0, tabName: state.tabName, changes: [], reportChecked: await tickReportCheck() });
         try {
           await sheetsApi('POST', `${encodeURIComponent(state.linkRow.spreadsheet_id)}/values:batchUpdate`, {
             valueInputOption: 'RAW',
@@ -5791,7 +5804,7 @@ async function handleApi(req, res, pathname) {
           [state.linkRow.id, actorName, writes.length]
         );
         await addLog({ action: REPORT_SHEET_PUSH_ACTION, advertiserId, advertiserName: adv.name, actor: actorName, month, tabName: state.tabName, from, to, cellCount: writes.length });
-        return sendJson(res, 200, { dryRun: false, written: writes.length, tabName: state.tabName, changes: writes });
+        return sendJson(res, 200, { dryRun: false, written: writes.length, tabName: state.tabName, changes: writes, reportChecked: await tickReportCheck() });
       }
       return sendJson(res, 404, { error: '찾을 수 없습니다.' });
     }
@@ -7945,6 +7958,71 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
 
     // ── 광고주 > 광고계정 장부: 네이버웍스 게시판 "광고관리"를 옮긴 장부(유니버스 광고주와 따로) ──
     // 전체 광고주를 맡은 회사 직원만 봅니다(수수료 정보가 있어 광고주 계정·일부 광고주 담당 팀원은 못 봐요).
+    // ---- 업무 > 보고 체크: 날짜 × 광고주 일일 보고 체크표 ----
+    if (pathname === '/api/report-checks' || pathname.startsWith('/api/report-checks/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!canUseReportChecks(requester)) return sendJson(res, 403, { error: '보고 체크는 회사 직원만 쓸 수 있어요.' });
+      await ensureReportCheckTables();
+      const tenantId = await getCurrentTenantId();
+      const actorName = actorNameOf(requester) || '';
+      const visibleAdvertisers = async () => (await pgPool.query(
+        'SELECT id::text AS id, name, daily_report_check FROM advertisers WHERE tenant_id = $1 ORDER BY name', [tenantId]
+      )).rows.filter(a => canAccessAdvertiser(requester, a.id));
+
+      if (req.method === 'GET' && pathname === '/api/report-checks') {
+        const qs = new URL(req.url, 'http://x').searchParams;
+        const today = kstDate();
+        const month = isReportCheckMonth(qs.get('month')) ? qs.get('month') : today.slice(0, 7);
+        const advertisers = await visibleAdvertisers();
+        const ids = advertisers.map(a => a.id);
+        const from = `${month}-01`;
+        const rows = ids.length ? (await pgPool.query(
+          `SELECT advertiser_id::text AS advertiser_id, to_char(report_date, 'YYYY-MM-DD') AS report_date, source, checked_by, checked_at
+             FROM report_checks WHERE tenant_id = $1 AND advertiser_id = ANY($2::uuid[])
+              AND report_date >= $3::date AND report_date < ($3::date + interval '1 month')`,
+          [tenantId, ids, from])).rows : [];
+        const memos = (await pgPool.query(
+          `SELECT to_char(report_date, 'YYYY-MM-DD') AS report_date, memo FROM report_check_days
+            WHERE tenant_id = $1 AND report_date >= $2::date AND report_date < ($2::date + interval '1 month')`,
+          [tenantId, from])).rows;
+        const view = buildReportCheckView({ month, today, advertisers, rows, memos });
+        return sendJson(res, 200, { ...view, canChooseAdvertisers: canChooseReportCheckAdvertisers(requester) });
+      }
+      const body = await readJson(req);
+      // 한 칸 체크·해제
+      if (req.method === 'PUT' && pathname === '/api/report-checks/cell') {
+        const advertiserId = cleanText(body?.advertiserId || '', 60);
+        const date = String(body?.date || '');
+        if (!/^[0-9a-f-]{36}$/i.test(advertiserId) || !isReportCheckDate(date)) return sendJson(res, 400, { error: '광고주와 날짜를 확인해 주세요.' });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+        if (body?.checked) await markReportChecked(pgPool, { tenantId, advertiserId, date, source: 'manual', checkedBy: actorName });
+        else await unmarkReportChecked(pgPool, { tenantId, advertiserId, date });
+        return sendJson(res, 200, { ok: true });
+      }
+      // 날짜별 비고
+      if (req.method === 'PUT' && pathname === '/api/report-checks/memo') {
+        const date = String(body?.date || '');
+        if (!isReportCheckDate(date)) return sendJson(res, 400, { error: '날짜를 확인해 주세요.' });
+        const memo = normalizeReportCheckMemo(body?.memo);
+        if (!memo) await pgPool.query('DELETE FROM report_check_days WHERE tenant_id = $1 AND report_date = $2::date', [tenantId, date]);
+        else await pgPool.query(
+          `INSERT INTO report_check_days (tenant_id, report_date, memo, updated_by) VALUES ($1, $2::date, $3, $4)
+           ON CONFLICT (tenant_id, report_date) DO UPDATE SET memo = EXCLUDED.memo, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+          [tenantId, date, memo, actorName || null]);
+        return sendJson(res, 200, { ok: true, memo });
+      }
+      // 체크표에 넣을 광고주(열) 고르기
+      if (req.method === 'PUT' && pathname === '/api/report-checks/advertisers') {
+        if (!canChooseReportCheckAdvertisers(requester)) return sendJson(res, 403, { error: '체크표 광고주는 전체 광고주를 맡은 직원만 고를 수 있어요.' });
+        const ids = Array.isArray(body?.ids) ? body.ids.map(x => String(x)).filter(x => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 1000) : [];
+        await pgPool.query('UPDATE advertisers SET daily_report_check = (id = ANY($2::uuid[])) WHERE tenant_id = $1', [tenantId, ids]);
+        return sendJson(res, 200, { ok: true, count: ids.length });
+      }
+      return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+    }
+
     if (pathname === '/api/ad-ledger' || pathname.startsWith('/api/ad-ledger/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
@@ -11825,6 +11903,14 @@ function scheduleAutomationRules() {
    의심 IP를 판정해 네이버 검색광고 IP 노출 제외(/tool/ip-exclusions)와 구글 광고 캠페인 제외
    기준(ipBlock)에 등록합니다. 차단은 block_days 뒤 자동 해제, 클릭 기록은 retention_days 뒤 삭제.
    ======================================================================== */
+let reportCheckTablesReady = null;
+/** 업무 > 보고 체크 테이블. 서버 시작 때 schema.sql 적용이 건너뛰어졌어도 처음 쓸 때 만들어 둡니다. */
+async function ensureReportCheckTables() {
+  if (!pgPool) return;
+  if (!reportCheckTablesReady) reportCheckTablesReady = pgPool.query(REPORT_CHECK_SCHEMA_SQL).catch(error => { reportCheckTablesReady = null; throw error; });
+  await reportCheckTablesReady;
+}
+
 let clickGuardTablesReady = false;
 /** 서버 시작 때 schema.sql 적용이 잠금 경합으로 건너뛰어졌어도 부정클릭차단 테이블은 있게 합니다. */
 async function ensureClickGuardTables() {

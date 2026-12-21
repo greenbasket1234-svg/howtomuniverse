@@ -210,7 +210,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
     ],
   },
   {
-    // 2026-12-21: 네이버웍스에서 쓰던 회사 내부 업무(광고계정 장부, 정산 게시판 요청, 수수료 정산)를 모은 메뉴입니다.
+    // 2026-12-21: 네이버웍스에서 쓰던 회사 내부 업무(광고계정 장부, 일일 보고 체크, 정산 게시판 요청, 수수료 정산)를 모은 메뉴입니다.
     // 유니버스 광고주(광고주 메뉴)와 따로 둡니다. 회사 직원만 보입니다.
     key: 'work', label: '업무', path: '/work/ledger', planet: 'earth', staffOnly: true,
     items: [
@@ -219,6 +219,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'ad-ledger-partners', label: '영업 경로', path: '/work/ledger/partners' },
         { key: 'ad-ledger-history', label: '변경 기록', path: '/work/ledger/history' },
       ] },
+      { key: 'report-checks', label: '보고 체크', path: '/work/report-checks', icon: 'reports' },
       { key: 'work-requests', label: '요청', path: '/work/requests', icon: 'approval', tabs: [
         { key: 'work-requests', label: '전체', path: '/work/requests' },
         { key: 'work-requests-new', label: '신규·이관', path: '/work/requests/new' },

@@ -1366,3 +1366,24 @@ CREATE TABLE IF NOT EXISTS settlement_tax_items (
 );
 CREATE INDEX IF NOT EXISTS idx_settlement_tax_items_month ON settlement_tax_items (month_id);
 CREATE INDEX IF NOT EXISTS idx_activity_logs_ad_ledger ON activity_logs (tenant_id, id DESC) WHERE action LIKE 'ad_ledger_%';
+-- 12-21 업무 > 보고 체크: 날짜 × 광고주 일일 보고 체크표(시트 데일리 보고를 보내면 자동 체크). lib/reportChecks.mjs와 같은 내용입니다.
+ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS daily_report_check BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS report_checks (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  report_date DATE NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',
+  checked_by TEXT,
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (advertiser_id, report_date)
+);
+CREATE INDEX IF NOT EXISTS idx_report_checks_tenant_date ON report_checks (tenant_id, report_date);
+CREATE TABLE IF NOT EXISTS report_check_days (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  report_date DATE NOT NULL,
+  memo TEXT NOT NULL DEFAULT '',
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, report_date)
+);

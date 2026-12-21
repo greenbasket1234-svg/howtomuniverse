@@ -163,7 +163,8 @@ export function SheetDailyReportPage() {
     try {
       const r = await reportSheetsApi.push(advertiserId, month, pushFrom, pushTo, false);
       setPreview(null);
-      flash(r.written ? `'${r.tabName}' 탭에 ${r.written}칸을 반영했어요.` : '시트와 다른 칸이 없어서 바꾼 칸이 없어요.');
+      const checked = r.reportChecked ? ' 업무 > 보고 체크에도 오늘 칸을 체크했어요.' : '';
+      flash((r.written ? `'${r.tabName}' 탭에 ${r.written}칸을 반영했어요.` : '시트와 다른 칸이 없어서 바꾼 칸이 없어요.') + checked);
       await load();
     } catch (err) { setError(err instanceof Error ? err.message : '시트에 쓰지 못했어요.'); }
     finally { setPushing(false); }
