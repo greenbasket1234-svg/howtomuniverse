@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-21-ad-ledger-no-merge',
     date: '2026-12-21',
-    time: '11:50',
+    time: '11:33',
     type: '수정',
     area: '광고주 > 광고계정 장부',
     title: '계정마다 한 줄로, 합치지 않고 중복 의심만 표시',
