@@ -31,6 +31,11 @@ export type Computed = {
 export type SettlementView = { month: SettlementMonth; computed: Computed; canEdit: boolean; uploaded?: { kind: string; label: string; count: number } };
 export type PartnerRates = Record<string, { rate?: number; feeRate?: number }>;
 export type RatePartner = { id: string; name: string; kind: 'agency' | 'internal' | 'freelancer' | 'unknown'; rates: PartnerRates; payMode: '' | 'business' | 'personal' };
+export type RateImportPlan = {
+  partners: Array<{ id: string; name: string; sheet: string; set: { kind?: string; payMode?: string; rates?: PartnerRates }; filled: string[]; kept: string[] }>;
+  entries: Array<{ id: string; label: string; sheet: string; set: Record<string, unknown>; filled: string[]; kept: string[] }>;
+  notes: string[];
+};
 export type ManualItemInput = { media: string; product?: string; advertiserName: string; accountNo?: string; amount: string; houseRate: string; entryId?: string; memo?: string };
 
 const json = (body: unknown) => ({ body: JSON.stringify(body) });
@@ -50,6 +55,8 @@ export const settlementApi = {
   reopen: (month: string) => apiFetch<SettlementView>(`${m(month)}/reopen`, { method: 'POST', ...json({}) }),
   partners: () => apiFetch<{ partners: RatePartner[]; media: string[]; canEdit: boolean }>('/settlement/partners'),
   saveRates: (id: string, rates: PartnerRates, payMode: string) => apiFetch<{ partners: RatePartner[] }>(`/settlement/partners/${encodeURIComponent(id)}`, { method: 'PUT', ...json({ rates, payMode }) }),
+  importRates: (sheets: Array<{ name: string; rows: string[][] }>, fileName: string, apply: boolean) =>
+    apiFetch<{ applied: boolean; plan: RateImportPlan; partners?: RatePartner[] }>('/settlement/rates-import', { method: 'POST', ...json({ sheets, fileName, apply }) }),
   async exportXlsx(month: string) {
     let token: string | null = null;
     try { token = localStorage.getItem('acc_token'); } catch { token = null; }
@@ -85,6 +92,16 @@ export async function readSpreadsheetRows(file: File): Promise<string[][]> {
   const wb = XLSX.read(buf, { type: 'array', cellDates: false });
   const sheet = wb.Sheets[wb.SheetNames[0]];
   return (XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' }) as unknown[][]).map(r => r.map(c => String(c ?? '')));
+}
+
+/** 엑셀의 모든 시트를 표로(수수료정산 파일처럼 사람마다 시트가 있는 파일). 송금 목록(계좌번호) 시트는 보내지 않아요. */
+export async function readWorkbookSheets(file: File): Promise<Array<{ name: string; rows: string[][] }>> {
+  const XLSX = await import('xlsx');
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false });
+  return wb.SheetNames.filter(name => !/송금/.test(name)).map(name => ({
+    name,
+    rows: (XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' }) as unknown[][]).map(r => r.map(c => String(c ?? ''))),
+  }));
 }
 
 export const won = (n: number | null | undefined) => `${Math.round(Number(n) || 0).toLocaleString('ko-KR')}원`;

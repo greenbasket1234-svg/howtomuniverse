@@ -33,6 +33,7 @@ import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, va
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
+import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { canViewLedger, canEditLedger, planLedgerCleanup, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
@@ -7923,7 +7924,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const q = new URL(req.url, 'http://x').searchParams;
         const r = await pgPool.query(
           `SELECT id, action, data, created_at AS "createdAt" FROM activity_logs
-            WHERE tenant_id = $1 AND action LIKE 'ad_ledger_%' AND action = ANY($2::text[])
+            WHERE tenant_id = $1 AND action = ANY($2::text[])
               AND ($3::bigint IS NULL OR id < $3::bigint)
             ORDER BY id DESC LIMIT $4`,
           [tenantId, LEDGER_HISTORY_ACTIONS, parseBeforeId(q.get('before')), LEDGER_HISTORY_PAGE_SIZE + 1]);
@@ -8454,6 +8455,51 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         return;
       }
       if (!canEdit) return sendJson(res, 403, { error: '정산을 고칠 권한이 없어요(광고주 관리 권한 필요).' });
+
+      // 하우투엠 수수료정산 엑셀(사람마다 정산내역서)에서 율·구분·지급 방식·계정 예외를 읽어 장부의 빈 칸만 채움. apply가 아니면 미리보기만
+      if (req.method === 'POST' && pathname === '/api/settlement/rates-import') {
+        const body = await readJson(req);
+        const sheets = (Array.isArray(body?.sheets) ? body.sheets : []).slice(0, 80)
+          .map(sh => ({ name: String(sh?.name || '').slice(0, 60), rows: (Array.isArray(sh?.rows) ? sh.rows : []).slice(0, 600).map(r => (Array.isArray(r) ? r.slice(0, 40).map(c => String(c ?? '').slice(0, 300)) : [])) }));
+        const parsed = parsePayoutWorkbook(sheets);
+        if (!parsed.people.length) return sendJson(res, 400, { error: '정산내역서(지급구분·지급기준이 있는 시트)를 찾지 못했어요. 하우투엠 수수료정산 엑셀을 올려 주세요.' });
+        const ledger = await loadLedger();
+        const plan = planRateImport(parsed, ledger.partners, ledger.entries);
+        const fileName = String(body?.fileName || '').slice(0, 120);
+        if (body?.apply === true) {
+          const client = await pgPool.connect();
+          try {
+            await client.query('BEGIN');
+            for (const p of plan.partners) {
+              const s = p.set;
+              if (!s.kind && !s.payMode && !s.rates) continue;
+              await client.query(
+                `UPDATE ad_ledger_partners SET kind = COALESCE($3, kind), pay_mode = COALESCE($4, pay_mode), rates = COALESCE($5::jsonb, rates), updated_at = now()
+                  WHERE id = $1 AND tenant_id = $2`,
+                [p.id, tenantId, s.kind || null, s.payMode || null, s.rates ? JSON.stringify(s.rates) : null]);
+            }
+            for (const e of plan.entries) {
+              const s = e.set;
+              if (!Object.keys(s).length) continue;
+              await client.query(
+                `UPDATE ad_ledger_entries SET partner_rate = COALESCE($3, partner_rate), commission_recipient = COALESCE($4, commission_recipient),
+                    commission_mode = COALESCE($5, commission_mode), commission_rate = COALESCE($6, commission_rate), updated_at = now()
+                  WHERE id = $1 AND tenant_id = $2`,
+                [e.id, tenantId, s.partnerRate ?? null, s.commissionRecipient ?? null, s.commissionMode ?? null, s.commissionRate ?? null]);
+            }
+            await client.query('COMMIT');
+          } catch (err) {
+            await client.query('ROLLBACK').catch(() => {});
+            throw err;
+          } finally { client.release(); }
+          const partnersFilled = plan.partners.filter(p => Object.keys(p.set).length).length;
+          const entriesFilled = plan.entries.filter(e => Object.keys(e.set).length).length;
+          await addLog({ action: 'settlement_rates_imported', fileName, partners: partnersFilled, entries: entriesFilled, ...actor });
+          const after = await loadLedger();
+          return sendJson(res, 200, { applied: true, plan, partners: after.partners });
+        }
+        return sendJson(res, 200, { applied: false, plan });
+      }
 
       const ratesMatch = pathname.match(/^\/api\/settlement\/partners\/([0-9a-f-]{36})$/i);
       if (req.method === 'PUT' && ratesMatch) {

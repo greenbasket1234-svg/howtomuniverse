@@ -6,8 +6,8 @@ import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import { adLedgerApi, PARTNER_KIND_LABEL, type LedgerEntry } from './adLedgerApi';
 import { EntryPicker } from './AdLedgerRequests';
 import {
-  monthLabel, num, previousMonth, readSpreadsheetRows, settlementApi, TAX_STATUS_LABEL, won,
-  type AllowanceRules, type ManualItemInput, type PartnerRates, type RatePartner, type SettlementMonthSummary, type SettlementTaxStatus, type SettlementView,
+  monthLabel, num, previousMonth, readSpreadsheetRows, readWorkbookSheets, settlementApi, TAX_STATUS_LABEL, won,
+  type AllowanceRules, type ManualItemInput, type RateImportPlan, type PartnerRates, type RatePartner, type SettlementMonthSummary, type SettlementTaxStatus, type SettlementView,
 } from './settlementApi';
 
 function errorText(error: unknown, fallback: string) {
@@ -319,6 +319,7 @@ export function SettlementRatesPage() {
     <PageHeader title="수수료율" description="재대행사·프리랜서에게 주는 매체별 수수료율이에요. '수수료 계정'은 장부 수수료 칸이 있는 계정(예: 아토모스/수)에 쓰는 율이에요. 계정 하나만 다르면 광고계정 장부에서 그 계정의 '영업 경로 수수료율(예외)'에 적어 주세요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
+    {canEdit && <RateImport onApplied={(next, message) => { setPartners(next); setDrafts({}); setNotice(message); }}/>}
     <label className="ad-ledger-toggle"><input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)}/> 내부 영업자·미분류도 보기</label>
     {!partners && !error && <ControlEmpty>불러오는 중...</ControlEmpty>}
     {partners && !list.length && <ControlEmpty>재대행사·프리랜서로 정한 영업 경로가 없어요. 광고계정 장부 &gt; 영업 경로에서 구분을 정해 주세요.</ControlEmpty>}
@@ -343,4 +344,57 @@ export function SettlementRatesPage() {
       </ControlPanel>;
     })}
   </div>;
+}
+
+/** 하우투엠이 만든 월 수수료정산 엑셀에서 율·구분·지급 방식·계정 예외를 읽어 빈 칸만 채우기 */
+function RateImport({ onApplied }: { onApplied: (partners: RatePartner[], message: string) => void }) {
+  const [sheets, setSheets] = useState<Array<{ name: string; rows: string[][] }> | null>(null);
+  const [fileName, setFileName] = useState('');
+  const [plan, setPlan] = useState<RateImportPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = async (file?: File) => {
+    if (!file) return;
+    setBusy(true); setError(''); setPlan(null);
+    try {
+      const s = await readWorkbookSheets(file);
+      const r = await settlementApi.importRates(s, file.name, false);
+      setSheets(s); setFileName(file.name); setPlan(r.plan);
+    } catch (err) { setError(errorText(err, '파일을 읽지 못했어요.')); }
+    finally { setBusy(false); }
+  };
+  const apply = async () => {
+    if (!sheets) return;
+    setBusy(true); setError('');
+    try {
+      const r = await settlementApi.importRates(sheets, fileName, true);
+      const p = r.plan.partners.filter(x => Object.keys(x.set).length).length;
+      const e = r.plan.entries.filter(x => Object.keys(x.set).length).length;
+      onApplied(r.partners || [], `수수료정산 파일에서 영업 경로 ${p}곳, 장부 계정 ${e}개의 빈 칸을 채웠어요.`);
+      setPlan(null); setSheets(null);
+    } catch (err) { setError(errorText(err, '넣지 못했어요.')); }
+    finally { setBusy(false); }
+  };
+  const fillCount = plan ? plan.partners.filter(x => x.filled.length).length + plan.entries.filter(x => x.filled.length).length : 0;
+  return <ControlPanel title="수수료정산 파일에서 가져오기" description="하우투엠이 매달 만드는 수수료정산 엑셀(지급list와 사람마다 정산내역서 시트)을 고르면 지급기준(율), 재대행사·프리랜서·지원팀 구분, 사업자·개인 지급, 계정 예외 율(예: 돌쇠네 10%), 광고주 지급 받는 사람·율을 읽어요. 이미 적힌 값은 바꾸지 않고 빈 칸만 채워요. 송금 목록(계좌번호) 시트는 읽지 않아요.">
+    {error && <div className="ctrl-form-error">{error}</div>}
+    <div className="ad-ledger-zip">
+      <label className="btn secondary"><Upload size={15}/> 수수료정산 엑셀 고르기<input type="file" hidden accept=".xlsx,.xls" disabled={busy} onChange={e => { void load(e.target.files?.[0]); e.target.value = ''; }}/></label>
+      {busy && <span className="ctrl-muted">읽는 중…</span>}
+    </div>
+    {plan && <>
+      <p className="ctrl-muted">{fileName}: 영업 경로 {plan.partners.length}곳, 장부 계정 {plan.entries.length}개를 찾았어요. 아래를 보고 "빈 칸에 넣기"를 눌러 주세요.</p>
+      <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide ad-ledger-table">
+        <thead><tr><th>영업 경로 · 계정</th><th>시트</th><th>채울 값</th><th>그대로 둘 값</th></tr></thead>
+        <tbody>
+          {plan.partners.map(p => <tr key={`p${p.id}`}><td><b>{p.name}</b></td><td>{p.sheet}</td><td>{p.filled.join(', ') || '-'}</td><td className="ctrl-muted">{p.kept.join(', ')}</td></tr>)}
+          {plan.entries.map(x => <tr key={`e${x.id}`}><td>{x.label}</td><td>{x.sheet}</td><td>{x.filled.join(', ') || '-'}</td><td className="ctrl-muted">{x.kept.join(', ')}</td></tr>)}
+        </tbody></table></div>
+      {plan.notes.length > 0 && <details className="settle-warn"><summary><AlertTriangle size={14}/> 장부에서 못 찾은 것 {plan.notes.length}개</summary><ul>{plan.notes.map(n => <li key={n}>{n}</li>)}</ul></details>}
+      <div className="ctrl-action-line">
+        <button type="button" className="btn primary" disabled={busy || !fillCount} onClick={() => void apply()}>빈 칸에 넣기</button>
+        <button type="button" className="btn secondary" disabled={busy} onClick={() => { setPlan(null); setSheets(null); }}>취소</button>
+      </div>
+    </>}
+  </ControlPanel>;
 }
