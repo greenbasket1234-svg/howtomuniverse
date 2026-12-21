@@ -7375,11 +7375,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
 
     if (req.method === 'GET' && pathname === '/api/metrics/campaigns') {
-      // 광고주 계정(내부 직원 아님)은 INSIGHT 등급(2) 이상이어야 캠페인별 분석을 볼 수 있습니다.
-      const requesterForTier = req.requester;
-      if (requesterForTier?.isAdvertiserAccount && (requesterForTier.tier ?? 0) < 2) {
-        return sendJson(res, 403, { error: `이 기능은 INSIGHT 이상 구독에서 이용할 수 있습니다. (현재: ${PORTAL_TIER_LABEL[requesterForTier.tier ?? 0]})`, requiredTier: 2, currentTier: requesterForTier.tier ?? 0 });
-      }
+      // 예전엔 광고주 계정은 상품명에 "INSIGHT"가 들어간 구독일 때만 캠페인별 성과를 내려줬습니다.
+      // 지금 상품(계약·구독)에는 그런 이름이 없어서 모든 광고주 로그인이 403을 받았고,
+      // 캠페인 관리·대시보드에서 캠페인은 보이는데 소진·매출이 전부 0으로 나왔습니다(2026-12-22).
+      // 성과 보기는 무료라 등급으로 막지 않습니다. 자기 광고주 데이터만 보이는 범위 제한은 parseMetricQuery가 그대로 합니다.
       const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['campaign'] })); const names = advertiserNameMap(db); const source = filterMetricRows(db.campaignMetrics, filters);
       const rows = groupMetrics(source, r => `${r.advertiserId}|${r.channel}|${r.campaignId}`, r => ({ advertiserId:r.advertiserId, advertiserName:names.get(String(r.advertiserId))||String(r.advertiserId), channel:r.channel, campaignId:r.campaignId, campaignName:r.campaignName, impressions:0, clicks:0, spend:0, dbCount:0, purchases:0, revenue:0 })).sort((a,b)=>b.spend-a.spend);
       return sendJson(res, 200, { rows, dailyRows: decorateRows(source, db), meta: metricMeta(db, filters) });

@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-advertiser-campaign-metrics',
+    date: '2026-12-22',
+    time: '09:00',
+    type: '수정',
+    area: '광고 관리',
+    title: '광고주 계정 로그인에서 캠페인 소진·매출이 0으로 보이던 문제',
+    details: [
+      '광고주 계정은 구독 상품명에 "INSIGHT"가 있어야만 캠페인별 성과를 받을 수 있게 막혀 있었는데, 지금 상품에는 그런 이름이 없어 모든 광고주 로그인에서 캠페인은 보이고 숫자는 0으로 나왔습니다.',
+      '이제 광고주 계정도 자기 광고주의 캠페인 성과를 그대로 봅니다(다른 광고주 데이터는 지금처럼 보이지 않습니다).',
+      '캠페인 성과를 못 불러오면 0 대신 이유를 화면에 보여줍니다.',
+    ],
+  },
+  {
     id: '2026-12-22-mobile-role-cards',
     date: '2026-12-22',
     time: '08:50',

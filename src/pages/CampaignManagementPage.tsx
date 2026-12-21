@@ -61,7 +61,9 @@ export function CampaignManagementPage() {
   // 다른 인사이트 화면들과 같은 상단 기간 선택기(오늘/7일/30일 등)를 그대로 씁니다.
   const {range}=useMetricsQuery();
   const [perf,setPerf] = useState<CampaignMetricRow[]>([]);
-  const reloadPerf=()=>apiFetch<{rows:CampaignMetricRow[]}>(`/metrics/campaigns?${metricQuery(range)}`).then(r=>setPerf(r.rows||[])).catch(()=>setPerf([]));
+  // 성과를 못 불러오면 예전엔 조용히 0으로 보였습니다 - 이유를 화면에 보여줍니다.
+  const [perfError,setPerfError] = useState('');
+  const reloadPerf=()=>apiFetch<{rows:CampaignMetricRow[]}>(`/metrics/campaigns?${metricQuery(range)}`).then(r=>{setPerf(r.rows||[]);setPerfError('');}).catch(error=>{setPerf([]);setPerfError(error instanceof Error?error.message:String(error));});
   useEffect(()=>{reloadPerf();},[range.from,range.to]);
   // 상단 전역 광고주 검색과 연결합니다 (화면마다 따로 있던 광고주 선택 드롭다운을 없애고 하나로 통일).
   const { filterValue } = useAdvertiserFilter();
@@ -329,6 +331,7 @@ export function CampaignManagementPage() {
     <MetricsDateBar/>
 
     {campaignError&&<div className="card" style={{color:'#b91c1c',borderColor:'#fecaca'}}>{campaignError}</div>}
+    {perfError&&<div className="card" style={{color:'#b91c1c',borderColor:'#fecaca'}}>캠페인 성과(소진·매출)를 불러오지 못했습니다: {perfError}</div>}
     {(()=>{const shown=loadFailures.filter(f=>matchesAdvertiserFilter(f.label,filterValue));return shown.length>0&&<div className="card" style={{color:'#b45309',borderColor:'#fde68a'}}>
       <b>일부 광고계정의 캠페인을 매체에서 불러오지 못했습니다.</b> 성과(소진 금액)는 저장된 값으로 보이지만, 아래 계정의 캠페인 목록은 빠져 있습니다.
       <ul style={{margin:'6px 0 0',paddingLeft:18}}>{shown.map((f,i)=><li key={i}><b>{f.label}</b>: {f.error}</li>)}</ul>

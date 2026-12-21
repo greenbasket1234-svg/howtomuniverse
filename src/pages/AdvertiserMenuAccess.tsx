@@ -138,9 +138,6 @@ export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved, 
           );
         })}
       </div>
-      {draft.some(key => ADVERTISER_MENU_CATALOG.some(g => g.items.some(i => i.key === key && i.minTier === 2))) && tier < 2 && (
-        <p className="hx-menu-access-note">"INSIGHT 이상" 표시가 있는 메뉴는 열어줘도, 캠페인별 분석 데이터는 서버에서 INSIGHT 이상 구독일 때만 내려줍니다.</p>
-      )}
       <p className="hx-menu-access-note">'(유료)' 메뉴는 광고주 계정에 항상 보여요. 구독에 '자동화 사용'이 꺼져 있으면 잠겨 있고, 누르면 유료 플랜 안내가 떠요. 메뉴 이름과 순서는 관리자 메뉴와 같아요.</p>
       {message && <p className="hx-menu-access-message" role="status">{message}</p>}
     </section>
