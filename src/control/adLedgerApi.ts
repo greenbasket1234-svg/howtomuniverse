@@ -57,6 +57,17 @@ export type LedgerPreviewRow = {
   partnerIsNew: boolean;
 };
 export type LedgerImportResult = { saved: number; duplicates: number; invalid: number; unreadLines: number };
+export type LedgerCleanupSummary = {
+  total: number;
+  updated: number;
+  merged: number;
+  editedSkipped: number;
+  newPartners: string[];
+  samples: Array<{ label: string; changes: Array<{ field: string; before: string; after: string }> }>;
+  mergedSamples: string[];
+  applied?: boolean;
+  partnersRemoved?: number;
+};
 export type LedgerHistoryItem = { id: string; createdAt: string | null; action: string; title: string; detail: string; actor: string };
 
 const json = (body: unknown) => ({ body: JSON.stringify(body) });
@@ -71,6 +82,7 @@ export const adLedgerApi = {
   savePartner: (input: { name: string; kind: LedgerPartnerKind; note?: string }, id?: string) =>
     apiFetch<{ partners: LedgerPartner[] }>(id ? `/ad-ledger/partners/${encodeURIComponent(id)}` : '/ad-ledger/partners', { method: id ? 'PATCH' : 'POST', ...json(input) }),
   removePartner: (id: string) => apiFetch<{ partners: LedgerPartner[] }>(`/ad-ledger/partners/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  cleanup: (apply: boolean) => apiFetch<LedgerCleanupSummary>('/ad-ledger/cleanup', { method: 'POST', ...json({ apply }) }),
   history: (before?: string) => apiFetch<{ items: LedgerHistoryItem[]; nextBefore: string | null }>(`/ad-ledger/history${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   /** 지금 화면에 보이는 줄만 엑셀로 내려받습니다. */
   async exportXlsx(ids: string[]) {

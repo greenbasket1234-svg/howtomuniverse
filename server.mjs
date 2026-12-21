@@ -32,7 +32,7 @@ import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, va
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
-import { canViewLedger, canEditLedger, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
+import { canViewLedger, canEditLedger, planLedgerCleanup, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
@@ -7827,6 +7827,66 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const skippedDup = checked.length - saved - checked.filter(r => r.invalid).length;
         await addLog({ action: 'ad_ledger_imported', count: saved, skipped: skippedDup, ...actor });
         return sendJson(res, 200, { saved, duplicates: skippedDup, invalid: checked.filter(r => r.invalid).length, unreadLines: skipped.length });
+      }
+
+      // 장부 정리: 가져온 줄을 지금 읽는 방식으로 다시 읽고, 매체 이름을 맞추고, 같은 계정 줄을 합칩니다. apply가 아니면 미리보기만.
+      if (req.method === 'POST' && pathname === '/api/ad-ledger/cleanup') {
+        const body = await readJson(req);
+        const all = await pgPool.query(`${ENTRY_SELECT} WHERE e.tenant_id = $1`, [tenantId]);
+        const rows = all.rows.map(r => ({ ...entryFromRow(r), sourceText: r.source_text || '' }));
+        const plan = planLedgerCleanup(rows);
+        const partnerRows = await pgPool.query('SELECT id, lower(name) AS n FROM ad_ledger_partners WHERE tenant_id = $1', [tenantId]);
+        const partnerIds = new Map(partnerRows.rows.map(p => [p.n, String(p.id)]));
+        const summary = {
+          total: rows.length,
+          updated: plan.updates.length,
+          merged: plan.deletes.length,
+          editedSkipped: plan.editedSkipped,
+          newPartners: plan.partnerNames.filter(n => !partnerIds.has(n.toLowerCase())),
+          samples: plan.updates.slice(0, 40).map(u => ({
+            label: [u.before.media, u.before.advertiserName, u.before.accountNo].filter(Boolean).join(' · '),
+            changes: u.changes.map(f => ({ field: f, before: String(u.before[f] ?? ''), after: String(u.after[f] ?? '') })),
+          })),
+          mergedSamples: plan.deletes.slice(0, 20).map(d => d.label),
+        };
+        if (!body.apply) return sendJson(res, 200, summary);
+        const client = await pgPool.connect();
+        let partnersRemoved = 0;
+        try {
+          await client.query('BEGIN');
+          for (const name of plan.partnerNames) {
+            if (partnerIds.has(name.toLowerCase())) continue;
+            const p = await client.query(
+              `INSERT INTO ad_ledger_partners (tenant_id, name, kind) VALUES ($1, $2, 'unknown')
+               ON CONFLICT (tenant_id, lower(name)) DO UPDATE SET name = ad_ledger_partners.name RETURNING id`, [tenantId, name]);
+            partnerIds.set(name.toLowerCase(), String(p.rows[0].id));
+          }
+          // 합칠 줄을 먼저 지워야 남길 줄을 고칠 때 같은 매체·계정 아이디가 겹치지 않아요.
+          if (plan.deletes.length) await client.query('DELETE FROM ad_ledger_entries WHERE tenant_id = $1 AND id = ANY($2::uuid[])', [tenantId, plan.deletes.map(d => d.id)]);
+          for (const u of plan.updates) {
+            const a = u.after;
+            await client.query(
+              `UPDATE ad_ledger_entries SET media=$3, advertiser_name=$4, login_id=$5, account_no=$6, tax_mode=$7, tax_invoice=$8, partner_id=$9,
+                 commission_mode=$10, commission_recipient=$11, memo=$12, advertiser_id=$13, registered_on=$14, registered_by=$15
+               WHERE id=$1 AND tenant_id=$2`,
+              [u.id, tenantId, a.media, a.advertiserName, a.loginId || null, a.accountNo || null, a.taxMode, a.taxMode === 'yes',
+                a.partnerName ? partnerIds.get(a.partnerName.toLowerCase()) : null, a.commissionMode, a.commissionMode === 'none' ? null : (a.commissionRecipient || null),
+                a.memo || null, a.advertiserId || null, a.registeredOn || null, a.registeredBy || null]);
+          }
+          // 게시판에서 가져올 때 생긴 미분류 영업 경로 중 이제 아무 줄도 쓰지 않는 것은 지웁니다.
+          const removed = await client.query(
+            `DELETE FROM ad_ledger_partners p WHERE p.tenant_id = $1 AND p.kind = 'unknown' AND p.note IS NULL
+               AND NOT EXISTS (SELECT 1 FROM ad_ledger_entries e WHERE e.partner_id = p.id) RETURNING id`, [tenantId]);
+          partnersRemoved = removed.rowCount;
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw error;
+        } finally {
+          client.release();
+        }
+        await addLog({ action: 'ad_ledger_cleaned', updated: plan.updates.length, merged: plan.deletes.length, partnersRemoved, ...actor });
+        return sendJson(res, 200, { ...summary, applied: true, partnersRemoved });
       }
 
       if (req.method === 'POST' && pathname === '/api/ad-ledger') {

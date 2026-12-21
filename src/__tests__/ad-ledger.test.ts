@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   parseBoardTitle, parseBoardPaste, parseCommission, normalizeMedia, normalizeEntryInput, normalizePartnerInput,
-  canViewLedger, canEditLedger, changedFields, entryFromRow, ledgerExportTable, describeLedgerHistory,
+  canViewLedger, canEditLedger, changedFields, planLedgerCleanup, entryFromRow, ledgerExportTable, describeLedgerHistory,
 } from '../../lib/adLedger.mjs';
 import { describeAdvertiserActivity, ADVERTISER_ACTIVITY_ACTIONS } from '../../lib/advertiserActivity.mjs';
 import { filterLedgerEntries, groupLedgerEntries, emptyLedgerFilters, type LedgerEntry } from '../control/adLedgerApi';
@@ -113,6 +113,43 @@ describe('칸 값 정리', () => {
     expect(normalizePartnerInput({ name: '아토모스', kind: 'agency' }).value).toMatchObject({ name: '아토모스', kind: 'agency' });
     expect(normalizePartnerInput({ name: 'x', kind: 'hack' }).value?.kind).toBe('unknown');
     expect(normalizePartnerInput({ name: ' ' }).error).toBeTruthy();
+  });
+});
+
+describe('매체 이름과 장부 정리', () => {
+  it('여러 매체·% 정리', () => {
+    expect(normalizeMedia('페이스북,구글')).toBe('Meta, 구글');
+    expect(normalizeMedia('카카오브랜드검색')).toBe('카카오 브랜드검색');
+    expect(normalizeMedia('ADN아크로스')).toBe('ADN 아크로스');
+  });
+  const base = {
+    loginId: '', taxMode: 'yes', partnerId: '', partnerName: '이선훈', partnerKind: 'unknown', commissionMode: 'none', commissionRecipient: '',
+    status: 'active', memo: '', registeredBy: '', registeredOn: '', advertiserId: '', advertiserLinkedName: '',
+  };
+  it('가져온 줄을 다시 읽고 같은 계정을 합침', () => {
+    const t0 = '2026-12-21T01:00:00Z';
+    const rows = [
+      // 예전 방식으로 들어간 줄(매체에 % 그대로, 등록일 없음)
+      { ...base, id: 'old', media: '페이스북, 구글10%', advertiserName: '땡큐파머스', accountNo: '406545493512006', source: 'import', sourceText: '페이스북, 구글10% / 땡큐파머스 / 406545493512006 / yes / 이선훈 / X', createdAt: t0, updatedAt: t0 },
+      { ...base, id: 'new', media: '페이스북,구글', advertiserName: '땡큐파머스', accountNo: '406545493512006', memo: '매체 칸: 페이스북,구글10%', registeredOn: '2026-12-07', registeredBy: '이선훈', source: 'import', sourceText: '페이스북,구글10% / 땡큐파머스 / 406545493512006 / yes / 이선훈 / X', createdAt: t0, updatedAt: t0 },
+      // 예전 방식에서 위임이 영업 경로로 잘못 들어간 줄
+      { ...base, id: 'deleg', media: 'GFA', advertiserName: 'jnreturnfarm_seoul', accountNo: '386345', partnerName: '위임', taxMode: 'no', commissionMode: 'fee', commissionRecipient: '아토모스 / X', source: 'import', sourceText: 'GFA / jnreturnfarm_seoul / 386345 / 위임 / 아토모스 / X', createdAt: t0, updatedAt: t0 },
+      // 가져온 뒤 직접 고친 줄은 다시 읽지 않음
+      { ...base, id: 'edited', media: '네이버', advertiserName: '직접 고침', accountNo: '1', partnerName: '바꾼 경로', source: 'import', sourceText: '네이버 / 원래 / 1 / yes / 원래경로 / X', createdAt: t0, updatedAt: '2026-12-21T02:00:00Z' },
+      // 직접 넣은 줄은 매체만 맞춤
+      { ...base, id: 'manual', media: '페이스북 15%', advertiserName: 'B사', accountNo: '9', source: 'manual', sourceText: '', createdAt: t0, updatedAt: t0 },
+    ];
+    const plan = planLedgerCleanup(rows);
+    expect(plan.deletes.map(d => d.id)).toEqual(['old']);
+    expect(plan.deletes[0].keepId).toBe('new');
+    const byId = Object.fromEntries(plan.updates.map(u => [u.id, u]));
+    expect(byId.new.after).toMatchObject({ media: 'Meta, 구글', registeredOn: '2026-12-07' });
+    expect(byId.deleg.after).toMatchObject({ taxMode: 'delegated', partnerName: '아토모스', commissionMode: 'none', commissionRecipient: '' });
+    expect(byId.edited).toBeUndefined();
+    expect(plan.editedSkipped).toBe(1);
+    expect(byId.manual.after).toMatchObject({ media: 'Meta', memo: '매체 칸: 페이스북 15%' });
+    expect(plan.partnerNames).toContain('아토모스');
+    expect(planLedgerCleanup(rows.map(r => ({ ...r, ...(plan.updates.find(u => u.id === r.id)?.after ?? {}) })).filter(r => r.id !== 'old')).updates.filter(u => u.id !== 'manual')).toEqual([]);
   });
 });
 

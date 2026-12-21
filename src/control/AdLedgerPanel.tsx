@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { ClipboardPaste, FileArchive, FileSpreadsheet, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ClipboardPaste, FileArchive, FileSpreadsheet, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { ModalPortal } from '../components/ModalPortal';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import {
   adLedgerApi, COMMISSION_LABEL, emptyLedgerFilters, emptyLedgerInput, filterLedgerEntries, groupLedgerEntries, PARTNER_KIND_LABEL, readBoardBackupZip, STATUS_LABEL, TAX_LABEL,
-  type LedgerData, type LedgerEntry, type LedgerEntryInput, type LedgerFilters, type LedgerHistoryItem, type LedgerPartner,
+  type LedgerCleanupSummary, type LedgerData, type LedgerEntry, type LedgerEntryInput, type LedgerFilters, type LedgerHistoryItem, type LedgerPartner,
   type LedgerPartnerKind, type LedgerPreviewRow, type LedgerTaxMode,
 } from './adLedgerApi';
 
@@ -37,6 +37,7 @@ export function AdLedgerPanel() {
   const [grouped, setGrouped] = useState(true);
   const [editing, setEditing] = useState<{ id: string; input: LedgerEntryInput } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [exporting, setExporting] = useState(false);
 
@@ -107,6 +108,7 @@ export function AdLedgerPanel() {
       actions={<>
         <button type="button" className="btn secondary" disabled={exporting || !shown.length} onClick={() => void exportShown()}><FileSpreadsheet size={15}/> {exporting ? '만드는 중…' : `엑셀 (${shown.length}건)`}</button>
         {canEdit && <button type="button" className="btn secondary" onClick={() => setImportOpen(true)}><ClipboardPaste size={15}/> 게시판에서 가져오기</button>}
+        {canEdit && items.length > 0 && <button type="button" className="btn secondary" onClick={() => setCleanupOpen(true)}><Sparkles size={15}/> 장부 정리</button>}
         {canEdit && <button type="button" className="btn primary" onClick={() => setEditing({ id: '', input: emptyLedgerInput() })}><Plus size={15}/> 계정 추가</button>}
       </>}>
       <div className="ad-ledger-filters">
@@ -129,7 +131,7 @@ export function AdLedgerPanel() {
           <tbody>
             {grouped
               ? groups.map(g => [
-                g.entries.length > 1 && <tr key={`${g.key}-head`} className="ad-ledger-group"><td colSpan={colCount}><b>{g.title}</b>{g.accountNo && <span> · {g.accountNo}</span>}<span className="ctrl-muted"> · 매체 {g.entries.length}개 ({g.entries.map(e => e.media).join(', ')})</span></td></tr>,
+                g.entries.length > 1 && <tr key={`${g.key}-head`} className="ad-ledger-group"><td colSpan={colCount}><b>{g.title}</b>{g.accountNo && <span> · {g.accountNo}</span>}<span className="ctrl-muted"> · {g.entries.length}줄 ({[...new Set(g.entries.map(e => e.media))].join(' / ')})</span></td></tr>,
                 ...g.entries.map(e => row(e, g.entries.length > 1)),
               ])
               : shown.map(e => row(e, false))}
@@ -160,6 +162,7 @@ export function AdLedgerPanel() {
         setNotice(editing.id ? '장부를 고쳤어요.' : '장부에 추가했어요.');
         await load();
       }}/>}
+    {cleanupOpen && <CleanupModal onClose={() => setCleanupOpen(false)} onDone={async message => { setCleanupOpen(false); setNotice(message); await load(); }}/>}
     {importOpen && <ImportModal onClose={() => setImportOpen(false)} onDone={async message => { setImportOpen(false); setNotice(message); await load(); }}/>}
   </div>;
 }
@@ -302,6 +305,57 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (messag
         {!preview
           ? <button type="button" className="btn primary" disabled={busy || !text.trim()} onClick={() => void runPreview()}>{busy ? '읽는 중…' : '미리보기'}</button>
           : <button type="button" className="btn primary" disabled={busy || !ready.length} onClick={() => void runImport()}>{busy ? '넣는 중…' : `${ready.length}건 장부에 넣기`}</button>}
+      </div>
+    </div>
+  </ModalPortal>;
+}
+
+const CLEANUP_FIELD_LABEL: Record<string, string> = {
+  media: '매체', advertiserName: '광고주', loginId: '로그인 ID', accountNo: '계정 아이디', taxMode: '세금계산서', partnerName: '영업 경로',
+  commissionMode: '수수료', commissionRecipient: '받는 사람', memo: '메모', advertiserId: '유니버스 연결', registeredOn: '등록일', registeredBy: '등록한 사람',
+};
+function cleanupValue(field: string, v: string) {
+  if (!v) return '(비어 있음)';
+  if (field === 'taxMode') return TAX_LABEL[v as LedgerTaxMode] || v;
+  if (field === 'commissionMode') return COMMISSION_LABEL[v as keyof typeof COMMISSION_LABEL] || v;
+  return v;
+}
+
+/** 장부 정리: 미리보기로 바뀔 줄과 합칠 줄을 보여주고, 누르면 적용합니다. */
+function CleanupModal({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => Promise<void> }) {
+  const [plan, setPlan] = useState<LedgerCleanupSummary | null>(null);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    adLedgerApi.cleanup(false).then(setPlan).catch(err => setError(errorText(err, '정리할 내용을 불러오지 못했어요.'))).finally(() => setBusy(false));
+  }, []);
+  const apply = async () => {
+    setBusy(true); setError('');
+    try {
+      const r = await adLedgerApi.cleanup(true);
+      await onDone(`장부를 정리했어요. ${r.updated}줄을 고치고 같은 계정 ${r.merged}줄을 합쳤어요.${r.partnersRemoved ? ` 쓰이지 않는 영업 경로 ${r.partnersRemoved}개도 지웠어요.` : ''}`);
+    } catch (err) { setError(errorText(err, '정리하지 못했어요.')); setBusy(false); }
+  };
+  const nothing = plan && !plan.updated && !plan.merged;
+  return <ModalPortal onClose={onClose} wide>
+    <div data-no-action-modal>
+      <div className="modal-head"><div><h3>장부 정리</h3><p>게시판에서 가져온 줄을 지금 방식으로 다시 읽고, 매체 이름을 맞추고, 같은 매체·계정 아이디 줄을 하나로 합쳐요. 가져온 뒤 직접 고친 줄은 그대로 둬요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
+      {error && <div className="ctrl-form-error">{error}</div>}
+      {busy && !plan && <ControlEmpty>정리할 내용을 살펴보는 중...</ControlEmpty>}
+      {plan && <>
+        <p className="ctrl-muted">전체 {plan.total}줄 중 고칠 줄 {plan.updated}줄 · 합칠 줄 {plan.merged}줄{plan.editedSkipped ? ` · 직접 고친 줄 ${plan.editedSkipped}줄은 그대로` : ''}{plan.newPartners.length ? ` · 새 영업 경로 ${plan.newPartners.length}개(미분류)` : ''}</p>
+        {nothing && <ControlEmpty>정리할 것이 없어요.</ControlEmpty>}
+        {plan.samples.length > 0 && <div className="ad-ledger-preview ad-ledger-cleanup-list">
+          {plan.samples.map((s, i) => <div key={i} className="ad-ledger-cleanup-row"><b>{s.label}</b>
+            {s.changes.map(c => <span key={c.field}>{CLEANUP_FIELD_LABEL[c.field] || c.field}: {cleanupValue(c.field, c.before)} → <b>{cleanupValue(c.field, c.after)}</b></span>)}
+          </div>)}
+          {plan.updated > plan.samples.length && <p className="ctrl-muted">화면에는 {plan.samples.length}줄만 보여요. 나머지 {plan.updated - plan.samples.length}줄도 함께 고쳐요.</p>}
+        </div>}
+        {plan.mergedSamples.length > 0 && <details className="ctrl-muted"><summary>합칠 줄 보기 ({plan.merged}줄)</summary>{plan.mergedSamples.map((m, i) => <div key={i}>{m}</div>)}</details>}
+      </>}
+      <div className="modal-actions">
+        <button type="button" className="btn secondary" onClick={onClose}>취소</button>
+        <button type="button" className="btn primary" disabled={busy || !plan || Boolean(nothing)} onClick={() => void apply()}>{busy && plan ? '정리하는 중…' : '정리하기'}</button>
       </div>
     </div>
   </ModalPortal>;
