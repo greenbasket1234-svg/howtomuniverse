@@ -1346,6 +1346,8 @@ CREATE TABLE IF NOT EXISTS settlement_items (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_settlement_items_month ON settlement_items (month_id);
+-- 2026-12-21 애드이피션시 정산: 파일에 적힌 하우투엠 수수료 금액(구글은 KIP 인정금액 기준이라 광고비 × 율과 다름)
+ALTER TABLE settlement_items ADD COLUMN IF NOT EXISTS house_fee NUMERIC(16,2);
 CREATE TABLE IF NOT EXISTS settlement_tax_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

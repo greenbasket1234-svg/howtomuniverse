@@ -45,7 +45,7 @@ export function SettlementPage() {
   };
 
   return <div className="ctrl-page ad-ledger settlement" data-no-action-modal>
-    <PageHeader title="정산" description="상위 대행사(프로텔컴)에서 받은 월 정산 파일을 올리면 광고계정 장부의 영업 경로·담당·수수료율로 매출보고, 수수료정산, 영업수당, 세금계산서 발행 목록을 만들어요."/>
+    <PageHeader title="정산" description="상위 대행사(프로텔컴·애드이피션시)에서 받은 월 정산 파일을 올리면 광고계정 장부의 영업 경로·담당·수수료율로 매출보고, 수수료정산, 영업수당, 세금계산서 발행 목록을 만들어요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     <div className="settle-months">
       {(months ?? []).map(mo => <button type="button" key={mo.month} className={`ctrl-chip${mo.month === selected ? ' active' : ''}`} onClick={() => setParams({ month: mo.month })}>
@@ -97,6 +97,18 @@ function MonthView({ month, onChanged }: { month: string; onChanged: () => Promi
     setBusy('');
     if (done.length) { setNotice(`올렸어요: ${done.join(', ')}`); await onChanged(); }
   };
+  const uploadAdEfficiency = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(`${file.name} 읽는 중…`); setError(''); setNotice('');
+    try {
+      const sheets = await readWorkbookSheets(file);
+      const v = await settlementApi.uploadAdEfficiency(month, sheets, file.name);
+      setData(v);
+      setNotice(`애드이피션시 파일을 올렸어요: 계정 ${v.uploaded?.count ?? 0}개`);
+      await onChanged();
+    } catch (err) { setError(`${file.name}: ${errorText(err, '올리지 못했어요.')}`); }
+    finally { setBusy(''); }
+  };
 
   if (!data) return error ? <div className="ctrl-form-error">{error}</div> : <ControlEmpty>불러오는 중...</ControlEmpty>;
   const { computed: c, month: m } = data;
@@ -127,7 +139,7 @@ function MonthView({ month, onChanged }: { month: string; onChanged: () => Promi
       </div>
     </ControlPanel>
 
-    {view === 'source' && <SourceView data={data} entries={entries} edit={edit} busy={busy} onUpload={upload} run={run}/>}
+    {view === 'source' && <SourceView data={data} entries={entries} edit={edit} busy={busy} onUpload={upload} onUploadAdEfficiency={uploadAdEfficiency} run={run}/>}
     {view === 'report' && <ReportView data={data}/>}
     {view === 'payouts' && <PayoutView data={data}/>}
     {view === 'allowance' && <AllowanceView data={data} edit={edit} run={run}/>}
@@ -137,11 +149,13 @@ function MonthView({ month, onChanged }: { month: string; onChanged: () => Promi
 
 type Run = (label: string, fn: () => Promise<SettlementView>, message?: string) => Promise<SettlementView | null>;
 
-function SourceView({ data, entries, edit, busy, onUpload, run }: { data: SettlementView; entries: LedgerEntry[]; edit: boolean; busy: string; onUpload: (f: FileList | null) => Promise<void>; run: Run }) {
+function SourceView({ data, entries, edit, busy, onUpload, onUploadAdEfficiency, run }: { data: SettlementView; entries: LedgerEntry[]; edit: boolean; busy: string; onUpload: (f: FileList | null) => Promise<void>; onUploadAdEfficiency: (f: File | undefined) => Promise<void>; run: Run }) {
   const { month: m, computed: c } = data;
   const [linking, setLinking] = useState<string>('');
   const [form, setForm] = useState<ManualItemInput>({ media: '구글', advertiserName: '', accountNo: '', amount: '', houseRate: '', memo: '' });
   const manual = c.rows.filter(r => r.source === 'manual');
+  const adeff = c.rows.filter(r => r.source === 'adefficiency');
+  const adeffFile = m.files.adeff;
   const add = async (ev: FormEvent) => {
     ev.preventDefault();
     const v = await run('add', () => settlementApi.addItem(m.month, form), '직접 입력 줄을 넣었어요.');
@@ -160,11 +174,23 @@ function SourceView({ data, entries, edit, busy, onUpload, run }: { data: Settle
       {Object.keys(m.houseRates).length > 0 && <p className="ctrl-muted">하우투엠 수수료율(프로텔컴 수수료정산): {Object.entries(m.houseRates).map(([k, v]) => `${k} ${v}%`).join(' · ')}</p>}
     </ControlPanel>
 
+    <ControlPanel title="애드이피션시 파일" description="애드이피션시에서 받은 통합 정산내역서(구글·크리테오)를 올려 주세요. 계정상세 시트의 계정별 광고비와 수수료를 그대로 가져와요. 구글은 KIP 인정금액 기준 수수료라 파일에 적힌 수수료 금액을 하우투엠 수수료로 써요. 다시 올리면 애드이피션시 줄만 새로 바뀌어요.">
+      <div className="settle-files">
+        <div className={`settle-file${adeffFile ? ' done' : ''}`}><b>통합 정산내역서(계정상세)</b><span>{adeffFile ? `${adeffFile.name || '파일'} · 계정 ${adeffFile.count}개 · ${adeffFile.by}` : '아직 안 올림'}</span></div>
+      </div>
+      {edit && <div className="ad-ledger-zip"><label className="btn primary"><Upload size={15}/> 애드이피션시 파일 올리기<input type="file" hidden accept=".xlsx,.xls" disabled={Boolean(busy)} onChange={e => { void onUploadAdEfficiency(e.target.files?.[0]); e.target.value = ''; }}/></label></div>}
+      {adeff.length > 0 && <div className="ctrl-table-wrap" data-no-universal-filter>
+        <table className="ctrl-table wide ad-ledger-table settle-num"><thead><tr><th>매체</th><th>광고주</th><th>계정</th><th>광고비</th><th>하우투엠 수수료</th><th>담당</th><th>메모</th></tr></thead>
+          <tbody>{adeff.map(r => <tr key={r.id}><td>{r.media}</td><td>{r.advertiserName}</td><td>{r.accountNo}</td><td>{num(r.amount)}</td><td>{num(r.net)}</td><td>{r.owner || '-'}</td><td>{r.memo}</td></tr>)}
+            <tr className="settle-sum"><td>합계</td><td/><td/><td>{num(adeff.reduce((s, r) => s + r.amount, 0))}</td><td>{num(adeff.reduce((s, r) => s + r.net, 0))}</td><td/><td/></tr></tbody></table>
+      </div>}
+    </ControlPanel>
+
     <ControlPanel title={`장부와 못 맞춘 계정 ${c.unmatched.length}개`} description="계정 아이디가 장부에 없어서 영업 경로·담당을 모르는 줄이에요. 장부에 계정을 넣거나, 여기서 장부 계정에 바로 이어 주세요. 이 줄은 하우투엠 매출로만 잡혀요.">
       {!c.unmatched.length ? <ControlEmpty>모든 계정을 장부와 맞췄어요.</ControlEmpty> : <div className="ctrl-table-wrap" data-no-universal-filter>
-        <table className="ctrl-table wide ad-ledger-table"><thead><tr><th>상품</th><th>광고주</th><th>계정</th><th>광고금액</th><th>장부 계정에 잇기</th></tr></thead>
+        <table className="ctrl-table wide ad-ledger-table"><thead><tr><th>출처</th><th>상품</th><th>광고주</th><th>계정</th><th>광고금액</th><th>장부 계정에 잇기</th></tr></thead>
           <tbody>{c.unmatched.map(r => <tr key={r.id}>
-            <td>{r.product}</td><td>{r.advertiserName}</td><td>{r.accountNo}</td><td>{won(r.amount)}</td>
+            <td>{r.source === 'adefficiency' ? '애드이피션시' : '프로텔컴'}</td><td>{r.product}</td><td>{r.advertiserName}</td><td>{r.accountNo}</td><td>{won(r.amount)}</td>
             <td>{edit && (linking === r.id
               ? <div className="settle-link"><EntryPicker entries={entries} value="" onChange={e => { if (e) void run('link', () => settlementApi.linkItem(m.month, r.id, e.id), `${r.advertiserName}을(를) ${e.advertiserName}에 이었어요.`).then(() => setLinking('')); }}/><button type="button" className="btn secondary mini" onClick={() => setLinking('')}>닫기</button></div>
               : <button type="button" className="btn secondary mini" onClick={() => setLinking(r.id)}>계정 고르기</button>)}</td>
@@ -172,7 +198,7 @@ function SourceView({ data, entries, edit, busy, onUpload, run }: { data: Settle
       </div>}
     </ControlPanel>
 
-    <ControlPanel title="직접 입력(프로텔컴 파일에 없는 매체)" description="구글, 크리테오, 메타, 모비온, 당근, 틱톡처럼 다른 곳에서 정산받는 매체는 계정별로 넣어 주세요. 계정 아이디가 장부와 같으면 영업 경로·담당이 자동으로 붙어요.">
+    <ControlPanel title="직접 입력(파일에 없는 매체)" description="메타, 모비온, 당근, 틱톡처럼 프로텔컴·애드이피션시 파일에 없는 매체는 계정별로 넣어 주세요. 계정 아이디가 장부와 같으면 영업 경로·담당이 자동으로 붙어요.">
       {manual.length > 0 && <div className="ctrl-table-wrap" data-no-universal-filter>
         <table className="ctrl-table wide ad-ledger-table"><thead><tr><th>매체</th><th>광고주</th><th>계정</th><th>광고금액</th><th>하우투엠 율</th><th>담당</th><th>메모</th>{edit && <th/>}</tr></thead>
           <tbody>{manual.map(r => <tr key={r.id}><td>{r.media}</td><td>{r.advertiserName}</td><td>{r.accountNo}</td><td>{won(r.amount)}</td><td>{r.houseRate}%</td><td>{r.owner || '-'}</td><td>{r.memo}</td>

@@ -3,7 +3,7 @@ import { API_BASE } from '../config/runtime';
 
 /** 업무 > 정산 */
 export type SettlementMonthSummary = { month: string; status: 'open' | 'closed'; files: Record<string, { name: string; at: string; by: string; count: number }>; closedAt: string | null; items: number; amount: number };
-export type SettlementItem = { id: string; source: 'protelcom' | 'manual'; media: string; product: string; advertiserName: string; accountNo: string; amount: number; vat: number; houseRate: number | null; entryId: string; memo: string };
+export type SettlementItem = { id: string; source: 'protelcom' | 'adefficiency' | 'manual'; media: string; product: string; advertiserName: string; accountNo: string; amount: number; vat: number; houseRate: number | null; houseFee?: number | null; entryId: string; memo: string };
 export type SettlementTaxStatus = 'pending' | 'pre_issued' | 'issued' | 'skip';
 export const TAX_STATUS_LABEL: Record<SettlementTaxStatus, string> = { pending: '발행 전', pre_issued: '선발급', issued: '발행함', skip: '발행 안 함' };
 export type SettlementTaxItem = { id: string; media: string; product: string; accountNo: string; accountName: string; supply: number; vat: number; total: number; status: SettlementTaxStatus; memo: string };
@@ -15,7 +15,7 @@ export type SettlementMonth = {
 export type ComputedRow = {
   id: string; source: string; media: string; product: string; mediaKey: string; advertiserName: string; accountNo: string; amount: number; vat: number;
   entryId: string; entryLabel: string; owner: string; team: string; isFee: boolean; houseRate: number; net: number; partnerRate: number | null; partnerPay: number;
-  payee: { name: string; mode: 'personal' | 'business'; rate: number | null; pay: number } | null; salesPerson: string; salesType: '' | 'general' | 'fee'; salesExcluded: boolean; memo: string;
+  payee: { name: string; mode: 'personal' | 'business'; rate: number | null; pay: number } | null; salesPerson: string; salesType: '' | 'general' | 'fee'; salesExcluded: boolean; memo: string; hasFee?: boolean;
 };
 export type Payout = {
   name: string; mode: 'business' | 'personal'; kindLabel: string; lines: Array<{ label: string; rate: number | null; base: number; pay: number }>;
@@ -46,6 +46,8 @@ export const settlementApi = {
   open: (month: string) => apiFetch<SettlementView>('/settlement/months', { method: 'POST', ...json({ month }) }),
   get: (month: string) => apiFetch<SettlementView>(m(month)),
   upload: (month: string, rows: string[][], fileName: string) => apiFetch<SettlementView>(`${m(month)}/upload`, { method: 'POST', ...json({ rows, fileName }) }),
+  uploadAdEfficiency: (month: string, sheets: Array<{ name: string; rows: string[][] }>, fileName: string) =>
+    apiFetch<SettlementView>(`${m(month)}/upload-adefficiency`, { method: 'POST', ...json({ sheets, fileName }) }),
   addItem: (month: string, input: ManualItemInput) => apiFetch<SettlementView>(`${m(month)}/items`, { method: 'POST', ...json(input) }),
   removeItem: (month: string, id: string) => apiFetch<SettlementView>(`${m(month)}/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   linkItem: (month: string, id: string, entryId: string) => apiFetch<SettlementView>(`${m(month)}/items/${encodeURIComponent(id)}`, { method: 'PATCH', ...json({ entryId }) }),

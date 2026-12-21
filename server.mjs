@@ -34,7 +34,7 @@ import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSess
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
-import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
+import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
@@ -8486,7 +8486,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           result: row.result || null, closedBy: row.closed_by || '', closedAt: row.closed_at,
           items: items.rows.map(i => ({
             id: String(i.id), source: i.source, media: i.media, product: i.product, advertiserName: i.advertiser_name, accountNo: i.account_no,
-            amount: Number(i.amount), vat: Number(i.vat), houseRate: i.house_rate === null ? null : Number(i.house_rate), entryId: i.entry_id ? String(i.entry_id) : '', memo: i.memo || '',
+            amount: Number(i.amount), vat: Number(i.vat), houseRate: i.house_rate === null ? null : Number(i.house_rate),
+            houseFee: i.house_fee === null || i.house_fee === undefined ? null : Number(i.house_fee), entryId: i.entry_id ? String(i.entry_id) : '', memo: i.memo || '',
           })),
           taxItems: tax.rows.map(t => ({
             id: String(t.id), media: t.media, product: t.product, accountNo: t.account_no, accountName: t.account_name, supply: Number(t.supply), vat: Number(t.vat),
@@ -8620,11 +8621,43 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         await addLog({ action: 'settlement_closed', month, ...actor });
         return sendJson(res, 200, await view(month));
       }
+      // 애드이피션시 통합 정산내역서(구글·크리테오): 엑셀의 시트들을 받아 "계정상세"를 읽고, 이 달의 애드이피션시 줄을 새로 바꿈
+      if (sub === 'upload-adefficiency' && req.method === 'POST') {
+        const body = await readJson(req);
+        const sheets = (Array.isArray(body?.sheets) ? body.sheets : []).slice(0, 20)
+          .map(sh => ({ name: String(sh?.name || '').slice(0, 60), rows: (Array.isArray(sh?.rows) ? sh.rows : []).slice(0, 5000).map(r => (Array.isArray(r) ? r.slice(0, 40).map(c => String(c ?? '').slice(0, 300)) : [])) }));
+        const parsed = parseAdEfficiencyWorkbook(sheets);
+        if (!parsed.kind) return sendJson(res, 400, { error: '애드이피션시 정산내역서의 "계정상세" 시트(매체·ID·광고주명·광고비·수수료 머리줄)를 찾지 못했어요.' });
+        if (parsed.month && parsed.month !== month) return sendJson(res, 400, { error: `파일은 ${parsed.month.replace('-', '년 ')}월분이에요. ${month.replace('-', '년 ')}월 정산에 올리려면 맞는 달의 파일을 골라 주세요.` });
+        const client = await pgPool.connect();
+        let count = 0;
+        try {
+          await client.query('BEGIN');
+          await client.query(`DELETE FROM settlement_items WHERE month_id = $1 AND source = 'adefficiency'`, [m.id]);
+          for (const it of parsed.items) {
+            await client.query(
+              `INSERT INTO settlement_items (tenant_id, month_id, source, media, product, advertiser_name, account_no, amount, vat, house_rate, house_fee, memo, created_by)
+               VALUES ($1,$2,'adefficiency',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+              [tenantId, m.id, it.media, it.product, it.advertiserName, it.accountNo, it.amount, it.vat, it.houseRate, it.houseFee, it.memo || null, actor.actorName]);
+            count += 1;
+          }
+          const files = { ...m.files, adeff: { name: String(body.fileName || '').slice(0, 120), at: new Date().toISOString(), by: actor.actorName, count } };
+          await client.query('UPDATE settlement_months SET files=$2, updated_at=now() WHERE id=$1', [m.id, JSON.stringify(files)]);
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw error;
+        } finally {
+          client.release();
+        }
+        await addLog({ action: 'settlement_uploaded', month, fileLabel: '애드이피션시', count, ...actor });
+        return sendJson(res, 200, { ...(await view(month)), uploaded: { kind: 'adeff', label: '애드이피션시', count } });
+      }
       if (sub === 'upload' && req.method === 'POST') {
         const body = await readJson(req);
         const rows = Array.isArray(body.rows) ? body.rows.slice(0, 20000).map(r => (Array.isArray(r) ? r.slice(0, 60).map(c => String(c ?? '').slice(0, 300)) : [])) : [];
         const parsed = parseProtelcomTable(rows);
-        if (!parsed.kind) return sendJson(res, 400, { error: '프로텔컴 정산·수수료정산·세금계산서 위임 파일 중 어느 것인지 알아보지 못했어요. 머리줄(매체·상품·광고주·계정·광고금액 등)이 있는 파일인지 확인해 주세요.' });
+        if (!parsed.kind) return sendJson(res, 400, { error: '프로텔컴 정산·수수료정산·세금계산서 위임 파일 중 어느 것인지 알아보지 못했어요. 머리줄(매체·상품·광고주·계정·광고금액 등)이 있는 파일인지 확인해 주세요. 애드이피션시 정산내역서는 아래 "애드이피션시 파일" 칸에 올려 주세요.' });
         if (parsed.month && parsed.month !== month) return sendJson(res, 400, { error: `파일은 ${parsed.month.replace('-', '년 ')}월분이에요. ${month.replace('-', '년 ')}월 정산에 올리려면 맞는 달의 파일을 골라 주세요.` });
         const fileLabel = { spend: '정산', rates: '수수료정산', tax: '세금계산서 위임' }[parsed.kind];
         const client = await pgPool.connect();
