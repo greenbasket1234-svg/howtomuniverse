@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-mobile-role-cards',
+    date: '2026-12-22',
+    time: '08:50',
+    type: '개선',
+    area: '설정 > 역할 관리',
+    title: '스마트폰에서 역할 카드를 한 줄에 하나씩, 이름과 배지를 한 줄로 정리함',
+    details: [
+      '역할 카드가 한 줄에 하나씩 전체 폭으로 나와서 이름이 한 글자씩 세로로 꺾이지 않아요.',
+      '역할 이름 옆에 advertiser·internal 배지가 붙고, 자리가 모자라면 다음 줄로 내려가요. 권한 개수·기본 역할은 그 아래 줄에 나와요.',
+      '새 역할명 칸과 역할 추가 버튼은 한 줄에 놓이고, 플랜·관리자 카드도 한 줄에 하나씩 나와요. 광고주 포털 계정 발급 칸은 한 줄에 하나씩 쌓여요.',
+      'PC 화면은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-21-work-report-checks',
     date: '2026-12-21',
     time: '23:30',

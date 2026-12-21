@@ -229,4 +229,16 @@
   .hx-shell .page-content .ai-rec-filters>.ai-rec-deep-dive{grid-column:1/-1;margin-left:0!important;justify-content:center}
   .hx-shell .page-content .ai-rec-items li{flex-direction:column;gap:1px}
   .hx-shell .page-content .automation-scope-badge{white-space:normal;min-width:0;width:100%}
+
+  /* ---------- 10) 역할 관리·플랜·관리자 카드: 한 줄에 하나, 이름과 배지는 한 줄 ---------- */
+  .hx-shell .page-content :is(.ctrl-role-grid,.ctrl-plan-grid,.ctrl-admin-grid){grid-template-columns:minmax(0,1fr)}
+  .hx-shell .page-content :is(.ctrl-role-card,.ctrl-plan-card)>div{flex-wrap:wrap;justify-content:flex-start;gap:6px 8px}
+  .hx-shell .page-content :is(.ctrl-role-card,.ctrl-plan-card)>div>strong{min-width:0;overflow-wrap:anywhere}
+  .hx-shell .page-content :is(.ctrl-role-card,.ctrl-plan-card)>div>.ctrl-status{flex:0 0 auto;white-space:nowrap}
+  .hx-shell .page-content :is(.ctrl-role-card,.ctrl-plan-card) small{display:block;margin-top:6px}
+  /* 입력칸 하나 + 버튼(새 역할명 + 역할 추가)은 한 줄, 칸이 여러 개면 한 줄에 하나씩 */
+  .hx-shell .page-content .ctrl-inline-form:not(:has(>:nth-child(3))){flex-wrap:nowrap}
+  .hx-shell .page-content .ctrl-inline-form:not(:has(>:nth-child(3)))>input{flex:1 1 auto;min-width:0}
+  .hx-shell .page-content .ctrl-inline-form:not(:has(>:nth-child(3)))>:is(.btn,button){flex:0 0 auto;white-space:nowrap}
+  .hx-shell .page-content .ctrl-inline-form:has(>:nth-child(3))>*{flex:1 1 100%;min-width:0;max-width:100%;box-sizing:border-box}
 }
