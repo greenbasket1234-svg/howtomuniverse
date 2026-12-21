@@ -2,11 +2,13 @@ import { apiFetch } from '../hooks/useApi';
 import { API_BASE } from '../config/runtime';
 
 export type LedgerPartnerKind = 'agency' | 'internal' | 'freelancer' | 'unknown';
-export type LedgerCommissionMode = 'none' | 'fee' | 'personal';
+export type LedgerCommissionMode = 'none' | 'fee' | 'personal' | 'business';
+export type LedgerTaxMode = 'yes' | 'no' | 'delegated';
 export type LedgerStatus = 'active' | 'stopped';
 
 export const PARTNER_KIND_LABEL: Record<LedgerPartnerKind, string> = { agency: '대대행사', internal: '내부 영업자', freelancer: '프리랜서', unknown: '미분류' };
-export const COMMISSION_LABEL: Record<LedgerCommissionMode, string> = { none: '없음', fee: '수수료 지급', personal: '개인지급' };
+export const COMMISSION_LABEL: Record<LedgerCommissionMode, string> = { none: '없음', fee: '수수료 지급', personal: '개인지급', business: '사업자지급' };
+export const TAX_LABEL: Record<LedgerTaxMode, string> = { yes: '받음', no: '안 받음', delegated: '위임' };
 export const STATUS_LABEL: Record<LedgerStatus, string> = { active: '운영 중', stopped: '중지' };
 
 export type LedgerEntry = {
@@ -15,7 +17,7 @@ export type LedgerEntry = {
   advertiserName: string;
   loginId: string;
   accountNo: string;
-  taxInvoice: boolean;
+  taxMode: LedgerTaxMode;
   partnerId: string;
   partnerName: string;
   partnerKind: LedgerPartnerKind | '';
@@ -31,7 +33,7 @@ export type LedgerEntry = {
 };
 
 export type LedgerEntryInput = Pick<LedgerEntry,
-  'media' | 'advertiserName' | 'loginId' | 'accountNo' | 'taxInvoice' | 'partnerId' | 'commissionMode' | 'commissionRecipient' | 'status' | 'memo' | 'registeredBy' | 'registeredOn' | 'advertiserId'>;
+  'media' | 'advertiserName' | 'loginId' | 'accountNo' | 'taxMode' | 'partnerId' | 'commissionMode' | 'commissionRecipient' | 'status' | 'memo' | 'registeredBy' | 'registeredOn' | 'advertiserId'>;
 
 export type LedgerPartner = { id: string; name: string; kind: LedgerPartnerKind; note: string; entryCount: number };
 export type LedgerData = { items: LedgerEntry[]; partners: LedgerPartner[]; advertisers: Array<{ id: string; name: string }>; canEdit: boolean };
@@ -41,10 +43,11 @@ export type LedgerPreviewRow = {
   advertiserName: string;
   loginId: string;
   accountNo: string;
-  taxInvoice: boolean;
+  taxMode: LedgerTaxMode;
   partnerName: string;
   commissionMode: LedgerCommissionMode;
   commissionRecipient: string;
+  memo: string;
   registeredBy: string;
   registeredOn: string;
   sourceText: string;
@@ -92,7 +95,7 @@ export const adLedgerApi = {
 };
 
 export const emptyLedgerInput = (): LedgerEntryInput => ({
-  media: '', advertiserName: '', loginId: '', accountNo: '', taxInvoice: false, partnerId: '', commissionMode: 'none',
+  media: '', advertiserName: '', loginId: '', accountNo: '', taxMode: 'no', partnerId: '', commissionMode: 'none',
   commissionRecipient: '', status: 'active', memo: '', registeredBy: '', registeredOn: '', advertiserId: '',
 });
 
@@ -108,7 +111,7 @@ export function groupLedgerEntries(entries: LedgerEntry[]) {
   return [...groups.values()];
 }
 
-export type LedgerFilters = { query: string; media: string; partnerId: string; tax: '' | 'yes' | 'no'; commission: '' | LedgerCommissionMode; recipient: string; status: '' | LedgerStatus };
+export type LedgerFilters = { query: string; media: string; partnerId: string; tax: '' | LedgerTaxMode; commission: '' | LedgerCommissionMode; recipient: string; status: '' | LedgerStatus };
 export const emptyLedgerFilters: LedgerFilters = { query: '', media: '', partnerId: '', tax: '', commission: '', recipient: '', status: '' };
 
 export function filterLedgerEntries(entries: LedgerEntry[], f: LedgerFilters) {
@@ -116,8 +119,7 @@ export function filterLedgerEntries(entries: LedgerEntry[], f: LedgerFilters) {
   return entries.filter(e => {
     if (f.media && e.media !== f.media) return false;
     if (f.partnerId === '__none' ? Boolean(e.partnerId) : (f.partnerId && e.partnerId !== f.partnerId)) return false;
-    if (f.tax === 'yes' && !e.taxInvoice) return false;
-    if (f.tax === 'no' && e.taxInvoice) return false;
+    if (f.tax && e.taxMode !== f.tax) return false;
     if (f.commission && e.commissionMode !== f.commission) return false;
     if (f.recipient && e.commissionRecipient !== f.recipient) return false;
     if (f.status && e.status !== f.status) return false;
@@ -125,4 +127,33 @@ export function filterLedgerEntries(entries: LedgerEntry[], f: LedgerFilters) {
     return [e.media, e.advertiserName, e.loginId, e.accountNo, e.partnerName, e.commissionRecipient, e.memo, e.registeredBy, e.advertiserLinkedName]
       .some(v => v.toLowerCase().includes(needle));
   });
+}
+
+/**
+ * 네이버웍스 게시판 백업(zip)의 글 목록(data/articles/게시판/index.html)을 붙여넣기 글로 바꿉니다.
+ * 한 글마다 "제목" 줄과 "올린 사람 · 2026. 12. 18" 줄이 나와 서버의 붙여넣기 읽기와 같은 형식이에요.
+ */
+export function boardBackupListToText(html: string, parse: (h: string) => Document = h => new DOMParser().parseFromString(h, 'text/html')) {
+  const doc = parse(html);
+  const lines: string[] = [];
+  doc.querySelectorAll('li').forEach(li => {
+    const subject = li.querySelector('.subject')?.textContent?.replace(/\s+/g, ' ').trim();
+    if (!subject) return;
+    lines.push(subject);
+    const date = li.querySelector('.date')?.textContent?.trim() || '';
+    const author = li.querySelector('.register span')?.textContent?.trim() || '';
+    const d = date.match(/^(\d{4})\.(\d{1,2})\.(\d{1,2})/);
+    if (d && author) lines.push(`${author} · ${d[1]}. ${d[2]}. ${d[3]}`);
+  });
+  return lines.join('\n');
+}
+
+/** 백업 zip에서 게시판 글 목록을 모두 읽어 붙여넣기 글로 돌려줍니다. 목록이 없으면 빈 글. */
+export async function readBoardBackupZip(file: Blob) {
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(file);
+  const lists = Object.keys(zip.files).filter(name => /(^|\/)data\/articles\/[^/]+\/index\.html$/.test(name));
+  const texts: string[] = [];
+  for (const name of lists) texts.push(boardBackupListToText(await zip.files[name].async('string')));
+  return { text: texts.filter(Boolean).join('\n'), boards: lists.length };
 }

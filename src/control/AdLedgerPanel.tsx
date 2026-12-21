@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { ClipboardPaste, FileSpreadsheet, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ClipboardPaste, FileArchive, FileSpreadsheet, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { ModalPortal } from '../components/ModalPortal';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import {
-  adLedgerApi, COMMISSION_LABEL, emptyLedgerFilters, emptyLedgerInput, filterLedgerEntries, groupLedgerEntries, PARTNER_KIND_LABEL, STATUS_LABEL,
+  adLedgerApi, COMMISSION_LABEL, emptyLedgerFilters, emptyLedgerInput, filterLedgerEntries, groupLedgerEntries, PARTNER_KIND_LABEL, readBoardBackupZip, STATUS_LABEL, TAX_LABEL,
   type LedgerData, type LedgerEntry, type LedgerEntryInput, type LedgerFilters, type LedgerHistoryItem, type LedgerPartner,
-  type LedgerPartnerKind, type LedgerPreviewRow,
+  type LedgerPartnerKind, type LedgerPreviewRow, type LedgerTaxMode,
 } from './adLedgerApi';
 
 const MEDIA_SUGGESTIONS = ['네이버', 'GFA', 'advoost', '구글', 'Meta', '카카오', '당근', '틱톡'];
@@ -58,7 +58,7 @@ export function AdLedgerPanel() {
   const setF = (patch: Partial<LedgerFilters>) => setFilters(prev => ({ ...prev, ...patch }));
 
   const startEdit = (e: LedgerEntry) => setEditing({ id: e.id, input: {
-    media: e.media, advertiserName: e.advertiserName, loginId: e.loginId, accountNo: e.accountNo, taxInvoice: e.taxInvoice, partnerId: e.partnerId,
+    media: e.media, advertiserName: e.advertiserName, loginId: e.loginId, accountNo: e.accountNo, taxMode: e.taxMode, partnerId: e.partnerId,
     commissionMode: e.commissionMode, commissionRecipient: e.commissionRecipient, status: e.status, memo: e.memo, registeredBy: e.registeredBy,
     registeredOn: e.registeredOn, advertiserId: e.advertiserId,
   } });
@@ -78,7 +78,7 @@ export function AdLedgerPanel() {
     <td>{inGroup ? e.advertiserName : <b>{e.advertiserName}</b>}{e.loginId && e.loginId !== e.advertiserName && <span className="ctrl-cell-sub">{e.loginId}</span>}</td>
     <td><b>{e.media}</b></td>
     <td>{e.accountNo || <span className="ctrl-muted">-</span>}</td>
-    <td>{e.taxInvoice ? <ControlStatus tone="info">받음</ControlStatus> : <span className="ctrl-muted">안 받음</span>}</td>
+    <td>{e.taxMode === 'yes' ? <ControlStatus tone="info">받음</ControlStatus> : e.taxMode === 'delegated' ? <ControlStatus tone="neutral">위임</ControlStatus> : <span className="ctrl-muted">안 받음</span>}</td>
     <td>{e.partnerName || <span className="ctrl-muted">-</span>}{e.partnerName && <span className="ctrl-cell-sub">{PARTNER_KIND_LABEL[e.partnerKind || 'unknown']}</span>}</td>
     <td>{commissionText(e)}</td>
     <td>{e.status === 'active' ? <ControlStatus tone="success">운영 중</ControlStatus> : <ControlStatus tone="neutral">중지</ControlStatus>}</td>
@@ -113,8 +113,8 @@ export function AdLedgerPanel() {
         <input value={filters.query} onChange={e => setF({ query: e.target.value })} placeholder="광고주·아이디·메모 검색" aria-label="검색"/>
         <select value={filters.media} onChange={e => setF({ media: e.target.value })} aria-label="매체"><option value="">매체 전체</option>{mediaOptions.map(m => <option key={m}>{m}</option>)}</select>
         <select value={filters.partnerId} onChange={e => setF({ partnerId: e.target.value })} aria-label="영업 경로"><option value="">영업 경로 전체</option><option value="__none">영업 경로 없음</option>{partners.map(p => <option key={p.id} value={p.id}>{p.name} ({PARTNER_KIND_LABEL[p.kind]})</option>)}</select>
-        <select value={filters.tax} onChange={e => setF({ tax: e.target.value as LedgerFilters['tax'] })} aria-label="세금계산서"><option value="">세금계산서 전체</option><option value="yes">받음</option><option value="no">안 받음</option></select>
-        <select value={filters.commission} onChange={e => setF({ commission: e.target.value as LedgerFilters['commission'] })} aria-label="수수료"><option value="">수수료 전체</option><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option></select>
+        <select value={filters.tax} onChange={e => setF({ tax: e.target.value as LedgerFilters['tax'] })} aria-label="세금계산서"><option value="">세금계산서 전체</option><option value="yes">받음</option><option value="delegated">위임</option><option value="no">안 받음</option></select>
+        <select value={filters.commission} onChange={e => setF({ commission: e.target.value as LedgerFilters['commission'] })} aria-label="수수료"><option value="">수수료 전체</option><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select>
         <select value={filters.recipient} onChange={e => setF({ recipient: e.target.value })} aria-label="수수료 받는 사람"><option value="">받는 사람 전체</option>{recipients.map(r => <option key={r}>{r}</option>)}</select>
         <select value={filters.status} onChange={e => setF({ status: e.target.value as LedgerFilters['status'] })} aria-label="상태"><option value="">상태 전체</option><option value="active">운영 중</option><option value="stopped">중지</option></select>
         <label className="ad-ledger-toggle"><input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)}/> 광고주별로 묶기</label>
@@ -201,7 +201,7 @@ function EntryModal({ initial, isNew, partners, advertisers, onClose, onSave }: 
         <label>광고주 이름<input value={v.advertiserName} onChange={e => set({ advertiserName: e.target.value })} placeholder="회사명이나 로그인 ID" required/></label>
         <label>로그인 ID (선택)<input value={v.loginId} onChange={e => set({ loginId: e.target.value })} placeholder="예: barewall"/></label>
         <label>광고주 계정 아이디<input value={v.accountNo} onChange={e => set({ accountNo: e.target.value })} placeholder="예: 1933239"/></label>
-        <label className="ad-ledger-check"><input type="checkbox" checked={v.taxInvoice} onChange={e => set({ taxInvoice: e.target.checked })}/> 세금계산서 받음</label>
+        <label>세금계산서<select value={v.taxMode} onChange={e => set({ taxMode: e.target.value as LedgerTaxMode })}>{(Object.keys(TAX_LABEL) as LedgerTaxMode[]).map(k => <option key={k} value={k}>{TAX_LABEL[k]}</option>)}</select></label>
         <label>상태<select value={v.status} onChange={e => set({ status: e.target.value as LedgerEntryInput['status'] })}><option value="active">{STATUS_LABEL.active}</option><option value="stopped">{STATUS_LABEL.stopped}</option></select></label>
         <label>영업 경로<select value={partnerChoice} onChange={e => setPartnerChoice(e.target.value)}>
           <option value="">없음</option>
@@ -214,7 +214,7 @@ function EntryModal({ initial, isNew, partners, advertisers, onClose, onSave }: 
             <label>구분<select value={newPartner.kind} onChange={e => setNewPartner(p => ({ ...p, kind: e.target.value as LedgerPartnerKind }))}>{KINDS.map(k => <option key={k} value={k}>{PARTNER_KIND_LABEL[k]}</option>)}</select></label>
           </div>
           : <span/>}
-        <label>수수료<select value={v.commissionMode} onChange={e => set({ commissionMode: e.target.value as LedgerEntryInput['commissionMode'] })}><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option></select></label>
+        <label>수수료<select value={v.commissionMode} onChange={e => set({ commissionMode: e.target.value as LedgerEntryInput['commissionMode'] })}><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select></label>
         <label>수수료 받는 사람<input value={v.commissionRecipient} disabled={v.commissionMode === 'none'} onChange={e => set({ commissionRecipient: e.target.value })} placeholder="예: 이선훈"/></label>
         <label>등록한 사람<input value={v.registeredBy} onChange={e => set({ registeredBy: e.target.value })} placeholder={isNew ? '비우면 내 이름' : ''}/></label>
         <label>등록일<input type="date" value={v.registeredOn} onChange={e => set({ registeredOn: e.target.value })}/></label>
@@ -232,6 +232,23 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (messag
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const ready = preview?.rows.filter(r => !r.duplicate && !r.invalid) ?? [];
+  const [onlyIssues, setOnlyIssues] = useState(false);
+  const [zipNote, setZipNote] = useState('');
+  const SHOW_MAX = 300;
+  const listed = (preview?.rows ?? []).filter(r => !onlyIssues || r.invalid || r.duplicate || r.warnings.length);
+
+  const loadZip = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true); setError(''); setZipNote(''); setPreview(null);
+    try {
+      const { text: fromZip, boards } = await readBoardBackupZip(file);
+      if (!fromZip) { setError('이 파일에서 게시판 글 목록을 찾지 못했어요. 네이버웍스 게시판 백업 zip이 맞는지 확인해 주세요.'); return; }
+      setText(fromZip);
+      setZipNote(`${file.name}에서 게시판 ${boards}개의 글 목록을 읽었어요.`);
+      setPreview(await adLedgerApi.preview(fromZip));
+    } catch (err) { setError(errorText(err, '백업 파일을 읽지 못했어요.')); }
+    finally { setBusy(false); }
+  };
 
   const runPreview = async () => {
     setBusy(true); setError('');
@@ -250,27 +267,33 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (messag
 
   return <ModalPortal onClose={onClose} wide>
     <div data-no-action-modal>
-      <div className="modal-head"><div><h3>게시판에서 가져오기</h3><p>네이버웍스 "광고관리" 게시판 제목을 줄마다 붙여 넣어 주세요. 올린 사람·날짜 줄이 같이 붙어도 괜찮아요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
+      <div className="modal-head"><div><h3>게시판에서 가져오기</h3><p>네이버웍스 게시판 백업 파일(zip)을 올리거나, "광고관리" 게시판 제목을 줄마다 붙여 넣어 주세요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
+      <div className="ad-ledger-zip">
+        <label className="btn secondary"><FileArchive size={15}/> 백업 파일(zip) 올리기<input type="file" accept=".zip,application/zip" hidden disabled={busy} onChange={e => { void loadZip(e.target.files?.[0]); e.target.value = ''; }}/></label>
+        <span className="ctrl-muted">{zipNote || '네이버웍스 게시판 "전체 내역 다운로드"로 받은 zip이에요. 글 제목·날짜·올린 사람만 읽고, 첨부 파일은 넣지 않아요.'}</span>
+      </div>
       <textarea className="ad-ledger-paste" rows={7} value={text} onChange={e => { setText(e.target.value); setPreview(null); }}
         placeholder={'네이버 / 주식회사 수림굴비 / 1933239 / yes / 아토모스 / 이선훈 수수료지급\n이선훈 · 2026. 12. 18 · 읽음 2\nGFA / (주)아트뮤코리아 / barewall (208737) / 1809312 / yes / 이상근 / 이주연 개인지급'}/>
       {preview && <>
-        <p className="ctrl-muted">새로 넣을 계정 {ready.length}건 · 이미 있음 {preview.rows.filter(r => r.duplicate).length}건 · 칸이 빠짐 {preview.rows.filter(r => r.invalid).length}건{preview.skipped.length ? ` · 읽지 못한 줄 ${preview.skipped.length}개` : ''}</p>
+        <div className="ad-ledger-preview-head"><p className="ctrl-muted">새로 넣을 계정 {ready.length}건 · 이미 있음 {preview.rows.filter(r => r.duplicate).length}건 · 칸이 빠짐 {preview.rows.filter(r => r.invalid).length}건{preview.skipped.length ? ` · 읽지 못한 줄 ${preview.skipped.length}개` : ''} · 확인할 점 있는 줄 {preview.rows.filter(r => r.warnings.length).length}건</p>
+          <label className="ad-ledger-toggle"><input type="checkbox" checked={onlyIssues} onChange={e => setOnlyIssues(e.target.checked)}/> 확인할 줄만 보기</label></div>
         <div className="ctrl-table-wrap ad-ledger-preview" data-no-universal-filter>
           <table className="ctrl-table wide">
             <thead><tr><th>결과</th><th>매체</th><th>광고주</th><th>계정 아이디</th><th>세금계산서</th><th>영업 경로</th><th>수수료</th><th>등록</th></tr></thead>
-            <tbody>{preview.rows.map((r, i) => <tr key={i}>
+            <tbody>{listed.slice(0, SHOW_MAX).map((r, i) => <tr key={i}>
               <td>{r.invalid ? <ControlStatus tone="danger">칸 빠짐</ControlStatus> : r.duplicate ? <ControlStatus tone="neutral">이미 있음</ControlStatus> : <ControlStatus tone="success">새로 넣음</ControlStatus>}
                 {r.warnings.map(w => <span key={w} className="ctrl-cell-sub">{w}</span>)}</td>
               <td>{r.media}</td>
               <td><b>{r.advertiserName}</b>{r.loginId && r.loginId !== r.advertiserName && <span className="ctrl-cell-sub">{r.loginId}</span>}</td>
               <td>{r.accountNo}</td>
-              <td>{r.taxInvoice ? '받음' : '안 받음'}</td>
+              <td>{TAX_LABEL[r.taxMode]}</td>
               <td>{r.partnerName || '-'}{r.partnerIsNew && <span className="ctrl-cell-sub">새 영업 경로(미분류)로 추가</span>}</td>
               <td>{commissionText(r)}</td>
               <td>{r.registeredOn || '-'}{r.registeredBy && <span className="ctrl-cell-sub">{r.registeredBy}</span>}</td>
             </tr>)}</tbody>
           </table>
+          {listed.length > SHOW_MAX && <p className="ctrl-muted">화면에는 {SHOW_MAX}줄만 보여요. 나머지 {listed.length - SHOW_MAX}줄도 함께 들어가요.</p>}
         </div>
         {preview.skipped.length > 0 && <details className="ctrl-muted"><summary>읽지 못한 줄 보기</summary>{preview.skipped.map((s, i) => <div key={i}>{s}</div>)}</details>}
       </>}

@@ -1263,6 +1263,9 @@ CREATE TABLE IF NOT EXISTS ad_ledger_entries (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 세금계산서 칸: yes(받음) · no(안 받음) · delegated(게시판의 "위임"). tax_invoice는 yes일 때 true로 함께 맞춥니다.
+ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS tax_mode TEXT NOT NULL DEFAULT 'no';
+UPDATE ad_ledger_entries SET tax_mode = 'yes' WHERE tax_invoice AND tax_mode = 'no';
 CREATE INDEX IF NOT EXISTS idx_ad_ledger_entries_tenant ON ad_ledger_entries (tenant_id, registered_on DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_ledger_media_account ON ad_ledger_entries (tenant_id, lower(media), account_no) WHERE account_no IS NOT NULL AND account_no <> '';
 CREATE INDEX IF NOT EXISTS idx_activity_logs_ad_ledger ON activity_logs (tenant_id, id DESC) WHERE action LIKE 'ad_ledger_%';

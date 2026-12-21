@@ -7775,7 +7775,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       // 게시판 제목 붙여넣기: 미리보기(저장 안 함)와 가져오기(같은 글을 서버가 다시 읽어 저장)
       if (req.method === 'POST' && (pathname === '/api/ad-ledger/import/preview' || pathname === '/api/ad-ledger/import')) {
         const body = await readJson(req);
-        const text = String(body.text ?? '').slice(0, 300_000);
+        const text = String(body.text ?? '').slice(0, 2_000_000);
         const { rows, skipped } = parseBoardPaste(text);
         const existing = await pgPool.query(`SELECT lower(media) AS m, account_no FROM ad_ledger_entries WHERE tenant_id = $1 AND account_no IS NOT NULL AND account_no <> ''`, [tenantId]);
         const seen = new Set(existing.rows.map(x => `${x.m}|${x.account_no}`));
@@ -7807,13 +7807,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           for (const r of toSave) {
             const ins = await client.query(
               `INSERT INTO ad_ledger_entries (tenant_id, media, advertiser_name, login_id, account_no, tax_invoice, partner_id, commission_mode,
-                 commission_recipient, registered_by, registered_on, source, source_text, created_by)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'import',$12,$13)
+                 commission_recipient, registered_by, registered_on, source, source_text, created_by, tax_mode, memo)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'import',$12,$13,$14,$15)
                ON CONFLICT DO NOTHING RETURNING id`,
-              [tenantId, r.media, r.advertiserName, r.loginId || null, r.accountNo || null, r.taxInvoice,
+              [tenantId, r.media, r.advertiserName, r.loginId || null, r.accountNo || null, r.taxMode === 'yes',
                 r.partnerName ? partnerIds.get(r.partnerName.toLowerCase()) : null, r.commissionMode,
                 r.commissionMode === 'none' ? null : (r.commissionRecipient || null), r.registeredBy || null, r.registeredOn || null,
-                r.sourceText, actor.actorName]);
+                r.sourceText, actor.actorName, r.taxMode, r.memo || null]);
             if (ins.rows[0]) saved += 1;
           }
           await client.query('COMMIT');
@@ -7838,10 +7838,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         try {
           const ins = await pgPool.query(
             `INSERT INTO ad_ledger_entries (tenant_id, media, advertiser_name, login_id, account_no, tax_invoice, partner_id, commission_mode,
-               commission_recipient, status, memo, registered_by, registered_on, advertiser_id, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13::date, (now() AT TIME ZONE 'Asia/Seoul')::date),$14,$15) RETURNING id`,
-            [tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxInvoice, value.partnerId, value.commissionMode,
-              value.commissionRecipient, value.status, value.memo, value.registeredBy || actor.actorName, value.registeredOn, value.advertiserId, actor.actorName]);
+               commission_recipient, status, memo, registered_by, registered_on, advertiser_id, created_by, tax_mode)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13::date, (now() AT TIME ZONE 'Asia/Seoul')::date),$14,$15,$16) RETURNING id`,
+            [tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxMode === 'yes', value.partnerId, value.commissionMode,
+              value.commissionRecipient, value.status, value.memo, value.registeredBy || actor.actorName, value.registeredOn, value.advertiserId, actor.actorName, value.taxMode]);
           id = String(ins.rows[0].id);
         } catch (err) {
           if (err?.code === '23505') return sendJson(res, 409, { error: duplicateMessage });
@@ -7898,10 +7898,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         try {
           await pgPool.query(
             `UPDATE ad_ledger_entries SET media=$3, advertiser_name=$4, login_id=$5, account_no=$6, tax_invoice=$7, partner_id=$8, commission_mode=$9,
-               commission_recipient=$10, status=$11, memo=$12, registered_by=$13, registered_on=COALESCE($14::date, registered_on), advertiser_id=$15, updated_at=now()
+               commission_recipient=$10, status=$11, memo=$12, registered_by=$13, registered_on=COALESCE($14::date, registered_on), advertiser_id=$15, tax_mode=$16, updated_at=now()
              WHERE id=$1 AND tenant_id=$2`,
-            [before.id, tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxInvoice, value.partnerId, value.commissionMode,
-              value.commissionRecipient, value.status, value.memo, value.registeredBy, value.registeredOn, value.advertiserId]);
+            [before.id, tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxMode === 'yes', value.partnerId, value.commissionMode,
+              value.commissionRecipient, value.status, value.memo, value.registeredBy, value.registeredOn, value.advertiserId, value.taxMode]);
         } catch (err) {
           if (err?.code === '23505') return sendJson(res, 409, { error: duplicateMessage });
           throw err;
