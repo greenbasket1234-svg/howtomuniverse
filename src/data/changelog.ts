@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-creative-analysis-global-advertiser',
+    date: '2026-12-22',
+    time: '23:40',
+    type: '수정',
+    area: '성과 보기 > 성과 분석 > 소재 분석',
+    title: '소재 분석이 상단에서 고른 광고주만 보여 주도록',
+    details: [
+      '상단 광고주 필터를 먼저 적용하고, 화면 안 광고주 선택은 그 범위 안에서만 고를 수 있게 했습니다.',
+      '상단에서 광고주 한 곳을 고르면 화면 안 광고주는 그 광고주로 고정되고, 예전에 골라 둔 다른 광고주는 무시합니다.',
+      '매체·캠페인·소재 유형 목록, 요약 숫자, AI 심층 분석도 같은 범위로 계산합니다.',
+    ],
+  },
+  {
     id: '2026-12-22-kakao-message-zero-hide',
     date: '2026-12-22',
     time: '19:35',

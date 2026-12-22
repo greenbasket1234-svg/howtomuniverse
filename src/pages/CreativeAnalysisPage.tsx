@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback, useEffect, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useState, useCallback, type CSSProperties, type ReactNode } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CONTENT_STUDIO_URL, contentStudioPath } from '../data/universeMenu';
@@ -19,6 +19,8 @@ import { analyzeCreativePatterns, type CreativePattern } from '../analytics/crea
 import { saveCreativeBrief } from '../utils/creativeBriefStore';
 import { useLiveCreatives } from '../hooks/useLiveCreatives';
 import { MediaLogo } from '../components/MediaLogo';
+import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
+import { scopeCreativeAdvertisers } from '../analytics/creativeAdvertiserScope';
 
 const MEDIA_COLORS:Record<string,string>={'메타':'#4776ff','네이버':'#03c75a','구글 검색':'#6b7280','유튜브':'#ef4444','당근':'#ff6f0f','카카오':'#f5c400','틱톡':'#111827'};
 const confidenceTone:Record<string,string>={'높음':'good','보통':'neutral','참고':'warning','판단 보류':'muted'};
@@ -53,16 +55,18 @@ export function CreativeAnalysisPage(){
   const scopedDb=rawDb.filter(row=>(!range.from||row.date>=range.from)&&(!range.to||row.date<=range.to));
   const liveCreatives=useLiveCreatives();
   const allRows=useMemo(()=>loadCreativeAnalysisRows(scopedDb,liveCreatives),[JSON.stringify(scopedDb),liveCreatives]);
-  const advertiser=params.get('advertiser')||''; const media=params.get('media')||''; const campaign=params.get('campaign')||''; const type=params.get('type')||''; const selectedId=params.get('creative')||'';
-  const advertisers=[...new Set(allRows.map(r=>r.creative.brand))].sort((a,b)=>a.localeCompare(b,'ko'));
+  const pageAdvertiser=params.get('advertiser')||''; const media=params.get('media')||''; const campaign=params.get('campaign')||''; const type=params.get('type')||''; const selectedId=params.get('creative')||'';
   const {isAdmin}=useAuth();
-  // 비어드민: 광고주 1개이면 자동 선택합니다.
-  useEffect(()=>{ if(!isAdmin && advertisers.length===1 && advertiser!==advertisers[0]) updateParam('advertiser',advertisers[0]); },[isAdmin,advertisers.length,advertiser]);
-  const medias=[...new Set(allRows.filter(r=>!advertiser||r.creative.brand===advertiser).map(r=>normalizeCreativeMedia(r.creative.platform)))].sort((a,b)=>a.localeCompare(b,'ko'));
-  const campaigns=[...new Set(allRows.filter(r=>(!advertiser||r.creative.brand===advertiser)&&(!media||r.creative.platform===media)).map(r=>r.campaignName).filter(v=>v&&v!=='-'))].sort((a,b)=>a.localeCompare(b,'ko'));
-  const types=[...new Set(allRows.map(r=>r.creative.type))];
-  const rows=allRows.filter(row=>(!advertiser||row.creative.brand===advertiser)&&(!media||normalizeCreativeMedia(row.creative.platform)===media)&&(!campaign||row.campaignName===campaign)&&(!type||row.creative.type===type));
-  const selected=selectedId?allRows.find(row=>row.creative.id===selectedId):undefined;
+  const {filterValue}=useAdvertiserFilter();
+  // 상단 광고주 필터 범위 안에서만 보여 줍니다. 범위 안 광고주가 1곳이면(상단 선택, 광고주 로그인) 고정합니다.
+  const scope=scopeCreativeAdvertisers(allRows.map(r=>r.creative.brand),filterValue,pageAdvertiser,isAdmin);
+  const {advertisers,advertiser,locked:lockedAdvertiser}=scope;
+  const scopedRows=allRows.filter(r=>scope.inScope(r.creative.brand));
+  const medias=[...new Set(scopedRows.filter(r=>!advertiser||r.creative.brand===advertiser).map(r=>normalizeCreativeMedia(r.creative.platform)))].sort((a,b)=>a.localeCompare(b,'ko'));
+  const campaigns=[...new Set(scopedRows.filter(r=>(!advertiser||r.creative.brand===advertiser)&&(!media||r.creative.platform===media)).map(r=>r.campaignName).filter(v=>v&&v!=='-'))].sort((a,b)=>a.localeCompare(b,'ko'));
+  const types=[...new Set(scopedRows.map(r=>r.creative.type))];
+  const rows=scopedRows.filter(row=>(!advertiser||row.creative.brand===advertiser)&&(!media||normalizeCreativeMedia(row.creative.platform)===media)&&(!campaign||row.campaignName===campaign)&&(!type||row.creative.type===type));
+  const selected=selectedId?scopedRows.find(row=>row.creative.id===selectedId):undefined;
   const patterns=analyzeCreativePatterns(rows);
   const usable=rows.filter(r=>r.hasPerformance||r.hasDb);
   const totalSpend=usable.reduce((a,r)=>a+r.spend,0),totalImpressions=usable.reduce((a,r)=>a+r.impressions,0),totalClicks=usable.reduce((a,r)=>a+r.clicks,0),totalDb=usable.reduce((a,r)=>a+r.db,0),totalValid=usable.reduce((a,r)=>a+r.validDb,0);
@@ -83,7 +87,7 @@ export function CreativeAnalysisPage(){
     if(!sample.length){setAiError('분석할 소재 데이터가 없습니다.');setAiStatus('error');return;}
     setAiStatus('loading');setAiError('');setAiResult('');
     const lines=[
-      `광고주: ${advertiser||'전체'}`,
+      `광고주: ${advertiser||(filterValue.trim()?`${filterValue.trim()} 검색 결과`:'전체')}`,
       `분석 기간: 현재 선택 기간`,
       `총 소재 수: ${rows.length}개 / 유효 성과: ${usable.length}개`,
       `총 광고비: ₩${Math.round(totalSpend).toLocaleString()} / 평균 CTR: ${avgCtr.toFixed(2)}% / 평균 CPA: ${avgCpa?'₩'+Math.round(avgCpa).toLocaleString():'-'}`,
@@ -119,7 +123,7 @@ export function CreativeAnalysisPage(){
       setAiResult(text.trim());
       setAiStatus('idle');
     }catch(e){setAiError(e instanceof Error?e.message:'AI 분석에 실패했습니다.');setAiStatus('error');}
-  },[scored,rows,usable,advertiser,totalSpend,avgCtr,avgCpa,aiStatus]);
+  },[scored,rows,usable,advertiser,filterValue,totalSpend,avgCtr,avgCpa,aiStatus]);
   const updateParam=(key:string,value:string)=>{const next=new URLSearchParams(params);if(value)next.set(key,value);else next.delete(key);if(key==='advertiser'){next.delete('media');next.delete('campaign');next.delete('creative')}if(key==='media'){next.delete('campaign');next.delete('creative')}if(key==='campaign')next.delete('creative');setParams(next,{replace:true});};
   const createBrief=(row:CreativeAnalysisRow)=>{
     const fatigue=calculateCreativeFatigue(row); const weak:string[]=[];
@@ -151,8 +155,8 @@ export function CreativeAnalysisPage(){
 
   return <div className="creative-analysis-page"><PageHeader title="소재 분석" description="이미지·영상·카피의 광고 성과, 실제 DB 품질, 피로도와 성공 패턴을 분석하고 콘텐츠 제작으로 연결합니다." action={<button className="btn primary" onClick={handleAiAnalysis} disabled={aiStatus==='loading'||!usable.length}><Sparkles size={14}/>{aiStatus==='loading'?'AI 분석 중...':'AI 심층 분석'}</button>}/>
     {(aiResult||aiError)&&<section className="card" style={{marginBottom:12,position:'relative'}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}><b style={{display:'flex',alignItems:'center',gap:6}}><Sparkles size={14}/>소재 AI 심층 분석 결과</b><button className="icon-btn" onClick={()=>{setAiResult('');setAiError('');setAiStatus('idle');}} title="닫기">×</button></div>{aiError?<p style={{color:'#dc2626',fontSize:13}}>{aiError}</p>:<div className="ai-analysis-body" style={{fontSize:13.5,lineHeight:1.7,whiteSpace:'pre-wrap'}}>{aiResult}</div>}</section>}
-    <MetricsDateBar/><section className="card creative-analysis-filters"><label>광고주{(!isAdmin && advertisers.length===1)
-        ? <span style={{display:'inline-flex',alignItems:'center',height:32,padding:'0 12px',background:'#eff6ff',color:'#1d4ed8',border:'1px solid #bfdbfe',borderRadius:6,fontSize:13,fontWeight:700,whiteSpace:'nowrap',marginLeft:6}}>{advertisers[0]}</span>
+    <MetricsDateBar/><section className="card creative-analysis-filters"><label>광고주{lockedAdvertiser
+        ? <span style={{display:'inline-flex',alignItems:'center',height:32,padding:'0 12px',background:'#eff6ff',color:'#1d4ed8',border:'1px solid #bfdbfe',borderRadius:6,fontSize:13,fontWeight:700,whiteSpace:'nowrap',marginLeft:6}}>{lockedAdvertiser}</span>
         : <select value={advertiser} onChange={e=>updateParam('advertiser',e.target.value)}><option value="">전체</option>{advertisers.map(v=><option key={v}>{v}</option>)}</select>}</label><label>매체<select value={media} onChange={e=>updateParam('media',e.target.value)}><option value="">전체</option>{medias.map(v=><option key={v}>{v}</option>)}</select></label><label>캠페인<select value={campaign} onChange={e=>updateParam('campaign',e.target.value)}><option value="">전체</option>{campaigns.map(v=><option key={v}>{v}</option>)}</select></label><label>소재 유형<select value={type} onChange={e=>updateParam('type',e.target.value)}><option value="">전체</option>{types.map(v=><option key={v}>{v}</option>)}</select></label><button className="btn secondary" onClick={()=>{setParams({}, {replace:true});setQuery('')}}><RefreshCw size={14}/> 필터 초기화</button></section>
     <section className="creative-analysis-kpi-grid"><MiniKpi icon={<ImageIcon/>} label="분석 소재" value={`${rows.length}개`} sub={`성과 연결 ${usable.length}개`}/><MiniKpi icon={<WalletCards/>} label="광고비" value={money(totalSpend)} sub="연결 소재 합계"/><MiniKpi icon={<MousePointerClick/>} label="클릭" value={totalClicks?totalClicks.toLocaleString():'-'} sub={totalImpressions?`평균 CTR ${pct(avgCtr,2)}`:'광고 성과 미연결'}/><MiniKpi icon={<Database/>} label="실제 DB" value={totalDb?totalDb.toLocaleString():'-'} sub={totalValid?`유효 DB ${totalValid.toLocaleString()}`:'Google Sheets 소재ID 연결 시 집계'}/><MiniKpi icon={<CircleDollarSign/>} label="평균 DB 비용" value={avgCpa?money(avgCpa):'-'} sub="실제 DB 연결 기준"/><MiniKpi icon={<Target/>} label="성과 우수" value={`${scored.filter(r=>(r.score??0)>=80).length}개`} sub="성과점수 80+"/><MiniKpi icon={<Gauge/>} label="피로 주의" value={`${rows.filter(r=>(r.fatigueScore??0)>=60).length}개`} sub="피로도 60+"/><MiniKpi icon={<Sparkles/>} label="패턴 표본" value={`${patterns.patterns.length}개`} sub={`우수 패턴 ${patterns.winning.length}개`}/></section>
 
