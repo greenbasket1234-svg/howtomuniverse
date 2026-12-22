@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-22-leave-remaining',
     date: '2026-12-22',
-    time: '11:22',
+    time: '11:20',
     type: '추가',
     area: '업무 > 근태관리 > 연차',
     title: '사람마다 받은 연차와 남은 연차',
