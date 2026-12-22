@@ -10710,10 +10710,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (scope !== null) { params.push(scope); clauses.push(`s.advertiser_id::text = ANY($${params.length}::text[])`); }
       try {
         const rows = await pgPool.query(
-          `SELECT s.advertiser_id::text AS advertiser_id, a.name AS advertiser_name, s.account_id, s.balance, s.budget_lock, s.exhausted, s.exhausted_since, s.checked_at
-             FROM naver_bizmoney_status s JOIN advertisers a ON a.id = s.advertiser_id
+          // 연결을 끊거나 다른 고객 ID로 바꾼 광고주의 예전 계정 값은 보이지 않게, 지금 연결된 계정만 돌려줍니다(구글 잔여예산과 같은 방식).
+          `SELECT s.advertiser_id::text AS advertiser_id, a.name AS advertiser_name, s.account_id, s.balance, s.budget_lock, s.exhausted, s.exhausted_since, s.checked_at, s.last_error
+             FROM naver_bizmoney_status s
+             JOIN advertisers a ON a.id = s.advertiser_id
+             JOIN media_accounts m ON m.advertiser_id = s.advertiser_id AND m.channel = 'naver' AND m.status = 'connected' AND m.account_id = s.account_id
             WHERE ${clauses.join(' AND ')} ORDER BY s.exhausted DESC, a.name`, params);
-        return sendJson(res, 200, { items: rows.rows });
+        return sendJson(res, 200, { items: rows.rows.map(r => ({ ...r, last_error: r.last_error ? '확인 실패' : null })) });
       } catch (error) {
         // 표가 아직 없으면(첫 확인 전) 빈 목록으로 둡니다.
         if (error?.code === '42P01') return sendJson(res, 200, { items: [] });
@@ -10876,7 +10879,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (scope !== null) { params.push(scope); clauses.push(`s.advertiser_id::text = ANY($${params.length}::text[])`); }
         const rows = await pgPool.query(
           `SELECT s.advertiser_id::text AS advertiser_id, a.name AS advertiser_name, s.account_id, s.balance, s.budget_lock, s.exhausted, s.exhausted_since, s.checked_at, s.last_error
-             FROM naver_bizmoney_status s JOIN advertisers a ON a.id = s.advertiser_id
+             FROM naver_bizmoney_status s
+             JOIN advertisers a ON a.id = s.advertiser_id
+             JOIN media_accounts m ON m.advertiser_id = s.advertiser_id AND m.channel = 'naver' AND m.status = 'connected' AND m.account_id = s.account_id
             WHERE ${clauses.join(' AND ')} ORDER BY s.exhausted DESC, a.name`, params);
         return sendJson(res, 200, { items: rows.rows });
       }

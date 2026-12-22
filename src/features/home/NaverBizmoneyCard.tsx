@@ -15,7 +15,12 @@ export function sortBizmoneyForHome(items: NaverBizmoneyStatus[], filterValue: s
   return items
     .filter(item => matchesAdvertiserFilter(item.advertiser_name || '', filterValue))
     .slice()
-    .sort((a, b) => Number(b.exhausted) - Number(a.exhausted) || Number(a.balance ?? 0) - Number(b.balance ?? 0));
+    .sort((a, b) => Number(b.exhausted) - Number(a.exhausted) || Number(isUnchecked(a)) - Number(isUnchecked(b)) || Number(a.balance ?? 0) - Number(b.balance ?? 0));
+}
+
+/** 아직 한 번도 잔액을 읽지 못한 계정(고객 ID·API 키가 틀린 경우 등). 0원으로 보이지 않게 따로 표시합니다. */
+export function isUnchecked(item: NaverBizmoneyStatus): boolean {
+  return item.balance === null || item.balance === undefined;
 }
 
 const won = (value: number) => `₩${Math.round(value).toLocaleString()}`;
@@ -47,6 +52,18 @@ export function NaverBizmoneyCard({ filterValue }: { filterValue: string }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 }}>
         {rows.slice(0, 8).map(row => {
           const balance = Number(row.balance ?? 0);
+          if (isUnchecked(row)) {
+            return (
+              <div key={`${row.advertiser_id}:${row.account_id}`} style={{ border: '1px solid var(--border, #e5e7eb)', borderRadius: 10, padding: '10px 12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--text-secondary)' }}>
+                  <AlertTriangle size={14} color="#b45309" aria-hidden="true" />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.advertiser_name}</span>
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 600, marginTop: 6, color: '#b45309' }}>잔액 확인 안 됨</div>
+                <small style={{ color: 'var(--text-secondary)' }}>네이버 고객 ID·API 키를 확인해 주세요</small>
+              </div>
+            );
+          }
           return (
             <div key={`${row.advertiser_id}:${row.account_id}`} style={{ border: `1px solid ${row.exhausted ? '#fecaca' : 'var(--border, #e5e7eb)'}`, background: row.exhausted ? '#fef2f2' : undefined, borderRadius: 10, padding: '10px 12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--text-secondary)' }}>
