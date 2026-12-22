@@ -22,6 +22,7 @@ import { GOOGLE_BUDGET_MINUTES, GOOGLE_CUSTOMER_QUERY, GOOGLE_BUDGET_QUERY, acco
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL, normalizeRankRows, RANK_HISTORY_DAYS } from './lib/naverBidding.mjs';
 import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, portalLeadsAllowed, PORTAL_LEADS_PLAN_REQUIRED, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
 import { GA4_SCOPE, GA4_NOTE, GA4_REFRESH_MS, normalizeGa4PropertyId, ga4MonthRange, ga4ReportBody, parseGa4DailyRows, ga4ErrorMessage } from './lib/ga4.mjs';
+import { STORE_ATTRIBUTION_NOTE, ga4CreativeReportBody, parseGa4CreativeRows, storeAttributionRange, aggregateByContent } from './lib/storeAttribution.mjs';
 import { normalizeRevenueBasis, monthsBetween, storeRevenueFromGrid, mergeStoreRevenue, KPI_REVENUE_BASIS_LABEL, STORE_REVENUE_CACHE_MS } from './lib/kpiRevenueBasis.mjs';
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader, SHEET_RETRY_DELAYS_MS, isRetryableSheetStatus, isRepeatableSheetCall } from './lib/metaLeadSheets.mjs';
@@ -2154,6 +2155,75 @@ async function ga4MetricRows(tenantId, linkRow, month) {
   return r.rows;
 }
 
+// ---- 소재 분석: GA4 utm_content(매체 소재 ID) 기준 소재별 자사몰 주문·매출 ----
+async function ga4CreativeReport(propertyId, from, to) {
+  const token = await googleServiceToken(GA4_SCOPE);
+  const res = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${encodeURIComponent(propertyId)}:runReport`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(ga4CreativeReportBody(from, to)),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(ga4ErrorMessage(res.status, data?.error, googleServiceAccount()?.clientEmail)), { status: res.status });
+  return parseGa4CreativeRows(data);
+}
+
+const ga4CreativeLastFetch = new Map(); // advertiserId → { at, from, to, propertyId }
+
+/** 이 광고주의 기간(최대 92일) GA4 소재별 매출을 불러와 저장합니다. 30분 안에 같은 기간을 불러왔으면 건너뜁니다. */
+async function syncGa4Creatives(tenantId, linkRow, from, to, { force = false } = {}) {
+  if (!linkRow || !googleServiceAccount()) return { skipped: true };
+  const range = storeAttributionRange(from, to, kstToday());
+  if (!range) return { skipped: true };
+  const last = ga4CreativeLastFetch.get(linkRow.advertiser_id);
+  if (!force && last && last.propertyId === linkRow.property_id && last.at > Date.now() - GA4_REFRESH_MS && last.from <= range.from && last.to >= range.to) return { skipped: true };
+  ga4CreativeLastFetch.set(linkRow.advertiser_id, { at: Date.now(), ...range, propertyId: linkRow.property_id });
+  try {
+    const rows = await ga4CreativeReport(linkRow.property_id, range.from, range.to);
+    const client = await pgPool.connect();
+    try {
+      await client.query('BEGIN');
+      // 기간 안 값을 통째로 바꿉니다(GA4가 나중에 고친 값·사라진 줄도 맞춰집니다).
+      await client.query('DELETE FROM ga4_creative_daily WHERE tenant_id=$1 AND advertiser_id=$2 AND property_id=$3 AND date BETWEEN $4::date AND $5::date',
+        [tenantId, linkRow.advertiser_id, linkRow.property_id, range.from, range.to]);
+      for (const r of rows) {
+        await client.query(
+          `INSERT INTO ga4_creative_daily (tenant_id, advertiser_id, property_id, date, source, medium, campaign, content, sessions, purchases, revenue, fetched_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
+           ON CONFLICT (advertiser_id, property_id, date, source, medium, campaign, content) DO UPDATE SET
+             sessions=ga4_creative_daily.sessions+EXCLUDED.sessions, purchases=ga4_creative_daily.purchases+EXCLUDED.purchases,
+             revenue=ga4_creative_daily.revenue+EXCLUDED.revenue, fetched_at=now()`,
+          [tenantId, linkRow.advertiser_id, linkRow.property_id, r.date, r.source, r.medium, r.campaign, r.content, r.sessions, r.purchases, r.revenue]
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+    await pgPool.query('UPDATE advertiser_ga4_links SET creative_synced_at=now(), creative_error=NULL, updated_at=now() WHERE id=$1', [linkRow.id]);
+    return { ok: true, rows: rows.length };
+  } catch (error) {
+    ga4CreativeLastFetch.delete(linkRow.advertiser_id);
+    const message = String(error?.message || 'GA4에서 소재별 매출을 가져오지 못했어요.').slice(0, 500);
+    await pgPool.query('UPDATE advertiser_ga4_links SET creative_error=$2, updated_at=now() WHERE id=$1', [linkRow.id, message]).catch(() => {});
+    return { error: message };
+  }
+}
+
+function ga4CreativeLinkView(row, syncError) {
+  if (!row || row.creative_revenue === false) return null;
+  return { propertyId: row.property_id, lastSyncedAt: row.creative_synced_at || null, lastError: syncError || row.creative_error || null, note: STORE_ATTRIBUTION_NOTE, sharedWithReport: row.daily_revenue !== false };
+}
+
+function forgetGa4Caches(advertiserId) {
+  for (const k of [...ga4LastFetch.keys()]) if (k.startsWith(`${advertiserId}:`)) ga4LastFetch.delete(k);
+  ga4CreativeLastFetch.delete(advertiserId);
+  clearStoreRevenueCache(advertiserId);
+}
+
 function ga4LinkView(row, syncError) {
   if (!row) return null;
   return { propertyId: row.property_id, lastSyncedAt: row.last_synced_at, lastError: syncError || row.last_error || null, note: GA4_NOTE };
@@ -2215,6 +2285,8 @@ function canEditKpiRevenueBasis(requester) {
 async function buildReportSheetState(tenantId, advertiserId, month, { forceGa4 = false } = {}) {
   const linkRow = (await pgPool.query('SELECT * FROM report_sheet_links WHERE tenant_id=$1 AND advertiser_id=$2', [tenantId, advertiserId])).rows[0] || null;
   let ga4Row = (await pgPool.query('SELECT * FROM advertiser_ga4_links WHERE tenant_id=$1 AND advertiser_id=$2', [tenantId, advertiserId])).rows[0] || null;
+  // 소재 분석에서만 쓰려고 연결한 GA4는 시트·KPI 자사몰 매출에 쓰지 않습니다.
+  if (ga4Row && ga4Row.daily_revenue === false) ga4Row = null;
   let ga4Error = null;
   if (ga4Row && googleServiceAccount()) {
     const synced = await syncGa4Month(tenantId, ga4Row, month, { force: forceGa4 });
@@ -6292,6 +6364,91 @@ async function handleApi(req, res, pathname) {
       });
     }
 
+    // ---- 성과 분석 > 소재 분석: 소재별 자사몰 주문·매출(GA4 utm_content = 매체 소재 ID) ----
+    if (pathname === '/api/store-attribution' || pathname === '/api/store-attribution/ga4') {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const tenantId = await getCurrentTenantId();
+      const canEdit = canEditReportSheets(requester);
+      const sa = googleServiceAccount();
+      if (req.method === 'GET' && pathname === '/api/store-attribution') {
+        const qs = new URL(req.url, 'http://x').searchParams;
+        const today = kstToday();
+        const from = cleanText(qs.get('from') || today, 10);
+        const to = cleanText(qs.get('to') || today, 10);
+        const range = storeAttributionRange(from, to, today);
+        const list = (await pgPool.query(
+          `SELECT a.id::text AS id, a.name, g.id AS link_id, g.advertiser_id AS link_advertiser_id, g.property_id, g.daily_revenue, g.creative_revenue,
+                  g.creative_synced_at, g.creative_error
+             FROM advertisers a LEFT JOIN advertiser_ga4_links g ON g.advertiser_id = a.id AND g.tenant_id = a.tenant_id
+            WHERE a.tenant_id=$1 ORDER BY a.name`, [tenantId])).rows.filter(a => canAccessAdvertiser(requester, a.id));
+        const advertisers = [];
+        const rows = [];
+        for (const a of list) {
+          let link = a.link_id ? { id: a.link_id, advertiser_id: a.link_advertiser_id, property_id: a.property_id, daily_revenue: a.daily_revenue, creative_revenue: a.creative_revenue, creative_synced_at: a.creative_synced_at, creative_error: a.creative_error } : null;
+          let syncError = null;
+          if (link && link.creative_revenue !== false && range) {
+            const synced = await syncGa4Creatives(tenantId, link, range.from, range.to, { force: canEdit && qs.get('refresh') === '1' });
+            if (synced.error) syncError = synced.error;
+            if (synced.ok) link = { ...link, creative_synced_at: new Date().toISOString(), creative_error: null };
+          }
+          const view = ga4CreativeLinkView(link, syncError);
+          advertisers.push({ id: a.id, name: a.name, ga4: view });
+          if (!view || !range) continue;
+          const stored = (await pgPool.query(
+            `SELECT source, medium, content, sessions::float8 AS sessions, purchases::float8 AS purchases, revenue::float8 AS revenue
+               FROM ga4_creative_daily WHERE tenant_id=$1 AND advertiser_id=$2 AND property_id=$3 AND date BETWEEN $4::date AND $5::date`,
+            [tenantId, a.id, link.property_id, range.from, range.to])).rows;
+          for (const r of aggregateByContent(stored)) rows.push({ advertiserId: a.id, advertiserName: a.name, adId: r.content, sessions: r.sessions, purchases: r.purchases, revenue: r.revenue, sources: r.sources });
+        }
+        return sendJson(res, 200, { from: range?.from || from, to: range?.to || to, canEdit, configured: Boolean(sa), serviceAccountEmail: canEdit ? (sa?.clientEmail || '') : '', note: STORE_ATTRIBUTION_NOTE, advertisers, rows });
+      }
+      // GA4 연결(소재별 매출용). 시트 데일리 보고에서 연결한 GA4와 같은 연결을 함께 씁니다.
+      if (pathname === '/api/store-attribution/ga4') {
+        if (!canEdit) return sendJson(res, 403, { error: 'GA4 연결은 보고서 권한이 있는 팀원만 바꿀 수 있어요.' });
+        const body = req.method === 'DELETE' ? {} : await readJson(req);
+        const advertiserId = cleanText(new URL(req.url, 'http://x').searchParams.get('advertiserId') || body?.advertiserId || '', 60);
+        if (!/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+        const adv = (await pgPool.query('SELECT id, name FROM advertisers WHERE id=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
+        if (!adv) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+        const actorName = requester.name || requester.email || '';
+        if (req.method === 'DELETE') {
+          // 시트 데일리 보고·KPI에서도 쓰는 연결이면 소재 분석 쪽만 끕니다.
+          await pgPool.query('UPDATE advertiser_ga4_links SET creative_revenue=false, updated_at=now() WHERE tenant_id=$1 AND advertiser_id=$2 AND daily_revenue', [tenantId, advertiserId]);
+          await pgPool.query('DELETE FROM advertiser_ga4_links WHERE tenant_id=$1 AND advertiser_id=$2 AND NOT daily_revenue', [tenantId, advertiserId]);
+          forgetGa4Caches(advertiserId);
+          await addLog({ action: 'store_attribution_ga4', advertiserId, advertiserName: adv.name, connected: false, by: actorName });
+          return sendJson(res, 200, { ok: true });
+        }
+        if (req.method !== 'PUT') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+        if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+        const raw = String(body?.propertyId || '').trim();
+        const propertyId = normalizeGa4PropertyId(raw);
+        if (!propertyId) {
+          return sendJson(res, 400, { error: /^G-/i.test(raw) ? 'G-로 시작하는 건 측정 ID예요. GA4 관리 > 속성 설정의 숫자 속성 ID를 넣어 주세요.' : 'GA4 속성 ID(숫자)를 확인해 주세요.' });
+        }
+        const today = kstToday();
+        try { await ga4CreativeReport(propertyId, today, today); }
+        catch (error) { return sendJson(res, 400, { error: error?.message || 'GA4 속성을 읽지 못했어요.' }); }
+        // 새로 만들면 소재 분석 전용(시트·KPI 자사몰 매출은 그대로)이고, 이미 있으면 소재 분석에도 쓰도록 켭니다.
+        await pgPool.query(
+          `INSERT INTO advertiser_ga4_links (tenant_id, advertiser_id, property_id, created_by, daily_revenue, creative_revenue)
+           VALUES ($1,$2,$3,$4,false,true)
+           ON CONFLICT (advertiser_id) DO UPDATE SET property_id=EXCLUDED.property_id, creative_revenue=true, creative_error=NULL,
+             creative_synced_at=NULL,
+             last_synced_at=CASE WHEN advertiser_ga4_links.property_id=EXCLUDED.property_id THEN advertiser_ga4_links.last_synced_at ELSE NULL END,
+             updated_at=now()`,
+          [tenantId, advertiserId, propertyId, actorName]
+        );
+        forgetGa4Caches(advertiserId);
+        await addLog({ action: 'store_attribution_ga4', advertiserId, advertiserName: adv.name, connected: true, propertyId, by: actorName });
+        return sendJson(res, 200, { ok: true, propertyId });
+      }
+      return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
+
     // ---- 광고 관리 > KPI·예산: 광고주별 KPI 매출 기준(매체 전환 매출 / 자사몰 매출) ----
     if (pathname === '/api/kpi/revenue-basis') {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
@@ -6397,7 +6554,10 @@ async function handleApi(req, res, pathname) {
       // 자사몰 매출용 GA4 속성 연결(광고주당 하나). 연결할 때 하루치를 읽어 권한을 확인합니다.
       if (pathname === '/api/report-sheets/ga4') {
         if (req.method === 'DELETE') {
-          await pgPool.query('DELETE FROM advertiser_ga4_links WHERE tenant_id=$1 AND advertiser_id=$2', [tenantId, advertiserId]);
+          // 소재 분석에서도 쓰는 연결이면 시트·KPI 쪽만 끄고 연결은 남깁니다.
+          await pgPool.query('UPDATE advertiser_ga4_links SET daily_revenue=false, updated_at=now() WHERE tenant_id=$1 AND advertiser_id=$2 AND creative_revenue', [tenantId, advertiserId]);
+          await pgPool.query('DELETE FROM advertiser_ga4_links WHERE tenant_id=$1 AND advertiser_id=$2 AND NOT creative_revenue', [tenantId, advertiserId]);
+          forgetGa4Caches(advertiserId);
           return sendJson(res, 200, { ok: true });
         }
         if (req.method !== 'PUT') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
@@ -6411,12 +6571,12 @@ async function handleApi(req, res, pathname) {
         try { await ga4DailyRevenue(propertyId, today, today); }
         catch (error) { return sendJson(res, 400, { error: error?.message || 'GA4 속성을 읽지 못했어요.' }); }
         await pgPool.query(
-          `INSERT INTO advertiser_ga4_links (tenant_id, advertiser_id, property_id, created_by)
-           VALUES ($1,$2,$3,$4)
-           ON CONFLICT (advertiser_id) DO UPDATE SET property_id=EXCLUDED.property_id, last_error=NULL, last_synced_at=NULL, updated_at=now()`,
+          `INSERT INTO advertiser_ga4_links (tenant_id, advertiser_id, property_id, created_by, daily_revenue)
+           VALUES ($1,$2,$3,$4,true)
+           ON CONFLICT (advertiser_id) DO UPDATE SET property_id=EXCLUDED.property_id, daily_revenue=true, last_error=NULL, last_synced_at=NULL, updated_at=now()`,
           [tenantId, advertiserId, propertyId, actorName]
         );
-        for (const k of [...ga4LastFetch.keys()]) if (k.startsWith(`${advertiserId}:`)) ga4LastFetch.delete(k);
+        forgetGa4Caches(advertiserId);
         return sendJson(res, 200, { ok: true, propertyId });
       }
 

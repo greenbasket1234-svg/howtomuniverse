@@ -1107,6 +1107,31 @@ CREATE TABLE IF NOT EXISTS ga4_daily_revenue (
 );
 CREATE INDEX IF NOT EXISTS ga4_daily_revenue_tenant_idx ON ga4_daily_revenue(tenant_id, date);
 
+-- GA4 연결을 어디에 쓰는지: 시트 데일리 보고·KPI 자사몰 매출(daily_revenue), 소재 분석 소재별 자사몰 매출(creative_revenue).
+-- 둘 다 꺼지면 연결을 지웁니다. 예전 연결은 둘 다 켜진 것으로 봅니다.
+ALTER TABLE advertiser_ga4_links ADD COLUMN IF NOT EXISTS daily_revenue BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE advertiser_ga4_links ADD COLUMN IF NOT EXISTS creative_revenue BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE advertiser_ga4_links ADD COLUMN IF NOT EXISTS creative_synced_at TIMESTAMPTZ;
+ALTER TABLE advertiser_ga4_links ADD COLUMN IF NOT EXISTS creative_error TEXT;
+
+-- GA4 소재별 자사몰 매출: 날짜 × 출처/매체 × 캠페인 × utm_content(매체 소재 ID). 링크로 들어온 방문의 구매만, 취소·환불 미반영.
+CREATE TABLE IF NOT EXISTS ga4_creative_daily (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  property_id TEXT NOT NULL,
+  date DATE NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  medium TEXT NOT NULL DEFAULT '',
+  campaign TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL,
+  sessions NUMERIC NOT NULL DEFAULT 0,
+  purchases NUMERIC NOT NULL DEFAULT 0,
+  revenue NUMERIC NOT NULL DEFAULT 0,
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (advertiser_id, property_id, date, source, medium, campaign, content)
+);
+CREATE INDEX IF NOT EXISTS ga4_creative_daily_lookup_idx ON ga4_creative_daily(tenant_id, advertiser_id, date);
+
 -- 카카오모먼트: 하우투엠 카카오계정으로 한 번 받은 비즈니스 토큰(회사 공용, 암호화 저장).
 -- 갱신 토큰이 없고 오래 안 쓰면 카카오가 만료시킵니다. 광고주별 광고계정 ID는 media_accounts(channel='kakao')에 둡니다.
 CREATE TABLE IF NOT EXISTS kakao_moment_auth (

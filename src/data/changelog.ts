@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-23-store-attribution-links',
+    date: '2026-12-23',
+    time: '07:06',
+    type: '추가',
+    area: '성과 보기 · 소재 분석',
+    title: '자사몰 추적 링크와 소재별 자사몰 주문·매출(GA4)',
+    details: [
+      '소재 분석에 "자사몰 추적 링크 · 소재별 자사몰 매출" 칸을 추가했어요. 메타·구글은 한 줄(URL 매개변수, 최종 URL 접미사)만 넣으면 모든 소재의 링크에 소재 ID가 들어가고, 카카오 등은 소재마다 고정 링크를 복사해 쓰면 돼요.',
+      'GA4를 연결하면 utm_content(소재 ID) 기준으로 소재별 자사몰 방문·주문·매출을 불러와 표에 매체 구매·매출·ROAS 옆에 자사몰 주문·매출·ROAS를 나란히 보여 줘요.',
+      '링크로 들어온 방문의 구매만 잡히고 취소·환불은 빠져요. 매체 숫자를 대신하지 않고 같이 보는 값이에요.',
+      '소재 분석에서 연결한 GA4는 시트 데일리 보고·KPI의 자사몰 매출에는 쓰지 않아요.',
+    ],
+  },
+  {
     id: '2026-12-23-kakao-message-revenue',
     date: '2026-12-23',
     time: '07:00',
