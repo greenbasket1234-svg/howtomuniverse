@@ -13,7 +13,7 @@ import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { normalizeMetaAccountIdList, accountIdsOfRow, splitAccountIds, mergeDailyRowsByDate, metaAccountLabel, accountFailureMessage, bareMetaAccountId } from './lib/metaAccounts.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
-import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
+import { CAMPAIGN_LIST_CONCURRENCY, collectCampaignParts, mergeCampaignParts, dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
 import { GOOGLE_BUDGET_MINUTES, GOOGLE_CUSTOMER_QUERY, GOOGLE_BUDGET_QUERY, accountLocalTime, summarizeGoogleBudget, GOOGLE_BUDGET_ACCOUNTS_SQL, GOOGLE_BUDGET_UPSERT_SQL, GOOGLE_BUDGET_ERROR_SQL } from './lib/googleBudget.mjs';
@@ -27,7 +27,7 @@ import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRe
 import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
 import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate, KAKAO_MESSAGE_ROW_PREFIX, KAKAO_MESSAGE_REST_PREFIX, kakaoMessageCampaignId, splitMessageCost, assignMessagesToRows } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
-import { TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
+import { NAVER_KEYWORDS_COLLECTED_TODAY_SQL, TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { ONBOARDING_INVITED, ONBOARDING_ACTIVE, normalizeEmail, validateAdvertiserOnboarding, draftAdvertiserName } from './lib/advertiserInvites.mjs';
 import { planStaffApprovalScope, cleanRoleIds, advertiserIdForApproval, isReusableRejectedSignup, ROLE_REQUIRED_ERROR, ADVERTISER_REQUIRED_ERROR, PENDING_SIGNUP_FOR_ADVERTISER_MSG } from './lib/signupApproval.mjs';
@@ -3174,6 +3174,17 @@ async function naverFetchCreativeDailyMetrics(credentials, since, until) {
 function naverCampaignTypeKo(tp) {
   const map = { WEB_SITE: '파워링크', SHOPPING: '쇼핑검색', POWER_CONTENTS: '파워컨텐츠', BRAND_SEARCH: '브랜드검색', PLACE: '플레이스' };
   return map[tp] || tp || '';
+}
+
+/** 이 광고주의 네이버 키워드 성과를 오늘(한국 시간) 이미 받아 저장했는지 확인합니다. 확인에 실패하면 받는 쪽으로 둡니다. */
+async function naverKeywordsCollectedToday(tenantId, advertiserId) {
+  try {
+    const r = await pgPool.query(NAVER_KEYWORDS_COLLECTED_TODAY_SQL, [tenantId, advertiserId]);
+    return r.rows.length > 0;
+  } catch (error) {
+    console.error('[naver-sync] 키워드 수집 여부 확인 실패 - 다시 받습니다:', error?.message || error);
+    return false;
+  }
 }
 
 async function naverFetchKeywordDailyMetrics(credentials, since, until) {
@@ -7370,8 +7381,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           logHeap(`캠페인 ${campaignRows.length}행 수집 후`);
           const creativeRows = detailSince ? await naverFetchCreativeDailyMetrics(credentials, detailSince, until) : [];
           logHeap(detailSince ? `소재 ${creativeRows.length}행 수집 후` : `소재 수집 생략(장기 백필 세부 보존구간 이전)`);
-          const keywordRows = detailSince ? await naverFetchKeywordDailyMetrics(credentials, detailSince, until) : [];
-          logHeap(detailSince ? `키워드 ${keywordRows.length}행 수집 후` : `키워드 수집 생략(장기 백필 세부 보존구간 이전)`);
+          // 네이버 키워드는 키워드마다 통계를 따로 불러 가장 무거운 단계라, 자동 동기화에서는 하루 한 번만 받습니다.
+          // 오늘 이미 받은 계정은 건너뛰고, 아침 회차가 실패한 계정은 다음 회차에서 받습니다(화면의 동기화 버튼은 늘 받습니다).
+          const skipKeywords = Boolean(detailSince) && body.skipFreshKeywords === true && await naverKeywordsCollectedToday(tenantId, advertiserId);
+          const keywordRows = detailSince && !skipKeywords ? await naverFetchKeywordDailyMetrics(credentials, detailSince, until) : [];
+          logHeap(skipKeywords ? '키워드 수집 생략(오늘 이미 받음)' : detailSince ? `키워드 ${keywordRows.length}행 수집 후` : `키워드 수집 생략(장기 백필 세부 보존구간 이전)`);
 
           // 네이버가 전환 유형(purchase/add_to_cart/...)을 직접 분류해주는 상세 리포트를 가져와서,
           // /stats 기반 '추정치'(전체 전환 - 구매 등)를 정확한 실제값으로 덮어씁니다.
@@ -12102,20 +12116,24 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       // withFailures=1이면 { rows, failures }로 돌려줍니다. 계정 하나에서 매체 조회가 실패해도 목록은 계속 보여주되,
       // 어떤 계정이 왜 빠졌는지 화면에 알려줍니다(예전엔 조용히 버려서 "캠페인 0개"로만 보였습니다).
       const withFailures = campaignsQuery.get('withFailures') === '1';
-      const failures = [];
-      const attempted = []; // 실제로 매체를 조회한 계정 - 캠페인 0개 원인 안내에 씁니다.
       const metaAccRes = await pgPool.query(`SELECT advertiser_id, account_id, extra_account_ids FROM media_accounts WHERE tenant_id=$1 AND channel='meta' AND status='connected'`, [tenantId]);
       const naverAccRes = await pgPool.query(`SELECT advertiser_id, account_id, api_key_encrypted, secret_key_encrypted FROM media_accounts WHERE tenant_id=$1 AND channel='naver' AND status='connected'`, [tenantId]);
       const advNameMap = new Map(advRes.rows.map(a => [a.id, a.name]));
-      const campaigns = [];
+      // 매체 4곳을 동시에, 한 매체 안에서도 계정 몇 개씩 동시에 불러옵니다(lib/campaignList.mjs).
+      // 예전에는 계정을 하나씩 차례로 불러와, 연결 계정이 늘수록 화면이 그만큼 느려졌습니다.
+      const metaTask = (async () => {
+      const failures = [];
       // 서버에 매체 토큰이 없으면 그 매체 계정 전부가 조용히 빠졌습니다 - 계정마다 이유를 남깁니다.
       if (!metaConfigured()) {
         for (const acc of metaAccRes.rows) if (scopedAdvertiserIds.has(acc.advertiser_id)) failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error: '서버에 META_ACCESS_TOKEN이 설정돼 있지 않습니다.' });
       }
-      if (metaConfigured()) {
-        for (const acc of metaAccRes.rows) {
-          if (!scopedAdvertiserIds.has(acc.advertiser_id)) continue;
-          if (!acc.account_id) { failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error: '연결된 광고계정 ID가 비어 있습니다.' }); continue; }
+      if (!metaConfigured()) return { campaigns: [], failures, attempted: [] };
+      // 계정 이름표는 한 번만 미리 받아 둡니다(동시에 여러 번 부르지 않도록).
+      if (metaAccRes.rows.some(acc => scopedAdvertiserIds.has(acc.advertiser_id) && accountIdsOfRow(acc).length > 1)) await metaAccountNameMap();
+      {
+        return collectCampaignParts(metaAccRes.rows, CAMPAIGN_LIST_CONCURRENCY.meta, async (acc, { campaigns, failures, attempted }) => {
+          if (!scopedAdvertiserIds.has(acc.advertiser_id)) return;
+          if (!acc.account_id) { failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Meta`, error: '연결된 광고계정 ID가 비어 있습니다.' }); return; }
           // 광고계정이 여러 개인 광고주는 계정마다 캠페인을 불러오고, 계정 이름(끝 4자리)을 붙여 구분합니다.
           const metaIds = accountIdsOfRow(acc);
           const multiple = metaIds.length > 1;
@@ -12150,12 +12168,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             console.error(`[campaigns] Meta 캠페인 조회 실패 (${advNameMap.get(acc.advertiser_id) || acc.advertiser_id}, ${metaAccountId}):`, error?.message || error);
           }
           }
-        }
+        });
       }
-      for (const acc of naverAccRes.rows) {
-        if (!scopedAdvertiserIds.has(acc.advertiser_id)) continue;
+      })();
+      const naverTask = collectCampaignParts(naverAccRes.rows, CAMPAIGN_LIST_CONCURRENCY.naver, async (acc, { campaigns, failures, attempted }) => {
+        if (!scopedAdvertiserIds.has(acc.advertiser_id)) return;
         const apiKey = decryptSecret(acc.api_key_encrypted), secretKey = decryptSecret(acc.secret_key_encrypted);
-        if (!apiKey || !secretKey) { failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} 네이버`, error: 'API Key/Secret Key가 저장돼 있지 않습니다.' }); continue; }
+        if (!apiKey || !secretKey) { failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} 네이버`, error: 'API Key/Secret Key가 저장돼 있지 않습니다.' }); return; }
         try {
           const credentials = { customerId: acc.account_id, apiKey, secretKey };
           const rows = await naverFetchCampaigns(credentials);
@@ -12180,16 +12199,21 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           failures.push(campaignLoadFailure(`${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} 네이버`, error));
           console.error(`[campaigns] 네이버 캠페인 조회 실패 (${advNameMap.get(acc.advertiser_id) || acc.advertiser_id}):`, error?.message || error);
         }
-      }
+      });
+      const googleTask = (async () => {
+      const failures = [];
       // 구글 광고: 연결된 고객 ID마다 GAQL 한 번으로 캠페인·예산·상태만 가져옵니다(Neon DB는 읽지 않음).
       if (!googleAdsConfigured()) {
         const googleAccRes = await pgPool.query(`SELECT advertiser_id FROM media_accounts WHERE tenant_id=$1 AND channel='google' AND status='connected'`, [tenantId]);
         for (const acc of googleAccRes.rows) if (scopedAdvertiserIds.has(acc.advertiser_id)) failures.push({ label: `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Google`, error: '서버에 구글 광고 API 설정이 없습니다.' });
       }
-      if (googleAdsConfigured()) {
+      if (!googleAdsConfigured()) return { campaigns: [], failures, attempted: [] };
+      {
         const googleAccRes = await pgPool.query(`SELECT advertiser_id, account_id FROM media_accounts WHERE tenant_id=$1 AND channel='google' AND status='connected'`, [tenantId]);
-        for (const acc of googleAccRes.rows) {
-          if (!acc.account_id || !scopedAdvertiserIds.has(acc.advertiser_id)) continue;
+        // 접근 토큰을 먼저 한 번 받아 둡니다. 실패하면 아래에서 계정마다 이유가 남습니다.
+        if (googleAccRes.rows.length) await googleAdsAccessToken().catch(() => {});
+        return collectCampaignParts(googleAccRes.rows, CAMPAIGN_LIST_CONCURRENCY.google, async (acc, { campaigns, failures, attempted }) => {
+          if (!acc.account_id || !scopedAdvertiserIds.has(acc.advertiser_id)) return;
           try {
             const customerId = normalizeGoogleCustomerId(acc.account_id);
             const rows = await googleAdsListCampaigns(customerId, { activeOnly });
@@ -12213,11 +12237,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             failures.push(campaignLoadFailure(`${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} Google`, error));
             console.error('[campaigns] 구글 캠페인 조회 실패:', error?.message || error);
           }
-        }
+        });
       }
+      })();
       // 카카오모먼트: 하우투엠 카카오 비즈니스 로그인 토큰 하나로 광고주마다 연결된 광고계정의 캠페인을 불러옵니다.
       // 목록 API에는 예산이 없어 예산 수정은 막고, 켜기·끄기·예약만 엽니다.
-      {
+      const kakaoTask = (async () => {
+        const campaigns = [], failures = [], attempted = [];
         const kakaoAccRes = await pgPool.query(`SELECT advertiser_id, account_id FROM media_accounts WHERE tenant_id=$1 AND channel='kakao' AND status='connected'`, [tenantId]);
         const kakaoAccs = kakaoAccRes.rows.filter(acc => acc.account_id && scopedAdvertiserIds.has(acc.advertiser_id));
         let kakaoToken = null, kakaoTokenError = null;
@@ -12278,7 +12304,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             console.error(`[campaigns] 카카오 캠페인 조회 실패 (${label}):`, error?.message || error);
           }
         }
-      }
+        return { campaigns, failures, attempted };
+      })();
+      const { campaigns, failures, attempted } = mergeCampaignParts(await Promise.all([metaTask, naverTask, googleTask, kakaoTask]));
       // 같은 광고계정이 광고주 두 곳에 연결돼 있으면 같은 캠페인이 두 번 나옵니다 - 한 번만 남기되,
       // 다른 광고주 ID도 sharedAdvertiserIds로 함께 넘겨 어느 광고주로 걸러 봐도 보이게 합니다.
       const uniqueCampaigns = dedupeCampaignsAcrossAdvertisers(campaigns);
@@ -12740,7 +12768,7 @@ async function runScheduledSyncForAllAccountsInner(days) {
       // 네이버 큰 계정(다방이사·바른제사)은 3일치에 4~5분이 걸려 예전 3분 제한에 걸렸고, 실제로는 계속 돌면서
       // 다음 네이버 계정과 겹쳐 429가 쏟아졌습니다. 네이버는 10분, 나머지는 3분까지 기다립니다.
       const result = await withTimeout(
-        callApiInternally('POST', '/api/integrations/sync', { advertiserId: row.advertiser_id, channel: row.channel, days }),
+        callApiInternally('POST', '/api/integrations/sync', { advertiserId: row.advertiser_id, channel: row.channel, days, skipFreshKeywords: true }),
         scheduledSyncTimeoutMs(row.channel),
         label
       );

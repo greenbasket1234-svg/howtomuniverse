@@ -1,5 +1,6 @@
 /** apiFetch — 인증 토큰을 자동으로 포함하는 fetch 헬퍼 */
 import { API_BASE } from '../config/runtime';
+import { clearMetricCache } from '../utils/metricCache';
 
 function getToken(): string | null {
   try { return localStorage.getItem('acc_token'); } catch { return null; }
@@ -30,5 +31,7 @@ export async function apiFetch<T = unknown>(path: string, options: RequestInit =
     err.code = (data as { code?: string }).code;
     throw err;
   }
+  // 매체를 직접 동기화하면 키워드도 새로 들어오므로, 기억해 둔 성과를 버리고 다음에 다시 읽게 합니다.
+  if (path.startsWith('/integrations/sync') && options.method === 'POST') clearMetricCache();
   return data;
 }
