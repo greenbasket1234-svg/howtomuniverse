@@ -135,3 +135,19 @@ describe('카카오모먼트 켜기·끄기', () => {
     expect(kakaoErrorMessage(400, { code: -813, msg: 'KakaoMomentException', extras: { detailCode: 31001, detailMsg: '캠페인이 존재하지 않습니다.' } })).toContain('캠페인이 존재하지 않습니다.');
   });
 });
+
+describe('카카오 메시지광고', () => {
+  it('채널 프로필과 메시지 목록을 읽습니다', async () => {
+    const { normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds } = await import('../../lib/kakaoMoment.mjs');
+    expect(normalizeKakaoChannelProfiles([{ id: '_ZQxd', name: '땡큐파머스' }, { id: '_ZQxd', name: '중복' }, { name: 'x' }])).toEqual([{ id: '_ZQxd', name: '땡큐파머스' }]);
+    const profile = { id: '_ZQxd', name: '땡큐파머스' };
+    const row = normalizeKakaoMessageAd({ messageAdId: 77, name: '연말 특가', status: 'FINISHED', sendingReservation: { date: '2026-12-18 10:00' }, metrics: { cost: 178820, msg_send: 8941, msg_send_fail: 3, msg_open: 4894, msg_click: 175 } }, profile);
+    expect(row).toMatchObject({ messageAdId: '77', sendDate: '2026-12-18', sendAt: '2026-12-18 10:00', cost: 178820, msgSend: 8941, msgOpen: 4894, msgClick: 175, channelName: '땡큐파머스' });
+    expect(normalizeKakaoMessageAd({ messageAdId: 1, status: 'DRAFT', metrics: null })).toBeNull();
+    expect(normalizeKakaoMessageAd({ messageAdId: 2, status: 'READY', metrics: null, createdDate: '2026-12-20T01:00:00' })).toMatchObject({ sendDate: '2026-12-20', cost: 0 });
+    expect(dedupeMessageAds([row, { ...row, channelName: '다른 채널' }])).toHaveLength(1);
+    const t = summarizeMessageAds([row]);
+    expect(t.openRate.toFixed(3)).toBe('54.737');
+    expect(t.clickRate.toFixed(3)).toBe('3.576');
+  });
+});

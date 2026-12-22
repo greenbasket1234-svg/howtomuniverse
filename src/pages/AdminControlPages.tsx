@@ -6,7 +6,7 @@ import { PageHeader } from '../components/PageHeader';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { loadAssets } from '../utils/assetStore';
 import { automationApi } from '../automation/automationApi';
-import { FEATURE_CATALOG } from '../control/permissionEngine';
+import { ROLE_CONTROLLED_FEATURES, ROLE_OPEN_FEATURES, roleFeatureStatus, type FeatureRow } from '../control/roleFeatureAccess';
 import { BackendBadge, ControlEmpty, ControlKpi, ControlPanel, ControlStatus, DemoBadge } from '../control/ControlUi';
 import { apiFetch } from '../hooks/useApi';
 import {
@@ -108,10 +108,28 @@ function FeaturePermissionAdmin(){
     const next=has?role.permission_keys.filter(k=>k!==featureKey):[...role.permission_keys,featureKey];
     await teamApi.patchRole(role.id,{permissionKeys:next}); refresh();
   };
-  return <ControlPanel title="기능별 이용 권한" description="셀을 클릭하면 해당 역할에 그 기능을 즉시 허용/차단합니다. '관리자' 역할만 실수로 스스로 잠기는 것을 막기 위해 여기서 수정할 수 없습니다.">
-    {error&&<div className="ctrl-form-error">{error}</div>}
-    <div className="ctrl-table-wrap">{loading?<span>불러오는 중...</span>:<table className="ctrl-table wide"><thead><tr><th>기능</th>{roles.map(r=><th key={r.id}>{r.name}{locked(r)?' (수정 불가)':''}</th>)}</tr></thead><tbody>{FEATURE_CATALOG.map(f=><tr key={f.featureKey}><td><b>{f.label}</b><small className="ctrl-cell-sub">{f.featureKey}</small></td>{roles.map(r=>{const allowed=r.permission_keys.includes(f.featureKey);return <td key={r.id}><button type="button" className="ctrl-permission-toggle" disabled={locked(r)} onClick={()=>toggle(r,f.featureKey)} title={locked(r)?'관리자 역할은 여기서 수정할 수 없습니다':'클릭해서 전환'}>{allowed?<ControlStatus tone="success">허용</ControlStatus>:<ControlStatus>차단</ControlStatus>}</button></td>})}</tr>)}</tbody></table>}</div>
-  </ControlPanel>;
+  const cell=(role:AppRole,featureKey:string)=>{
+    const status=roleFeatureStatus(role,featureKey);
+    if(status==='advertiser-blocked')return <span title="광고주 계정은 역할과 관계없이 쓸 수 없는 기능입니다"><ControlStatus>차단</ControlStatus></span>;
+    const title=locked(role)?'관리자 역할은 여기서 수정할 수 없습니다'
+      :status==='staff-default'?'전체 광고주를 담당하는 직원은 이미 쓸 수 있습니다. 누르면 일부 광고주만 담당하는 팀원에게도 열립니다'
+      :'클릭해서 전환';
+    return <button type="button" className="ctrl-permission-toggle" disabled={locked(role)} onClick={()=>toggle(role,featureKey)} title={title}>
+      {status==='blocked'?<ControlStatus>차단</ControlStatus>:<ControlStatus tone="success">허용</ControlStatus>}
+      {status==='staff-default'&&<small className="ctrl-cell-sub">전체 담당 직원만</small>}
+    </button>;
+  };
+  const head=<thead><tr><th>기능</th>{roles.map(r=><th key={r.id}>{r.name}{locked(r)?' (수정 불가)':''}</th>)}</tr></thead>;
+  const nameCell=(f:FeatureRow)=><td><b>{f.label}</b>{f.note&&<small className="ctrl-cell-sub">{f.note}</small>}</td>;
+  return <>
+    <ControlPanel title="역할로 허용·차단하는 기능" description="셀을 클릭하면 그 역할의 접근이 바로 바뀝니다. '관리자' 역할은 스스로 잠기는 것을 막기 위해 여기서 수정할 수 없습니다. '전체 담당 직원만'은 전체 광고주를 담당하는 직원이면 역할과 관계없이 쓸 수 있다는 뜻입니다.">
+      {error&&<div className="ctrl-form-error">{error}</div>}
+      <div className="ctrl-table-wrap" data-no-universal-filter>{loading?<span>불러오는 중...</span>:<table className="ctrl-table wide">{head}<tbody>{ROLE_CONTROLLED_FEATURES.map(f=><tr key={f.featureKey}>{nameCell(f)}{roles.map(r=><td key={r.id}>{cell(r,f.featureKey)}</td>)}</tr>)}</tbody></table>}</div>
+    </ControlPanel>
+    <ControlPanel title="역할로 막지 않는 기능" description="팀원은 역할과 관계없이 담당 광고주 범위 안에서 모두 쓸 수 있습니다. 광고주 계정에 보이는 메뉴는 광고주 > 계약·구독에서 광고주별로 정합니다.">
+      <div className="ctrl-table-wrap" data-no-universal-filter>{loading?<span>불러오는 중...</span>:<table className="ctrl-table wide">{head}<tbody>{ROLE_OPEN_FEATURES.map(f=><tr key={f.featureKey}>{nameCell(f)}{roles.map(r=><td key={r.id}>{r.scope==='advertiser'?<ControlStatus tone="info">계약·구독에 따름</ControlStatus>:<ControlStatus tone="success">허용</ControlStatus>}</td>)}</tr>)}</tbody></table>}</div>
+    </ControlPanel>
+  </>;
 }
 const PLAN_FEATURE_KEYS:{key:string;label:string}[]=[
   {key:'content.blog',label:'블로그'},{key:'content.video-script',label:'영상 대본'},{key:'content.document',label:'문서 작성'},

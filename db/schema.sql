@@ -1106,6 +1106,30 @@ CREATE TABLE IF NOT EXISTS kakao_moment_auth (
   last_error TEXT
 );
 
+-- 카카오모먼트 메시지광고 성과 (2026-12-22). 캠페인과 따로 있는 "메시지" 메뉴의 광고입니다.
+-- 메시지 하나당 한 줄, 발송일(send_date) 기준으로 누적 성과(발송·열람·클릭·비용)를 덮어씁니다.
+CREATE TABLE IF NOT EXISTS kakao_message_ads (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  ad_account_id TEXT NOT NULL,
+  message_ad_id TEXT NOT NULL,
+  channel_profile_id TEXT,
+  channel_name TEXT,
+  name TEXT,
+  status TEXT,
+  message_type TEXT,
+  send_at TEXT,
+  send_date DATE,
+  cost NUMERIC NOT NULL DEFAULT 0,
+  msg_send BIGINT NOT NULL DEFAULT 0,
+  msg_send_fail BIGINT NOT NULL DEFAULT 0,
+  msg_open BIGINT NOT NULL DEFAULT 0,
+  msg_click BIGINT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (advertiser_id, message_ad_id)
+);
+CREATE INDEX IF NOT EXISTS kakao_message_ads_tenant_date_idx ON kakao_message_ads(tenant_id, send_date);
+
 -- KPI(매출성장 ROAS) 매출 기준: media = 매체 전환 매출(기본), store = 자사몰 매출 ÷ 전체 광고비
 -- 자사몰만 운영하는 광고주(예: 땡큐파머스)는 store로 둡니다. 자사몰 매출은 시트 데일리 보고 입력값·GA4·보고 시트에서 읽습니다.
 ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS kpi_revenue_basis TEXT NOT NULL DEFAULT 'media';

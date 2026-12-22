@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Clock, Eye, EyeOff } from 'lucide-react';
+import { toastSaved, showToast } from '../utils/saveToast';
 import { useAuth } from '../context/AuthContext';
 import { AuthLayout } from './AuthLayout';
 import { API_BASE } from '../config/runtime';
@@ -12,7 +13,7 @@ import { IDLE_LOGOUT_REASON, LOGOUT_REASON_KEY } from '../utils/sessionIdle';
 const INQUIRY_EMAIL = (import.meta.env?.VITE_INQUIRY_EMAIL || 'p.team@howtom.co.kr').trim();
 
 export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSwitchToSignup?: () => void; onSwitchToForgotPassword?: () => void }) {
-  const { login, finishKakaoLogin } = useAuth();
+  const { login, finishKakaoLogin, connectKakaoLogin } = useAuth();
   const navigate = useNavigate();
   const [id, setId] = useState('');
   const [pw, setPw] = useState('');
@@ -24,6 +25,8 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
 
   const [kakaoEnabled, setKakaoEnabled] = useState(false);
   const [kakaoBusy, setKakaoBusy] = useState(false);
+  // 아직 연결 안 된 카카오계정으로 들어왔으면, 이 화면에서 아이디·비밀번호를 한 번 확인하고 바로 연결합니다.
+  const [connecting, setConnecting] = useState(false);
   const kakaoHandled = useRef(false);
 
   // 서버에 카카오 앱 키가 있을 때만 버튼을 보여줍니다.
@@ -37,6 +40,7 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
     if (!result || kakaoHandled.current) return;
     kakaoHandled.current = true;
     clearKakaoLoginResult();
+    if (result === 'not_linked') { setConnecting(true); return; }
     if (result !== 'ok') { setError(kakaoLoginMessage(result)); return; }
     setKakaoBusy(true);
     finishKakaoLogin()
@@ -65,8 +69,15 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
     setError('');
     try {
       // AuthContext.login()은 이메일/아이디 형식을 가리지 않고 그대로 인증 백엔드로 전달합니다.
-      await login(id, pw);
+      if (!connecting) {
+        await login(id, pw);
+        navigate('/home', { replace: true });
+        return;
+      }
+      const kakao = await connectKakaoLogin(id, pw);
       navigate('/home', { replace: true });
+      if (kakao === 'linked') toastSaved('카카오계정을 연결했어요. 다음부터 카카오 로그인만 누르면 돼요.');
+      else showToast(kakao === 'already_linked' ? kakaoLoginMessage(kakao) : '로그인은 됐지만 카카오계정은 연결하지 못했어요. 다음에 다시 시도해 주세요.', 'error', 6000);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : '로그인 실패');
     } finally {
@@ -82,8 +93,8 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
     <AuthLayout>
         <form className="hx-login-form" onSubmit={submit}>
           <div className="hx-login-head">
-            <h2>로그인</h2>
-            <p>발급받은 계정으로 로그인하세요.</p>
+            <h2>{connecting ? '카카오계정 연결' : '로그인'}</h2>
+            <p>{connecting ? '처음 한 번만 유니버스 아이디와 비밀번호를 확인할게요. 다음부터는 카카오 로그인만 누르면 돼요.' : '발급받은 계정으로 로그인하세요.'}</p>
           </div>
 
           <label className="hx-login-field">
@@ -117,7 +128,7 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
             <button type="button" onClick={onSwitchToForgotPassword}>비밀번호를 잊으셨나요?</button>
           </div>
 
-          {idleNotice && !error && (
+          {idleNotice && !error && !connecting && (
             <div className="hx-login-error" role="status" style={{ background: 'rgba(59,130,246,.14)', borderColor: 'rgba(147,197,253,.35)', color: '#BFDBFE' }}>
               <Clock size={15} aria-hidden="true" />
               <span>한동안 사용하지 않아 자동으로 로그아웃되었습니다. 다시 로그인해 주세요.</span>
@@ -132,9 +143,10 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
           )}
 
           <button type="submit" className="hx-login-submit" disabled={loading}>
-            {loading ? '로그인 중...' : '로그인'}
+            {loading ? '로그인 중...' : connecting ? '로그인하고 카카오 연결' : '로그인'}
           </button>
-          {kakaoEnabled && (
+          {connecting && <button type="button" className="hx-login-secondary" onClick={() => { setConnecting(false); setError(''); }} disabled={loading}>연결하지 않고 돌아가기</button>}
+          {kakaoEnabled && !connecting && (
             <button type="button" className="hx-login-kakao" onClick={startKakao} disabled={loading || kakaoBusy}>
               <KakaoSymbol /> {kakaoBusy ? '카카오 로그인 중...' : '카카오 로그인'}
             </button>
