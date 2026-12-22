@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-permission-table-actual',
+    date: '2026-12-22',
+    time: '10:20',
+    type: '수정',
+    area: '설정 > 회사·팀원·권한',
+    title: '기능별 이용 권한 표를 실제 접근 범위와 맞춤',
+    details: [
+      '실제로는 쓸 수 있는데 "차단"으로 보이던 기능을 "허용"으로 보여줘요. 누가 무엇을 쓸 수 있는지는 바뀌지 않았어요.',
+      '표를 "역할로 허용·차단하는 기능"과 "역할로 막지 않는 기능"으로 나눴어요. 눌러서 바꿀 수 있는 것은 앞의 표뿐이에요.',
+      '전체 광고주를 담당하는 직원이 역할과 관계없이 쓰는 기능(광고주·설정·구독 상품 관리)에는 "전체 담당 직원만"이라고 적었어요.',
+    ],
+  },
+  {
     id: '2026-12-22-kakao-campaign-onoff',
     date: '2026-12-22',
     time: '10:00',

@@ -8,7 +8,7 @@
 .ctrl-chip{border:1px solid #dbe3ee;background:#fff;color:#475569;border-radius:999px;padding:6px 13px;font-size:12.5px;cursor:pointer}
 .ctrl-chip.active{background:#f3f2ff;border-color:#c7cafe;color:#4338ca;font-weight:700}
 .ctrl-plan-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
-.ctrl-permission-toggle{border:0;background:transparent;padding:0;cursor:pointer}
+.ctrl-permission-toggle{border:0;text-align:left;background:transparent;padding:0;cursor:pointer}
 .ctrl-permission-toggle:disabled{cursor:not-allowed;opacity:.7}
 .btn.sm{padding:5px 10px;font-size:12.5px}
 .ctrl-work-integration-list{display:flex;flex-direction:column;gap:8px}
