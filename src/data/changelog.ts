@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-kakao-sync-unknown-campaign',
+    date: '2026-12-22',
+    time: '10:50',
+    type: '수정',
+    area: '광고계정 연동 > 데이터 수집 현황',
+    title: '카카오 동기화가 "캠페인이 존재하지 않습니다"로 실패하던 문제',
+    details: [
+      '카카오 보고서에 캠페인 목록에 없는 번호(메시지광고 등)가 섞여 오면, 그 번호로 광고그룹을 묻다가 동기화 전체가 실패했어요. 이제 그런 번호는 건너뛰고 성과는 그대로 저장해요.',
+      '캠페인 목록에 없는 번호의 비용은 "카카오 메시지·기타"라는 이름으로 보여요.',
+    ],
+  },
+  {
     id: '2026-12-22-hr',
     date: '2026-12-22',
     time: '10:27',
