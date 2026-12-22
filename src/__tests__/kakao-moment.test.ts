@@ -152,19 +152,16 @@ describe('카카오 메시지광고', () => {
   });
 });
 
-describe('메시지 클릭을 비용 행에 붙이기', () => {
-  it('같은 날 같은 비용 행에, 없으면 그날 하나뿐인 행에', async () => {
-    const { matchMessageClicksToRows } = await import('../../lib/kakaoMoment.mjs');
-    const rows = [{ campaignId: '1502294', date: '2026-12-17', spend: 178820 }, { campaignId: '9', date: '2026-12-15', spend: 152660 }, { campaignId: '10', date: '2026-12-15', spend: 100 }];
-    const out = matchMessageClicksToRows([
-      { sendDate: '2026-12-17', cost: 178820, msgClick: 151, name: '돼지국밥' },
-      { sendDate: '2026-12-15', cost: 152660, msgClick: 20, name: 'A' },
-      { sendDate: '2026-12-15', cost: 5, msgClick: 3, name: 'B' },
-      { sendDate: '2026-12-22', cost: 0, msgClick: 0, name: '발송 전' },
-    ], rows);
-    expect(out).toEqual([
-      { campaignId: '1502294', date: '2026-12-17', clicks: 151, names: ['돼지국밥'] },
-      { campaignId: '9', date: '2026-12-15', clicks: 20, names: ['A'] },
-    ]);
+describe('메시지 비용 행을 메시지별로 나누기', () => {
+  it('보고서 비용을 넘지 않게 나누고 남은 몫을 돌려줍니다', async () => {
+    const { splitMessageCost, assignMessagesToRows } = await import('../../lib/kakaoMoment.mjs');
+    expect(splitMessageCost(178820, [{ messageAdId: '7', name: '돼지국밥', cost: 178820, msgClick: 152 }])).toEqual({ rows: [{ campaignId: 'msg:7', name: '카카오 메시지: 돼지국밥', spend: 178820, clicks: 152 }], leftover: 0 });
+    expect(splitMessageCost(1000, [{ messageAdId: '1', cost: 600 }]).leftover).toBe(400);
+    const over = splitMessageCost(100, [{ messageAdId: '1', cost: 100 }, { messageAdId: '2', cost: 100 }]);
+    expect(over.rows.reduce((s, r) => s + r.spend, 0)).toBe(100);
+    const rows = [{ campaignId: 'a', spend: 500 }, { campaignId: 'b', spend: 300 }];
+    const m = assignMessagesToRows([{ messageAdId: '1', cost: 300 }, { messageAdId: '2', cost: 9 }], rows);
+    expect(m.get('b')!.map((x: any) => x.messageAdId)).toEqual(['1']);
+    expect(m.get('a')!.map((x: any) => x.messageAdId)).toEqual(['2']);
   });
 });

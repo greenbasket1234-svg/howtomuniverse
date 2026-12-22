@@ -76,7 +76,7 @@ export function CampaignManagementPage() {
   const capabilityPlatforms = useMemo(()=>{const used=new Set<PlatformKey>(rows.map(r=>r.platform)); return platforms.filter(([k])=>CORE_CAPABILITY_PLATFORMS.includes(k)||used.has(k));},[rows]);
   // 당근은 성과 수집(읽기 전용)만 연동돼 있어 ON/OFF·예약은 아직 안 됩니다. 카카오모먼트는 캠페인 켜기·끄기·예약이 됩니다(예산 수정은 아직).
   const READ_ONLY_PLATFORMS:PlatformKey[]=['karrot'];
-  const capabilityOf=(key:PlatformKey)=>rows.find(r=>r.platform===key)?.capability ?? {toggle:!READ_ONLY_PLATFORMS.includes(key),schedule:!READ_ONLY_PLATFORMS.includes(key)};
+  const capabilityOf=(key:PlatformKey)=>rows.find(r=>r.platform===key&&r.campaignType!=='메시지')?.capability ?? {toggle:!READ_ONLY_PLATFORMS.includes(key),schedule:!READ_ONLY_PLATFORMS.includes(key)};
   // "동기화" 버튼: 예전엔 캠페인 목록(상태·예산)만 다시 불러오고 소진·매출은 DB(아침 9시 자동 동기화 값)를
   // 그대로 보여줬습니다. 이제 지금 화면에 보이는 광고주의 "오늘" 캠페인 성과를 매체에서 바로 가져온 뒤 다시 그립니다.
   const [syncingToday,setSyncingToday]=useState(false);
@@ -438,7 +438,7 @@ export function CampaignManagementPage() {
                 {r.platform==='naver'&&<Link className="btn sm" to="/search-ads/naver"><ExternalLink size={13}/>네이버 관리</Link>}
                 {r.platform==='meta'&&<Link className="btn sm" to="/meta-ads"><ExternalLink size={13}/>메타 관리</Link>}
               </div>
-              {!r.capability.toggle&&!r.capability.schedule&&<p className="cm-card-note">이 매체는 아직 이 화면에서 켜기·끄기·예약을 할 수 없어요.</p>}
+              {!r.capability.toggle&&!r.capability.schedule&&<p className="cm-card-note">{r.campaignType==='메시지'?'카카오 메시지는 카카오모먼트에서 보내고 관리해요. 여기서는 성과만 보여요.':'이 매체는 아직 이 화면에서 켜기·끄기·예약을 할 수 없어요.'}</p>}
             </div>}
           </div>;})}
         {loaded&&!campaignsLoading&&filtered.length===0&&<div className="cm-mobile-empty">{showOff?'캠페인이 없습니다.':<>운영 중인 캠페인이 없습니다. <button type="button" className="cm-name-link" style={{color:'#2563eb'}} onClick={()=>setShowOff(true)}>꺼진 캠페인 불러오기</button></>}</div>}
