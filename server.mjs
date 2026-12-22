@@ -4547,8 +4547,11 @@ async function issueMemberLogin(row, now) {
 
 /* ── 카카오 로그인 ─────────────────────────────────────────────────────
    이미 있는 계정에 카카오계정을 연결해 두고(설정 > 내 정보), 다음부터 카카오로 로그인합니다. 새 가입은 없습니다.
-   앱 키는 카카오모먼트와 같은 환경변수(KAKAO_REST_API_KEY, KAKAO_CLIENT_SECRET)를 씁니다.
+   앱 키(KAKAO_REST_API_KEY)는 카카오모먼트와 같이 쓰고, 클라이언트 시크릿은 로그인용(KAKAO_LOGIN_CLIENT_SECRET)을 따로 씁니다.
    Redirect URI 기본값: https://app.howtom.co.kr/api/auth/kakao/callback (KAKAO_LOGIN_REDIRECT_URI로 변경 가능) */
+// 카카오디벨로퍼스의 클라이언트 시크릿은 '카카오 로그인'용과 '비즈니스 인증'용 코드가 서로 다릅니다.
+// KAKAO_CLIENT_SECRET은 비즈니스 인증(카카오모먼트)용이고, 로그인용은 KAKAO_LOGIN_CLIENT_SECRET에 따로 넣습니다.
+const KAKAO_LOGIN_CLIENT_SECRET = (process.env.KAKAO_LOGIN_CLIENT_SECRET || '').trim() || KAKAO_CLIENT_SECRET;
 function kakaoLoginRedirectUri() {
   return process.env.KAKAO_LOGIN_REDIRECT_URI || `${(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr').replace(/\/+$/, '')}${KAKAO_LOGIN_CALLBACK_PATH}`;
 }
@@ -4569,7 +4572,7 @@ async function fetchKakaoLoginUserId(code) {
   const tokenRes = await fetch(`${KAKAO_AUTH_BASE}/oauth/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
-    body: kakaoTokenRequestBody({ clientId: KAKAO_REST_API_KEY, clientSecret: KAKAO_CLIENT_SECRET, redirectUri: kakaoLoginRedirectUri(), code }),
+    body: kakaoTokenRequestBody({ clientId: KAKAO_REST_API_KEY, clientSecret: KAKAO_LOGIN_CLIENT_SECRET, redirectUri: kakaoLoginRedirectUri(), code }),
     signal: AbortSignal.timeout(15_000),
   });
   const token = await tokenRes.json().catch(() => ({}));

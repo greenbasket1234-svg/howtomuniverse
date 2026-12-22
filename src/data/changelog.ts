@@ -24,6 +24,17 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-kakao-login-secret',
+    date: '2026-12-22',
+    time: '10:20',
+    type: '수정',
+    area: '설정',
+    title: '카카오계정 연결이 실패하던 문제',
+    details: [
+      '카카오는 로그인용과 비즈니스 인증(카카오모먼트)용 클라이언트 시크릿이 서로 다른데 하나를 같이 쓰고 있어서 연결이 거절됐습니다. 이제 로그인용 시크릿(KAKAO_LOGIN_CLIENT_SECRET)을 따로 씁니다.',
+    ],
+  },
+  {
     id: '2026-12-22-permission-table-actual',
     date: '2026-12-22',
     time: '10:20',
