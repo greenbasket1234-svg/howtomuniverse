@@ -47,6 +47,7 @@ export function useAdvertisers(): [Advertiser[], SetAdvertisers, () => Promise<v
               accountId: acc ? String(acc.account_id ?? '') : undefined,
               accountIds: acc ? [acc.account_id, ...(Array.isArray(acc.extra_account_ids) ? acc.extra_account_ids : [])].map(v => String(v ?? '').trim()).filter(Boolean) : undefined,
               lastSync:  acc?.last_synced_at ? new Date(String(acc.last_synced_at)).toLocaleDateString('ko-KR') : undefined,
+              lastError: acc?.last_sync_error ? String(acc.last_sync_error) : undefined,
               keyRegistered: status === '연결됨',
             };
           }),
