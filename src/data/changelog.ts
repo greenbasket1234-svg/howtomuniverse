@@ -24,6 +24,17 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-kakao-message-zero-hide',
+    date: '2026-12-22',
+    time: '19:35',
+    type: '개선',
+    area: '캠페인 관리',
+    title: '고른 기간에 비용이 없는 카카오 메시지는 캠페인 목록에서 빼요',
+    details: [
+      '카카오 메시지는 보낸 날에만 비용이 생겨요. 예를 들어 "오늘"을 고르면 오늘 보낸 메시지만 보여요.',
+    ],
+  },
+  {
     id: '2026-12-22-ai-schedule-metric-conditions',
     date: '2026-12-22',
     time: '19:10',

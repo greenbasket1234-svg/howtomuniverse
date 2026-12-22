@@ -227,7 +227,9 @@ export function CampaignManagementPage() {
         // 판매처 필터는 판매처 규칙이 있는 광고주(지금은 땡큐파머스)에만 적용합니다. 예전엔 대시보드에서 '자사몰'을 고르면
         // (같은 저장값을 씀) 규칙이 없는 광고주의 캠페인이 전부 걸러졌고, 판매처 선택 칸도 숨겨져 0개로만 보였습니다.
         (salesFilter==='all'||!salesChannelRuleFor(advertiserName)||channelOf(r.name,r.advertiserId,r.platform)===salesFilter) &&
-        r.name.toLowerCase().includes(query.toLowerCase());
+        r.name.toLowerCase().includes(query.toLowerCase()) &&
+        // 카카오 메시지는 보낸 날에만 비용이 생기므로, 고른 기간에 소진이 없는 메시지는 목록에서 뺍니다.
+        !(r.campaignType==='메시지'&&!(perfOf(r).spend>0));
     });
     return [...list].sort((a,b) => {
       let diff: number;
