@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-mobile-control-panels',
+    date: '2026-12-22',
+    time: '13:35',
+    type: '개선',
+    area: '광고주 > 승인 요청·공유 자료',
+    title: '스마트폰에서 관리 패널의 제목·설명이 한 글자씩 꺾이지 않게 정리함',
+    details: [
+      '승인 요청 패널의 제목과 설명이 한 줄 전체 폭으로 나오고, 검토 요청 제목 칸과 추가 버튼은 그 아래 한 줄에 놓여요.',
+      '공유 자료, 기능 권한, 포털 계정, 업무 화면처럼 같은 패널 모양을 쓰는 화면도 똑같이 정리돼요.',
+      '목록 줄에서 이름이 길어도 오른쪽 버튼이 화면 밖으로 밀리지 않아요.',
+      'PC 화면은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-22-leave-remaining',
     date: '2026-12-22',
     time: '11:32',

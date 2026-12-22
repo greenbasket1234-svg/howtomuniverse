@@ -241,4 +241,15 @@
   .hx-shell .page-content .ctrl-inline-form:not(:has(>:nth-child(3)))>input{flex:1 1 auto;min-width:0}
   .hx-shell .page-content .ctrl-inline-form:not(:has(>:nth-child(3)))>:is(.btn,button){flex:0 0 auto;white-space:nowrap}
   .hx-shell .page-content .ctrl-inline-form:has(>:nth-child(3))>*{flex:1 1 100%;min-width:0;max-width:100%;box-sizing:border-box}
+
+  /* ---------- 11) 관리 패널(승인 요청·공유 자료·업무 화면 등): 제목·설명 아래로 버튼과 입력칸 ---------- */
+  .hx-shell .page-content .ctrl-panel-head{flex-direction:column;align-items:stretch;gap:10px;margin-bottom:14px}
+  .hx-shell .page-content .ctrl-panel-head>div{min-width:0}
+  .hx-shell .page-content .ctrl-panel-actions{width:100%;min-width:0}
+  .hx-shell .page-content .ctrl-panel-actions>:is(form,.ctrl-inline-form){width:100%;min-width:0}
+  .hx-shell .page-content .ctrl-panel-actions>:is(select,input){flex:1 1 auto;min-width:0}
+  .hx-shell .page-content .ctrl-panel-actions>:is(.btn,button){white-space:nowrap}
+  .hx-shell .page-content .ctrl-toolbar>:is(select,.ctrl-select){flex:1 1 auto;min-width:0}
+  .hx-shell .page-content .ctrl-list-row>:first-child{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+  .hx-shell .page-content .ctrl-list-row>:is(.btn,button,.icon-btn){flex:0 0 auto;white-space:nowrap}
 }
