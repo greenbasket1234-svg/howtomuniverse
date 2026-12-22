@@ -36,13 +36,15 @@ type Props = {
   onBackToCampaigns: () => void;
   /** 세트(광고그룹) 목록으로 */
   onBack: () => void;
+  /** AI 채팅에서 소재를 켜고 끈 뒤 목록을 다시 불러오라는 신호 */
+  reloadSignal?: number;
 };
 
 const won = (v: number) => `₩${Math.round(v).toLocaleString()}`;
 const isVideo = (r: CampaignAdRow) => /video/i.test(r.mediaType || '') || !!r.videoUrl;
 
 /** 세트(광고그룹) 하나를 눌러 들어오는 소재 목록. 성과는 동기화된 DB 값만 읽습니다. */
-export function CampaignAdsView({ campaign, adgroupId, kpiMode, onBackToCampaigns, onBack }: Props) {
+export function CampaignAdsView({ campaign, adgroupId, kpiMode, onBackToCampaigns, onBack, reloadSignal = 0 }: Props) {
   const isDb = kpiMode === 'db';
   const kh = kpiHeaders(kpiMode);
   const unit = childLevelLabel(campaign.platform);
@@ -62,7 +64,7 @@ export function CampaignAdsView({ campaign, adgroupId, kpiMode, onBackToCampaign
       .catch(e => { setRows([]); setError(e instanceof Error ? e.message : '소재 목록을 불러오지 못했습니다.'); })
       .finally(() => setLoading(false));
   };
-  useEffect(() => { void load(); }, [campaign.id, adgroupId, campaign.platform, campaign.advertiserId, range.from, range.to]);
+  useEffect(() => { void load(); }, [campaign.id, adgroupId, campaign.platform, campaign.advertiserId, range.from, range.to, reloadSignal]);
 
   // 화면을 열 때는 DB만 읽습니다. 이 버튼을 눌렀을 때만 이 캠페인의 오늘 소재 성과를 매체에서 새로 받아옵니다.
   const [syncing, setSyncing] = useState(false);

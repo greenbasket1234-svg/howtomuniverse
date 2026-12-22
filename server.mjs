@@ -13,6 +13,7 @@ import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { normalizeMetaAccountIdList, accountIdsOfRow, splitAccountIds, mergeDailyRowsByDate, metaAccountLabel, accountFailureMessage, bareMetaAccountId } from './lib/metaAccounts.mjs';
 import { verificationTarget, verifyAccount } from './lib/accountVerify.mjs';
+import { SCHEDULE_METRIC_KEYS, scheduleUnitLabel, canToggleUnit, cleanScheduleMetrics, scheduleMetricLine, resolveScheduleResult } from './lib/aiSchedule.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
 import { CAMPAIGN_LIST_CONCURRENCY, collectCampaignParts, mergeCampaignParts, dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
@@ -1418,6 +1419,8 @@ function aiKeyView(row) {
      캠페인 + 날짜·시각으로 바꿔 줍니다. 여기서는 "해석"만 하고 아무것도 실행하지 않습니다.
    - 사용자가 화면의 확인 카드에서 "예약하기"를 누르면, 기존 예약 작업(automation_rules,
      type='campaign')으로 저장되고 scheduleAutomationRules()가 정한 시각에 실제로 켜고 끕니다.
+   - "CTR 2% 이하인 소재 off" 같은 성과 조건은 AI가 조건(rules)으로만 바꾸고, 대상은 lib/aiSchedule.mjs가 고릅니다.
+   - 시각이 없으면 cadence='now': 확인 버튼을 누르는 즉시 PUT /api/campaigns로 켜고 끕니다.
    - 모델은 AI_SCHEDULE_MODEL로 바꿀 수 있습니다(기본: claude-opus-5-5). 키는 ANTHROPIC_API_KEY.
    ======================================================================== */
 const AI_SCHEDULE_MODEL = process.env.AI_SCHEDULE_MODEL || 'claude-opus-5-5';
@@ -1432,9 +1435,10 @@ function kstNowParts(now = new Date()) {
 }
 
 const AI_SCHEDULE_SYSTEM = `당신은 광고 운영 도구 "HOWTOM 유니버스"의 캠페인 예약 도우미입니다.
-사용자가 한국어로 캠페인이나 광고세트(광고그룹)를 언제 켜고(on) 끌지(off) 말하면, 아래 대상 목록에서 대상을 찾아 예약 항목으로 바꿉니다.
-목록의 "단위" 열은 캠페인 또는 세트(메타 광고세트·네이버/구글 광고그룹)입니다. 사용자가 세트·광고세트·광고그룹·그룹 이름을 말하면 세트를, 캠페인을 말하면 캠페인을 고릅니다.
-당신은 예약을 직접 실행하지 않습니다. 사용자가 화면에서 확인 버튼을 눌러야 저장됩니다.
+사용자가 한국어로 캠페인·광고세트(광고그룹)·소재를 언제 켜고(on) 끌지(off) 말하면, 아래 대상 목록에서 대상을 찾아 예약 항목으로 바꿉니다.
+목록의 "단위" 열은 캠페인, 세트(메타 광고세트·네이버/구글 광고그룹), 소재(광고) 중 하나입니다. 사용자가 세트·광고세트·광고그룹·그룹을 말하면 세트를, 소재·광고·영상·이미지를 말하면 소재를, 캠페인을 말하면 캠페인을 고릅니다. 단위를 말하지 않으면 "지금 화면"의 단위로 봅니다.
+목록의 "성과" 열은 선택 기간의 실제 지표입니다(소진·노출·클릭·CTR·CPC·DB·구매·매출·ROAS). 성과 지표가 없다고 답하지 않습니다.
+당신은 직접 실행하지 않습니다. 사용자가 화면에서 확인 버튼을 눌러야 저장되거나 실행됩니다.
 
 규칙:
 - 시간대는 항상 한국 시간(Asia/Seoul)입니다. time은 24시간제 "HH:MM"입니다.
@@ -1445,15 +1449,63 @@ const AI_SCHEDULE_SYSTEM = `당신은 광고 운영 도구 "HOWTOM 유니버스"
 - "금요일 off 하고 일요일 on"처럼 이어지는 요청에서 켜는 시각은 끄는 시각보다 뒤여야 합니다(그 금요일 다음에 오는 일요일).
 - campaignKey는 목록의 key 값을 그대로 씁니다. 목록에 없는 key를 만들지 않습니다.
 - 사용자가 말한 이름이 여러 대상에 걸리면, 사용자가 "전부/모두"라고 하지 않은 이상 actions를 비우고 reply에 후보 이름을 보여주며 어떤 것인지 묻습니다. "세트 전부", "이 캠페인의 광고세트 모두"처럼 말하면 해당 세트를 모두 넣습니다.
-- 대상을 찾지 못했거나, 시각을 알 수 없거나, 예약과 관계없는 요청이면 actions를 비우고 reply로 짧게 묻거나 안내합니다.
+- 켜고 끄라는 요청에 날짜·요일·시각이 전혀 없거나 "지금", "바로"라고 하면 cadence="now"로 하고 date와 time은 빈 문자열, weekdays는 빈 배열로 둡니다. 요일·날짜는 있는데 시각이 없으면 시각을 묻습니다.
+- 성과 조건으로 대상을 고르는 요청("CTR 2% 이하인 소재 off", "ROAS 100% 미만 세트 꺼줘", "CPC 높은 소재 3개 off")은 actions가 아니라 rules에 넣습니다. 조건에 맞는 대상은 프로그램이 정확히 계산하므로 직접 골라 actions에 넣지 않습니다. 실행 시점(cadence·date·weekdays·time)은 actions와 같은 규칙입니다.
+  - unit은 campaign·adset·creative, metric은 ctr(%)·cpc·cpm·roas(%)·db_cost(DB당 단가)·conversion_cost(전환당 비용)·spend(소진 금액)·impressions·clicks·db(DB 수)·purchases(구매 수)·conversions(DB+구매)·revenue(매출)입니다. op는 이하 lte, 미만 lt, 이상 gte, 초과 gt, 같음 eq입니다.
+  - 숫자를 말했으면 basis="value"이고 value에 그 숫자를 넣습니다. CTR 2%는 2, ROAS 100%는 100, 5만원은 50000입니다.
+  - "CTR이 낮은", "CPC가 높은"처럼 숫자 없이 말하면 basis="average", value=100으로 평균과 비교합니다(낮은 lt, 높은 gt). "평균의 절반 이하"는 value=50, lte입니다.
+  - "CTR 낮은 순 3개", "제일 비싼 소재 하나"처럼 개수를 말하면 rank에 metric·order(lowest 또는 highest)·count를 넣습니다. 개수를 말하지 않으면 rank의 metric="none", order="lowest", count=0입니다.
+  - 여러 조건은 conditions에 모두 넣습니다(모두 만족해야 함). "또는"은 rules를 나눠 넣습니다. 이름 조건은 nameContains, 매체 조건은 platform에 넣고 없으면 각각 빈 문자열과 "all"입니다.
+  - 사용자가 말한 단위가 목록에 하나도 없으면 rules를 비우고, 소재라면 캠페인에서 세트를 눌러 소재 화면으로 들어간 뒤 말해 달라고 reply로 안내합니다.
+  - "앞으로 CTR이 2% 밑으로 떨어지면 자동으로 꺼줘"처럼 계속 지켜보는 요청은 여기서 할 수 없습니다. rules를 비우고 AI 추천·조치의 성과 규칙을 쓰도록 안내합니다.
+- 성과를 묻기만 하는 질문("CTR 제일 낮은 소재가 뭐야?")은 actions와 rules를 비우고 목록의 숫자로 reply에 답합니다.
+- 대상을 찾지 못했거나 예약과 관계없는 요청이면 actions와 rules를 비우고 reply로 짧게 묻거나 안내합니다.
 - reply는 존댓말 한두 문장으로 짧게 씁니다. 예약이 있으면 무엇을 언제 켜고 끄는지 요약하고, 아래 버튼으로 확인해 달라고 덧붙입니다.`;
 
 const AI_SCHEDULE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['reply', 'actions'],
+  required: ['reply', 'actions', 'rules'],
   properties: {
     reply: { type: 'string' },
+    rules: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['unit', 'platform', 'nameContains', 'conditions', 'rank', 'action', 'cadence', 'date', 'weekdays', 'time'],
+        properties: {
+          unit: { type: 'string', enum: ['campaign', 'adset', 'creative'] },
+          platform: { type: 'string', enum: ['all', 'meta', 'naver', 'google', 'kakao'] },
+          nameContains: { type: 'string' },
+          conditions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['metric', 'op', 'basis', 'value'],
+              properties: {
+                metric: { type: 'string', enum: SCHEDULE_METRIC_KEYS },
+                op: { type: 'string', enum: ['lte', 'lt', 'gte', 'gt', 'eq'] },
+                basis: { type: 'string', enum: ['value', 'average'] },
+                value: { type: 'number' },
+              },
+            },
+          },
+          rank: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['metric', 'order', 'count'],
+            properties: { metric: { type: 'string', enum: ['none', ...SCHEDULE_METRIC_KEYS] }, order: { type: 'string', enum: ['lowest', 'highest'] }, count: { type: 'integer' } },
+          },
+          action: { type: 'string', enum: ['on', 'off'] },
+          cadence: { type: 'string', enum: ['now', 'once', 'weekly'] },
+          date: { type: 'string' },
+          weekdays: { type: 'array', items: { type: 'integer' } },
+          time: { type: 'string' },
+        },
+      },
+    },
     actions: {
       type: 'array',
       items: {
@@ -1463,7 +1515,7 @@ const AI_SCHEDULE_SCHEMA = {
         properties: {
           campaignKey: { type: 'string' },
           action: { type: 'string', enum: ['on', 'off'] },
-          cadence: { type: 'string', enum: ['once', 'weekly'] },
+          cadence: { type: 'string', enum: ['now', 'once', 'weekly'] },
           date: { type: 'string' },
           weekdays: { type: 'array', items: { type: 'integer' } },
           time: { type: 'string' },
@@ -1477,15 +1529,16 @@ const AI_SCHEDULE_SCHEMA = {
  * 채팅 문장 + 화면의 캠페인 목록을 Claude에 보내 예약 후보를 받아옵니다.
  * Claude가 돌려준 값은 그대로 믿지 않고, 목록에 있는 캠페인인지·날짜/시각 형식·미래 시각인지 서버에서 다시 검사합니다.
  */
-async function parseCampaignScheduleChat(message, campaigns, history = []) {
+async function parseCampaignScheduleChat(message, campaigns, history = [], { scope = 'campaign', period = {} } = {}) {
   if (!ANTHROPIC_API_KEY) throw Object.assign(new Error('ANTHROPIC_API_KEY가 설정되지 않았습니다. Railway Variables에 추가해 주세요.'), { status: 400 });
   const byKey = new Map(campaigns.map(c => [c.key, c]));
   // 목록이 한 광고주 것뿐이면 기록에 그 광고주를 남깁니다(호출은 회사 키).
   const scheduleAdvertisers = [...new Set(campaigns.map(c => c.advertiserId).filter(Boolean))];
   const scheduleAdvertiserId = scheduleAdvertisers.length === 1 ? scheduleAdvertisers[0] : null;
   const now = kstNowParts();
-  const list = campaigns.map(c => `${c.key} | ${c.targetType === 'adset' ? '세트' : '캠페인'} | ${c.name} | ${c.parentName || '-'} | ${c.platformLabel} | ${c.advertiserName || '-'} | ${c.status === 'on' ? '켜짐' : c.status === 'off' ? '꺼짐' : c.status}`).join('\n');
-  const context = `지금 한국 시간: ${now.date} (${KST_WEEKDAY_KO[now.weekday]}요일) ${now.time}\n\n대상 목록 (key | 단위 | 이름 | 소속 캠페인 | 매체 | 광고주 | 현재 상태):\n${list || '(없음)'}`;
+  const periodText = period.from && period.to ? (period.from === period.to ? period.from : `${period.from} ~ ${period.to}`) : '';
+  const list = campaigns.map(c => `${c.key} | ${scheduleUnitLabel(c.targetType)} | ${c.name} | ${c.parentName || '-'} | ${c.platformLabel} | ${c.advertiserName || '-'} | ${c.status === 'on' ? '켜짐' : c.status === 'off' ? '꺼짐' : c.status} | ${scheduleMetricLine(c.metrics)}`).join('\n');
+  const context = `지금 한국 시간: ${now.date} (${KST_WEEKDAY_KO[now.weekday]}요일) ${now.time}\n지금 화면: ${scheduleUnitLabel(scope)} 목록\n성과 기간: ${periodText || '알 수 없음'}\n\n대상 목록 (key | 단위 | 이름 | 소속 | 매체 | 광고주 | 현재 상태 | 성과):\n${list || '(없음)'}`;
   // 직전 대화(최대 6개)를 함께 보내 "그거 말고 두 번째 거" 같은 후속 답변도 알아듣게 합니다.
   const prior = (Array.isArray(history) ? history : []).slice(-6)
     .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
@@ -1526,26 +1579,8 @@ async function parseCampaignScheduleChat(message, campaigns, history = []) {
   let parsed;
   try { parsed = JSON.parse(text); } catch { throw Object.assign(new Error('Claude 응답을 읽지 못했습니다. 다시 시도해 주세요.'), { status: 502 }); }
 
-  const nowKey = `${now.date} ${now.time}`;
-  const actions = []; const problems = [];
-  for (const a of Array.isArray(parsed.actions) ? parsed.actions : []) {
-    const c = byKey.get(String(a?.campaignKey || ''));
-    if (!c) { problems.push('목록에 없는 대상이 있어 뺐습니다.'); continue; }
-    const action = a.action === 'on' ? 'on' : a.action === 'off' ? 'off' : '';
-    const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(a.time || '')) ? a.time : '';
-    if (!action || !time) { problems.push(`${c.name}: 시각을 알아듣지 못했습니다.`); continue; }
-    if (a.cadence === 'weekly') {
-      const weekdays = [...new Set((a.weekdays || []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort();
-      if (!weekdays.length) { problems.push(`${c.name}: 요일을 알아듣지 못했습니다.`); continue; }
-      actions.push({ ...c, action, cadence: 'weekly', date: '', weekdays, time });
-    } else {
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(a.date || '')) ? a.date : '';
-      if (!date) { problems.push(`${c.name}: 날짜를 알아듣지 못했습니다.`); continue; }
-      if (`${date} ${time}` <= nowKey) { problems.push(`${c.name}: ${date} ${time}은 이미 지난 시각이라 뺐습니다.`); continue; }
-      actions.push({ ...c, action, cadence: 'once', date, weekdays: [], time });
-    }
-  }
-  return { reply: cleanText(parsed.reply || '', 2000), actions, problems: [...new Set(problems)], model: data.model || AI_SCHEDULE_MODEL };
+  const result = resolveScheduleResult(parsed, campaigns, { nowKey: `${now.date} ${now.time}`, periodText });
+  return { reply: cleanText(result.reply, 2000), actions: result.actions, problems: result.problems, model: data.model || AI_SCHEDULE_MODEL };
 }
 
 /* AI 추천(OFF 후보) - 선택 기간 성과를 보고 "CPC가 높으니 끄는 게 좋겠다" 같은 추천 목록을 만듭니다.
@@ -1572,7 +1607,7 @@ async function callClaudeJson(system, userContent, schema, ctx = null) {
 }
 
 const AI_RECOMMEND_SYSTEM = `당신은 퍼포먼스 마케팅 운영자를 돕는 "HOWTOM 유니버스"의 광고 효율 점검 도우미입니다.
-선택 기간 성과 표를 보고, 지금 켜져 있는 캠페인·세트 중 꺼 두는(OFF) 편이 좋아 보이는 대상을 골라 추천합니다.
+선택 기간 성과 표를 보고, 지금 켜져 있는 캠페인·세트·소재 중 꺼 두는(OFF) 편이 좋아 보이는 대상을 골라 추천합니다.
 당신은 아무것도 직접 바꾸지 않습니다. 사용자가 항목마다 "OFF 해줘" 또는 "그대로 두자"를 고릅니다.
 
 판단 기준:
@@ -1600,7 +1635,7 @@ function aiMetricRow(t) {
   return {
     cpc: m.clicks ? m.spend / m.clicks : null, ctr: m.impressions ? m.clicks / m.impressions * 100 : null,
     roas: m.spend ? m.revenue / m.spend * 100 : null, cpa: m.dbCount ? m.spend / m.dbCount : null, conv,
-    line: `${t.key} | ${t.targetType === 'adset' ? '세트' : '캠페인'} | ${t.name} | ${t.parentName || '-'} | ${t.platformLabel} | ${t.kpiMode === 'db' ? 'DB형' : '매출형'} | 소진 ${won(m.spend)} | 노출 ${m.impressions} | 클릭 ${m.clicks} | CTR ${m.impressions ? (m.clicks / m.impressions * 100).toFixed(2) + '%' : '-'} | CPC ${m.clicks ? won(m.spend / m.clicks) : '-'} | DB ${m.dbCount} | 구매 ${m.purchases} | 매출 ${won(m.revenue)} | ROAS ${m.spend ? (m.revenue / m.spend * 100).toFixed(0) + '%' : '-'} | DB당 ${m.dbCount ? won(m.spend / m.dbCount) : '-'}`,
+    line: `${t.key} | ${scheduleUnitLabel(t.targetType)} | ${t.name} | ${t.parentName || '-'} | ${t.platformLabel} | ${t.kpiMode === 'db' ? 'DB형' : '매출형'} | 소진 ${won(m.spend)} | 노출 ${m.impressions} | 클릭 ${m.clicks} | CTR ${m.impressions ? (m.clicks / m.impressions * 100).toFixed(2) + '%' : '-'} | CPC ${m.clicks ? won(m.spend / m.clicks) : '-'} | DB ${m.dbCount} | 구매 ${m.purchases} | 매출 ${won(m.revenue)} | ROAS ${m.spend ? (m.revenue / m.spend * 100).toFixed(0) + '%' : '-'} | DB당 ${m.dbCount ? won(m.spend / m.dbCount) : '-'}`,
   };
 }
 
@@ -5404,6 +5439,22 @@ async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserI
     }
   }
   const e = new Error(`${channel} 매체는 아직 ON/OFF 변경을 지원하지 않습니다.`); e.status = 400; throw e;
+}
+/**
+ * 소재 화면은 매체가 아니라 상태 표(ad_entity_status)를 읽으므로, 켜고 끈 결과를 바로 남깁니다.
+ * 남기지 않으면 다음 동기화 때까지 끈 소재가 "운영 중"으로 보입니다. 저장이 실패해도 매체 변경은 이미 끝난 상태라 기록만 남깁니다.
+ */
+async function saveCreativeStatus({ advertiserId, channel, id, name, status }) {
+  try {
+    await pgPool.query(
+      `INSERT INTO ad_entity_status (tenant_id, advertiser_id, channel, entity_type, entity_id, entity_name, status, checked_at)
+       VALUES ($1,$2,$3,'creative',$4,$5,$6,now())
+       ON CONFLICT (tenant_id, advertiser_id, channel, entity_type, entity_id)
+       DO UPDATE SET status=EXCLUDED.status, entity_name=COALESCE(EXCLUDED.entity_name, ad_entity_status.entity_name), checked_at=now()`,
+      [await getCurrentTenantId(), advertiserId, channel, String(id), name || null, status]);
+  } catch (error) {
+    console.error('[소재 ON/OFF] 상태 저장 실패:', error?.message || error);
+  }
 }
 /** 하위 호환용 - 캠페인 전용 호출부에서 그대로 씁니다. */
 async function toggleCampaignStatus({ campaignId, channel, advertiserId, targetStatus }) {
@@ -12388,12 +12439,12 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const raw = (Array.isArray(body.campaigns) ? body.campaigns : []).slice(0, 600)
         .map(c => ({
           id: cleanText(c?.id || '', 120), name: cleanText(c?.name || '', 200), platform: cleanText(c?.platform || '', 20),
-          targetType: c?.targetType === 'adset' ? 'adset' : 'campaign', parentName: cleanText(c?.parentName || '', 200),
+          targetType: ['adset', 'creative'].includes(c?.targetType) ? c.targetType : 'campaign', parentName: cleanText(c?.parentName || '', 200),
           advertiserId: cleanText(c?.advertiserId || '', 120), advertiserName: cleanText(c?.advertiserName || '', 100), status: cleanText(c?.status || '', 20),
           kpiMode: c?.kpiMode === 'db' ? 'db' : 'revenue',
           metrics: { spend: num(c?.metrics?.spend), clicks: num(c?.metrics?.clicks), impressions: num(c?.metrics?.impressions), dbCount: num(c?.metrics?.dbCount), purchases: num(c?.metrics?.purchases), revenue: num(c?.metrics?.revenue) },
         }))
-        .filter(c => c.id && c.name && ['meta', 'naver', 'google'].includes(c.platform) && c.advertiserId);
+        .filter(c => c.id && c.name && ['meta', 'naver', 'google'].includes(c.platform) && canToggleUnit(c.platform, c.targetType) && c.advertiserId);
       const resolved = new Map(); const targets = [];
       for (const c of raw) {
         const k = `${c.advertiserId}|${c.platform}`;
@@ -12431,8 +12482,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const raw = (Array.isArray(body.campaigns) ? body.campaigns : []).slice(0, 600)
         .map(c => ({
           id: cleanText(c?.id || '', 120), name: cleanText(c?.name || '', 200), platform: cleanText(c?.platform || '', 20),
-          targetType: c?.targetType === 'adset' ? 'adset' : 'campaign', parentName: cleanText(c?.parentName || '', 200),
+          targetType: ['adset', 'creative'].includes(c?.targetType) ? c.targetType : 'campaign', parentName: cleanText(c?.parentName || '', 200),
           advertiserId: cleanText(c?.advertiserId || '', 120), advertiserName: cleanText(c?.advertiserName || '', 100), status: cleanText(c?.status || '', 20),
+          metrics: cleanScheduleMetrics(c?.metrics),
         }))
         .filter(c => c.id && c.name && ['meta', 'naver', 'google', 'kakao'].includes(c.platform) && c.advertiserId);
       // 접근 권한 확인은 캠페인·세트 화면과 같은 방식(같은 매체 계정이 연결된 광고주로 바꿔 처리)을 씁니다.
@@ -12447,11 +12499,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       }
       if (!campaigns.length) return sendJson(res, 400, { error: raw.length ? CAMPAIGN_ACCESS_DENIED : '예약할 수 있는 캠페인이 화면에 없습니다. 광고주·매체 필터를 확인해 주세요.' });
       try {
-        const result = await parseCampaignScheduleChat(message, campaigns, body.history);
+        const day = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '';
+        const scope = ['adset', 'creative'].includes(body.scope) ? body.scope : 'campaign';
+        const result = await parseCampaignScheduleChat(message, campaigns, body.history, { scope, period: { from: day(body.from), to: day(body.to) } });
         addLog({ action: 'ai_schedule_parse', result: 'success', data: { message, actions: result.actions.length } });
         return sendJson(res, 200, {
           reply: result.reply, problems: result.problems, model: result.model,
-          actions: result.actions.map(a => ({ targetType: a.targetType, parentName: a.parentName, campaignId: a.id, campaignName: a.name, channel: a.platform, advertiserId: a.advertiserId, advertiserName: a.advertiserName, action: a.action, cadence: a.cadence, date: a.date, weekdays: a.weekdays, time: a.time })),
+          actions: result.actions.map(a => ({ targetType: a.targetType, parentName: a.parentName, campaignId: a.id, campaignName: a.name, channel: a.platform, advertiserId: a.advertiserId, advertiserName: a.advertiserName, action: a.action, cadence: a.cadence, date: a.date, weekdays: a.weekdays, time: a.time, reason: a.reason || '' })),
         });
       } catch (error) {
         return sendJson(res, error?.status || 502, { error: error?.message || 'AI 예약 해석에 실패했습니다.' });
@@ -12475,6 +12529,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (denyUnlessPermitted(res, requester, 'campaign.edit')) return true;
       try {
         const result = await toggleAdTargetStatus({ targetType, targetId, channel, advertiserId, targetStatus, logMeta: requesterLogMeta(requester) });
+        if (targetType === 'creative') await saveCreativeStatus({ advertiserId, channel, id: targetId, name: cleanText(body.name || '', 200), status: targetStatus });
         return sendJson(res, 200, result);
       } catch (error) {
         return sendJson(res, error?.status || 502, { error: error?.message || '캠페인 상태 변경에 실패했습니다.' });
@@ -12968,6 +13023,7 @@ async function runCampaignAutomationRule(rule, trigger = 'scheduled', runBy = nu
   }
   if (!cfg.action) throw Object.assign(new Error('캠페인 자동화 설정이 올바르지 않습니다(action 필요).'), { status: 400 });
   const result = await toggleAdTargetStatus({ targetType, targetId, channel: cfg.channel, advertiserId: rule.advertiser_id, targetStatus: cfg.action, logMeta });
+  if (targetType === 'creative') await saveCreativeStatus({ advertiserId: rule.advertiser_id, channel: cfg.channel, id: targetId, name: cfg.targetName || '', status: cfg.action });
   await pgPool.query(
     `INSERT INTO automation_notifications (tenant_id, rule_id, advertiser_id, title, message, recipient, channels)
      VALUES ($1,$2,$3,$4,$5,'admin','{internal}')`,

@@ -10,24 +10,27 @@ import '../styles/campaigns.css';
  * Claude로 캠페인·시각을 해석해 돌려주고, 여기서 확인 카드를 보여줍니다. "예약하기"를 눌러야만
  * 기존 예약 작업(automation_rules)으로 저장되며, 실제 ON/OFF는 서버 스케줄러가 그 시각에 실행합니다.
  */
-/** 채팅이 찾을 대상 하나(캠페인 또는 세트=메타 광고세트·네이버/구글 광고그룹). */
+export type AiUnit = 'campaign' | 'adset' | 'creative';
+/** 채팅이 찾을 대상 하나(캠페인, 세트=메타 광고세트·네이버/구글 광고그룹, 소재). */
 export type AiChatTarget = {
-  id: string; name: string; platform: string; advertiserId: string; status: string; targetType: 'campaign' | 'adset'; parentName?: string;
-  /** 선택 기간 성과(AI 추천에 씀). 없으면 추천 대상에서 빠집니다. */
+  id: string; name: string; platform: string; advertiserId: string; status: string; targetType: AiUnit; parentName?: string;
+  /** 선택 기간 성과(AI 추천과 "CTR 2% 이하" 같은 성과 조건에 씀). 없으면 그 대상은 빠집니다. */
   metrics?: { spend: number; clicks: number; impressions: number; dbCount: number; purchases: number; revenue: number };
   kpiMode?: 'revenue' | 'db';
 };
 /** AI 추천(OFF 후보) 한 줄 */
 type AiRec = {
-  targetType: 'campaign' | 'adset'; parentName?: string; campaignId: string; campaignName: string; channel: string; advertiserId: string; advertiserName: string;
+  targetType: AiUnit; parentName?: string; campaignId: string; campaignName: string; channel: string; advertiserId: string; advertiserName: string;
   kpiMode: 'revenue' | 'db'; spend: number; cpc: number | null; ctr: number | null; roas: number | null; cpa: number | null; conv: number;
   reason: string; severity: 'high' | 'medium';
 };
 type RecState = { state: 'open' | 'busy' | 'off' | 'kept' | 'error'; error?: string };
 type AiAction = {
-  targetType: 'campaign' | 'adset'; parentName?: string;
+  targetType: AiUnit; parentName?: string;
   campaignId: string; campaignName: string; channel: string; advertiserId: string; advertiserName: string;
-  action: 'on' | 'off'; cadence: 'once' | 'weekly'; date: string; weekdays: number[]; time: string;
+  action: 'on' | 'off'; cadence: 'now' | 'once' | 'weekly'; date: string; weekdays: number[]; time: string;
+  /** 성과 조건으로 골랐을 때의 근거 숫자(예: CTR 1.20% · 노출 500회) */
+  reason?: string;
 };
 type ChatMsg = {
   id: number; role: 'user' | 'assistant'; text: string; error?: boolean;
@@ -38,9 +41,18 @@ const won = (n: number | null | undefined) => n === null || n === undefined ? '-
 const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토'];
 const CHANNEL_KO: Record<string, string> = { meta: '메타', naver: '네이버', google: '구글' };
 const AI_SOURCE = 'ai-chat';
-const unitLabel = (targetType: string | undefined, channel: string | undefined) => targetType === 'adset' ? (channel === 'meta' ? '광고세트' : '광고그룹') : '캠페인';
+const unitLabel = (targetType: string | undefined, channel: string | undefined) => targetType === 'creative' ? '소재' : targetType === 'adset' ? (channel === 'meta' ? '광고세트' : '광고그룹') : '캠페인';
+/** 카드 버튼 이름: 지금 실행만 있으면 끄기/켜기, 예약만 있으면 예약하기 */
+function confirmLabel(actions: AiAction[]) {
+  const now = actions.filter(a => a.cadence === 'now');
+  if (!now.length) return `예약하기 (${actions.length}건)`;
+  if (now.length < actions.length) return `지금 ${now.length}건 실행 + ${actions.length - now.length}건 예약`;
+  const kinds = new Set(now.map(a => a.action));
+  return `지금 ${kinds.size > 1 ? '켜고 끄기' : kinds.has('on') ? '켜기' : '끄기'} (${now.length}건)`;
+}
 
 function whenText(a: { cadence: string; date?: string; weekdays?: number[]; time: string }) {
+  if (a.cadence === 'now') return '지금';
   if (a.cadence === 'weekly') return `매주 ${(a.weekdays || []).map(w => WEEKDAY[w]).join('·')} ${a.time}`;
   const [y, m, d] = String(a.date || '').split('-').map(Number);
   if (!y || !m || !d) return `${a.date} ${a.time}`;
@@ -55,8 +67,8 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
   onToggled?: () => void;
   /** 채팅이 찾을 대상 목록(꺼진 것 포함). 캠페인 화면은 캠페인, 세트 화면은 그 캠페인 + 세트를 넘깁니다. */
   getCampaigns: () => Promise<AiChatTarget[]>;
-  /** 'adset'이면 세트 화면용 안내 문구를 보여줍니다. */
-  scope?: 'campaign' | 'adset';
+  /** 지금 화면의 단위. 단위를 말하지 않은 요청은 이 단위로 해석하고, 안내 문구도 맞춥니다. */
+  scope?: AiUnit;
   scopeName?: string;
   advertiserNameOf: (advertiserId: string) => string;
   rules: AutomationRule[];
@@ -85,15 +97,15 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
   const send = async () => {
     const text = input.trim();
     if (!text || busy) return;
-    const history = msgs.filter(m => !m.error).slice(-6).map(m => ({ role: m.role, text: m.recs?.length ? `${m.text}\n추천한 OFF 후보: ${m.recs.map(r => `${r.campaignName}(${unitLabel(r.targetType, r.channel)})`).join(', ')}` : m.text }));
+    const history = msgs.filter(m => !m.error).slice(-6).map(m => ({ role: m.role, text: m.recs?.length ? `${m.text}\n추천한 OFF 후보: ${m.recs.map(r => `${r.campaignName}(${unitLabel(r.targetType, r.channel)})`).join(', ')}` : m.actions?.length ? `${m.text}\n제안한 대상(${m.state === 'saved' ? '실행함' : m.state === 'cancelled' ? '취소함' : '확인 전'}): ${m.actions.map(a => `${a.campaignName}(${unitLabel(a.targetType, a.channel)}) ${whenText(a)} ${a.action === 'on' ? '켜기' : '끄기'}`).join(', ')}`.slice(0, 1000) : m.text }));
     setInput(''); push({ role: 'user', text }); setBusy(true);
     try {
       const campaigns = await getCampaigns();
       const r = await apiFetch<{ reply: string; actions: AiAction[]; problems: string[] }>('/campaigns/ai-schedule', {
         method: 'POST',
         body: JSON.stringify({
-          message: text, history,
-          campaigns: campaigns.map(c => ({ id: c.id, name: c.name, platform: c.platform, targetType: c.targetType, parentName: c.parentName || '', advertiserId: c.advertiserId, advertiserName: advertiserNameOf(c.advertiserId), status: c.status })),
+          message: text, history, scope, from: period?.from || '', to: period?.to || '',
+          campaigns: campaigns.map(c => ({ id: c.id, name: c.name, platform: c.platform, targetType: c.targetType, parentName: c.parentName || '', advertiserId: c.advertiserId, advertiserName: advertiserNameOf(c.advertiserId), status: c.status, metrics: c.metrics })),
         }),
       });
       push({ role: 'assistant', text: r.reply || (r.actions.length ? '아래 예약을 확인해 주세요.' : '요청을 이해하지 못했습니다. 캠페인명과 시각을 함께 적어 주세요.'), actions: r.actions, problems: r.problems, state: r.actions.length ? 'pending' : undefined });
@@ -126,7 +138,7 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
     if (!window.confirm(`${unitLabel(r.targetType, r.channel)} "${r.campaignName}"을(를) 지금 실제로 끌까요? 광고 계정에 바로 반영됩니다.`)) return;
     setRecState(m.id, idx, { state: 'busy' });
     try {
-      await apiFetch('/campaigns', { method: 'PUT', body: JSON.stringify({ id: r.campaignId, targetType: r.targetType, channel: r.channel, advertiserId: r.advertiserId, status: 'off' }) });
+      await apiFetch('/campaigns', { method: 'PUT', body: JSON.stringify({ id: r.campaignId, targetType: r.targetType, name: r.campaignName, channel: r.channel, advertiserId: r.advertiserId, status: 'off' }) });
       setRecState(m.id, idx, { state: 'off' });
       onToggled?.();
     } catch (error) {
@@ -137,20 +149,32 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
   const confirm = async (m: ChatMsg) => {
     if (!m.actions?.length) return;
     patch(m.id, { state: 'saving' });
-    const failed: string[] = [];
+    const failed: string[] = []; let toggled = 0; let booked = 0;
     for (const a of m.actions) {
       try {
+        if (a.cadence === 'now') {
+          await apiFetch('/campaigns', { method: 'PUT', body: JSON.stringify({ id: a.campaignId, name: a.campaignName, targetType: a.targetType, channel: a.channel, advertiserId: a.advertiserId, status: a.action }) });
+          toggled++;
+          continue;
+        }
         await automationApi.rules.create({
           type: 'campaign', advertiserId: a.advertiserId,
           name: `${a.campaignName} ${a.action === 'on' ? 'ON' : 'OFF'} (AI 채팅)`,
-          config: { targetType: a.targetType === 'adset' ? 'adset' : 'campaign', parentName: a.parentName || '', targetId: a.campaignId, targetName: a.campaignName, channel: a.channel, action: a.action, cadence: a.cadence, weekdays: a.weekdays, dayOfMonth: 1, date: a.date, time: a.time, source: AI_SOURCE, requestText: msgs.filter(x => x.role === 'user' && x.id < m.id).slice(-1)[0]?.text || '' },
+          config: { targetType: a.targetType, parentName: a.parentName || '', targetId: a.campaignId, targetName: a.campaignName, channel: a.channel, action: a.action, cadence: a.cadence, weekdays: a.weekdays, dayOfMonth: 1, date: a.date, time: a.time, source: AI_SOURCE, requestText: msgs.filter(x => x.role === 'user' && x.id < m.id).slice(-1)[0]?.text || '' },
         });
+        booked++;
       } catch (error) { failed.push(`${a.campaignName}: ${error instanceof Error ? error.message : String(error)}`); }
     }
-    onChanged();
-    if (failed.length === m.actions.length) { patch(m.id, { state: 'pending' }); push({ role: 'assistant', text: `예약 저장에 실패했습니다. ${failed.join(' / ')}`, error: true }); return; }
+    if (booked) onChanged();
+    if (toggled) onToggled?.();
+    if (failed.length === m.actions.length) { patch(m.id, { state: 'pending' }); push({ role: 'assistant', text: `처리하지 못했습니다. ${failed.join(' / ')}`, error: true }); return; }
     patch(m.id, { state: 'saved' });
-    push({ role: 'assistant', text: failed.length ? `일부만 예약했습니다. 실패: ${failed.join(' / ')}` : `예약했습니다. 정한 시각에 서버가 자동으로 켜고 끕니다. "예약 목록"에서 확인·취소할 수 있습니다.`, error: failed.length > 0 });
+    const done = [
+      toggled ? `${toggled}건을 광고 계정에 바로 반영했습니다.` : '',
+      booked ? `${booked}건을 예약했습니다. 정한 시각에 서버가 자동으로 켜고 끕니다. "예약 목록"에서 확인·취소할 수 있습니다.` : '',
+      failed.length ? `실패 ${failed.length}건: ${failed.join(' / ')}` : '',
+    ].filter(Boolean).join('\n');
+    push({ role: 'assistant', text: done, error: failed.length > 0 });
   };
 
   const cancelRule = async (r: AutomationRule) => {
@@ -162,7 +186,7 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
   return <div className={`ai-chat${open ? ' is-open' : ''}`}>
     <button type="button" className="ai-chat-head" onClick={() => setOpenSaved(!open)} aria-expanded={open}>
       <Bot size={16} /><b>AI 예약</b>
-      <span className="ai-chat-sub">{scope === 'adset' ? '말로 세트·캠페인 ON/OFF 예약' : '말로 캠페인 ON/OFF 예약'}{pending.length ? ` · 대기 ${pending.length}건` : ''}</span>
+      <span className="ai-chat-sub">{scope === 'creative' ? '말로 소재·세트 ON/OFF' : scope === 'adset' ? '말로 세트·캠페인 ON/OFF' : '말로 캠페인 ON/OFF'}{pending.length ? ` · 대기 ${pending.length}건` : ''}</span>
       {open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
     </button>
     {open && <>
@@ -173,33 +197,41 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
       <div className="ai-chat-body" ref={bodyRef}>
         {tab === 'chat' && <>
           {msgs.length === 0 && <div className="ai-chat-hint">
-            {scope === 'adset' ? <>
+            {scope === 'creative' ? <>
+              {scopeName && <><b>{scopeName}</b> 캠페인의 이 세트 소재를 켜고 끌 수 있어요.<br /></>}
+              예) <i>"CTR 2% 이하인 소재 off"</i><br />
+              예) <i>"CPC 높은 소재 3개 오늘 밤 11시에 꺼줘"</i><br />
+            </> : scope === 'adset' ? <>
               {scopeName && <><b>{scopeName}</b> 캠페인과 그 아래 세트를 예약할 수 있어요.<br /></>}
               예) <i>"리타겟 세트 금요일 6시 off 하고 일요일 오후 12시에 on 해줘"</i><br />
               예) <i>"세트 전부 매주 토요일 0시 끄고 월요일 9시 켜줘"</i><br />
+              예) <i>"CTR 1% 미만인 세트 off"</i><br />
             </> : <>
               예) <i>"TYF 신상 캠페인 금요일 6시 off 하고 일요일 오후 12시에 on 해줘"</i><br />
               예) <i>"브랜드검색 매주 토요일 0시 끄고 월요일 9시 켜줘"</i><br />
+              예) <i>"ROAS 100% 미만인 캠페인 off"</i><br />
             </>}
-            시각은 한국 시간입니다. 실행 전에 꼭 확인 버튼을 눌러야 예약됩니다.<br />
+            시각은 한국 시간이고, 시각을 안 쓰면 "지금"으로 봐요. 성과 조건은 위에서 고른 기간의 숫자로 계산해요. 확인 버튼을 눌러야만 실행되거나 예약돼요.<br />
             아래 "성과로 OFF 추천 받기"를 누르면 선택 기간 성과를 보고 꺼 둘 만한 대상을 골라 드려요.
           </div>}
           {msgs.map(m => <div key={m.id} className={`ai-msg ai-msg-${m.role}${m.error ? ' is-error' : ''}`}>
             <div className="ai-bubble">{m.text}</div>
             {m.actions && m.actions.length > 0 && <div className={`ai-confirm is-${m.state}`}>
-              {m.actions.map((a, i) => <div key={i} className="ai-confirm-row">
+              {m.actions.map((a, i) => <div key={i} className="ai-confirm-item"><div className="ai-confirm-row">
                 <span className={`ai-pill ai-pill-${a.action}`}>{a.action === 'on' ? '켜기' : '끄기'}</span>
                 <span className="ai-confirm-when">{whenText(a)}</span>
                 <span className="ai-confirm-name" title={`${unitLabel(a.targetType, a.channel)} · ${CHANNEL_KO[a.channel] || a.channel} · ${a.advertiserName}${a.parentName ? ` · ${a.parentName}` : ''}`}><em className="ai-unit">{unitLabel(a.targetType, a.channel)}</em>{a.campaignName}<small> {CHANNEL_KO[a.channel] || a.channel}{a.advertiserName ? ` · ${a.advertiserName}` : ''}</small></span>
-              </div>)}
+              </div>{a.reason && <div className="ai-confirm-reason">{a.reason}</div>}</div>)}
               {m.problems && m.problems.length > 0 && <div className="ai-confirm-note">{m.problems.join(' ')}</div>}
+              {m.state === 'pending' && m.actions.some(a => a.cadence === 'now') && <div className="ai-confirm-note">"지금" 항목은 버튼을 누르면 실제 광고 계정에 바로 반영됩니다.</div>}
               {(m.state === 'pending' || m.state === 'saving') && <div className="ai-confirm-actions">
                 <button type="button" className="btn" disabled={m.state === 'saving'} onClick={() => patch(m.id, { state: 'cancelled' })}>취소</button>
-                <button type="button" className="btn btn-primary" disabled={m.state === 'saving'} onClick={() => confirm(m)}><CalendarClock size={14} />{m.state === 'saving' ? '저장 중' : `예약하기 (${m.actions.length}건)`}</button>
+                <button type="button" className="btn btn-primary" disabled={m.state === 'saving'} onClick={() => confirm(m)}>{m.actions.every(a => a.cadence === 'now') ? <PowerOff size={14} /> : <CalendarClock size={14} />}{m.state === 'saving' ? '처리 중' : confirmLabel(m.actions)}</button>
               </div>}
-              {m.state === 'saved' && <div className="ai-confirm-done">예약 완료</div>}
+              {m.state === 'saved' && <div className="ai-confirm-done">{m.actions.every(a => a.cadence === 'now') ? '실행함' : '예약 완료'}</div>}
               {m.state === 'cancelled' && <div className="ai-confirm-done">취소함</div>}
             </div>}
+            {!m.actions?.length && m.problems && m.problems.length > 0 && !m.problems.every(p => m.text.includes(p)) && <div className="ai-confirm-note">{m.problems.join(' ')}</div>}
             {m.recs && m.recs.length > 0 && <div className="ai-recs">
               {m.recs.map((r, i) => { const st = m.recStates?.[i] || { state: 'open' }; return <div key={i} className={`ai-rec is-${st.state} sev-${r.severity}`}>
                 <div className="ai-rec-head">
@@ -236,7 +268,7 @@ export function CampaignAiChat({ getCampaigns, advertiserNameOf, rules, onChange
       </div>
       {tab === 'chat' && <div className="ai-rec-bar"><button type="button" className="ai-rec-btn" disabled={busy} onClick={recommend}><Sparkles size={14} />성과로 OFF 추천 받기{period?.from ? <small> {period.from.slice(5)}~{period.to.slice(5)}</small> : null}</button></div>}
       {tab === 'chat' && <form className="ai-chat-input" onSubmit={e => { e.preventDefault(); send(); }}>
-        <input value={input} onChange={e => setInput(e.target.value)} placeholder={scope === 'adset' ? '예: 세트명 금요일 6시 off, 일요일 12시 on' : '예: 캠페인명 금요일 6시 off, 일요일 12시 on'} maxLength={500} disabled={busy} />
+        <input value={input} onChange={e => setInput(e.target.value)} placeholder={scope === 'creative' ? '예: CTR 2% 이하인 소재 off' : scope === 'adset' ? '예: 세트명 금요일 6시 off, 일요일 12시 on' : '예: 캠페인명 금요일 6시 off, 일요일 12시 on'} maxLength={500} disabled={busy} />
         <button type="submit" className="btn btn-primary" disabled={busy || !input.trim()} title="보내기"><Send size={14} /></button>
       </form>}
     </>}
