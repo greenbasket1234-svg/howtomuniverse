@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-db-backup',
+    date: '2026-12-22',
+    time: '18:30',
+    type: '추가',
+    area: '시스템',
+    title: 'DB 매일 자동 백업',
+    details: [
+      '매일 새벽 4시에 유니버스 DB 전체를 별도 저장소에 백업합니다.',
+      '매일 백업은 14일, 일요일 백업은 8주 동안 보관합니다.',
+      '유니버스 서버와 따로 돌아서 백업이 실패해도 화면과 기능에는 영향이 없습니다.',
+    ],
+  },
+  {
     id: '2026-12-22-google-remaining-budget',
     date: '2026-12-22',
     time: '17:10',
