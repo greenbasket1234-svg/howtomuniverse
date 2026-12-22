@@ -9,7 +9,7 @@ import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import {
   ATTENDANCE_STATUS_LABEL, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, fileToAttachment, hrApi, kstTime, kstToday,
   minutesText, notifyHrChanged, wonText, workedMin,
-  type Attendance, type AttendanceStatus, type Expense, type ExpenseCompany, type ExpenseInput, type HrHistory, type HrImportPreview, type HrMe, type Leave, type LeaveInput,
+  type Attendance, type AttendanceStatus, type Expense, type ExpenseCompany, type ExpenseInput, type HrHistory, type HrImportPreview, type HrMe, type Leave, type LeaveInput, type LeaveTotal,
 } from './hrApi';
 
 const errorText = (e: unknown, f: string) => (e instanceof Error && e.message ? e.message : f);
@@ -196,6 +196,53 @@ export function AttendancePage() {
   </div>;
 }
 
+const dayText = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}일`;
+
+/** 직원: 내 받은 연차·쓴 연차·남은 연차 */
+function MyLeaveSummary({ total }: { total?: LeaveTotal }) {
+  if (!total) return <ControlEmpty>아직 기록이 없어요.</ControlEmpty>;
+  return <div className="hr-leave-summary">
+    <div><span>받은 연차</span><b>{total.allotted === null ? '-' : dayText(total.allotted)}</b></div>
+    <div><span>쓴 연차</span><b>{dayText(total.days)}</b></div>
+    {total.pending > 0 && <div><span>승인 대기</span><b>{dayText(total.pending)}</b></div>}
+    <div><span>남은 연차</span><b className={total.remaining !== null && total.remaining < 0 ? 'hr-neg' : ''}>{total.remaining === null ? '-' : dayText(total.remaining)}</b></div>
+    {total.allotted === null && <p className="ctrl-muted">받은 연차 개수는 인사 담당이 넣으면 보여요.</p>}
+  </div>;
+}
+
+/** 인사 담당: 사람마다 받은 연차를 넣으면 승인된 연차·반차가 빠져 남은 연차가 보여요 */
+function LeaveTotalsTable({ year, totals, onSaved, onError }: { year: string; totals: LeaveTotal[]; onSaved: (message: string) => Promise<void>; onError: (m: string) => void }) {
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState('');
+  useEffect(() => { setDraft({}); }, [year, totals]);
+  if (!totals.length) return <ControlEmpty>아직 기록이 없어요.</ControlEmpty>;
+  const value = (t: LeaveTotal) => draft[t.personKey] ?? (t.allotted === null ? '' : String(t.allotted));
+  const changed = (t: LeaveTotal) => draft[t.personKey] !== undefined && draft[t.personKey] !== (t.allotted === null ? '' : String(t.allotted));
+  const save = async (t: LeaveTotal) => {
+    setBusy(t.personKey);
+    try {
+      await hrApi.saveAllotment({ year, personKey: t.personKey, userName: t.userName, days: value(t).trim() });
+      await onSaved(value(t).trim() ? `${t.userName}님 ${year}년 받은 연차를 ${value(t).trim()}일로 저장했어요.` : `${t.userName}님 받은 연차를 지웠어요.`);
+    } catch (e) { onError(errorText(e, '저장하지 못했어요.')); }
+    finally { setBusy(''); }
+  };
+  return <>
+    <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table ad-ledger-table hr-allot">
+      <thead><tr><th>이름</th><th>받은 연차</th><th>쓴 연차</th><th>승인 대기</th><th>남은 연차</th></tr></thead>
+      <tbody>{totals.map(t => <tr key={t.personKey}>
+        <td>{t.userName}{!t.userKey && <span className="ctrl-cell-sub">계정 없음(옛 글)</span>}</td>
+        <td><form className="hr-allot-form" onSubmit={e => { e.preventDefault(); void save(t); }}>
+          <input type="number" min={0} max={60} step={0.5} value={value(t)} placeholder="일수" aria-label={`${t.userName} 받은 연차`} onChange={e => setDraft(d => ({ ...d, [t.personKey]: e.target.value }))}/>
+          {changed(t) && <button type="submit" className="btn primary mini" disabled={busy === t.personKey}>저장</button>}
+        </form></td>
+        <td>{dayText(t.days)}{t.count ? <span className="ctrl-cell-sub">{t.count}번</span> : null}</td>
+        <td>{t.pending ? dayText(t.pending) : ''}</td>
+        <td><b className={t.remaining !== null && t.remaining < 0 ? 'hr-neg' : ''}>{t.remaining === null ? '-' : dayText(t.remaining)}</b></td>
+      </tr>)}</tbody></table></div>
+    <p className="ctrl-muted">받은 연차를 넣으면 그해 승인된 연차·반차·휴가가 빠져서 남은 연차가 보여요. 직원은 자기 것만 봐요.</p>
+  </>;
+}
+
 /** 네이버웍스 지출요청·연차 게시판 백업 zip 가져오기(인사 담당) */
 function HrImportModal({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => Promise<void> }) {
   const [posts, setPosts] = useState<BoardPost[] | null>(null);
@@ -270,7 +317,8 @@ export function LeavePage() {
   const [busy, setBusy] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const [importing, setImporting] = useState(false);
-  const load = useCallback(async () => { try { setData(await hrApi.leaves()); } catch (e) { setError(errorText(e, '불러오지 못했어요.')); } }, []);
+  const [year, setYear] = useState('');
+  const load = useCallback(async () => { try { setData(await hrApi.leaves(year)); } catch (e) { setError(errorText(e, '불러오지 못했어요.')); } }, [year]);
   useEffect(() => { void load(); }, [load]);
   const act = async (fn: () => Promise<unknown>, message: string) => {
     setError(''); setNotice('');
@@ -300,8 +348,10 @@ export function LeavePage() {
       </form>
       <p className="ctrl-muted">연차는 주말을 빼고 셉니다(공휴일은 빼지 않아요). 반차는 0.5일이에요.</p>
     </ControlPanel>
-    {data?.canManage && data.totals.length > 0 && <ControlPanel title={`${data.year}년 승인된 연차`}>
-      <div className="ctrl-chip-row">{data.totals.map(t => <span key={t.userKey || t.userName} className="ctrl-chip">{t.userName} {t.days}일</span>)}</div>
+    {data && <ControlPanel title={data.canManage ? `${data.year}년 사람별 연차` : `${data.year}년 내 연차`}
+      actions={data.years.length > 1 ? <select value={data.year} onChange={e => setYear(e.target.value)} aria-label="연도">{data.years.map(y => <option key={y} value={y}>{y}년</option>)}</select> : undefined}>
+      {data.canManage ? <LeaveTotalsTable year={data.year} totals={data.totals} onSaved={async message => { setError(''); setNotice(message); await load(); }} onError={setError}/>
+        : <MyLeaveSummary total={data.totals[0]}/>}
     </ControlPanel>}
     <ControlPanel title={data?.canManage ? '연차 요청' : '내 연차 요청'} actions={data?.canManage ? <button type="button" className="btn secondary mini" onClick={() => setImporting(true)}><FileArchive size={13}/> 네이버웍스에서 가져오기</button> : undefined}>
       {!data ? <ControlEmpty>불러오는 중...</ControlEmpty> : !data.items.length ? <ControlEmpty>연차 요청이 없어요.</ControlEmpty> :

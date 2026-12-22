@@ -1480,6 +1480,17 @@ CREATE TABLE IF NOT EXISTS leave_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_leave_requests_tenant ON leave_requests (tenant_id, status, start_on DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_leave_requests_source ON leave_requests (tenant_id, source_post_id) WHERE source_post_id IS NOT NULL;
+-- 받은 연차: 사람·해마다 한 줄. person_key는 팀원 키(owner 또는 app_users.id), 계정 없는 옛 직원은 'name:이름'.
+CREATE TABLE IF NOT EXISTS leave_allotments (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  year INT NOT NULL,
+  person_key TEXT NOT NULL,
+  user_name TEXT NOT NULL,
+  days NUMERIC(5,1) NOT NULL,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, year, person_key)
+);
 -- 출퇴근: 사람·날짜마다 한 줄. 출근은 사무실 IP에서 처음 쓴 시각, 퇴근은 퇴근 버튼. 한 번 적힌 출근·퇴근은 바꾸지 않습니다.
 CREATE TABLE IF NOT EXISTS attendance_days (
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

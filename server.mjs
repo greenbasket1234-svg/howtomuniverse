@@ -39,7 +39,7 @@ import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKL
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
-import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
+import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAllotmentInput, leavePersonKey, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
 import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
@@ -4078,6 +4078,15 @@ async function getVapidKeys() {
   return vapidKeysCache;
 }
 /** 이 권한을 가진 사람(역할 기준) + 최고관리자 */
+/** 회사 직원 목록(연차·가져오기에서 이름 맞추기용): [{ key, name }] */
+async function loadHrStaff(tenantId) {
+  const r = await pgPool.query(
+    `SELECT u.id::text AS id, u.name, u.is_owner, u.status FROM app_users u JOIN app_memberships m ON m.user_id = u.id AND m.tenant_id = u.tenant_id
+      WHERE u.tenant_id = $1 AND NOT u.is_advertiser_account AND u.status IN ('active','invited','disabled')`, [tenantId]);
+  const staff = r.rows.map(x => ({ key: x.is_owner ? 'owner' : x.id, name: x.name, active: x.status !== 'disabled' }));
+  if (ADMIN_USER.name && !staff.some(x => x.key === 'owner')) staff.push({ key: 'owner', name: ADMIN_USER.name, active: true });
+  return staff;
+}
 async function userKeysWithPermission(tenantId, permission) {
   const r = await pgPool.query(
     `SELECT DISTINCT m.user_id::text AS key FROM app_memberships m JOIN app_users u ON u.id = m.user_id
@@ -9148,11 +9157,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const ex = ids.length ? await pgPool.query(
           `SELECT source_post_id FROM expense_requests WHERE tenant_id = $1 AND source_post_id = ANY($2::text[])
            UNION SELECT source_post_id FROM leave_requests WHERE tenant_id = $1 AND source_post_id = ANY($2::text[])`, [tenantId, ids]) : { rows: [] };
-        const staffRows = await pgPool.query(
-          `SELECT u.id::text AS id, u.name, u.is_owner FROM app_users u JOIN app_memberships m ON m.user_id = u.id AND m.tenant_id = u.tenant_id
-            WHERE u.tenant_id = $1 AND NOT u.is_advertiser_account AND u.status IN ('active','invited','disabled')`, [tenantId]);
-        const staff = staffRows.rows.map(r => ({ key: r.is_owner ? 'owner' : r.id, name: r.name }));
-        if (ADMIN_USER.name) staff.push({ key: 'owner', name: ADMIN_USER.name });
+        const staff = await loadHrStaff(tenantId);
         const plan = planHrImport(parsed, { existing: new Set(ex.rows.map(r => r.source_post_id)), staff, today: hrKstDate(), recentDays });
         const pendingCount = plan.expenses.filter(e => e.status === 'requested').length + plan.leaves.filter(l => l.status === 'requested').length;
         if (pathname.endsWith('/preview')) {
@@ -9278,11 +9283,31 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method === 'GET' && pathname === '/api/hr/leaves') {
         const params = [tenantId];
         let where = 'tenant_id = $1';
-        if (!canManage) { params.push(me); where += ` AND user_key = $${params.length}`; }
-        const r = await pgPool.query(`SELECT * FROM leave_requests WHERE ${where} ORDER BY (status = 'requested') DESC, start_on DESC, created_at DESC LIMIT 3000`, params);
+        // 직원은 내 요청만(가져온 옛 글은 계정이 없어 이름으로 맞춰요)
+        if (!canManage) { params.push(me, String(myName || '').replace(/\s+/g, '')); where += ` AND (user_key = $2 OR (user_key IS NULL AND regexp_replace(user_name, '\\s', '', 'g') = $3))`; }
+        const r = await pgPool.query(`SELECT * FROM leave_requests WHERE ${where} ORDER BY (status = 'requested') DESC, start_on DESC, created_at DESC LIMIT 5000`, params);
         const items = r.rows.map(leaveFromRow);
         const year = /^\d{4}$/.test(q.get('year') || '') ? q.get('year') : hrKstDate().slice(0, 4);
-        return sendJsonCompressed(req, res, 200, { items, totals: leaveTotals(items, year), year, canManage, me });
+        const people = canManage ? (await loadHrStaff(tenantId)).filter(x => x.active) : [{ key: me, name: myName || '' }];
+        const al = await pgPool.query('SELECT person_key, user_name, days FROM leave_allotments WHERE tenant_id = $1 AND year = $2', [tenantId, Number(year)]);
+        const allotments = al.rows.map(x => ({ personKey: x.person_key, userName: x.user_name, days: Number(x.days) }))
+          .filter(a => canManage || a.personKey === me || a.personKey === leavePersonKey('', myName));
+        let totals = leaveTotals(items, year, { people, allotments });
+        if (!canManage) totals = totals.filter(t => t.personKey === me);
+        const years = [...new Set([hrKstDate().slice(0, 4), ...items.map(l => l.startOn.slice(0, 4))])].filter(Boolean).sort().reverse();
+        return sendJsonCompressed(req, res, 200, { items, totals, year, years, canManage, me });
+      }
+      if (req.method === 'PUT' && pathname === '/api/hr/leave-allotments') {
+        if (!canManage) return deny();
+        const { value, error } = normalizeAllotmentInput(await readJson(req), hrKstDate().slice(0, 4));
+        if (error) return sendJson(res, 400, { error });
+        if (value.days === null) await pgPool.query('DELETE FROM leave_allotments WHERE tenant_id = $1 AND year = $2 AND person_key = $3', [tenantId, value.year, value.personKey]);
+        else await pgPool.query(
+          `INSERT INTO leave_allotments (tenant_id, year, person_key, user_name, days, updated_by, updated_at) VALUES ($1,$2,$3,$4,$5,$6,now())
+           ON CONFLICT (tenant_id, year, person_key) DO UPDATE SET days = EXCLUDED.days, user_name = EXCLUDED.user_name, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+          [tenantId, value.year, value.personKey, value.userName, value.days, myName]);
+        await addLog({ action: 'leave_allotment_saved', year: value.year, userName: value.userName, days: value.days, ...actor });
+        return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'POST' && pathname === '/api/hr/leaves') {
         const { value, error } = normalizeLeaveInput(await readJson(req));

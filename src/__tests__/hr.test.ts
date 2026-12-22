@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeExpenseInput, normalizeLeaveInput, weekdaysBetween, normalizeOfficeIps, ipInOffice, attendanceStatus, canManageHr, isCompanyStaff, leaveTotals, normalizeAttachments, plainIp } from '../../lib/hr.mjs';
+import { normalizeExpenseInput, normalizeLeaveInput, weekdaysBetween, normalizeOfficeIps, ipInOffice, attendanceStatus, canManageHr, isCompanyStaff, leaveTotals, normalizeAllotmentInput, normalizeAttachments, plainIp } from '../../lib/hr.mjs';
 import { canManageHr as canManageHrClient } from '../utils/staffAccess';
 
 describe('지출요청 입력', () => {
@@ -30,7 +30,28 @@ describe('연차', () => {
       { userKey: 'a', userName: '가', status: 'rejected', startOn: '2026-05-03', days: 1 },
       { userKey: 'b', userName: '나', status: 'approved', startOn: '2025-12-30', days: 1 },
     ] as never, '2026');
-    expect(t).toEqual([{ userKey: 'a', userName: '가', days: 1.5, count: 2 }]);
+    expect(t).toEqual([{ personKey: 'a', userKey: 'a', userName: '가', days: 1.5, count: 2, pending: 0, allotted: null, remaining: null }]);
+  });
+  it('받은 연차에서 승인된 일수를 빼고, 이름만 있는 옛 글은 같은 이름의 계정에 이어요', () => {
+    const t = leaveTotals([
+      { userKey: 'a', userName: '가나', status: 'approved', startOn: '2026-03-02', days: 1 },
+      { userKey: '', userName: '가나', status: 'approved', startOn: '2026-04-02', days: 0.5 },
+      { userKey: 'a', userName: '가나', status: 'requested', startOn: '2026-06-02', days: 2 },
+      { userKey: '', userName: '옛사람', status: 'approved', startOn: '2026-01-05', days: 3 },
+    ] as never, '2026', {
+      people: [{ key: 'a', name: '가나' }, { key: 'c', name: '다라' }],
+      allotments: [{ personKey: 'a', userName: '가나', days: 15 }, { personKey: 'name:옛사람', userName: '옛사람', days: 2 }],
+    });
+    const by = Object.fromEntries(t.map(x => [x.personKey, x]));
+    expect(by.a).toMatchObject({ days: 1.5, pending: 2, allotted: 15, remaining: 13.5 });
+    expect(by['name:옛사람']).toMatchObject({ days: 3, allotted: 2, remaining: -1 });
+    expect(by.c).toMatchObject({ days: 0, allotted: null, remaining: null });
+  });
+  it('받은 연차 입력', () => {
+    expect(normalizeAllotmentInput({ year: '2026', personKey: 'a', userName: '가나', days: '15.5' })).toEqual({ value: { year: 2026, personKey: 'a', userName: '가나', days: 15.5 } });
+    expect(normalizeAllotmentInput({ year: '2026', personKey: 'a', userName: '가나', days: '' }).value?.days).toBeNull();
+    expect(normalizeAllotmentInput({ personKey: 'a', userName: '가나', days: '15.3' })).toHaveProperty('error');
+    expect(normalizeAllotmentInput({ personKey: '', userName: '가나', days: '1' })).toHaveProperty('error');
   });
 });
 

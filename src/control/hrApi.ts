@@ -21,6 +21,7 @@ export type Leave = {
   id: string; userKey: string; userName: string; kind: LeaveKind; startOn: string; endOn: string; days: number; reason: string; status: LeaveStatus;
   rejectReason: string; handledBy: string; handledAt: string | null; source: string; createdAt: string | null;
 };
+export type LeaveTotal = { personKey: string; userKey: string; userName: string; days: number; count: number; pending: number; allotted: number | null; remaining: number | null };
 export type LeaveInput = { kind: LeaveKind; startOn: string; endOn: string; reason: string };
 
 export type AttendanceStatus = 'in' | 'done' | 'no_out' | 'outside' | 'out_only';
@@ -53,7 +54,8 @@ export const hrApi = {
   createExpense: (input: ExpenseInput) => apiFetch<{ item: Expense }>('/hr/expenses', { method: 'POST', ...json(input) }),
   handleExpense: (id: string, action: 'done' | 'rejected' | 'reopen', extra: { reason?: string; memo?: string } = {}) => apiFetch<{ item: Expense }>(`/hr/expenses/${id}`, { method: 'PATCH', ...json({ action, ...extra }) }),
   deleteExpense: (id: string) => apiFetch<{ ok: boolean }>(`/hr/expenses/${id}`, { method: 'DELETE' }),
-  leaves: (year = '') => apiFetch<{ items: Leave[]; totals: Array<{ userKey: string; userName: string; days: number; count: number }>; year: string; canManage: boolean; me: string }>(`/hr/leaves${year ? `?year=${year}` : ''}`),
+  leaves: (year = '') => apiFetch<{ items: Leave[]; totals: LeaveTotal[]; year: string; years: string[]; canManage: boolean; me: string }>(`/hr/leaves${year ? `?year=${year}` : ''}`),
+  saveAllotment: (input: { year: string; personKey: string; userName: string; days: string }) => apiFetch<{ ok: boolean }>('/hr/leave-allotments', { method: 'PUT', ...json(input) }),
   createLeave: (input: LeaveInput) => apiFetch<{ item: Leave }>('/hr/leaves', { method: 'POST', ...json(input) }),
   handleLeave: (id: string, action: 'approved' | 'rejected' | 'reopen', reason = '') => apiFetch<{ item: Leave }>(`/hr/leaves/${id}`, { method: 'PATCH', ...json({ action, reason }) }),
   deleteLeave: (id: string) => apiFetch<{ ok: boolean }>(`/hr/leaves/${id}`, { method: 'DELETE' }),
