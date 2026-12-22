@@ -31,7 +31,7 @@ import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpires
 import { ONBOARDING_INVITED, ONBOARDING_ACTIVE, normalizeEmail, validateAdvertiserOnboarding, draftAdvertiserName } from './lib/advertiserInvites.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
 import {
-  KAKAO_LOGIN_CALLBACK_PATH, KAKAO_LOGIN_STATE_COOKIE, KAKAO_LOGIN_TICKET_COOKIE, KAKAO_LOGIN_STATE_SECONDS, KAKAO_LOGIN_TICKET_SECONDS,
+  KAKAO_LOGIN_CALLBACK_PATH, KAKAO_LOGIN_STATE_COOKIE, KAKAO_LOGIN_TICKET_COOKIE, KAKAO_LOGIN_PENDING_COOKIE, KAKAO_LOGIN_PENDING_SECONDS, KAKAO_LOGIN_STATE_SECONDS, KAKAO_LOGIN_TICKET_SECONDS,
   KAKAO_LOGIN_TABLE_SQL, buildKakaoLoginUrl, signKakaoLoginToken, verifyKakaoLoginToken, stateMatchesBrowser, readCookie, kakaoLoginCookie,
 } from './lib/kakaoLogin.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
@@ -4546,7 +4546,7 @@ async function issueMemberLogin(row, now) {
 }
 
 /* ── 카카오 로그인 ─────────────────────────────────────────────────────
-   이미 있는 계정에 카카오계정을 연결해 두고(설정 > 내 정보), 다음부터 카카오로 로그인합니다. 새 가입은 없습니다.
+   이미 있는 계정에 카카오계정을 연결해 두고(로그인 화면 또는 설정 > 내 정보), 다음부터 카카오로 로그인합니다. 새 가입은 없습니다.
    앱 키(KAKAO_REST_API_KEY)는 카카오모먼트와 같이 쓰고, 클라이언트 시크릿은 로그인용(KAKAO_LOGIN_CLIENT_SECRET)을 따로 씁니다.
    Redirect URI 기본값: https://app.howtom.co.kr/api/auth/kakao/callback (KAKAO_LOGIN_REDIRECT_URI로 변경 가능) */
 // 카카오디벨로퍼스의 클라이언트 시크릿은 '카카오 로그인'용과 '비즈니스 인증'용 코드가 서로 다릅니다.
@@ -4566,6 +4566,31 @@ async function removeKakaoLoginLink(tenantId, userKey) {
   await ensureKakaoLoginTable();
   const r = await pgPool.query('DELETE FROM app_user_kakao_logins WHERE tenant_id=$1 AND user_key=$2 RETURNING id', [tenantId, String(userKey)]);
   return r.rows.length > 0;
+}
+/**
+ * 로그인 화면에서 바로 연결: 방금 카카오에서 본인 확인한 카카오계정(쿠키의 표)을, 비밀번호까지 확인된 계정에 연결합니다.
+ * 이미 다른 카카오계정이 연결된 계정이면 바꾸지 않습니다(바꾸려면 설정 > 내 정보에서 해제). 실패해도 로그인은 그대로 됩니다.
+ */
+async function connectPendingKakao(req, userKey, email) {
+  try {
+    const pending = verifyKakaoLoginToken(readCookie(req.headers.cookie, KAKAO_LOGIN_PENDING_COOKIE), ['pending'], JWT_SECRET);
+    if (!pending || !pgPool) return 'expired';
+    const tenantId = await getCurrentTenantId();
+    await ensureKakaoLoginTable();
+    const inserted = await pgPool.query(
+      `INSERT INTO app_user_kakao_logins (tenant_id, user_key, user_id, kakao_user_id, last_login_at) VALUES ($1,$2,$3,$4,now())
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [tenantId, userKey, userKey === 'owner' ? null : userKey, pending.kakaoUserId]);
+    if (!inserted.rows.length) {
+      const same = await pgPool.query('SELECT 1 FROM app_user_kakao_logins WHERE tenant_id=$1 AND user_key=$2 AND kakao_user_id=$3', [tenantId, userKey, pending.kakaoUserId]);
+      return same.rows.length ? 'linked' : 'already_linked';
+    }
+    addLog({ action: 'kakao_login_linked', email, actorId: userKey, ip: getClientIp(req), result: 'success' });
+    return 'linked';
+  } catch (error) {
+    console.error('[카카오 로그인] 로그인 화면 연결 실패:', error?.message || error);
+    return 'failed';
+  }
 }
 /** 인증 코드를 카카오 회원번호로 바꿉니다. 받은 카카오 토큰은 저장하지 않고 버립니다. */
 async function fetchKakaoLoginUserId(code) {
@@ -4595,9 +4620,10 @@ async function handleKakaoLogin(req, res, pathname) {
     const q = new URL(req.url, 'http://x').searchParams;
     const state = verifyKakaoLoginToken(q.get('state') || '', ['login', 'link'], JWT_SECRET);
     const linking = state?.purpose === 'link';
-    const back = (code, ticket) => {
+    const back = (code, ticket, pending) => {
       const cookies = [kakaoLoginCookie(KAKAO_LOGIN_STATE_COOKIE, '', 0, secure)];
       if (ticket) cookies.push(kakaoLoginCookie(KAKAO_LOGIN_TICKET_COOKIE, ticket, KAKAO_LOGIN_TICKET_SECONDS, secure));
+      if (pending) cookies.push(kakaoLoginCookie(KAKAO_LOGIN_PENDING_COOKIE, pending, KAKAO_LOGIN_PENDING_SECONDS, secure));
       res.writeHead(302, { ...SECURITY_HEADERS, 'Referrer-Policy': 'no-referrer', Location: `${linking ? '/settings/control/account' : '/'}?kakao_login=${code}`, 'Cache-Control': 'no-store', 'Set-Cookie': cookies });
       res.end();
       return true;
@@ -4631,7 +4657,7 @@ async function handleKakaoLogin(req, res, pathname) {
         return back('linked');
       }
       const link = (await pgPool.query('SELECT user_key FROM app_user_kakao_logins WHERE tenant_id=$1 AND kakao_user_id=$2', [tenantId, kakaoUserId])).rows[0];
-      if (!link) return back('not_linked');
+      if (!link) return back('not_linked', null, signKakaoLoginToken('pending', { kakaoUserId }, JWT_SECRET, KAKAO_LOGIN_PENDING_SECONDS));
       return back('ok', signKakaoLoginToken('ticket', { userKey: link.user_key, kakaoUserId }, JWT_SECRET, KAKAO_LOGIN_TICKET_SECONDS));
     } catch (error) {
       console.error('[카카오 로그인] 콜백 처리 실패:', error?.message || error);
@@ -4718,9 +4744,18 @@ async function handleKakaoLogin(req, res, pathname) {
 }
 
 async function handleAuth(req, res, pathname) {
-  if (pathname.startsWith('/api/auth/kakao/')) return handleKakaoLogin(req, res, pathname);
+  // 로그인 화면에서 카카오 바로 연결: 비밀번호 로그인과 똑같이 확인하고(횟수 제한 포함), 성공하면 카카오계정도 연결합니다.
+  // 카카오 쿠키는 /api/auth/kakao 아래로만 보내지므로 주소를 따로 둡니다.
+  const connectingKakao = pathname === '/api/auth/kakao/connect';
+  if (pathname.startsWith('/api/auth/kakao/') && !connectingKakao) return handleKakaoLogin(req, res, pathname);
 
-  if (req.method === 'POST' && pathname === '/api/auth/login') {
+  if (req.method === 'POST' && (pathname === '/api/auth/login' || connectingKakao)) {
+    const withKakao = async (login, userKey, loginEmail) => {
+      if (!connectingKakao) return login;
+      const kakao = await connectPendingKakao(req, userKey, loginEmail);
+      res.setHeader('Set-Cookie', kakaoLoginCookie(KAKAO_LOGIN_PENDING_COOKIE, '', 0, kakaoLoginRedirectUri().startsWith('https:')));
+      return { ...login, kakao };
+    };
     if (!JWT_SECRET || !ADMIN_EMAIL || !ADMIN_PASSWORD) {
       sendJson(res, 500, { error: '서버에 로그인 정보가 설정되지 않았습니다. Railway 환경변수(HOWTOM_ADMIN_EMAIL, HOWTOM_ADMIN_PASSWORD, JWT_SECRET)를 확인하세요.' });
       return true;
@@ -4742,7 +4777,7 @@ async function handleAuth(req, res, pathname) {
     if (timingSafeStringEqual(email, ADMIN_EMAIL) && timingSafeStringEqual(password, ADMIN_PASSWORD)) {
       const token = signToken(sessionClaims({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, now, SESSION_IDLE_SECONDS));
       addLog({ action: 'login_success', email, ip, result: 'success' });
-      sendJson(res, 200, { token, user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) });
+      sendJson(res, 200, await withKakao({ token, user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) }, 'owner', ADMIN_USER.email));
       return true;
     }
 
@@ -4759,7 +4794,7 @@ async function handleAuth(req, res, pathname) {
         }
         const login = await issueMemberLogin(row, now);
         addLog({ action: 'login_success', email, ip, result: 'success' });
-        sendJson(res, 200, login);
+        sendJson(res, 200, await withKakao(login, row.id, row.email));
         return true;
       }
     }

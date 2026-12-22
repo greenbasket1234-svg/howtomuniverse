@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-kakao-connect-at-login',
+    date: '2026-12-22',
+    time: '10:23',
+    type: '개선',
+    area: '로그인',
+    title: '로그인 화면에서 카카오계정 바로 연결',
+    details: [
+      '아직 연결하지 않은 카카오계정으로 카카오 로그인을 누르면, 그 자리에서 유니버스 아이디와 비밀번호를 한 번 확인하고 바로 연결합니다. 다음부터는 카카오 로그인만 누르면 됩니다.',
+      '이미 다른 카카오계정이 연결된 계정은 바뀌지 않습니다. 바꾸려면 내 이름 > 카카오 로그인 연결에서 먼저 해제하면 됩니다.',
+    ],
+  },
+  {
     id: '2026-12-22-kakao-login-secret',
     date: '2026-12-22',
     time: '10:20',
