@@ -124,10 +124,10 @@ function FeaturePermissionAdmin(){
   return <>
     <ControlPanel title="역할로 허용·차단하는 기능" description="셀을 클릭하면 그 역할의 접근이 바로 바뀝니다. '관리자' 역할은 스스로 잠기는 것을 막기 위해 여기서 수정할 수 없습니다. '전체 담당 직원만'은 전체 광고주를 담당하는 직원이면 역할과 관계없이 쓸 수 있다는 뜻입니다.">
       {error&&<div className="ctrl-form-error">{error}</div>}
-      <div className="ctrl-table-wrap">{loading?<span>불러오는 중...</span>:<table className="ctrl-table wide">{head}<tbody>{ROLE_CONTROLLED_FEATURES.map(f=><tr key={f.featureKey}>{nameCell(f)}{roles.map(r=><td key={r.id}>{cell(r,f.featureKey)}</td>)}</tr>)}</tbody></table>}</div>
+      <div className="ctrl-table-wrap" data-no-universal-filter>{loading?<span>불러오는 중...</span>:<table className="ctrl-table wide">{head}<tbody>{ROLE_CONTROLLED_FEATURES.map(f=><tr key={f.featureKey}>{nameCell(f)}{roles.map(r=><td key={r.id}>{cell(r,f.featureKey)}</td>)}</tr>)}</tbody></table>}</div>
     </ControlPanel>
     <ControlPanel title="역할로 막지 않는 기능" description="팀원은 역할과 관계없이 담당 광고주 범위 안에서 모두 쓸 수 있습니다. 광고주 계정에 보이는 메뉴는 광고주 > 계약·구독에서 광고주별로 정합니다.">
-      <div className="ctrl-table-wrap">{loading?<span>불러오는 중...</span>:<table className="ctrl-table wide">{head}<tbody>{ROLE_OPEN_FEATURES.map(f=><tr key={f.featureKey}>{nameCell(f)}{roles.map(r=><td key={r.id}>{r.scope==='advertiser'?<ControlStatus tone="info">계약·구독에 따름</ControlStatus>:<ControlStatus tone="success">허용</ControlStatus>}</td>)}</tr>)}</tbody></table>}</div>
+      <div className="ctrl-table-wrap" data-no-universal-filter>{loading?<span>불러오는 중...</span>:<table className="ctrl-table wide">{head}<tbody>{ROLE_OPEN_FEATURES.map(f=><tr key={f.featureKey}>{nameCell(f)}{roles.map(r=><td key={r.id}>{r.scope==='advertiser'?<ControlStatus tone="info">계약·구독에 따름</ControlStatus>:<ControlStatus tone="success">허용</ControlStatus>}</td>)}</tr>)}</tbody></table>}</div>
     </ControlPanel>
   </>;
 }
