@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-kakao-message-clicks',
+    date: '2026-12-22',
+    time: '15:40',
+    type: '개선',
+    area: '성과 보기 > 대시보드',
+    title: '카카오 메시지 클릭을 카카오 클릭 합계에 포함',
+    details: [
+      '카카오 광고 보고서는 메시지 비용만 주고 클릭은 0으로 줘서, 메시지 성과의 클릭수를 그 메시지 비용 줄과 카카오 일별 클릭에 채워요.',
+      '이 줄은 캠페인 목록에서 "카카오 메시지: 메시지 이름"으로 보여요. 나중에 카카오가 클릭을 직접 주더라도 두 번 더하지 않아요.',
+      '발송수는 노출로 세지 않아서, 메시지만 보낸 날은 노출 0에 클릭만 있어요(CTR은 그날 계산되지 않고, CPC는 비용 ÷ 클릭으로 계산돼요).',
+    ],
+  },
+  {
     id: '2026-12-22-advertiser-approvals-server',
     date: '2026-12-22',
     time: '14:15',

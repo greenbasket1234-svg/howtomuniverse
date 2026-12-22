@@ -151,3 +151,20 @@ describe('카카오 메시지광고', () => {
     expect(t.clickRate.toFixed(3)).toBe('3.576');
   });
 });
+
+describe('메시지 클릭을 비용 행에 붙이기', () => {
+  it('같은 날 같은 비용 행에, 없으면 그날 하나뿐인 행에', async () => {
+    const { matchMessageClicksToRows } = await import('../../lib/kakaoMoment.mjs');
+    const rows = [{ campaignId: '1502294', date: '2026-12-17', spend: 178820 }, { campaignId: '9', date: '2026-12-15', spend: 152660 }, { campaignId: '10', date: '2026-12-15', spend: 100 }];
+    const out = matchMessageClicksToRows([
+      { sendDate: '2026-12-17', cost: 178820, msgClick: 151, name: '돼지국밥' },
+      { sendDate: '2026-12-15', cost: 152660, msgClick: 20, name: 'A' },
+      { sendDate: '2026-12-15', cost: 5, msgClick: 3, name: 'B' },
+      { sendDate: '2026-12-22', cost: 0, msgClick: 0, name: '발송 전' },
+    ], rows);
+    expect(out).toEqual([
+      { campaignId: '1502294', date: '2026-12-17', clicks: 151, names: ['돼지국밥'] },
+      { campaignId: '9', date: '2026-12-15', clicks: 20, names: ['A'] },
+    ]);
+  });
+});

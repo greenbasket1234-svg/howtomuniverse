@@ -24,7 +24,7 @@ import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, 
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader, SHEET_RETRY_DELAYS_MS, isRetryableSheetStatus, isRepeatableSheetCall } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
 import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
-import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate } from './lib/kakaoMoment.mjs';
+import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate, KAKAO_MESSAGE_ROW_PREFIX, matchMessageClicksToRows } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
 import { TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
@@ -736,6 +736,36 @@ async function kakaoMomentFetchMessageAds(token, adAccountId, { days }) {
   return { profiles, rows: dedupeMessageAds(rows), errors, from, to };
 }
 
+/**
+ * 메시지 클릭을 카카오 캠페인 성과(메시지 비용 행)와 광고계정 일별 클릭에 채웁니다.
+ * GREATEST로 쓰므로 여러 번 돌려도, 나중에 카카오 보고서가 클릭을 직접 주더라도 두 번 더해지지 않습니다.
+ */
+async function applyKakaoMessageClicks(tenantId, advertiserId, messageRows) {
+  const dates = [...new Set(messageRows.filter(m => m.sendDate && m.msgClick > 0).map(m => m.sendDate))];
+  if (!dates.length) return 0;
+  const q = (sql, params) => pgQueryWithRetry(sql, params, { maxAttempts: 3, label: 'kakao message clicks' });
+  const rowsRes = await q(
+    `SELECT campaign_id, to_char(date, 'YYYY-MM-DD') AS date, spend FROM campaign_daily_metrics
+      WHERE advertiser_id=$1 AND channel='kakao' AND date = ANY($2::date[]) AND campaign_name LIKE $3`,
+    [advertiserId, dates, `${KAKAO_MESSAGE_ROW_PREFIX}%`]);
+  const matches = matchMessageClicksToRows(messageRows, rowsRes.rows.map(r => ({ campaignId: r.campaign_id, date: r.date, spend: r.spend })));
+  for (const m of matches) {
+    await q(
+      `UPDATE campaign_daily_metrics SET clicks = GREATEST(clicks, $4), campaign_name = $5, updated_at = now()
+        WHERE advertiser_id=$1 AND channel='kakao' AND campaign_id=$2 AND date=$3::date`,
+      [advertiserId, m.campaignId, m.date, m.clicks, cleanText(`${KAKAO_MESSAGE_ROW_PREFIX}: ${m.names.join(', ') || m.campaignId}`, 300)]);
+  }
+  const touched = [...new Set(matches.map(m => m.date))];
+  if (touched.length) {
+    await q(
+      `UPDATE daily_metrics d SET clicks = GREATEST(d.clicks, c.total)
+         FROM (SELECT date, SUM(clicks) AS total FROM campaign_daily_metrics WHERE advertiser_id=$1 AND channel='kakao' AND date = ANY($2::date[]) GROUP BY date) c
+        WHERE d.advertiser_id=$1 AND d.channel='kakao' AND d.date = c.date`,
+      [advertiserId, touched]);
+  }
+  return matches.length;
+}
+
 async function upsertKakaoMessageAds(tenantId, advertiserId, adAccountId, rows) {
   for (const r of rows) {
     await pgQueryWithRetry(
@@ -827,7 +857,7 @@ async function kakaoMomentFetchAccount(token, adAccountId, plan) {
   }
 
   // 캠페인 목록에 없는 번호는 메시지광고 등 캠페인 밖의 비용입니다. 번호만 보이지 않게 이름을 붙입니다.
-  const campaignName = (id) => campaignById.get(String(id))?.name || `카카오 메시지·기타 (${id})`;
+  const campaignName = (id) => campaignById.get(String(id))?.name || `${KAKAO_MESSAGE_ROW_PREFIX}·기타 (${id})`;
   const dailyRows = mergeRows(accountRows).map(({ id, ...r }) => r);
   const campaignDaily = mergeRows(campaignRows).map(({ id, ...r }) => ({ ...r, campaignId: id, campaignName: campaignName(id), campaignType: '' }));
   const creativeDaily = mergeRows(creativeRaw).map(({ id, ...r }) => {
@@ -7629,7 +7659,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           try {
             const msg = await kakaoMomentFetchMessageAds(token, adAccountId, { days: isYesterdayOnly ? 0 : days });
             await upsertKakaoMessageAds(tenantId, advertiserId, adAccountId, msg.rows);
-            messages = { channels: msg.profiles.length, count: msg.rows.length, errors: msg.errors.slice(0, 5) };
+            const clickRows = await applyKakaoMessageClicks(tenantId, advertiserId, msg.rows);
+            messages = { channels: msg.profiles.length, count: msg.rows.length, clickRows, errors: msg.errors.slice(0, 5) };
             if (!msg.profiles.length) messages.note = '이 광고계정에서 볼 수 있는 카카오톡 채널이 없습니다. 로그인한 카카오계정이 채널 관리자인지 확인해 주세요.';
           } catch (messageError) {
             console.error('[카카오 메시지광고] 수집 실패(광고 성과 저장은 정상 완료됨):', adAccountId, messageError?.message || messageError);
