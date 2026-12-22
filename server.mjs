@@ -785,8 +785,16 @@ async function kakaoMomentFetchAccount(token, adAccountId, plan) {
   const adGroups = [];
   for (const campaignId of targetCampaignIds) {
     if (adGroups.length >= KAKAO_MAX_ADGROUPS) break;
-    const list = listContent(await kakaoMomentRequest('/openapi/v4/adGroups', { token, adAccountId, params: { campaignId, config: 'ON,OFF,DEL' } }));
-    for (const g of list) if (g?.id !== undefined) adGroups.push({ ...g, campaignId: String(campaignId) });
+    // 보고서에는 캠페인 목록에 없는 번호(예: 메시지광고)도 나옵니다. 그 번호로 광고그룹을 물으면 카카오가
+    // "캠페인이 존재하지 않습니다"로 거부해 동기화 전체가 실패했습니다. 목록에 있는 캠페인만 묻고, 하나가 실패해도 계속합니다.
+    if (!campaignById.has(String(campaignId))) continue;
+    try {
+      const list = listContent(await kakaoMomentRequest('/openapi/v4/adGroups', { token, adAccountId, params: { campaignId, config: 'ON,OFF,DEL' } }));
+      for (const g of list) if (g?.id !== undefined) adGroups.push({ ...g, campaignId: String(campaignId) });
+    } catch (error) {
+      if (error?.kakaoStatus === 401) throw error;
+      console.warn('[카카오모먼트] 광고그룹 목록 조회 실패(소재 세부만 빠짐):', adAccountId, campaignId, error?.message || error);
+    }
   }
   const adGroupById = new Map(adGroups.map(g => [String(g.id), g]));
   const creativeInfo = new Map();
@@ -813,7 +821,8 @@ async function kakaoMomentFetchAccount(token, adAccountId, plan) {
     }
   }
 
-  const campaignName = (id) => campaignById.get(String(id))?.name || String(id);
+  // 캠페인 목록에 없는 번호는 메시지광고 등 캠페인 밖의 비용입니다. 번호만 보이지 않게 이름을 붙입니다.
+  const campaignName = (id) => campaignById.get(String(id))?.name || `카카오 메시지·기타 (${id})`;
   const dailyRows = mergeRows(accountRows).map(({ id, ...r }) => r);
   const campaignDaily = mergeRows(campaignRows).map(({ id, ...r }) => ({ ...r, campaignId: id, campaignName: campaignName(id), campaignType: '' }));
   const creativeDaily = mergeRows(creativeRaw).map(({ id, ...r }) => {
@@ -7539,6 +7548,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           return sendJson(res, 200, { ok: true, channel, count: dailyRows.length, campaignCount: result.campaignRows.length, creativeCount: result.creativeRows.length, adGroupCount: result.adGroupCount, since: plan.since, until: plan.until, messages });
         } catch (error) {
           const msg = error instanceof Error ? error.message : '카카오모먼트 API 호출에 실패했습니다.';
+          console.error('[카카오모먼트 동기화 실패]', advertiserId, msg);
           await recordSyncResult(tenantId, advertiserId, channel, { ok: false, error: msg });
           if (error?.kakaoStatus === 401) await pgPool.query(`UPDATE kakao_moment_auth SET last_error=$2 WHERE tenant_id=$1`, [tenantId, cleanText(msg, 300)]).catch(() => {});
           return sendJson(res, error?.status === 400 ? 400 : 502, { error: msg });
