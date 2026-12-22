@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-kakao-campaign-onoff',
+    date: '2026-12-22',
+    time: '10:00',
+    type: '추가',
+    area: '광고 관리 > 캠페인·키워드',
+    title: '카카오모먼트 캠페인 켜기·끄기와 예약',
+    details: [
+      '카카오모먼트 광고계정이 연결된 광고주의 캠페인이 캠페인 관리 목록에 나와요(꺼진 캠페인은 "꺼진 캠페인도 보기"에서).',
+      '카카오 캠페인도 이 화면에서 바로 켜고 끄고, 시간 예약과 AI 예약 채팅을 쓸 수 있어요. "매체별 가능 작업" 줄의 Kakao 아이콘도 초록색으로 바뀌었어요.',
+      '카카오가 쓰기 요청을 광고계정마다 5초에 한 번만 받아서, 여러 개를 연달아 바꾸면 조금 기다릴 수 있어요.',
+      '예산 수정은 아직 안 돼요. 카카오모먼트 관리자에서 해 주세요.',
+    ],
+  },
+  {
     id: '2026-12-22-advertiser-campaign-metrics',
     date: '2026-12-22',
     time: '09:00',
