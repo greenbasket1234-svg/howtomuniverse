@@ -1,3 +1,4 @@
+import { KEYWORD_CACHE_MS } from '../utils/metricCache';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, CalendarDays, Check, ChevronDown, ChevronRight, RefreshCw, Search, ShieldCheck, X, ArrowUpRight, AlertTriangle, Sparkles } from 'lucide-react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -98,7 +99,7 @@ export function DashboardOverviewPage(){
   const [advertisers]=useAdvertisers();
   const dailyMetrics=useMetricRows<DailyMetricRow>('/metrics/daily');
   const creativeMetrics=useMetricRows<CreativeMetricRow>('/metrics/creatives');
-  const keywordMetrics=useMetricRows<KeywordMetricRow>('/metrics/keywords');
+  const keywordMetrics=useMetricRows<KeywordMetricRow>('/metrics/keywords',{},0,KEYWORD_CACHE_MS);
   const creativeRows=creativeMetrics.rows;
   const keywordRows=keywordMetrics.rows;
   const range=dailyMetrics.range;

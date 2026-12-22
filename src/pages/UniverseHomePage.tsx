@@ -1,3 +1,4 @@
+import { KEYWORD_CACHE_MS } from '../utils/metricCache';
 import { useEffect, useMemo, useState } from 'react';
 import { Bot, CheckCircle2, Coins, Database, FileText, Image as ImageIcon, Megaphone, MousePointerClick, Search, Sparkles, Target, TrendingUp, WalletCards } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -79,7 +80,7 @@ export function UniverseHomePage(){
   const [refreshKey,setRefreshKey]=useState(0);
   useEffect(()=>{const t=window.setInterval(()=>{if(document.visibilityState==='visible')setRefreshKey(k=>k+1)},5*60_000);return()=>window.clearInterval(t)},[]);
   const daily=useMetricRows<DailyMetricRow>('/metrics/daily',{},refreshKey);
-  const keyword=useMetricRows<KeywordMetricRow>('/metrics/keywords',{},refreshKey);
+  const keyword=useMetricRows<KeywordMetricRow>('/metrics/keywords',{},refreshKey,KEYWORD_CACHE_MS);
   const creative=useMetricRows<CreativeMetricRow>('/metrics/creatives',{},refreshKey);
   const greetingName=isAdmin&&!user?.isOwner?'관리자':(user?.nickname?.trim()||user?.name?.trim()||user?.advertiser_name?.trim()||'사용자');
   const advertiserNames=advertisers.map(a=>a.name);const selectedAdvertiser=advertiserNames.includes(filterValue)?filterValue:'';
