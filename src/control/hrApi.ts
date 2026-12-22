@@ -21,7 +21,7 @@ export type Leave = {
   id: string; userKey: string; userName: string; kind: LeaveKind; startOn: string; endOn: string; days: number; reason: string; status: LeaveStatus;
   rejectReason: string; handledBy: string; handledAt: string | null; source: string; createdAt: string | null;
 };
-export type LeaveTotal = { personKey: string; userKey: string; userName: string; days: number; count: number; pending: number; allotted: number | null; remaining: number | null };
+export type LeaveTotal = { personKey: string; userKey: string; userName: string; title?: string; days: number; count: number; pending: number; allotted: number | null; remaining: number | null };
 export type LeaveInput = { kind: LeaveKind; startOn: string; endOn: string; reason: string };
 
 export type AttendanceStatus = 'in' | 'done' | 'no_out' | 'outside' | 'out_only';

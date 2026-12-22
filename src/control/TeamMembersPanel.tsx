@@ -53,6 +53,7 @@ export function TeamMembersPanel() {
   const [users, setUsers] = useState<TeamUserRow[]>([]);
   const [roles, setRoles] = useState<AppRole[]>([]);
   const [mailOn, setMailOn] = useState(false);
+  const [owner, setOwner] = useState<{ name: string; title: string; email: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [advertisers] = useAdvertisers();
@@ -61,7 +62,7 @@ export function TeamMembersPanel() {
     try {
       const [u, r] = await Promise.all([teamApi.listUsersWithMeta(), teamApi.listRoles()]);
       // 회사 직원 계정만. 광고주 포털 계정은 광고주 > 포털 계정에서 관리합니다(서버도 직원만 보내지만 한 번 더 거릅니다).
-      setUsers(u.items.filter(x => !x.is_advertiser_account)); setMailOn(Boolean(u.inviteMail)); setRoles(r);
+      setUsers(u.items.filter(x => !x.is_advertiser_account)); setMailOn(Boolean(u.inviteMail)); setOwner(u.owner || null); setRoles(r);
     } catch (e) { setError(e instanceof Error ? e.message : '불러오기에 실패했습니다.'); }
     finally { setLoading(false); }
   };
@@ -174,10 +175,14 @@ export function TeamMembersPanel() {
       {invite && <InviteLinkBox result={invite} onClose={() => setInvite(null)} />}
     </ControlPanel>
 
-    <ControlPanel title={`팀원 (${listUsers.length}명)`} description="회사 직원 계정만 보여요. 사용 중지하면 그 팀원은 모든 기기에서 즉시 로그아웃되고 다시 로그인할 수 없어요. 퇴사자는 사용 중지해 두면 기록은 남고 접근만 막혀요.">
+    <ControlPanel title={`팀원 (${listUsers.length + (owner ? 1 : 0)}명)`} description="회사 직원 계정만 보여요. 사용 중지하면 그 팀원은 모든 기기에서 즉시 로그아웃되고 다시 로그인할 수 없어요. 퇴사자는 사용 중지해 두면 기록은 남고 접근만 막혀요.">
       {error && <div className="ctrl-form-error">{error}</div>}
       <p className="ctrl-muted team-mail-hint">광고주가 로그인하는 계정은 <Link to="/advertisers/portal-accounts">광고주 &gt; 포털 계정</Link>에서 발급·사용 중지·로그아웃·삭제해요.</p>
       <div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>팀원</th><th>역할</th><th>담당 광고주</th><th>상태</th><th>최근 로그인</th><th>관리</th></tr></thead><tbody>
+        {!loading && owner && <tr>
+          <td><b>{owner.name}</b>{owner.title && <small className="ctrl-cell-sub">{owner.title}</small>}<small className="ctrl-cell-sub">{owner.email}</small><small className="ctrl-cell-sub">최초 관리자</small>{me?.isOwner && <small className="ctrl-cell-sub">나</small>}</td>
+          <td>모든 권한</td><td>전체</td><td><ControlStatus tone="success">활성</ControlStatus></td><td>-</td><td/>
+        </tr>}
         {loading ? <tr><td colSpan={6}>불러오는 중...</td></tr> : listUsers.map(u => {
           const isEditing = editingUserId === u.id; const st = statusLabel(u);
           const advNames = (u.advertiser_ids || []).map(id => advertisers.find(a => a.id === id)?.name || '삭제된 광고주');
@@ -212,7 +217,7 @@ export function TeamMembersPanel() {
             </td></tr>}
           </Fragment>;
         })}
-        {!loading && !listUsers.length && <tr><td colSpan={6}>등록된 팀원이 없습니다.</td></tr>}
+        {!loading && !owner && !listUsers.length && <tr><td colSpan={6}>등록된 팀원이 없습니다.</td></tr>}
       </tbody></table></div>
       {!mailOn && <p className="ctrl-muted team-mail-hint"><Mail size={13} /> 초대 메일을 자동으로 보내려면 서버에 메일 발송 설정이 필요해요. 지금은 링크 복사로 전달하면 돼요.</p>}
     </ControlPanel>

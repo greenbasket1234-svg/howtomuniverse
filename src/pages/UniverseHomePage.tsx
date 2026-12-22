@@ -80,7 +80,7 @@ export function UniverseHomePage(){
   const daily=useMetricRows<DailyMetricRow>('/metrics/daily',{},refreshKey);
   const keyword=useMetricRows<KeywordMetricRow>('/metrics/keywords',{},refreshKey);
   const creative=useMetricRows<CreativeMetricRow>('/metrics/creatives',{},refreshKey);
-  const greetingName=isAdmin?'관리자':(user?.nickname?.trim()||user?.name?.trim()||user?.advertiser_name?.trim()||'사용자');
+  const greetingName=isAdmin&&!user?.isOwner?'관리자':(user?.nickname?.trim()||user?.name?.trim()||user?.advertiser_name?.trim()||'사용자');
   const advertiserNames=advertisers.map(a=>a.name);const selectedAdvertiser=advertiserNames.includes(filterValue)?filterValue:'';
   const syncAdvertiserId=ownAdvertiser?.id||advertisers.find(a=>a.name===selectedAdvertiser)?.id;
   const visibleDaily=useMemo(()=>daily.rows.filter(r=>matchesAdvertiserFilter(r.advertiserName||'',filterValue)),[daily.rows,filterValue]);

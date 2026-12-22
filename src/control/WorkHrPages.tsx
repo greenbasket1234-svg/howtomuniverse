@@ -230,7 +230,7 @@ function LeaveTotalsTable({ year, totals, onSaved, onError }: { year: string; to
     <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table ad-ledger-table hr-allot">
       <thead><tr><th>이름</th><th>받은 연차</th><th>쓴 연차</th><th>승인 대기</th><th>남은 연차</th></tr></thead>
       <tbody>{totals.map(t => <tr key={t.personKey}>
-        <td>{t.userName}{!t.userKey && <span className="ctrl-cell-sub">계정 없음(옛 글)</span>}</td>
+        <td>{t.userName}{t.title && <span className="ctrl-cell-sub">{t.title}</span>}{!t.userKey && <span className="ctrl-cell-sub">계정 없음(옛 글)</span>}</td>
         <td><form className="hr-allot-form" onSubmit={e => { e.preventDefault(); void save(t); }}>
           <input type="number" min={0} max={60} step={0.5} value={value(t)} placeholder="일수" aria-label={`${t.userName} 받은 연차`} onChange={e => setDraft(d => ({ ...d, [t.personKey]: e.target.value }))}/>
           {changed(t) && <button type="submit" className="btn primary mini" disabled={busy === t.personKey}>저장</button>}

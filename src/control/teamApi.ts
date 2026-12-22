@@ -53,7 +53,7 @@ export type AppRole = {
 
 export const teamApi = {
   listUsers: () => apiFetch<{ items: TeamUserRow[] }>('/users').then(r => r.items),
-  listUsersWithMeta: () => apiFetch<{ items: TeamUserRow[]; inviteMail?: boolean }>('/users'),
+  listUsersWithMeta: () => apiFetch<{ items: TeamUserRow[]; owner?: { name: string; title: string; email: string } | null; inviteMail?: boolean }>('/users'),
   // 팀원 초대: 계정을 '초대됨'으로 만들고 1회용 초대 링크를 받습니다(메일 설정이 있으면 메일도 발송).
   inviteUser: (input: { email: string; name: string; title?: string; roleIds: string[]; advertiserIds: string[] | null }) =>
     apiFetch<InviteResult>('/users/invite', { method: 'POST', body: JSON.stringify(input) }),

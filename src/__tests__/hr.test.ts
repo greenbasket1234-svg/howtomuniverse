@@ -32,6 +32,10 @@ describe('연차', () => {
     ] as never, '2026');
     expect(t).toEqual([{ personKey: 'a', userKey: 'a', userName: '가', days: 1.5, count: 2, pending: 0, allotted: null, remaining: null }]);
   });
+  it('직책이 있는 사람만 직책을 같이 보내요', () => {
+    const t = leaveTotals([], '2026', { people: [{ key: 'owner', name: '가', title: '대표이사' }, { key: 'b', name: '나', title: '' }] });
+    expect(t.map(x => x.title)).toEqual(['대표이사', undefined]);
+  });
   it('받은 연차에서 승인된 일수를 빼고, 이름만 있는 옛 글은 같은 이름의 계정에 이어요', () => {
     const t = leaveTotals([
       { userKey: 'a', userName: '가나', status: 'approved', startOn: '2026-03-02', days: 1 },

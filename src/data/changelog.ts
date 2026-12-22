@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-owner-name-title',
+    date: '2026-12-22',
+    time: '16:10',
+    type: '개선',
+    area: '업무 > 근태관리 · 설정 > 팀원 관리',
+    title: '최초 관리자 계정의 이름과 직책 표시',
+    details: [
+      '최초 관리자 계정에도 직책을 등록할 수 있어요. 로그인 방법과 권한은 그대로예요.',
+      '근태관리의 사람별 연차 표에서 이름 아래에 직책이 보여요(직책이 등록된 팀원도 같이 보여요).',
+      '팀원 관리 목록에 최초 관리자가 이름·직책과 함께 맨 위에 보여요. 홈 인사말도 "관리자" 대신 등록된 이름으로 나와요.',
+    ],
+  },
+  {
     id: '2026-12-22-kakao-message-clicks',
     date: '2026-12-22',
     time: '15:40',

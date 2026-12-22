@@ -4074,6 +4074,7 @@ const ADMIN_USER = {
   email: ADMIN_EMAIL,
   name: process.env.HOWTOM_ADMIN_NAME || '관리자',
   nickname: process.env.HOWTOM_ADMIN_NICKNAME || '',
+  title: (process.env.HOWTOM_ADMIN_TITLE || '').trim(), // 직책(표시용, 권한과 무관)
   role: 'admin',
   advertiser_id: null,
   isOwner: true,
@@ -4114,10 +4115,10 @@ async function getVapidKeys() {
 /** 회사 직원 목록(연차·가져오기에서 이름 맞추기용): [{ key, name }] */
 async function loadHrStaff(tenantId) {
   const r = await pgPool.query(
-    `SELECT u.id::text AS id, u.name, u.is_owner, u.status FROM app_users u JOIN app_memberships m ON m.user_id = u.id AND m.tenant_id = u.tenant_id
+    `SELECT u.id::text AS id, u.name, u.title, u.is_owner, u.status FROM app_users u JOIN app_memberships m ON m.user_id = u.id AND m.tenant_id = u.tenant_id
       WHERE u.tenant_id = $1 AND NOT u.is_advertiser_account AND u.status IN ('active','invited','disabled')`, [tenantId]);
-  const staff = r.rows.map(x => ({ key: x.is_owner ? 'owner' : x.id, name: x.name, active: x.status !== 'disabled' }));
-  if (ADMIN_USER.name && !staff.some(x => x.key === 'owner')) staff.push({ key: 'owner', name: ADMIN_USER.name, active: true });
+  const staff = r.rows.map(x => ({ key: x.is_owner ? 'owner' : x.id, name: x.name, title: x.title || '', active: x.status !== 'disabled' }));
+  if (ADMIN_USER.name && !staff.some(x => x.key === 'owner')) staff.push({ key: 'owner', name: ADMIN_USER.name, title: ADMIN_USER.title, active: true });
   return staff;
 }
 async function userKeysWithPermission(tenantId, permission) {
@@ -7997,7 +7998,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
            FROM app_users u LEFT JOIN app_memberships m ON m.user_id = u.id
            WHERE u.tenant_id = $1 AND u.is_advertiser_account = false ORDER BY u.created_at ASC`, [tenantId]);
         // 팀원 관리에는 회사 직원 계정만 보여 줍니다. 광고주가 로그인하는 계정은 광고주 > 포털 계정(/api/advertiser-accounts)에서 관리합니다.
-        return sendJson(res, 200, { items: rows.rows, inviteMail: inviteMailConfigured() });
+        // 환경변수로 로그인하는 최초 관리자는 app_users에 없어서, 이름·직책만 따로 알려 줍니다(화면에서 고칠 수 없음).
+        const owner = rows.rows.some(x => x.is_owner) ? null : { name: ADMIN_USER.name, title: ADMIN_USER.title, email: ADMIN_USER.email };
+        return sendJson(res, 200, { items: rows.rows, owner, inviteMail: inviteMailConfigured() });
       }
 
       // ── 팀원 초대 ─────────────────────────────────────────────────────
