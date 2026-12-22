@@ -134,7 +134,7 @@ const MEDIA_ROWS:{channel:string;logo:string;title:string;desc:string}[]=[
   {channel:'meta',logo:'Meta',title:'Meta 광고',desc:'성과 수집, 캠페인 켜기·끄기·예산'},
   {channel:'naver',logo:'네이버',title:'네이버 검색광고',desc:'성과 수집, 켜기·끄기, 입찰, 파워링크 만들기'},
   {channel:'google',logo:'구글',title:'구글 광고',desc:'성과 수집, 캠페인 켜기·끄기·예산'},
-  {channel:'kakao',logo:'카카오',title:'카카오모먼트',desc:'성과 조회만'},
+  {channel:'kakao',logo:'카카오',title:'카카오모먼트',desc:'성과 조회 · 캠페인 켜기·끄기'},
 ];
 const STORE_ROWS:{channel:string;title:string;desc:string}[]=[
   {channel:'cafe24',title:'카페24',desc:'자사몰 주문·매출'},

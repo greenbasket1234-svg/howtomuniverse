@@ -24,7 +24,7 @@ import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, 
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader, SHEET_RETRY_DELAYS_MS, isRetryableSheetStatus, isRepeatableSheetCall } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
 import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
-import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds } from './lib/kakaoMoment.mjs';
+import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
 import { TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
@@ -653,6 +653,32 @@ async function kakaoMomentListAdAccounts(token) {
     if (!Number.isFinite(totalPages) || page + 1 >= totalPages) break;
   }
   return out;
+}
+
+/** 카카오모먼트 쓰기 요청(PUT). 성공하면 본문 없이 200이 옵니다. 같은 광고계정은 5초 간격으로 보냅니다. */
+async function kakaoMomentWrite(path, { token, adAccountId, bodyText }) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await kakaoThrottle(`${adAccountId}|write`, KAKAO_WRITE_INTERVAL_MS);
+    const res = await fetch(`${KAKAO_MOMENT_API_BASE}${path}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, adAccountId: String(adAccountId), 'Content-Type': 'application/json' },
+      body: bodyText,
+      signal: AbortSignal.timeout(30_000),
+    });
+    const text = await res.text();
+    let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch { body = { message: text.slice(0, 300) }; }
+    if (res.ok && !(body && typeof body.code === 'number' && body.code < 0)) return body;
+    if (res.status === 429 && attempt === 1) { await new Promise(r => setTimeout(r, 6_000)); continue; }
+    throw Object.assign(new Error(kakaoErrorMessage(res.status, body)), { status: res.status === 401 ? 401 : 502, kakaoStatus: res.status });
+  }
+  throw new Error('카카오 API 호출에 실패했습니다.');
+}
+
+/** 광고계정의 캠페인 목록(꺼진 것 포함, 삭제 제외). 목록에는 예산이 없습니다. */
+async function kakaoMomentListCampaigns(token, adAccountId, { activeOnly = false } = {}) {
+  const body = await kakaoMomentRequest('/openapi/v4/campaigns', { token, adAccountId, params: activeOnly ? { config: 'ON' } : {} });
+  return listContent(body).filter(c => c && c.id !== undefined && c.id !== null && String(c.config || '').toUpperCase() !== 'DEL');
 }
 
 /**
@@ -5011,6 +5037,23 @@ async function toggleAdTargetStatus({ targetType, targetId, channel, advertiserI
     } catch (error) {
       addLog({ ...actionLogMeta(logMeta), action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
       const e = new Error(error instanceof Error ? `구글에서 상태 변경을 거부했습니다: ${error.message}` : '상태 변경에 실패했습니다.'); e.status = 502; throw e;
+    }
+  }
+  if (channel === 'kakao') {
+    // 광고주에 연결된 카카오모먼트 광고계정을 adAccountId 헤더로 보내므로, 다른 계정의 캠페인 번호는 카카오가 거부합니다.
+    const request = kakaoOnOffRequest(targetType, targetId, targetStatus);
+    const tenantId = await getCurrentTenantId();
+    const account = await pgGetMediaAccountForSync(tenantId, advertiserId, 'kakao');
+    const adAccountId = account?.status === 'connected' ? normalizeKakaoAdAccountId(account.account_id) : null;
+    if (!adAccountId) { const e = new Error('이 광고주에 카카오모먼트 광고계정이 연결되어 있지 않습니다.'); e.status = 400; throw e; }
+    const token = await getKakaoMomentToken(tenantId);
+    try {
+      await kakaoMomentWrite(request.path, { token, adAccountId, bodyText: request.bodyText });
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'success', data: { targetStatus } });
+      return { ok: true, status: targetStatus };
+    } catch (error) {
+      addLog({ ...actionLogMeta(logMeta), action: 'campaign_toggle', advertiserId, channel, targetType, targetId, result: 'fail', error: error instanceof Error ? error.message : String(error) });
+      const e = new Error(error instanceof Error ? `카카오에서 상태 변경을 거부했습니다: ${error.message}` : '상태 변경에 실패했습니다.'); e.status = error?.status === 401 ? 401 : 502; throw e;
     }
   }
   const e = new Error(`${channel} 매체는 아직 ON/OFF 변경을 지원하지 않습니다.`); e.status = 400; throw e;
@@ -11117,6 +11160,44 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           }
         }
       }
+      // 카카오모먼트: 하우투엠 카카오 비즈니스 로그인 토큰 하나로 광고주마다 연결된 광고계정의 캠페인을 불러옵니다.
+      // 목록 API에는 예산이 없어 예산 수정은 막고, 켜기·끄기·예약만 엽니다.
+      {
+        const kakaoAccRes = await pgPool.query(`SELECT advertiser_id, account_id FROM media_accounts WHERE tenant_id=$1 AND channel='kakao' AND status='connected'`, [tenantId]);
+        const kakaoAccs = kakaoAccRes.rows.filter(acc => acc.account_id && scopedAdvertiserIds.has(acc.advertiser_id));
+        let kakaoToken = null, kakaoTokenError = null;
+        if (kakaoAccs.length) {
+          if (!kakaoMomentConfigured()) kakaoTokenError = '서버에 KAKAO_REST_API_KEY가 설정돼 있지 않습니다.';
+          else kakaoToken = await getKakaoMomentToken(tenantId).catch(error => { kakaoTokenError = error?.message || String(error); return null; });
+        }
+        for (const acc of kakaoAccs) {
+          const label = `${advNameMap.get(acc.advertiser_id) || acc.advertiser_id} 카카오`;
+          if (!kakaoToken) { failures.push({ label, error: kakaoTokenError || '카카오 비즈니스 로그인이 필요합니다.' }); continue; }
+          try {
+            const adAccountId = normalizeKakaoAdAccountId(acc.account_id);
+            if (!adAccountId) throw new Error('카카오 광고계정 ID가 올바르지 않습니다(숫자만).');
+            const rows = await kakaoMomentListCampaigns(kakaoToken, adAccountId, { activeOnly });
+            attempted.push({ advertiserId: acc.advertiser_id, channel: 'kakao', ok: true, count: rows.length });
+            for (const c of rows) {
+              campaigns.push({
+                id: String(c.id), advertiserId: acc.advertiser_id, platform: 'kakao', name: c.name || `캠페인 ${c.id}`,
+                adgroupName: null, level: 'campaign',
+                accountName: `${advNameMap.get(acc.advertiser_id) || ''} 카카오`,
+                adAccountId: String(acc.account_id),
+                budget: 0, budgetType: 'daily',
+                startAt: '', endAt: undefined,
+                status: kakaoCampaignListStatus(c),
+                lastSyncedAt: new Date().toISOString(),
+                capability: { upload: false, toggle: true, schedule: true, budgetEdit: false },
+              });
+            }
+          } catch (error) {
+            attempted.push({ advertiserId: acc.advertiser_id, channel: 'kakao', ok: false, count: 0 });
+            failures.push(campaignLoadFailure(label, error));
+            console.error(`[campaigns] 카카오 캠페인 조회 실패 (${label}):`, error?.message || error);
+          }
+        }
+      }
       // 같은 광고계정이 광고주 두 곳에 연결돼 있으면 같은 캠페인이 두 번 나옵니다 - 한 번만 남기되,
       // 다른 광고주 ID도 sharedAdvertiserIds로 함께 넘겨 어느 광고주로 걸러 봐도 보이게 합니다.
       const uniqueCampaigns = dedupeCampaignsAcrossAdvertisers(campaigns);
@@ -11198,7 +11279,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           targetType: c?.targetType === 'adset' ? 'adset' : 'campaign', parentName: cleanText(c?.parentName || '', 200),
           advertiserId: cleanText(c?.advertiserId || '', 120), advertiserName: cleanText(c?.advertiserName || '', 100), status: cleanText(c?.status || '', 20),
         }))
-        .filter(c => c.id && c.name && ['meta', 'naver', 'google'].includes(c.platform) && c.advertiserId);
+        .filter(c => c.id && c.name && ['meta', 'naver', 'google', 'kakao'].includes(c.platform) && c.advertiserId);
       // 접근 권한 확인은 캠페인·세트 화면과 같은 방식(같은 매체 계정이 연결된 광고주로 바꿔 처리)을 씁니다.
       const resolved = new Map();
       const campaigns = [];

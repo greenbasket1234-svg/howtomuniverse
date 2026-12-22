@@ -111,3 +111,27 @@ describe('카카오 비즈니스 로그인', () => {
     expect(verifyKakaoState('', 'secret', now)).toBeNull();
   });
 });
+
+describe('카카오모먼트 켜기·끄기', () => {
+  it('캠페인·광고그룹 요청을 만듭니다', async () => {
+    const { kakaoOnOffRequest } = await import('../../lib/kakaoMoment.mjs');
+    expect(kakaoOnOffRequest('campaign', '5678', 'on')).toEqual({ path: '/openapi/v4/campaigns/onOff', bodyText: '{"id":5678,"config":"ON"}' });
+    expect(kakaoOnOffRequest('adset', 91, 'off')).toEqual({ path: '/openapi/v4/adGroups/onOff', bodyText: '{"id":91,"config":"OFF"}' });
+    expect(() => kakaoOnOffRequest('creative', '1', 'on')).toThrow();
+    expect(() => kakaoOnOffRequest('campaign', '12a', 'on')).toThrow();
+    expect(() => kakaoOnOffRequest('campaign', '1', 'pause')).toThrow();
+  });
+
+  it('목록 상태: 끈 것은 off, 카카오가 멈춘 것은 review', async () => {
+    const { kakaoCampaignListStatus } = await import('../../lib/kakaoMoment.mjs');
+    expect(kakaoCampaignListStatus({ config: 'ON', systemConfig: 'ON' })).toBe('on');
+    expect(kakaoCampaignListStatus({ config: 'ON' })).toBe('on');
+    expect(kakaoCampaignListStatus({ config: 'ON', systemConfig: 'ADMIN_STOP' })).toBe('review');
+    expect(kakaoCampaignListStatus({ config: 'OFF', systemConfig: 'ON' })).toBe('off');
+  });
+
+  it('오류 메시지에 카카오의 자세한 이유를 넣습니다', async () => {
+    const { kakaoErrorMessage } = await import('../../lib/kakaoMoment.mjs');
+    expect(kakaoErrorMessage(400, { code: -813, msg: 'KakaoMomentException', extras: { detailCode: 31001, detailMsg: '캠페인이 존재하지 않습니다.' } })).toContain('캠페인이 존재하지 않습니다.');
+  });
+});

@@ -715,7 +715,7 @@ export function AdAccountsPage() {
                 )}
                 <div className="api-help">
                   {connectTarget.channel === '카카오'
-                    ? '카카오 앱 키는 서버 환경변수(KAKAO_REST_API_KEY)로, 로그인 토큰은 암호화해 서버에만 보관합니다. 성과 조회만 하고 광고를 바꾸지 않습니다. 연결하면 즉시 최근 90일 데이터를 가져오고, 이후 매일 자동으로 수집합니다.'
+                    ? '카카오 앱 키는 서버 환경변수(KAKAO_REST_API_KEY)로, 로그인 토큰은 암호화해 서버에만 보관합니다. 성과를 가져오고, 캠페인 관리 화면에서 캠페인 켜기·끄기와 예약을 할 수 있습니다. 연결하면 즉시 최근 90일 데이터를 가져오고, 이후 매일 자동으로 수집합니다.'
                     : connectTarget.channel === '구글'
                     ? '구글 OAuth 자격증명과 MCC(관리자 계정) ID는 서버 환경변수(GOOGLE_ADS_*)로만 보관됩니다. MCC에 연결된 광고계정만 목록에 나오며, 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.'
                     : 'System User Access Token은 서버 환경변수(META_ACCESS_TOKEN)로만 보관됩니다. 계정을 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.'}

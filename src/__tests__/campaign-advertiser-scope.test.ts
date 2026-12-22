@@ -67,7 +67,7 @@ describe('캠페인이 0개인 광고주 이유 안내', () => {
     accountRows: [
       { advertiser_id: 'rm', channel: 'meta', status: 'connected', same_tenant: false, has_account_id: true },
       { advertiser_id: 'sc', channel: 'naver', status: 'disconnected', same_tenant: true, has_account_id: true },
-      { advertiser_id: 'sc', channel: 'kakao', status: 'connected', same_tenant: true, has_account_id: true },
+      { advertiser_id: 'sc', channel: 'daangn', status: 'connected', same_tenant: true, has_account_id: true },
     ],
   });
   const byLabel = Object.fromEntries(notices.map(n => [n.label, n.message]));
@@ -80,7 +80,7 @@ describe('캠페인이 0개인 광고주 이유 안내', () => {
   });
   it('연결 상태와 미지원 매체를 알려준다', () => {
     expect(byLabel['신차레시피']).toContain("네이버: 연결 상태가 'disconnected'");
-    expect(byLabel['신차레시피']).toContain('카카오: 캠페인 관리가 지원하지 않는 매체');
+    expect(byLabel['신차레시피']).toContain('당근: 캠페인 관리가 지원하지 않는 매체');
   });
   it('연결이 하나도 없으면 그렇게 알려준다', () => {
     expect(byLabel['빈광고주']).toContain('연결된 매체 계정이 없습니다');
