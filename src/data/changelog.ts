@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-22-db-backup',
     date: '2026-12-22',
-    time: '18:30',
+    time: '17:35',
     type: '추가',
     area: '시스템',
     title: 'DB 매일 자동 백업',
