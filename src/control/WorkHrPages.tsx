@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, BellOff, Check, Download, LogOut, Paperclip, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Bell, BellOff, Check, Download, FileArchive, LogOut, Paperclip, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { readBoardBackupPosts, type BoardPost } from './adRequestsApi';
 import { pushState, sendTestPush, turnOffPush, turnOnPush, type PushState } from '../utils/webPush';
 import { PageHeader } from '../components/PageHeader';
 import { ModalPortal } from '../components/ModalPortal';
@@ -8,7 +9,7 @@ import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import {
   ATTENDANCE_STATUS_LABEL, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, fileToAttachment, hrApi, kstTime, kstToday,
   minutesText, notifyHrChanged, wonText, workedMin,
-  type Attendance, type AttendanceStatus, type Expense, type ExpenseCompany, type ExpenseInput, type HrHistory, type HrMe, type Leave, type LeaveInput,
+  type Attendance, type AttendanceStatus, type Expense, type ExpenseCompany, type ExpenseInput, type HrHistory, type HrImportPreview, type HrMe, type Leave, type LeaveInput,
 } from './hrApi';
 
 const errorText = (e: unknown, f: string) => (e instanceof Error && e.message ? e.message : f);
@@ -16,6 +17,7 @@ const STATUS_TONE = { requested: 'warning', done: 'success', approved: 'success'
 const ATT_TONE: Record<AttendanceStatus, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = { in: 'info', done: 'success', no_out: 'warning', outside: 'neutral', out_only: 'warning' };
 
 // ---------------- 지출요청 ----------------
+const PAGE = 50;
 const emptyExpense = (company: ExpenseCompany): ExpenseInput => ({ company, title: '', amount: '', dueOn: '', payee: '', detail: '', attachments: [] });
 
 /** 업무 > 지출요청: 직원이 올리고 인사 담당이 완료·반려 */
@@ -27,12 +29,22 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
   const [notice, setNotice] = useState('');
   const [form, setForm] = useState<ExpenseInput | null>(null);
   const [status, setStatus] = useState<'' | 'requested' | 'done' | 'rejected'>('');
+  const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(PAGE);
+  const [importing, setImporting] = useState(false);
+  const [open, setOpen] = useState<Set<string>>(new Set());
   const load = useCallback(async () => {
     try { const r = await hrApi.expenses(company); setItems(r.items); setCanManage(r.canManage); setMe(r.me); }
     catch (e) { setError(errorText(e, '불러오지 못했어요.')); }
   }, [company]);
   useEffect(() => { void load(); }, [load]);
-  const shown = useMemo(() => (items ?? []).filter(x => !status || x.status === status), [items, status]);
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return (items ?? []).filter(x => (!status || x.status === status)
+      && (!needle || [x.title, x.payee, x.detail, x.requestedBy, x.requestedOn].some(v => String(v || '').toLowerCase().includes(needle))));
+  }, [items, status, query]);
+  useEffect(() => { setLimit(PAGE); }, [status, query, company]);
+  const shown = filtered.slice(0, limit);
   const act = async (fn: () => Promise<unknown>, message: string) => {
     setError(''); setNotice('');
     try { await fn(); setNotice(message); notifyHrChanged(); await load(); } catch (e) { setError(errorText(e, '처리하지 못했어요.')); }
@@ -53,6 +65,9 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
     <div className="ad-ledger-filters">
       <button type="button" className="btn primary" onClick={() => setForm(emptyExpense(company || 'howtom'))}><Plus size={15}/> 지출요청 올리기</button>
       <select value={status} onChange={e => setStatus(e.target.value as typeof status)} aria-label="상태"><option value="">모든 상태</option>{Object.entries(EXPENSE_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+      <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="제목·받는 곳·올린 사람 찾기" aria-label="찾기"/>
+      {canManage && <button type="button" className="btn secondary" onClick={() => setImporting(true)}><FileArchive size={15}/> 네이버웍스에서 가져오기</button>}
+      {items !== null && <span className="ctrl-muted">{filtered.length.toLocaleString('ko-KR')}건</span>}
     </div>
     {items === null ? <ControlEmpty>불러오는 중...</ControlEmpty> : !shown.length ? <ControlEmpty>지출요청이 없어요.</ControlEmpty> :
       <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide ad-ledger-table">
@@ -60,7 +75,7 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
         <tbody>{shown.map(x => <tr key={x.id}>
           <td><ControlStatus tone={STATUS_TONE[x.status]}>{EXPENSE_STATUS_LABEL[x.status]}</ControlStatus></td>
           <td>{EXPENSE_COMPANY_LABEL[x.company]}</td>
-          <td><b>{x.title}</b>{x.detail && <span className="ctrl-cell-sub hr-pre">{x.detail}</span>}
+          <td><b>{x.title}</b>{x.detail && <span className={`ctrl-cell-sub hr-pre${open.has(x.id) ? '' : ' hr-clamp'}`} onClick={() => setOpen(o => { const n = new Set(o); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })} title={open.has(x.id) ? '' : '눌러서 펼치기'}>{x.detail}</span>}
             {x.attachments.map(a => <button key={a.id} type="button" className="hr-file" onClick={() => void hrApi.download(`/hr/expenses/${x.id}/attachments/${a.id}`, a.name).catch(e => setError(errorText(e, '내려받지 못했어요.')))}><Paperclip size={12}/> {a.name}</button>)}</td>
           <td>{wonText(x.amount)}</td><td>{x.dueOn}</td><td className="hr-pre">{x.payee}</td>
           <td>{x.requestedBy}<span className="ctrl-cell-sub">{x.requestedOn}</span></td>
@@ -71,6 +86,8 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
             {(canManage || (x.requestedByKey === me && x.status === 'requested')) && <button type="button" className="icon-btn danger" title="지우기" aria-label="지우기" onClick={() => { if (window.confirm(`"${x.title}" 요청을 지울까요?`)) void act(() => hrApi.deleteExpense(x.id), '지웠어요.'); }}><Trash2 size={14}/></button>}
           </div></td>
         </tr>)}</tbody></table></div>}
+    {filtered.length > shown.length && <div className="hr-more"><button type="button" className="btn secondary" onClick={() => setLimit(n => n + PAGE)}>더 보기 ({(filtered.length - shown.length).toLocaleString('ko-KR')}건 남음)</button></div>}
+    {importing && <HrImportModal onClose={() => setImporting(false)} onDone={async message => { setImporting(false); setNotice(message); notifyHrChanged(); await load(); }}/>}
     {form && <ExpenseModal initial={form} onClose={() => setForm(null)} onSaved={async () => { setForm(null); setNotice('지출요청을 올렸어요.'); notifyHrChanged(); await load(); }}/>}
   </div>;
 }
@@ -179,6 +196,71 @@ export function AttendancePage() {
   </div>;
 }
 
+/** 네이버웍스 지출요청·연차 게시판 백업 zip 가져오기(인사 담당) */
+function HrImportModal({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => Promise<void> }) {
+  const [posts, setPosts] = useState<BoardPost[] | null>(null);
+  const [boards, setBoards] = useState(0);
+  const [recent, setRecent] = useState(true);
+  const [preview, setPreview] = useState<HrImportPreview | null>(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const recentDays = recent ? 7 : 0;
+
+  const makePreview = async (list: BoardPost[], days: number) => {
+    setBusy('미리보기 만드는 중…');
+    try { setPreview(await hrApi.importPreview(list, days)); } catch (err) { setError(errorText(err, '미리보기를 만들지 못했어요.')); } finally { setBusy(''); }
+  };
+  const pick = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setError(''); setPreview(null); setBusy('zip 읽는 중…');
+    try {
+      const r = await readBoardBackupPosts([...files]);
+      if (!r.posts.length) { setError('zip에서 게시판 글을 찾지 못했어요. 네이버웍스 게시판 백업 zip인지 확인해 주세요.'); setBusy(''); return; }
+      setPosts(r.posts); setBoards(r.boards);
+      await makePreview(r.posts, recentDays);
+    } catch (err) { setError(errorText(err, 'zip을 읽지 못했어요.')); setBusy(''); }
+  };
+  const toggleRecent = async (on: boolean) => {
+    setRecent(on);
+    if (posts) await makePreview(posts, on ? 7 : 0);
+  };
+  const save = async () => {
+    if (!posts) return;
+    setBusy('넣는 중…'); setError('');
+    try {
+      const r = await hrApi.importPosts(posts, recentDays);
+      await onDone(`지출요청 ${r.expenses.toLocaleString('ko-KR')}건, 연차 ${r.leaves.toLocaleString('ko-KR')}건을 넣었어요.${r.pending ? ` 최근 글 ${r.pending}건은 요청됨으로 넣었어요.` : ''}${r.already ? ` 이미 있던 글 ${r.already}건은 그대로 뒀어요.` : ''}`);
+    } catch (err) { setError(errorText(err, '넣지 못했어요.')); }
+    finally { setBusy(''); }
+  };
+  const fresh = preview ? preview.expenses + preview.leaves : 0;
+  return <ModalPortal onClose={onClose} wide>
+    <div className="ad-ledger-modal" data-no-action-modal>
+      <div className="modal-head"><div><h3>네이버웍스 게시판에서 가져오기</h3><p>지출요청(하우투엠·그린바스켓)과 근태관리(연차) 게시판 백업 zip을 올려 주세요. 여러 개를 한 번에 골라도 돼요. 백업에는 댓글이 없어서 옛 글은 "완료"·"승인"으로 들어가요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
+      {error && <div className="ctrl-form-error">{error}</div>}
+      <label className="ad-ledger-zip"><FileArchive size={16}/> zip 고르기<input type="file" accept=".zip,application/zip" multiple disabled={Boolean(busy)} onChange={e => void pick(e.target.files)}/></label>
+      <label className="hr-check"><input type="checkbox" checked={recent} disabled={Boolean(busy)} onChange={e => void toggleRecent(e.target.checked)}/> 최근 7일 안에 올라온 글은 처리 전(요청됨)으로 넣기</label>
+      {busy && <p className="ctrl-muted">{busy}</p>}
+      {preview && <>
+        <p className="ctrl-muted">게시판 {boards}개, 글 {preview.total.toLocaleString('ko-KR')}건 · 새로 넣을 글 {fresh.toLocaleString('ko-KR')}건{preview.already ? ` · 이미 있는 글 ${preview.already}건` : ''}</p>
+        <p>지출요청 {preview.expenses.toLocaleString('ko-KR')}건 ({(Object.keys(preview.byCompany) as ExpenseCompany[]).filter(c => preview.byCompany[c]).map(c => `${EXPENSE_COMPANY_LABEL[c]} ${preview.byCompany[c]}`).join(' · ') || '없음'}) · 연차 {preview.leaves}건{preview.pending ? ` · 요청됨으로 들어갈 글 ${preview.pending}건` : ''}</p>
+        {preview.noAmount > 0 && <p className="ctrl-muted">금액을 찾지 못한 지출요청 {preview.noAmount}건은 금액 없이 들어가요.</p>}
+        {preview.unmatched.length > 0 && <p className="ctrl-muted">팀원 계정과 이름이 맞지 않아 이름만 적히는 사람: {preview.unmatched.join(', ')}</p>}
+        {preview.expenseSamples.length > 0 && <div className="ctrl-table-wrap ad-ledger-preview" data-no-universal-filter>
+          <table className="ctrl-table wide"><thead><tr><th>회사</th><th>제목</th><th>금액</th><th>올린 사람</th><th>상태</th></tr></thead>
+            <tbody>{preview.expenseSamples.map((x, i) => <tr key={i}><td>{EXPENSE_COMPANY_LABEL[x.company]}</td><td>{x.title}</td><td>{wonText(x.amount)}</td><td>{x.requestedBy} <span className="ctrl-cell-sub">{x.requestedOn}</span></td><td>{EXPENSE_STATUS_LABEL[x.status]}</td></tr>)}</tbody></table>
+        </div>}
+        {preview.leaveSamples.length > 0 && <div className="ctrl-table-wrap ad-ledger-preview" data-no-universal-filter>
+          <table className="ctrl-table wide"><thead><tr><th>이름</th><th>종류</th><th>날짜</th><th>일수</th><th>상태</th></tr></thead>
+            <tbody>{preview.leaveSamples.map((l, i) => <tr key={i}><td>{l.userName}</td><td>{LEAVE_KIND_LABEL[l.kind]}</td><td>{l.startOn}{l.endOn !== l.startOn ? ` ~ ${l.endOn}` : ''}</td><td>{l.days}일</td><td>{LEAVE_STATUS_LABEL[l.status]}</td></tr>)}</tbody></table>
+        </div>}
+        <p className="ctrl-muted">첨부 파일과 이미지는 가져오지 않아요. 같은 zip을 다시 올리면 없는 글만 들어가요.</p>
+      </>}
+      <div className="modal-actions"><button type="button" className="btn secondary" onClick={onClose}>취소</button><button type="button" className="btn primary" disabled={!preview || !fresh || Boolean(busy)} onClick={() => void save()}>{fresh ? `${fresh.toLocaleString('ko-KR')}건 넣기` : '넣기'}</button></div>
+    </div>
+  </ModalPortal>;
+}
+
 // ---------------- 근태관리: 연차 ----------------
 export function LeavePage() {
   const [data, setData] = useState<Awaited<ReturnType<typeof hrApi.leaves>> | null>(null);
@@ -186,6 +268,8 @@ export function LeavePage() {
   const [notice, setNotice] = useState('');
   const [form, setForm] = useState<LeaveInput>({ kind: 'full', startOn: kstToday(), endOn: kstToday(), reason: '' });
   const [busy, setBusy] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
+  const [importing, setImporting] = useState(false);
   const load = useCallback(async () => { try { setData(await hrApi.leaves()); } catch (e) { setError(errorText(e, '불러오지 못했어요.')); } }, []);
   useEffect(() => { void load(); }, [load]);
   const act = async (fn: () => Promise<unknown>, message: string) => {
@@ -219,11 +303,11 @@ export function LeavePage() {
     {data?.canManage && data.totals.length > 0 && <ControlPanel title={`${data.year}년 승인된 연차`}>
       <div className="ctrl-chip-row">{data.totals.map(t => <span key={t.userKey || t.userName} className="ctrl-chip">{t.userName} {t.days}일</span>)}</div>
     </ControlPanel>}
-    <ControlPanel title={data?.canManage ? '연차 요청' : '내 연차 요청'}>
+    <ControlPanel title={data?.canManage ? '연차 요청' : '내 연차 요청'} actions={data?.canManage ? <button type="button" className="btn secondary mini" onClick={() => setImporting(true)}><FileArchive size={13}/> 네이버웍스에서 가져오기</button> : undefined}>
       {!data ? <ControlEmpty>불러오는 중...</ControlEmpty> : !data.items.length ? <ControlEmpty>연차 요청이 없어요.</ControlEmpty> :
         <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide ad-ledger-table">
           <thead><tr><th>상태</th><th>이름</th><th>종류</th><th>날짜</th><th>일수</th><th>사유</th><th>처리</th><th/></tr></thead>
-          <tbody>{data.items.map(l => <tr key={l.id}>
+          <tbody>{data.items.slice(0, limit).map(l => <tr key={l.id}>
             <td><ControlStatus tone={STATUS_TONE[l.status]}>{LEAVE_STATUS_LABEL[l.status]}</ControlStatus></td>
             <td>{l.userName}</td><td>{LEAVE_KIND_LABEL[l.kind]}</td>
             <td>{l.startOn}{l.endOn !== l.startOn ? ` ~ ${l.endOn}` : ''}</td><td>{l.days}일</td><td>{l.reason}</td>
@@ -234,7 +318,9 @@ export function LeavePage() {
               {(data.canManage || (l.userKey === data.me && l.status === 'requested')) && <button type="button" className="icon-btn danger" title="지우기" aria-label="지우기" onClick={() => { if (window.confirm('이 연차 요청을 지울까요?')) void act(() => hrApi.deleteLeave(l.id), '지웠어요.'); }}><Trash2 size={14}/></button>}
             </div></td>
           </tr>)}</tbody></table></div>}
+      {data && data.items.length > limit && <div className="hr-more"><button type="button" className="btn secondary" onClick={() => setLimit(n => n + PAGE)}>더 보기 ({(data.items.length - limit).toLocaleString('ko-KR')}건 남음)</button></div>}
     </ControlPanel>
+    {importing && <HrImportModal onClose={() => setImporting(false)} onDone={async message => { setImporting(false); setNotice(message); notifyHrChanged(); await load(); }}/>}
   </div>;
 }
 

@@ -33,6 +33,11 @@ export type HrMe = { canManage: boolean; name: string; today: Attendance | null;
 export type HrHistory = { id: string; createdAt: string | null; action: string; title: string; detail: string; actor: string };
 
 const json = (body: unknown) => ({ body: JSON.stringify(body) });
+export type HrImportPreview = {
+  total: number; already: number; expenses: number; leaves: number; byCompany: Record<ExpenseCompany, number>; pending: number; noAmount: number; unmatched: string[];
+  expenseSamples: Array<{ company: ExpenseCompany; title: string; amount: number | null; requestedOn: string; requestedBy: string; status: ExpenseStatus }>;
+  leaveSamples: Array<{ userName: string; kind: LeaveKind; startOn: string; endOn: string; days: number; status: LeaveStatus }>;
+};
 export const HR_CHANGED = 'howtom:hr-changed';
 export const notifyHrChanged = () => window.dispatchEvent(new Event(HR_CHANGED));
 
@@ -52,6 +57,8 @@ export const hrApi = {
   createLeave: (input: LeaveInput) => apiFetch<{ item: Leave }>('/hr/leaves', { method: 'POST', ...json(input) }),
   handleLeave: (id: string, action: 'approved' | 'rejected' | 'reopen', reason = '') => apiFetch<{ item: Leave }>(`/hr/leaves/${id}`, { method: 'PATCH', ...json({ action, reason }) }),
   deleteLeave: (id: string) => apiFetch<{ ok: boolean }>(`/hr/leaves/${id}`, { method: 'DELETE' }),
+  importPreview: (posts: unknown[], recentDays: number) => apiFetch<HrImportPreview>('/hr/import/preview', { method: 'POST', ...json({ posts, recentDays }) }),
+  importPosts: (posts: unknown[], recentDays: number) => apiFetch<{ expenses: number; leaves: number; already: number; pending: number }>('/hr/import', { method: 'POST', ...json({ posts, recentDays }) }),
   async download(path: string, fallbackName: string) {
     let token: string | null = null;
     try { token = localStorage.getItem('acc_token'); } catch { token = null; }

@@ -41,6 +41,7 @@ import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
 import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
 import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
+import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
 import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
@@ -9134,6 +9135,62 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const r = await pgPool.query(
           `SELECT id, action, data, created_at AS "createdAt" FROM activity_logs WHERE tenant_id = $1 AND action = ANY($2::text[]) ORDER BY id DESC LIMIT 100`, [tenantId, HR_HISTORY_ACTIONS]);
         return sendJson(res, 200, { items: r.rows.map(describeHrHistory) });
+      }
+
+      // 네이버웍스 지출요청·연차 게시판 백업 가져오기(인사 담당). 브라우저가 zip의 글을 읽어 보내요.
+      if (req.method === 'POST' && (pathname === '/api/hr/import/preview' || pathname === '/api/hr/import')) {
+        if (!canManage) return deny();
+        const body = await readJson(req);
+        const posts = Array.isArray(body?.posts) ? body.posts.slice(0, HR_IMPORT_MAX) : [];
+        const recentDays = Math.max(0, Math.min(60, Math.round(Number(body?.recentDays) || 0)));
+        const parsed = boardPostsToHr(posts);
+        const ids = [...parsed.expenses, ...parsed.leaves].map(x => x.postId);
+        const ex = ids.length ? await pgPool.query(
+          `SELECT source_post_id FROM expense_requests WHERE tenant_id = $1 AND source_post_id = ANY($2::text[])
+           UNION SELECT source_post_id FROM leave_requests WHERE tenant_id = $1 AND source_post_id = ANY($2::text[])`, [tenantId, ids]) : { rows: [] };
+        const staffRows = await pgPool.query(
+          `SELECT u.id::text AS id, u.name, u.is_owner FROM app_users u JOIN app_memberships m ON m.user_id = u.id AND m.tenant_id = u.tenant_id
+            WHERE u.tenant_id = $1 AND NOT u.is_advertiser_account AND u.status IN ('active','invited','disabled')`, [tenantId]);
+        const staff = staffRows.rows.map(r => ({ key: r.is_owner ? 'owner' : r.id, name: r.name }));
+        if (ADMIN_USER.name) staff.push({ key: 'owner', name: ADMIN_USER.name });
+        const plan = planHrImport(parsed, { existing: new Set(ex.rows.map(r => r.source_post_id)), staff, today: hrKstDate(), recentDays });
+        const pendingCount = plan.expenses.filter(e => e.status === 'requested').length + plan.leaves.filter(l => l.status === 'requested').length;
+        if (pathname.endsWith('/preview')) {
+          const byCompany = Object.fromEntries(EXPENSE_COMPANIES.map(c => [c, plan.expenses.filter(e => e.company === c).length]));
+          return sendJson(res, 200, {
+            total: parsed.expenses.length + parsed.leaves.length, already: plan.already, expenses: plan.expenses.length, leaves: plan.leaves.length,
+            byCompany, pending: pendingCount, noAmount: plan.expenses.filter(e => e.amount === null).length, unmatched: plan.unmatched.slice(0, 30),
+            expenseSamples: plan.expenses.slice(0, 6).map(e => ({ company: e.company, title: e.title, amount: e.amount, requestedOn: e.requestedOn, requestedBy: e.requestedBy, status: e.status })),
+            leaveSamples: plan.leaves.slice(0, 6).map(l => ({ userName: l.userName, kind: l.kind, startOn: l.startOn, endOn: l.endOn, days: l.days, status: l.status })),
+          });
+        }
+        let savedExpenses = 0;
+        let savedLeaves = 0;
+        const client = await pgPool.connect();
+        try {
+          await client.query('BEGIN');
+          for (const e of plan.expenses) {
+            const done = e.status === 'done';
+            const ins = await client.query(
+              `INSERT INTO expense_requests (tenant_id, company, title, amount, payee, detail, status, requested_by_key, requested_by, requested_on, handled_by, handled_at, source, source_post_id)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,CASE WHEN $11::text IS NULL THEN NULL ELSE $10::date END,'import',$12)
+               ON CONFLICT DO NOTHING RETURNING id`,
+              [tenantId, e.company, e.title, e.amount, e.payee || null, e.detail || null, e.status, e.requestedByKey, e.requestedBy || null, e.requestedOn || null, done ? '네이버웍스 게시판' : null, e.postId]);
+            if (ins.rows[0]) savedExpenses += 1;
+          }
+          for (const l of plan.leaves) {
+            const ok = l.status === 'approved';
+            const ins = await client.query(
+              `INSERT INTO leave_requests (tenant_id, user_key, user_name, kind, start_on, end_on, days, reason, status, handled_by, handled_at, source, source_post_id, created_at)
+               VALUES ($1,$2,$3,$4,$5::date,$6::date,$7,$8,$9,$10,CASE WHEN $10::text IS NULL THEN NULL ELSE COALESCE($11::date, $5::date) END,'import',$12,COALESCE($11::date::timestamptz, now()))
+               ON CONFLICT DO NOTHING RETURNING id`,
+              [tenantId, l.userKey, l.userName, l.kind, l.startOn, l.endOn, l.days, l.reason || null, l.status, ok ? '네이버웍스 게시판' : null, l.requestedOn || null, l.postId]);
+            if (ins.rows[0]) savedLeaves += 1;
+          }
+          await client.query('COMMIT');
+        } catch (err) { await client.query('ROLLBACK').catch(() => {}); throw err; } finally { client.release(); }
+        if (savedExpenses || savedLeaves) await addLog({ action: 'hr_imported', expenses: savedExpenses, leaves: savedLeaves, pending: pendingCount, ...actor });
+        return sendJson(res, 200, { expenses: savedExpenses, leaves: savedLeaves, already: plan.already, pending: pendingCount });
       }
 
       // ---- 지출요청 ----
