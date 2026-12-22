@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-22-leave-remaining',
     date: '2026-12-22',
-    time: '11:20',
+    time: '11:32',
     type: '추가',
     area: '업무 > 근태관리 > 연차',
     title: '사람마다 받은 연차와 남은 연차',
@@ -40,7 +40,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-22-hr-board-import',
     date: '2026-12-22',
-    time: '11:05',
+    time: '11:32',
     type: '추가',
     area: '업무 > 지출요청 · 근태관리',
     title: '네이버웍스 지출요청·연차 게시판 옛 글 가져오기',
