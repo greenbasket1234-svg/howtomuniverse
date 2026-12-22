@@ -113,6 +113,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'campaigns', label: '캠페인 전체', path: '/campaigns' },
         { key: 'meta-ads', label: '메타', path: '/meta-ads', prefixPath: '/meta-ads' },
         { key: 'search-ads', label: '네이버 검색광고', path: '/search-ads/naver', prefixPath: '/search-ads' },
+        { key: 'kakao-messages', label: '카카오 메시지', path: '/kakao-messages' },
         { key: 'keywords', label: '키워드', path: '/keywords', prefixPath: '/keywords' },
       ] },
       // 소재 관리는 화면 자체에 라이브러리/성과/피로도/재등록 탭이 있습니다(CreativeHubLayout).
