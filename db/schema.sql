@@ -291,6 +291,21 @@ CREATE TABLE IF NOT EXISTS naver_bizmoney_status (
   PRIMARY KEY (advertiser_id, account_id)
 );
 
+-- 구글 잔여예산(홈): 계정마다 마지막으로 읽은 계정 예산. 무제한·예산 없음은 금액을 비워 0원과 구분합니다.
+CREATE TABLE IF NOT EXISTS google_budget_status (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  account_id TEXT NOT NULL,
+  state TEXT, -- limited | unlimited | none, NULL = 아직 읽지 못함
+  currency TEXT,
+  limit_amount NUMERIC,
+  used_amount NUMERIC,
+  remaining_amount NUMERIC,
+  checked_at TIMESTAMPTZ, -- 마지막으로 성공한 시각
+  last_error TEXT,
+  PRIMARY KEY (advertiser_id, account_id)
+);
+
 -- ────────────────────────────────────────────────────────────
 -- 성과 데이터 (일별 / 소재별 / 키워드별)
 -- ────────────────────────────────────────────────────────────

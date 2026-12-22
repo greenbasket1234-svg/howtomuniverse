@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-google-remaining-budget',
+    date: '2026-12-22',
+    time: '17:10',
+    type: '추가',
+    area: '홈',
+    title: '홈에 구글 잔여예산 카드',
+    details: [
+      '네이버 비즈머니 잔액 아래에 구글 광고주별 잔여예산을 보여줘요. 구글 계정 예산의 한도에서 사용액을 뺀 금액이에요.',
+      '한도가 무제한이거나 계정 예산이 없는 광고주는 0원 대신 "한도 없음", "계정 예산 없음"으로 보여줘요.',
+      '30분마다(매시 15분·45분) 읽기만 하고, 구글 광고 설정은 바꾸지 않아요.',
+    ],
+  },
+  {
     id: '2026-12-22-work-menu-order',
     date: '2026-12-22',
     time: '16:50',

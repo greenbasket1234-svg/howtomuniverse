@@ -16,6 +16,7 @@ import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, m
 import { dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
 import { NAVER_BIZMONEY_RUN_TYPE, BIZMONEY_CHECK_MINUTES, parseBizmoneyResponse, bizmoneyTransition, isBizmoneyEmpty, bizmoneyRunRecord, NAVER_BIZMONEY_ACCOUNTS_SQL, NAVER_BIZMONEY_UPSERT_SQL, NAVER_BIZMONEY_ERROR_SQL } from './lib/naverBizmoney.mjs';
+import { GOOGLE_BUDGET_MINUTES, GOOGLE_CUSTOMER_QUERY, GOOGLE_BUDGET_QUERY, accountLocalTime, summarizeGoogleBudget, GOOGLE_BUDGET_ACCOUNTS_SQL, GOOGLE_BUDGET_UPSERT_SQL, GOOGLE_BUDGET_ERROR_SQL } from './lib/googleBudget.mjs';
 import { normalizeBidTarget, computeBidSuggestion, parsePositionBidEstimate, effectiveKeywordBid, chunk, MAX_TARGETS_PER_ADVERTISER, NAVER_BID_KEYWORDS_SQL, normalizeRankRows, RANK_HISTORY_DAYS } from './lib/naverBidding.mjs';
 import { META_LEAD_PERMISSIONS, MAX_LEADS_PER_REQUEST, META_LEADS_DOWNLOAD_ACTION, missingLeadPermissions, normalizeLeadRange, kstToday, leadTimeFilter, normalizeLeadForm, normalizeLead, leadTable, toLeadCsv, safeFileName, portalLeadsMenuOpen, portalLeadsAllowed, PORTAL_LEADS_PLAN_REQUIRED, actId, pageIdsFromAds } from './lib/metaLeads.mjs';
 import { GA4_SCOPE, GA4_NOTE, GA4_REFRESH_MS, normalizeGa4PropertyId, ga4MonthRange, ga4ReportBody, parseGa4DailyRows, ga4ErrorMessage } from './lib/ga4.mjs';
@@ -10581,6 +10582,30 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         throw error;
       }
     }
+    // 홈 화면 구글 잔여예산(2026-12-22): 네이버 비즈머니와 같은 범위로, 서버가 30분마다 저장해 둔 값만 읽습니다.
+    if (req.method === 'GET' && pathname === '/api/google-budget') {
+      if (!pgPool) return sendJson(res, 200, { items: [] });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const tenantId = await getCurrentTenantId();
+      const scope = aiActionAdvertiserScope(requester);
+      const clauses = ['s.tenant_id=$1']; const params = [tenantId];
+      if (scope !== null) { params.push(scope); clauses.push(`s.advertiser_id::text = ANY($${params.length}::text[])`); }
+      try {
+        // 연결을 끊거나 다른 계정으로 바꾼 광고주의 예전 값은 보이지 않게 지금 연결된 계정만 돌려줍니다.
+        const rows = await pgPool.query(
+          `SELECT s.advertiser_id::text AS advertiser_id, a.name AS advertiser_name, s.account_id, s.state, s.currency,
+                  s.limit_amount, s.used_amount, s.remaining_amount, s.checked_at, s.last_error
+             FROM google_budget_status s
+             JOIN advertisers a ON a.id = s.advertiser_id
+             JOIN media_accounts m ON m.advertiser_id = s.advertiser_id AND m.channel = 'google' AND m.status = 'connected' AND m.account_id = s.account_id
+            WHERE ${clauses.join(' AND ')} ORDER BY a.name`, params);
+        return sendJson(res, 200, { items: rows.rows.map(r => ({ ...r, last_error: r.last_error ? '확인 실패' : null })) });
+      } catch (error) {
+        if (error?.code === '42P01') return sendJson(res, 200, { items: [] });
+        throw error;
+      }
+    }
     if (pathname.startsWith('/api/ai-actions/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
@@ -14240,6 +14265,51 @@ function scheduleNaverBizmoneyCheck() {
   console.log(`[네이버 비즈머니] 감시 시작 - 매시 ${BIZMONEY_CHECK_MINUTES.join('·')}분에 잔액을 확인합니다.`);
 }
 
+/* 구글 잔여예산 (lib/googleBudget.mjs): 연결된 구글 계정마다 계정 예산의 한도·사용액을 읽기만 합니다. */
+let googleBudgetCheckRunning = false;
+async function checkGoogleBudgetForAllAccounts() {
+  if (!pgPool || !googleAdsConfigured() || googleBudgetCheckRunning) return;
+  googleBudgetCheckRunning = true;
+  const counts = { limited: 0, unlimited: 0, none: 0, failed: 0 };
+  try {
+    const accounts = await pgQueryWithRetry(GOOGLE_BUDGET_ACCOUNTS_SQL, [], { maxAttempts: 3, label: 'google budget accounts' });
+    for (const acc of accounts.rows) {
+      try {
+        const customerId = normalizeGoogleCustomerId(acc.account_id);
+        const [customerRows, budgetRows] = await withTimeout(
+          Promise.all([googleAdsSearch(customerId, GOOGLE_CUSTOMER_QUERY), googleAdsSearch(customerId, GOOGLE_BUDGET_QUERY)]), 60_000, '[구글 잔여예산]');
+        const customer = customerRows[0]?.customer || {};
+        const budget = summarizeGoogleBudget(budgetRows, accountLocalTime(customer.timeZone));
+        await pgPool.query(GOOGLE_BUDGET_UPSERT_SQL, [acc.tenant_id, acc.advertiser_id, acc.account_id, budget.state, customer.currencyCode || null, budget.limit, budget.used, budget.remaining]);
+        counts[budget.state]++;
+      } catch (error) {
+        counts.failed++;
+        const message = String(error?.message || error).slice(0, 500);
+        console.error(`[구글 잔여예산] 확인 실패 - ${acc.advertiser_name}(${acc.account_id}):`, message);
+        await pgPool.query(GOOGLE_BUDGET_ERROR_SQL, [acc.tenant_id, acc.advertiser_id, acc.account_id, message]).catch(() => {});
+      }
+    }
+    console.log(`[구글 잔여예산] 확인 완료 - 한도 있음 ${counts.limited} · 무제한 ${counts.unlimited} · 계정 예산 없음 ${counts.none} · 실패 ${counts.failed}`);
+  } catch (error) {
+    console.error('[구글 잔여예산] 확인 오류:', error?.message || error);
+  } finally {
+    googleBudgetCheckRunning = false;
+  }
+}
+
+let lastGoogleBudgetCheckKey = '';
+function scheduleGoogleBudgetCheck() {
+  // 배포 직후에도 다음 회차까지 기다리지 않도록 한 번 먼저 확인합니다.
+  setTimeout(checkGoogleBudgetForAllAccounts, 30_000);
+  setInterval(() => {
+    const key = new Date().toISOString().slice(0, 16);
+    if (!GOOGLE_BUDGET_MINUTES.includes(Number(key.slice(14))) || lastGoogleBudgetCheckKey === key) return;
+    lastGoogleBudgetCheckKey = key;
+    checkGoogleBudgetForAllAccounts();
+  }, 60_000);
+  console.log(`[구글 잔여예산] 확인 시작 - 매시 ${GOOGLE_BUDGET_MINUTES.join('·')}분에 읽어옵니다.`);
+}
+
 /** 매일 09:00, 18:00(한국 시간)에 자동 동기화를 실행합니다.
  * (2026-12-08) 하루 5회(7·9·14·17·19시)에서 2회로 줄였습니다. DB(Neon) 사용량과 전송량을 줄이기 위해서입니다. */
 const AUTO_SYNC_HOURS_KST = [9, 18];
@@ -14293,6 +14363,7 @@ if (pgPool) scheduleAutoSync();
 if (pgPool) scheduleTodaySync();
 if (pgPool) scheduleAutomationRules();
 if (pgPool) scheduleNaverBizmoneyCheck();
+if (pgPool) scheduleGoogleBudgetCheck();
 if (pgPool) scheduleMetaLeadSheetSync();
 if (pgPool) scheduleClickGuard();
 if (pgPool) scheduleBacklinkWorker();
