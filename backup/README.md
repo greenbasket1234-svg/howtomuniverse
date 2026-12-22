@@ -18,3 +18,7 @@
     RESTORE_URL=<빈 DB 주소> restore.sh daily/universe-YYYYMMDD-HHMMSS.dump
 
 운영 DB나 테이블이 있는 DB에는 복구하지 않습니다. 새 DB에 복구해 확인한 뒤 유니버스의 `DATABASE_URL`을 바꿉니다.
+
+## Railway 서비스 설정 (DB-backup, 화면에서 직접 설정)
+
+Root Directory `/backup`, Dockerfile `Dockerfile`, Cron `0 19 * * *`(UTC, 한국시간 새벽 4시), 재시작 정책 `NEVER`, Watch Paths `/backup/**`.

@@ -1,9 +1,0 @@
-[build]
-builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile"
-
-[deploy]
-# 매일 19:00 UTC = 한국시간 새벽 4시. 매체 동기화(8~23시대)와 겹치지 않는 시각입니다.
-cronSchedule = "0 19 * * *"
-startCommand = "/app/backup.sh"
-restartPolicyType = "NEVER"
