@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   toKakaoDate, kstDate, splitDateRange, kakaoSyncPlan, mapKakaoMetrics, parseKakaoReportRows, mergeRows,
   kakaoEntityStatus, normalizeKakaoAdAccountId, buildKakaoAuthorizeUrl, kakaoTokenRequestBody,
-  signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, activeCampaignIds, chunkList,
+  signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, activeCampaignIds, chunkList, splitMessageCost,
+  buildMessageReportRequests, parseMessageConversions, attachMessageConversions,
 } from '../../lib/kakaoMoment.mjs';
 
 describe('카카오모먼트 날짜', () => {
@@ -155,7 +156,7 @@ describe('카카오 메시지광고', () => {
 describe('메시지 비용 행을 메시지별로 나누기', () => {
   it('보고서 비용을 넘지 않게 나누고 남은 몫을 돌려줍니다', async () => {
     const { splitMessageCost, assignMessagesToRows } = await import('../../lib/kakaoMoment.mjs');
-    expect(splitMessageCost(178820, [{ messageAdId: '7', name: '돼지국밥', cost: 178820, msgClick: 152 }])).toEqual({ rows: [{ campaignId: 'msg:7', name: '카카오 메시지: 돼지국밥', spend: 178820, clicks: 152 }], leftover: 0 });
+    expect(splitMessageCost(178820, [{ messageAdId: '7', name: '돼지국밥', cost: 178820, msgClick: 152 }])).toEqual({ rows: [{ campaignId: 'msg:7', name: '카카오 메시지: 돼지국밥', spend: 178820, clicks: 152, purchases: 0, revenue: 0, dbCount: 0 }], leftover: 0 });
     expect(splitMessageCost(1000, [{ messageAdId: '1', cost: 600 }]).leftover).toBe(400);
     const over = splitMessageCost(100, [{ messageAdId: '1', cost: 100 }, { messageAdId: '2', cost: 100 }]);
     expect(over.rows.reduce((s, r) => s + r.spend, 0)).toBe(100);
@@ -163,5 +164,40 @@ describe('메시지 비용 행을 메시지별로 나누기', () => {
     const m = assignMessagesToRows([{ messageAdId: '1', cost: 300 }, { messageAdId: '2', cost: 9 }], rows);
     expect(m.get('b')!.map((x: any) => x.messageAdId)).toEqual(['1']);
     expect(m.get('a')!.map((x: any) => x.messageAdId)).toEqual(['2']);
+  });
+});
+
+describe('카카오 메시지광고 구매·구매금액', () => {
+  const msgs = [
+    { messageAdId: '9', channelProfileId: 'p1', sendDate: '2026-12-22', cost: 153640, msgClick: 40 },
+    { messageAdId: '8', channelProfileId: 'p1', sendDate: '2026-12-20', cost: 1000, msgClick: 1 },
+    { messageAdId: '7', channelProfileId: 'p2', sendDate: '2026-12-21', cost: 500, msgClick: 0 },
+    { messageAdId: '6', channelProfileId: 'p1', sendDate: '2026-12-25', cost: 0, msgClick: 0 }, // 발송 예정
+  ];
+  it('채널마다 발송일부터 오늘까지 메시지별 보고서를 묻습니다', () => {
+    const reqs = buildMessageReportRequests(msgs, '2026-12-23');
+    expect(reqs).toHaveLength(2);
+    const p1 = reqs.find(r => r.profileId === 'p1')!;
+    expect(p1.body).toEqual({ messageAdIds: ['8', '9'], start: '2026-12-20', end: '2026-12-23', dimension: 'MESSAGE_AD', metricsGroup: ['PIXEL_SDK_CONVERSION'] });
+  });
+  it('보고서의 7일 구매·구매금액을 메시지별로 더합니다', () => {
+    const map = parseMessageConversions({ data: [
+      { start: '2026-12-22', end: '2026-12-22', dimensions: { message_ad_id: 9 }, metrics: { conv_purchase_7d: 3, conv_purchase_p_7d: 120000, conv_purchase_1d: 2, conv_purchase_p_1d: 80000 } },
+      { start: '2026-12-23', end: '2026-12-23', dimensions: { message_ad_id: 9 }, metrics: { conv_purchase_7d: 1, conv_purchase_p_7d: 30000 } },
+      { dimensions: { message_ad_id: 8 }, metrics: {} },
+    ] });
+    expect(map.get('9')).toMatchObject({ purchases: 4, revenue: 150000 });
+    expect(map.has('8')).toBe(false);
+  });
+  it('읽은 채널의 빠진 메시지는 0, 못 읽은 채널은 모름으로 둡니다', () => {
+    const rows = attachMessageConversions(msgs, new Map([['9', { purchases: 4, revenue: 150000, dbCount: 0, completeRegistration: 0, addToCart: 0 }]]), new Set(['p1']));
+    expect(rows[0]).toMatchObject({ revenue: 150000, conversionsKnown: true });
+    expect(rows[1]).toMatchObject({ revenue: 0, conversionsKnown: true });
+    expect(rows[2]).toMatchObject({ conversionsKnown: false });
+  });
+  it('비용을 나눌 때 메시지 구매금액도 그 메시지 줄로 갑니다', () => {
+    const split = splitMessageCost(153640, [{ messageAdId: '9', name: '크리스마스특가', cost: 153640, msgClick: 40, purchases: 4, revenue: 150000 }]);
+    expect(split.rows[0]).toMatchObject({ campaignId: 'msg:9', spend: 153640, clicks: 40, purchases: 4, revenue: 150000 });
+    expect(split.leftover).toBe(0);
   });
 });

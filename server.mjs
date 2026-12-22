@@ -27,7 +27,7 @@ import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, 
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader, SHEET_RETRY_DELAYS_MS, isRetryableSheetStatus, isRepeatableSheetCall } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
 import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
-import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate, KAKAO_MESSAGE_ROW_PREFIX, KAKAO_MESSAGE_REST_PREFIX, kakaoMessageCampaignId, splitMessageCost, assignMessagesToRows } from './lib/kakaoMoment.mjs';
+import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate, KAKAO_MESSAGE_ROW_PREFIX, KAKAO_MESSAGE_REST_PREFIX, kakaoMessageCampaignId, splitMessageCost, assignMessagesToRows, KAKAO_MESSAGE_REPORTS_PATH, buildMessageReportRequests, parseMessageConversions, attachMessageConversions } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
 import { NAVER_KEYWORDS_COLLECTED_TODAY_SQL, TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
@@ -740,31 +740,67 @@ async function kakaoMomentFetchMessageAds(token, adAccountId, { days }) {
 }
 
 /**
+ * 메시지별 구매·구매금액(7일 기준, 발송일부터 오늘까지 누적)을 메시지광고 보고서에서 읽어 행에 붙입니다.
+ * 채널 하나가 실패하면 그 채널 메시지는 conversionsKnown=false로 두어 저장된 이전 값을 지킵니다.
+ */
+async function kakaoMomentFetchMessageConversions(token, adAccountId, rows) {
+  const today = kakaoKstDate(new Date());
+  const conversions = new Map();
+  const readProfiles = new Set(), failedProfiles = new Set();
+  const errors = [];
+  for (const req of buildMessageReportRequests(rows, today)) {
+    if (failedProfiles.has(req.profileId)) continue;
+    try {
+      const body = await kakaoMomentPostJson(KAKAO_MESSAGE_REPORTS_PATH, { token, adAccountId, profileId: req.profileId, body: req.body });
+      for (const [id, c] of parseMessageConversions(body)) conversions.set(id, c);
+      readProfiles.add(req.profileId);
+    } catch (error) {
+      if (error?.kakaoStatus === 401) throw error;
+      failedProfiles.add(req.profileId);
+      readProfiles.delete(req.profileId);
+      errors.push(error?.message || String(error));
+    }
+  }
+  return { rows: attachMessageConversions(rows, conversions, readProfiles), errors, count: conversions.size };
+}
+
+/**
  * 카카오 보고서의 메시지 비용 행(캠페인 목록에 없는 번호, "카카오 메시지·기타")을 메시지별 행(msg:번호)으로 나눕니다.
  *  - 동기화가 막 쓴 행(이름이 "·기타")만 나눕니다. 나눈 뒤에는 남은 몫만 "카카오 메시지 나머지"로 두고(0원이면 지움),
  *    같은 날을 다시 동기화하면 보고서 값으로 다시 써지므로 다시 나눕니다. 그래서 비용은 늘 보고서 합계와 같습니다.
  *  - 이미 나눈 날은 메시지별 클릭만 최신으로 바꿉니다.
  *  - 메시지 클릭은 보고서가 0으로 주므로 메시지 성과에서 채우고, 광고계정 일별 클릭은 GREATEST로 맞춥니다.
  */
-async function applyKakaoMessageSplit(tenantId, advertiserId, messageRows) {
+async function applyKakaoMessageSplit(tenantId, advertiserId, messageRowsIn) {
+  // 구매·구매금액은 방금 저장한 kakao_message_ads 값을 씁니다(보고서를 못 읽은 메시지는 이전 값이 남아 있음).
+  let messageRows = messageRowsIn;
+  try {
+    const ids = messageRowsIn.map(m => String(m.messageAdId));
+    const stored = ids.length ? await pgQueryWithRetry(`SELECT message_ad_id, purchases, revenue, db_count FROM kakao_message_ads WHERE advertiser_id=$1 AND message_ad_id = ANY($2::text[])`, [advertiserId, ids], { maxAttempts: 3, label: 'kakao message conversions' }) : { rows: [] };
+    const byId = new Map(stored.rows.map(r => [String(r.message_ad_id), r]));
+    messageRows = messageRowsIn.map(m => { const r = byId.get(String(m.messageAdId)); return r ? { ...m, purchases: Number(r.purchases) || 0, revenue: Number(r.revenue) || 0, dbCount: Number(r.db_count) || 0 } : m; });
+  } catch (error) {
+    console.warn('[카카오 메시지광고] 저장된 전환 읽기 실패(구매는 이번 값만 씀):', error?.message || error);
+  }
   const byDate = new Map();
   for (const m of messageRows) if (m.sendDate) { if (!byDate.has(m.sendDate)) byDate.set(m.sendDate, []); byDate.get(m.sendDate).push(m); }
   const dates = [...byDate.keys()];
   if (!dates.length) return 0;
   const q = (sql, params) => pgQueryWithRetry(sql, params, { maxAttempts: 3, label: 'kakao message split' });
   const rowsRes = await q(
-    `SELECT campaign_id, campaign_name, to_char(date, 'YYYY-MM-DD') AS date, spend FROM campaign_daily_metrics
+    `SELECT campaign_id, campaign_name, to_char(date, 'YYYY-MM-DD') AS date, spend, purchases, revenue, db_count FROM campaign_daily_metrics
       WHERE advertiser_id=$1 AND channel='kakao' AND date = ANY($2::date[]) AND campaign_name LIKE $3 AND campaign_id NOT LIKE 'msg:%'`,
     [advertiserId, dates, `${KAKAO_MESSAGE_ROW_PREFIX}%`]);
   const upsertMsg = (date, r) => q(
-    `INSERT INTO campaign_daily_metrics (tenant_id, advertiser_id, channel, campaign_id, campaign_name, campaign_type, date, impressions, clicks, spend)
-     VALUES ($1,$2,'kakao',$3,$4,'메시지',$5::date,0,$6,$7)
-     ON CONFLICT (advertiser_id, channel, campaign_id, date) DO UPDATE SET campaign_name=EXCLUDED.campaign_name, campaign_type=EXCLUDED.campaign_type, clicks=EXCLUDED.clicks, spend=EXCLUDED.spend, updated_at=now()`,
-    [tenantId, advertiserId, r.campaignId, cleanText(r.name, 300), date, r.clicks, r.spend]);
+    `INSERT INTO campaign_daily_metrics (tenant_id, advertiser_id, channel, campaign_id, campaign_name, campaign_type, date, impressions, clicks, spend, purchases, revenue, db_count)
+     VALUES ($1,$2,'kakao',$3,$4,'메시지',$5::date,0,$6,$7,$8,$9,$10)
+     ON CONFLICT (advertiser_id, channel, campaign_id, date) DO UPDATE SET campaign_name=EXCLUDED.campaign_name, campaign_type=EXCLUDED.campaign_type, clicks=EXCLUDED.clicks, spend=EXCLUDED.spend,
+       purchases=EXCLUDED.purchases, revenue=EXCLUDED.revenue, db_count=EXCLUDED.db_count, updated_at=now()`,
+    [tenantId, advertiserId, r.campaignId, cleanText(r.name, 300), date, r.clicks, r.spend, r.purchases || 0, r.revenue || 0, r.dbCount || 0]);
   let written = 0;
   for (const date of dates) {
     const messages = byDate.get(date);
-    const dayRows = rowsRes.rows.filter(r => r.date === date).map(r => ({ campaignId: r.campaign_id, name: r.campaign_name, spend: Number(r.spend) || 0 }));
+    const dayRows = rowsRes.rows.filter(r => r.date === date).map(r => ({ campaignId: r.campaign_id, name: r.campaign_name, spend: Number(r.spend) || 0, purchases: Number(r.purchases) || 0, revenue: Number(r.revenue) || 0, dbCount: Number(r.db_count) || 0 }));
     const fresh = dayRows.filter(r => !String(r.name).startsWith(KAKAO_MESSAGE_REST_PREFIX));
     if (fresh.length) {
       // 동기화가 보고서 값으로 다시 쓴 날: 그날의 메시지 행을 지우고 다시 나눕니다.
@@ -773,18 +809,23 @@ async function applyKakaoMessageSplit(tenantId, advertiserId, messageRows) {
       for (const row of fresh) {
         const split = splitMessageCost(row.spend, assigned.get(String(row.campaignId)) || []);
         for (const r of split.rows) { await upsertMsg(date, r); written++; }
-        if (split.leftover > 0 || !split.rows.length) {
-          await q(`UPDATE campaign_daily_metrics SET spend=$4, clicks=0, campaign_name=$5, updated_at=now() WHERE advertiser_id=$1 AND channel='kakao' AND campaign_id=$2 AND date=$3::date`,
-            [advertiserId, row.campaignId, date, split.rows.length ? split.leftover : row.spend, `${KAKAO_MESSAGE_REST_PREFIX} (${row.campaignId})`]);
+        // 보고서 줄에 구매가 있었다면 메시지 줄로 옮긴 만큼 빼고 남은 것만 둡니다(이중 집계 방지, 합계는 보고서보다 작아지지 않음).
+        const sumOf = (k) => split.rows.reduce((t, r) => t + (Number(r[k]) || 0), 0);
+        const rest = split.rows.length
+          ? { purchases: Math.max(0, row.purchases - sumOf('purchases')), revenue: Math.max(0, row.revenue - sumOf('revenue')), dbCount: Math.max(0, row.dbCount - sumOf('dbCount')) }
+          : { purchases: row.purchases, revenue: row.revenue, dbCount: row.dbCount };
+        if (split.leftover > 0 || !split.rows.length || rest.revenue > 0 || rest.purchases > 0 || rest.dbCount > 0) {
+          await q(`UPDATE campaign_daily_metrics SET spend=$4, clicks=0, campaign_name=$5, purchases=$6, revenue=$7, db_count=$8, updated_at=now() WHERE advertiser_id=$1 AND channel='kakao' AND campaign_id=$2 AND date=$3::date`,
+            [advertiserId, row.campaignId, date, split.rows.length ? split.leftover : row.spend, `${KAKAO_MESSAGE_REST_PREFIX} (${row.campaignId})`, rest.purchases, rest.revenue, rest.dbCount]);
         } else {
           await q(`DELETE FROM campaign_daily_metrics WHERE advertiser_id=$1 AND channel='kakao' AND campaign_id=$2 AND date=$3::date`, [advertiserId, row.campaignId, date]);
         }
       }
     } else {
-      // 이미 나눈 날: 메시지별 클릭만 최신으로(비용은 그대로).
+      // 이미 나눈 날: 메시지별 클릭·구매·구매금액만 최신으로(비용은 그대로).
       for (const m of messages) {
-        await q(`UPDATE campaign_daily_metrics SET clicks=$4, updated_at=now() WHERE advertiser_id=$1 AND channel='kakao' AND campaign_id=$2 AND date=$3::date`,
-          [advertiserId, kakaoMessageCampaignId(m.messageAdId), date, Math.round(Number(m.msgClick) || 0)]);
+        await q(`UPDATE campaign_daily_metrics SET clicks=$4, purchases=$5, revenue=$6, db_count=$7, updated_at=now() WHERE advertiser_id=$1 AND channel='kakao' AND campaign_id=$2 AND date=$3::date`,
+          [advertiserId, kakaoMessageCampaignId(m.messageAdId), date, Math.round(Number(m.msgClick) || 0), Math.round(Number(m.purchases) || 0), Number(m.revenue) || 0, Math.round(Number(m.dbCount) || 0)]);
       }
     }
   }
@@ -799,13 +840,18 @@ async function applyKakaoMessageSplit(tenantId, advertiserId, messageRows) {
 async function upsertKakaoMessageAds(tenantId, advertiserId, adAccountId, rows) {
   for (const r of rows) {
     await pgQueryWithRetry(
-      `INSERT INTO kakao_message_ads (tenant_id, advertiser_id, ad_account_id, message_ad_id, channel_profile_id, channel_name, name, status, message_type, send_at, send_date, cost, msg_send, msg_send_fail, msg_open, msg_click, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now())
+      `INSERT INTO kakao_message_ads (tenant_id, advertiser_id, ad_account_id, message_ad_id, channel_profile_id, channel_name, name, status, message_type, send_at, send_date, cost, msg_send, msg_send_fail, msg_open, msg_click, purchases, revenue, db_count, conversions_checked_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,CASE WHEN $20::boolean THEN now() END,now())
        ON CONFLICT (advertiser_id, message_ad_id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id, ad_account_id=EXCLUDED.ad_account_id,
          channel_profile_id=COALESCE(EXCLUDED.channel_profile_id, kakao_message_ads.channel_profile_id), channel_name=COALESCE(EXCLUDED.channel_name, kakao_message_ads.channel_name),
          name=EXCLUDED.name, status=EXCLUDED.status, message_type=EXCLUDED.message_type, send_at=EXCLUDED.send_at, send_date=EXCLUDED.send_date,
-         cost=EXCLUDED.cost, msg_send=EXCLUDED.msg_send, msg_send_fail=EXCLUDED.msg_send_fail, msg_open=EXCLUDED.msg_open, msg_click=EXCLUDED.msg_click, updated_at=now()`,
-      [tenantId, advertiserId, adAccountId, r.messageAdId, r.channelProfileId, r.channelName, cleanText(r.name, 300), r.status, r.messageType, r.sendAt, r.sendDate, r.cost, r.msgSend, r.msgSendFail, r.msgOpen, r.msgClick],
+         cost=EXCLUDED.cost, msg_send=EXCLUDED.msg_send, msg_send_fail=EXCLUDED.msg_send_fail, msg_open=EXCLUDED.msg_open, msg_click=EXCLUDED.msg_click,
+         purchases=CASE WHEN $20::boolean THEN EXCLUDED.purchases ELSE kakao_message_ads.purchases END,
+         revenue=CASE WHEN $20::boolean THEN EXCLUDED.revenue ELSE kakao_message_ads.revenue END,
+         db_count=CASE WHEN $20::boolean THEN EXCLUDED.db_count ELSE kakao_message_ads.db_count END,
+         conversions_checked_at=CASE WHEN $20::boolean THEN now() ELSE kakao_message_ads.conversions_checked_at END, updated_at=now()`,
+      [tenantId, advertiserId, adAccountId, r.messageAdId, r.channelProfileId, r.channelName, cleanText(r.name, 300), r.status, r.messageType, r.sendAt, r.sendDate, r.cost, r.msgSend, r.msgSendFail, r.msgOpen, r.msgClick,
+        Math.round(Number(r.purchases) || 0), Number(r.revenue) || 0, Math.round(Number(r.dbCount) || 0), r.conversionsKnown === true],
       { maxAttempts: 3, label: 'kakao message upsert' }
     );
   }
@@ -6743,6 +6789,7 @@ async function handleApi(req, res, pathname) {
         channelName: x.channel_name || '', name: x.name || '', status: x.status || '', messageType: x.message_type || '',
         sendAt: x.send_at || '', sendDate: x.send_date_text || '',
         cost: Number(x.cost) || 0, msgSend: Number(x.msg_send) || 0, msgSendFail: Number(x.msg_send_fail) || 0, msgOpen: Number(x.msg_open) || 0, msgClick: Number(x.msg_click) || 0,
+        purchases: Number(x.purchases) || 0, revenue: Number(x.revenue) || 0, conversionsCheckedAt: x.conversions_checked_at || null,
         updatedAt: x.updated_at,
       }));
       return sendJson(res, 200, { from, to, rows, totals: summarizeMessageAds(rows) });
@@ -7806,9 +7853,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           let messages = null;
           try {
             const msg = await kakaoMomentFetchMessageAds(token, adAccountId, { days: isYesterdayOnly ? 0 : days });
+            // 구매·구매금액은 메시지 보고서에서 따로 읽습니다. 실패해도 비용·클릭 저장은 그대로 합니다.
+            let conv = { rows: msg.rows, errors: [], count: 0 };
+            try { conv = await kakaoMomentFetchMessageConversions(token, adAccountId, msg.rows); }
+            catch (convError) { if (convError?.kakaoStatus === 401) throw convError; conv.errors.push(convError?.message || String(convError)); }
+            msg.rows = conv.rows;
+            if (conv.errors.length) console.warn('[카카오 메시지광고] 구매 보고서 일부 실패:', adAccountId, conv.errors.slice(0, 3).join(' / '));
             await upsertKakaoMessageAds(tenantId, advertiserId, adAccountId, msg.rows);
             const clickRows = await applyKakaoMessageSplit(tenantId, advertiserId, msg.rows);
-            messages = { channels: msg.profiles.length, count: msg.rows.length, clickRows, errors: msg.errors.slice(0, 5) };
+            messages = { channels: msg.profiles.length, count: msg.rows.length, clickRows, conversions: conv.count, errors: [...msg.errors, ...conv.errors].slice(0, 5) };
             if (!msg.profiles.length) messages.note = '이 광고계정에서 볼 수 있는 카카오톡 채널이 없습니다. 로그인한 카카오계정이 채널 관리자인지 확인해 주세요.';
           } catch (messageError) {
             console.error('[카카오 메시지광고] 수집 실패(광고 성과 저장은 정상 완료됨):', adAccountId, messageError?.message || messageError);

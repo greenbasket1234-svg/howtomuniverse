@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-23-kakao-message-revenue',
+    date: '2026-12-23',
+    time: '07:00',
+    type: '수정',
+    area: '광고 관리 · 카카오 메시지',
+    title: '카카오 메시지광고에 구매·구매금액(매출) 채우기',
+    details: [
+      '카카오 메시지광고는 비용·클릭만 가져오고 구매는 비어 있어서, 캠페인 카드 매출이 "-", ROAS가 0%로 보였어요.',
+      '이제 카카오모먼트 메시지 보고서에서 메시지별 구매·구매금액(카카오 픽셀 7일 기준)을 읽어 캠페인 카드 매출·ROAS와 카카오 메시지 화면에 넣어요.',
+      '자사몰 매출 기준으로 KPI를 보는 광고주(예: 땡큐파머스)의 KPI ROAS는 그대로 자사몰 매출로 계산해요.',
+    ],
+  },
+  {
     id: '2026-12-22-creative-analysis-global-advertiser',
     date: '2026-12-22',
     time: '23:40',

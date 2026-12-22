@@ -1144,6 +1144,11 @@ CREATE TABLE IF NOT EXISTS kakao_message_ads (
   PRIMARY KEY (advertiser_id, message_ad_id)
 );
 CREATE INDEX IF NOT EXISTS kakao_message_ads_tenant_date_idx ON kakao_message_ads(tenant_id, send_date);
+-- 메시지광고 전환(메시지 보고서 PIXEL_SDK_CONVERSION, 7일 기준, 메시지별 누적). 보고서를 못 읽은 날은 이전 값을 그대로 둡니다.
+ALTER TABLE kakao_message_ads ADD COLUMN IF NOT EXISTS purchases BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE kakao_message_ads ADD COLUMN IF NOT EXISTS revenue NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE kakao_message_ads ADD COLUMN IF NOT EXISTS db_count BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE kakao_message_ads ADD COLUMN IF NOT EXISTS conversions_checked_at TIMESTAMPTZ;
 
 -- KPI(매출성장 ROAS) 매출 기준: media = 매체 전환 매출(기본), store = 자사몰 매출 ÷ 전체 광고비
 -- 자사몰만 운영하는 광고주(예: 땡큐파머스)는 store로 둡니다. 자사몰 매출은 시트 데일리 보고 입력값·GA4·보고 시트에서 읽습니다.
