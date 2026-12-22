@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { usePendingApprovalCount } from '../control/advertiserApprovalsApi';
 import { useAuth } from '../context/AuthContext';
 import { isAdminOnlyPath, isFullyPaidItem, isMainMenuVisible, universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu';
 import { canManageHr, canSeeSettlement, isFullScopeStaff } from '../utils/staffAccess';
@@ -115,6 +116,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
     return () => { alive = false; window.removeEventListener('focus', load); };
   }, [ownAdvertiserId]);
 
+  // 광고주 계정: 확인 기다리는 승인 요청 수를 '승인·공유 자료' 옆 숫자로
+  const pendingApprovals = usePendingApprovalCount(ownAdvertiserId || '');
   const advertiserGroups = useMemo(
     () => advertiserGroupsFromKeys(customMenuKeys ?? defaultAdvertiserMenuKeys(user?.tier)),
     [customMenuKeys, user?.tier],
@@ -132,6 +135,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
     return withPlan.map(group => ({
       ...group,
       items: group.items
+        .filter(item => !item.advertiserOnly || Boolean(user?.isAdvertiserAccount))
         .filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key))
         // 백링크 자동화는 회사 직원(전체 광고주 담당) 전용입니다.
         .filter(item => item.key !== 'backlinks' || isAdmin || staff)
@@ -146,11 +150,12 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .map(item => (item.key === 'db-data' && leadsLocked ? { ...item, locked: true, lockNotice: LEADS_PLAN_NOTICE } : item))
         .map(item => (item.key === 'click-guard' && clickGuardLocked ? { ...item, locked: true, lockNotice: CLICK_GUARD_PLAN_NOTICE } : item))
         .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item))
+        .map(item => (item.key === 'my-approvals' && (pendingApprovals ?? 0) > 0 ? { ...item, badge: String(pendingApprovals) } : item))
         .map(item => (item.key === 'work-requests' && pendingLedgerRequests > 0 ? { ...item, badge: String(pendingLedgerRequests) } : item))
         // 근태관리 > 사무실 IP는 인사 담당만, 처리 기다리는 지출요청·연차 수는 인사 담당에게 숫자로
         .map(item => (item.key === 'attendance' && !hrManager && item.tabs ? { ...item, tabs: item.tabs.filter(tab => tab.key !== 'attendance-settings') } : item))
         .map(item => (item.key === 'expense-requests' && pendingHr.expenses > 0 ? { ...item, badge: String(pendingHr.expenses) } : item))
         .map(item => (item.key === 'attendance' && pendingHr.leaves > 0 ? { ...item, badge: String(pendingHr.leaves) } : item)),
     }));
-  }, [isAdmin, staff, canSettle, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests]);
+  }, [isAdmin, staff, canSettle, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests, pendingApprovals]);
 }

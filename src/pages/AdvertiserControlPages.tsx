@@ -5,7 +5,6 @@ import { PageHeader } from '../components/PageHeader';
 import { HowtomBrandMark } from '../layouts/Sidebar';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { apiFetch } from '../hooks/useApi';
-import { loadAssets } from '../utils/assetStore';
 import { subscriptionApi, type AdvertiserSubscriptionRow } from '../utils/subscriptionApi';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
 import { tierFromPlanName } from './AdvertiserMenuAccess';
@@ -13,22 +12,20 @@ import { advertiserAccountApi, type AdvertiserAccountRow, type PendingSignupRow 
 import { PendingSignupsPanel } from '../control/PendingSignupsPanel';
 import { advertiserVisibleFeatures, FEATURE_CATALOG } from '../control/permissionEngine';
 import {
-  createApprovalRequest,
   ensureAdvertiserWorkspaces,
   loadAdvertiserFeatureAccess,
-  loadApprovalRequests,
   loadControlUsers,
   loadMemberships,
-  loadSharedAssets,
   patchAdvertiserWorkspace,
-  patchApprovalRequest,
   setAdvertiserFeatureAccess,
-  shareAsset,
-  unshareAsset,
   upsertMembership,
 } from '../control/controlStore';
 import { AdvertiserContactsPanel } from '../control/AdvertiserContactsPanel';
 import { AdvertiserActivityPanel } from '../control/AdvertiserActivityPanel';
+import { AdvertiserApprovalsPanel } from '../control/AdvertiserApprovalsPanel';
+import { usePendingApprovalCount } from '../control/advertiserApprovalsApi';
+import { AdvertiserSharedMaterialsPanel } from '../control/AdvertiserSharedMaterialsPanel';
+import { useSharedAssetCount } from '../control/assetSharesApi';
 import { AdLedgerPanel } from '../control/AdLedgerPanel';
 import { BackendBadge, ControlEmpty, ControlKpi, ControlPanel, ControlStatus, DemoBadge } from '../control/ControlUi';
 
@@ -66,15 +63,15 @@ export function AdvertiserWorkspaceDashboardPage(){
     if(!advertiserId){setContactCount(0);return;}
     apiFetch<{items:unknown[]}>(`/advertiser-contacts?advertiserId=${encodeURIComponent(advertiserId)}`).then(r=>setContactCount(r.items.length)).catch(()=>setContactCount(0));
   },[advertiserId]);
-  const shared=loadSharedAssets().filter(s=>s.advertiserId===advertiserId&&s.status==='shared');
-  const approvals=loadApprovalRequests().filter(a=>a.advertiserId===advertiserId&&a.status==='pending');
+  const sharedCount=useSharedAssetCount(advertiserId);
+  const pendingApprovals=usePendingApprovalCount(advertiserId);
   const [subscription,setSubscription]=useState<AdvertiserSubscriptionRow|null>(null);
   useEffect(()=>{ if(!advertiserId){setSubscription(null);return;} subscriptionApi.getSubscription(advertiserId).then(setSubscription).catch(()=>setSubscription(null)); },[advertiserId]);
   const features=loadAdvertiserFeatureAccess().filter(f=>f.advertiserId===advertiserId&&f.enabled);
   const connected=advertiser?.links.filter(l=>l.status==='연결됨').length||0;
   return <div className="ctrl-page"><PageHeader title="광고주 대시보드" description="광고주 단위의 구독·권한·담당자·공유·승인 상태를 한 화면에서 확인합니다."/>
     <div className="ctrl-toolbar"><AdvertiserSelect value={advertiserId} onChange={setAdvertiserId}/><DemoBadge/><span className="ctrl-muted">외부 로그인은 아직 연결하지 않고 내부 운영 상태만 표시합니다.</span></div>
-    <div className="ctrl-kpi-grid"><ControlKpi label="월 광고 예산" value={money(advertiser?.monthlyBudget)}/><ControlKpi label="연결 매체" value={`${connected}개`} sub="현재 저장된 연결 상태 기준"/><ControlKpi label="승인 대기" value={`${approvals.length}건`}/><ControlKpi label="공유 자료" value={`${shared.length}건`}/><ControlKpi label="허용 기능" value={`${features.length}개`}/></div>
+    <div className="ctrl-kpi-grid"><ControlKpi label="월 광고 예산" value={money(advertiser?.monthlyBudget)}/><ControlKpi label="연결 매체" value={`${connected}개`} sub="현재 저장된 연결 상태 기준"/><ControlKpi label="승인 대기" value={pendingApprovals==null?'-':`${pendingApprovals}건`}/><ControlKpi label="공유 자료" value={sharedCount==null?'-':`${sharedCount}건`}/><ControlKpi label="허용 기능" value={`${features.length}개`}/></div>
     <div className="ctrl-grid-2">
       <ControlPanel title="운영 상태" description="광고주 Workspace의 프론트 설정 상태입니다."><div className="ctrl-info-list"><div><span>광고주</span><b>{advertiser?.name||'-'}</b></div><div><span>상태</span><ControlStatus tone={workspace?.status==='active'?'success':'warning'}>{workspace?.status==='active'?'운영 중':workspace?.status==='paused'?'일시중지':'보관'}</ControlStatus></div><div><span>포털</span><ControlStatus tone={workspace?.portalEnabled?'info':'neutral'}>{workspace?.portalEnabled?'미리보기 사용':'비활성'}</ControlStatus></div><div><span>외부 담당자</span><b>{contactCount}명</b></div></div></ControlPanel>
       <ControlPanel title="계약·구독" description="결제와 분리된 프론트 구독 설정입니다." actions={<Link className="btn secondary" to="/advertisers/subscription">구독 설정</Link>}><div className="ctrl-info-list"><div><span>상품</span><b>{subscription?.plan_name||'미설정'}</b></div><div><span>상태</span><ControlStatus tone={subscription? 'info':'neutral'}>{subscription?.status||'결제 미연동'}</ControlStatus></div><div><span>시작일</span><b>{date(subscription?.started_at)}</b></div><div><span>갱신 예정</span><b>{date(subscription?.renews_at||undefined)}</b></div></div></ControlPanel>
@@ -97,13 +94,11 @@ export function AdvertiserPermissionsPage(){
 }
 
 export function AdvertiserApprovalsPage(){
-  useControlRevision();const [rows]=useAdvertisers();const [advertiserId,setAdvertiserId]=useState(rows[0]?.id||'');const [title,setTitle]=useState('');const approvals=loadApprovalRequests().filter(x=>x.advertiserId===advertiserId);
-  return <div className="ctrl-page"><PageHeader title="승인 요청" description="보고서·제안서·콘텐츠 등 사람의 확인이 필요한 항목을 광고주 단위로 관리합니다."/><div className="ctrl-toolbar"><AdvertiserSelect value={advertiserId} onChange={setAdvertiserId}/><DemoBadge/><span className="ctrl-muted">실제 광고주 계정 승인 대신 내부 검증용 승인 상태를 저장합니다.</span></div><ControlPanel title="승인 요청" actions={<form className="ctrl-inline-form" onSubmit={e=>{e.preventDefault();if(!title.trim())return;createApprovalRequest({advertiserId,targetType:'monthly-report',title:title.trim(),status:'pending',requestedBy:'demo-admin'});setTitle('')}}><input value={title} onChange={e=>setTitle(e.target.value)} placeholder="검토 요청 제목"/><button className="btn primary" type="submit"><Plus size={14}/> 등록</button></form>} description="이 화면의 승인 요청은 아직 이 브라우저에만 저장돼서 활동 기록에는 남지 않아요. 플랜 신청 승인·거절은 활동 기록에 남아요."><div className="ctrl-list">{approvals.map(a=><div className="ctrl-list-row ctrl-approval-row" key={a.approvalId}><div><b>{a.title}</b><small>{a.targetType} · {date(a.createdAt)}</small></div><ControlStatus tone={a.status==='pending'?'warning':a.status==='approved'?'success':'danger'}>{a.status==='pending'?'확인 대기':a.status==='approved'?'승인':'수정 요청'}</ControlStatus><div className="ctrl-row-actions">{a.status==='pending'&&<><button className="btn secondary" onClick={()=>patchApprovalRequest(a.approvalId,{status:'revision_requested'})}>수정 요청</button><button className="btn primary" onClick={()=>patchApprovalRequest(a.approvalId,{status:'approved'})}>승인</button></>}</div></div>)}{!approvals.length&&<ControlEmpty>승인 요청이 없습니다.</ControlEmpty>}</div></ControlPanel></div>
+  return <AdvertiserApprovalsPanel/>;
 }
 
 export function AdvertiserSharedMaterialsPage(){
-  useControlRevision();const [rows]=useAdvertisers();const [advertiserId,setAdvertiserId]=useState(rows[0]?.id||'');const assets=useMemo(()=>loadAssets().filter(a=>!a.advertiserId||a.advertiserId===advertiserId),[advertiserId]);const shared=loadSharedAssets().filter(s=>s.advertiserId===advertiserId&&s.status==='shared');const assetById=new Map(loadAssets(true).map(a=>[a.assetId,a]));
-  return <div className="ctrl-page"><PageHeader title="공유 자료" description="Asset Engine의 동일 파일을 복제하지 않고 광고주 공유 관계만 관리합니다."/><div className="ctrl-toolbar"><AdvertiserSelect value={advertiserId} onChange={setAdvertiserId}/><BackendBadge/><span className="ctrl-muted">실제 외부 URL·만료 링크는 인증 서버 연결 후 제공합니다.</span></div><div className="ctrl-grid-2"><ControlPanel title="현재 공유 자료" description="광고주 포털 미리보기에도 동일 목록이 노출됩니다."><div className="ctrl-list">{shared.map(s=>{const a=assetById.get(s.assetId);return <div className="ctrl-list-row" key={s.shareId}><div><b>{a?.name||s.label||s.assetId}</b><small>{a?.assetType||'asset'} · {date(s.createdAt)}</small></div><button className="icon-btn danger" onClick={()=>unshareAsset(s.shareId)}><X size={15}/></button></div>})}{!shared.length&&<ControlEmpty>공유 중인 자료가 없습니다.</ControlEmpty>}</div></ControlPanel><ControlPanel title="자산에서 공유 추가" description="실제 파일은 자산관리에서 한 번만 저장됩니다."><div className="ctrl-list ctrl-scroll-list">{assets.slice(0,80).map(a=><div className="ctrl-list-row" key={a.assetId}><div><b>{a.name}</b><small>{a.assetType} · {a.advertiserName||'공통'}</small></div><button className="btn secondary" disabled={shared.some(s=>s.assetId===a.assetId)} onClick={()=>shareAsset(advertiserId,a.assetId,a.name)}>{shared.some(s=>s.assetId===a.assetId)?'공유 중':'공유'}</button></div>)}{!assets.length&&<ControlEmpty>공유 가능한 자산이 없습니다.</ControlEmpty>}</div></ControlPanel></div></div>
+  return <AdvertiserSharedMaterialsPanel/>;
 }
 
 /** 활동 기록: 서버에 추가만 되는 기록(activity_logs), 상단 광고주 선택을 따릅니다. */
@@ -215,12 +210,12 @@ export function AdvertiserAccountsAdminPage(){
 }
 
 export function AdvertiserPortalPreviewPage(){
-  useControlRevision();const [rows]=useAdvertisers();const [advertiserId,setAdvertiserId]=useState(rows[0]?.id||'');const advertiser=rows.find(a=>a.id===advertiserId);const workspace=ensureAdvertiserWorkspaces().find(w=>w.advertiserId===advertiserId);const features=loadAdvertiserFeatureAccess().filter(f=>f.advertiserId===advertiserId&&f.enabled);const explicit=new Map(features.map(f=>[f.featureKey,f.enabled]));const fallback=(key:string)=>explicit.has(key)?!!explicit.get(key):['dashboard.view','reports.view','assets.view'].includes(key);const shared=loadSharedAssets().filter(s=>s.advertiserId===advertiserId&&s.status==='shared').length;const approvals=loadApprovalRequests().filter(a=>a.advertiserId===advertiserId&&a.status==='pending').length;
+  useControlRevision();const [rows]=useAdvertisers();const [advertiserId,setAdvertiserId]=useState(rows[0]?.id||'');const advertiser=rows.find(a=>a.id===advertiserId);const workspace=ensureAdvertiserWorkspaces().find(w=>w.advertiserId===advertiserId);const features=loadAdvertiserFeatureAccess().filter(f=>f.advertiserId===advertiserId&&f.enabled);const explicit=new Map(features.map(f=>[f.featureKey,f.enabled]));const fallback=(key:string)=>explicit.has(key)?!!explicit.get(key):['dashboard.view','reports.view','assets.view'].includes(key);const shared=useSharedAssetCount(advertiserId);const approvals=usePendingApprovalCount(advertiserId);
   const [subscription,setSubscription]=useState<AdvertiserSubscriptionRow|null>(null);
   useEffect(()=>{ if(!advertiserId){setSubscription(null);return;} subscriptionApi.getSubscription(advertiserId).then(setSubscription).catch(()=>setSubscription(null)); },[advertiserId]);
   // 실제 광고주 계정 좌측 메뉴와 같은 규칙(관리자와 같은 메뉴 중 열어준 것만, 유료 메뉴는 플랜이 없으면 잠김)으로 보여줍니다.
   const menuGroups=subscription?advertiserGroupsFromKeys(readMenuKeys(subscription.entitlements)??defaultAdvertiserMenuKeys(tierFromPlanName(subscription.plan_name))):[];
   const paidOpen=Boolean(subscription&&subscription.status!=='cancelled'&&subscription.status!=='paused'&&subscription.entitlements?.automationEnabled===true);
   const menuCount=menuGroups.reduce((n,g)=>n+g.items.length,0);void fallback;
-  return <div className="ctrl-page"><PageHeader title="광고주 접속 화면" description="실제 외부 로그인 전 광고주별 권한과 구독에 따른 포털 화면을 미리 확인합니다."/><div className="ctrl-toolbar"><AdvertiserSelect value={advertiserId} onChange={v=>{setAdvertiserId(v);const w=ensureAdvertiserWorkspaces().find(x=>x.advertiserId===v);if(w&&!w.portalEnabled)patchAdvertiserWorkspace(v,{portalEnabled:true})}}/><DemoBadge/><BackendBadge/><span className="ctrl-muted">이 화면은 미리보기이며 실제 광고주 인증 세션이 아닙니다.</span></div><div className="ctrl-portal-preview card"><aside aria-label="광고주 좌측 메뉴 미리보기"><HowtomBrandMark/><div className="hx-preview-account"><strong>{advertiser?.name}</strong><small>{subscription?.plan_name||'구독 미설정'}</small></div><nav>{menuGroups.map(g=><div key={g.key} className="hx-preview-menu-group"><small>{g.label}</small>{g.items.map(item=><button key={item.key} type="button" title={item.paid&&!paidOpen?'유료 플랜이 없어 누르면 안내가 떠요':undefined}>{item.label.replace(/\s*↗\s*$/,'')}{item.paid&&!paidOpen&&<Lock size={12} aria-label="유료" style={{marginLeft:4,verticalAlign:'-1px'}}/>}</button>)}</div>)}</nav></aside><main><header><div><small>광고주 포털 미리보기</small><h2>{advertiser?.name}</h2></div><ControlStatus tone="info">Preview Mode</ControlStatus></header><div className="ctrl-kpi-grid small"><ControlKpi label="허용 메뉴" value={`${menuCount}개`}/><ControlKpi label="공유 자료" value={`${shared}건`}/><ControlKpi label="승인 대기" value={`${approvals}건`}/><ControlKpi label="연결 매체" value={`${advertiser?.links.filter(l=>l.status==='연결됨').length||0}개`}/></div><div className="ctrl-portal-message"><h3>실제 광고 성과 데이터는 기존 HOWTOM 분석 화면을 사용합니다.</h3><p>포털 Ver.1은 권한·구독·공유·승인 동선을 검증하는 프론트엔드 미리보기입니다. 실제 외부 계정 로그인과 데이터 격리는 백엔드 구축 단계에서 서버 권한으로 강제합니다.</p></div></main></div></div>
+  return <div className="ctrl-page"><PageHeader title="광고주 접속 화면" description="실제 외부 로그인 전 광고주별 권한과 구독에 따른 포털 화면을 미리 확인합니다."/><div className="ctrl-toolbar"><AdvertiserSelect value={advertiserId} onChange={v=>{setAdvertiserId(v);const w=ensureAdvertiserWorkspaces().find(x=>x.advertiserId===v);if(w&&!w.portalEnabled)patchAdvertiserWorkspace(v,{portalEnabled:true})}}/><DemoBadge/><BackendBadge/><span className="ctrl-muted">이 화면은 미리보기이며 실제 광고주 인증 세션이 아닙니다.</span></div><div className="ctrl-portal-preview card"><aside aria-label="광고주 좌측 메뉴 미리보기"><HowtomBrandMark/><div className="hx-preview-account"><strong>{advertiser?.name}</strong><small>{subscription?.plan_name||'구독 미설정'}</small></div><nav>{menuGroups.map(g=><div key={g.key} className="hx-preview-menu-group"><small>{g.label}</small>{g.items.map(item=><button key={item.key} type="button" title={item.paid&&!paidOpen?'유료 플랜이 없어 누르면 안내가 떠요':undefined}>{item.label.replace(/\s*↗\s*$/,'')}{item.paid&&!paidOpen&&<Lock size={12} aria-label="유료" style={{marginLeft:4,verticalAlign:'-1px'}}/>}</button>)}</div>)}</nav></aside><main><header><div><small>광고주 포털 미리보기</small><h2>{advertiser?.name}</h2></div><ControlStatus tone="info">Preview Mode</ControlStatus></header><div className="ctrl-kpi-grid small"><ControlKpi label="허용 메뉴" value={`${menuCount}개`}/><ControlKpi label="공유 자료" value={shared==null?'-':`${shared}건`}/><ControlKpi label="승인 대기" value={approvals==null?'-':`${approvals}건`}/><ControlKpi label="연결 매체" value={`${advertiser?.links.filter(l=>l.status==='연결됨').length||0}개`}/></div><div className="ctrl-portal-message"><h3>실제 광고 성과 데이터는 기존 HOWTOM 분석 화면을 사용합니다.</h3><p>포털 Ver.1은 권한·구독·공유·승인 동선을 검증하는 프론트엔드 미리보기입니다. 실제 외부 계정 로그인과 데이터 격리는 백엔드 구축 단계에서 서버 권한으로 강제합니다.</p></div></main></div></div>
 }

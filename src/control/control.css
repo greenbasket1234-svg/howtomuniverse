@@ -70,3 +70,6 @@ a.ctrl-work-integration-row:hover{border-color:#c7d2fe;background:#fafaff}
 .hr-push{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1px solid #e3e1ff;background:#f8f7ff;border-radius:10px;font-size:13px;color:#4338ca}.hr-push-text{flex:1;min-width:200px;color:#475569}.hr-push-error{color:#b91c1c}
 /* 가입 승인 대기: 승인 방식·광고주·역할 고르기 */
 .signup-approve-fields{display:flex;gap:6px;flex-wrap:wrap}.signup-approve-fields select{border:1px solid #dbe3ee;border-radius:9px;background:#fff;padding:7px 9px;font:inherit;font-size:13px;color:#0f172a;min-width:0;max-width:220px}
+
+/* 승인 요청: 수정 요청 메모 칸은 줄 아래 한 줄 전체 */
+.ctrl-list-row.ctrl-approval-row{flex-wrap:wrap}.ctrl-approval-revision{flex-basis:100%}.ctrl-approval-revision input{flex:1 1 220px}

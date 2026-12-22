@@ -2,6 +2,8 @@ import { CREATIVE_LIBRARY } from '../data/creativeLibrary';
 import { loadAdvertisers } from '../data/advertisers';
 import { loadSavedMonthlyReports } from './monthlyReportStore';
 import { loadSavedProposals } from './nextMonthProposalStore';
+import { API_BASE } from '../config/runtime';
+import { showToast } from './saveToast';
 
 export type AssetType = 'image' | 'video' | 'document' | 'creative' | 'template' | 'brand' | 'reference' | 'other';
 export type AssetStatus = 'draft' | 'review' | 'approved' | 'active' | 'archived' | 'expired';
@@ -78,15 +80,165 @@ function safeParse<T>(raw: string | null, fallback: T): T {
   try { return JSON.parse(raw) as T; } catch { return fallback; }
 }
 
-export function loadAssets(includeDeleted = false): Asset[] {
+/*
+ * 2026-12-22 서버 저장: 자산 목록·폴더·파일을 서버(/api/assets)에 둡니다.
+ * 화면 코드는 예전처럼 loadAssets()/saveAssets()를 동기로 쓰고, 이 파일이 서버와 맞춥니다.
+ *  - 처음 읽을 때 서버 목록을 받아 메모리에 두고(localStorage에는 사본), 바뀐 줄만 서버로 보냅니다.
+ *  - 이 브라우저에만 있던 예전 자료는 처음 한 번 서버로 올립니다(파일도 20MB까지).
+ *  - 회사 직원이 아닌 계정(광고주 계정 등)은 서버 보관함을 못 써서 예전처럼 이 브라우저에만 저장돼요.
+ */
+export type AssetSyncState = 'idle' | 'loading' | 'server' | 'local';
+const SYNC_AT_KEY = 'howtom-universe-assets-synced-at-v1';
+const TOO_BIG_KEY = 'howtom-universe-assets-too-big-v1';
+let assetCache: Asset[] | null = null;
+let folderCache: AssetFolder[] | null = null;
+let serverFileIds = new Set<string>();
+let syncState: AssetSyncState = 'idle';
+let syncPromise: Promise<void> | null = null;
+let warnedSaveError = false;
+let pendingPush: Promise<unknown> = Promise.resolve();
+/** 지금까지 보낸 자산 줄 저장이 끝날 때까지 기다려요(파일은 자산 줄이 서버에 있어야 올라가요). */
+function waitForPendingPush() { return pendingPush.catch(() => {}); }
+
+export function assetSyncState(): AssetSyncState { return syncState; }
+/** 서버에 원본 파일이 있는지(직접 올린 파일만 해당) */
+export function assetFileOnServer(assetId: string) { return serverFileIds.has(assetId); }
+
+function authHeaders(): Record<string, string> {
+  let token: string | null = null;
+  try { token = localStorage.getItem('acc_token'); } catch { token = null; }
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+async function assetApi<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(init.headers ?? {}) } });
+  const data = await res.json().catch(() => ({})) as T & { error?: string };
+  if (!res.ok) { const e = new Error(data.error || res.statusText) as Error & { status?: number }; e.status = res.status; throw e; }
+  return data;
+}
+function readLocalAssets(): Asset[] {
   const rows = safeParse<Asset[]>(localStorage.getItem(ASSET_KEY), []);
-  const list = Array.isArray(rows) ? rows : [];
+  return Array.isArray(rows) ? rows : [];
+}
+function readLocalFolders(): AssetFolder[] {
+  const rows = safeParse<AssetFolder[]>(localStorage.getItem(FOLDER_KEY), []);
+  return Array.isArray(rows) ? rows : [];
+}
+function writeLocal(key: string, rows: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(rows)); } catch { /* 저장 공간이 차도 서버 저장은 계속합니다 */ }
+}
+function saveFailed(error: unknown) {
+  if (warnedSaveError) return;
+  warnedSaveError = true;
+  setTimeout(() => { warnedSaveError = false; }, 10_000);
+  showToast(`자산을 서버에 저장하지 못했어요. ${error instanceof Error ? error.message : ''}`.trim(), 'error', 4000);
+}
+function tooBigIds(): Set<string> { return new Set(safeParse<string[]>(localStorage.getItem(TOO_BIG_KEY), [])); }
+function markTooBig(id: string) { const set = tooBigIds(); set.add(id); writeLocal(TOO_BIG_KEY, [...set]); }
+
+async function pushRows<T>(path: string, rows: T[], removeIds: string[]) {
+  for (let i = 0; i < Math.max(rows.length, 1); i += 200) {
+    const chunk = rows.slice(i, i + 200);
+    const removes = i === 0 ? removeIds : [];
+    if (!chunk.length && !removes.length) return;
+    await assetApi(path, { method: 'POST', body: JSON.stringify({ items: chunk, removeIds: removes }) });
+  }
+}
+function diffById<T>(prev: T[], next: T[], idOf: (row: T) => string) {
+  const before = new Map(prev.map(row => [idOf(row), JSON.stringify(row)]));
+  const changed = next.filter(row => before.get(idOf(row)) !== JSON.stringify(row));
+  const nextIds = new Set(next.map(idOf));
+  const removed = prev.map(idOf).filter(id => !nextIds.has(id));
+  return { changed, removed };
+}
+
+/** 원본 파일을 서버로(20MB까지). 넘거나 실패하면 이 브라우저에만 남아요. */
+async function uploadBlob(assetId: string, blob: Blob, name?: string) {
+  if (syncState !== 'server' || serverFileIds.has(assetId) || tooBigIds().has(assetId)) return;
+  if (blob.size > 20 * 1024 * 1024) { markTooBig(assetId); showToast(`${name || '파일'}: 20MB가 넘어서 이 브라우저에만 저장했어요.`, 'error', 4000); return; }
+  const res = await fetch(`${API_BASE}/assets/${encodeURIComponent(assetId)}/file`, {
+    method: 'PUT', body: blob,
+    headers: { ...authHeaders(), 'Content-Type': blob.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(name || assetId) },
+  });
+  if (res.status === 413) { markTooBig(assetId); showToast(`${name || '파일'}: 20MB가 넘어서 이 브라우저에만 저장했어요.`, 'error', 4000); return; }
+  if (!res.ok) throw new Error((await res.json().catch(() => ({})) as { error?: string }).error || res.statusText);
+  serverFileIds.add(assetId);
+}
+
+/** 서버 목록을 받아 맞춥니다. 한 번만 돌고, 다시 부르면 같은 작업을 기다립니다. */
+export function ensureAssetSync(): Promise<void> {
+  if (syncPromise) return syncPromise;
+  // 로그인 전이면 아직 맞추지 않고, 로그인 뒤 다음에 읽을 때 맞춥니다.
+  if (typeof window === 'undefined' || typeof fetch === 'undefined' || !authHeaders().Authorization) return Promise.resolve();
+  syncState = 'loading';
+  syncPromise = (async () => {
+    let server: { items: Asset[]; folders: AssetFolder[]; fileIds: string[] };
+    try {
+      server = await assetApi('/assets');
+    } catch {
+      syncState = 'local';
+      return;
+    }
+    const lastSync = localStorage.getItem(SYNC_AT_KEY) || '';
+    const serverById = new Map(server.items.map(row => [row.assetId, row]));
+    const local = assetCache ?? readLocalAssets();
+    // 처음 맞출 때는 이 브라우저의 자료를 모두 올리고, 그 뒤로는 마지막으로 맞춘 뒤 만들거나 고친 것만 올립니다
+    // (다른 사람이 지운 자료를 다시 살리지 않으려고).
+    const toUpload = local.filter(row => {
+      const remote = serverById.get(row.assetId);
+      if (!remote) return !lastSync || (row.createdAt || '') > lastSync || (row.updatedAt || '') > lastSync;
+      return (row.updatedAt || '') > (remote.updatedAt || '');
+    });
+    const merged = new Map(serverById);
+    toUpload.forEach(row => merged.set(row.assetId, row));
+    const localFolders = folderCache ?? readLocalFolders();
+    const serverFolderIds = new Set(server.folders.map(f => f.folderId));
+    const foldersToUpload = localFolders.filter(f => !serverFolderIds.has(f.folderId) && (!lastSync || (f.updatedAt || f.createdAt || '') > lastSync));
+    serverFileIds = new Set(server.fileIds);
+    syncState = 'server';
+    assetCache = Array.from(merged.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    folderCache = [...foldersToUpload, ...server.folders];
+    writeLocal(ASSET_KEY, assetCache);
+    writeLocal(FOLDER_KEY, folderCache);
+    window.dispatchEvent(new CustomEvent('howtom:assets-changed', { detail: assetCache }));
+    window.dispatchEvent(new CustomEvent('howtom:asset-folders-changed', { detail: folderCache }));
+    try {
+      await pushRows('/assets/bulk', toUpload, []);
+      await pushRows('/asset-folders/bulk', foldersToUpload, []);
+      localStorage.setItem(SYNC_AT_KEY, new Date().toISOString());
+    } catch (error) {
+      saveFailed(error);
+      return;
+    }
+    // 이 브라우저에만 있던 원본 파일도 올립니다(하나씩, 실패해도 다음에 다시 시도).
+    for (const row of assetCache) {
+      if (!row.originalFileName || serverFileIds.has(row.assetId) || row.deletedAt) continue;
+      try {
+        const blob = await loadLocalBlob(row.assetId);
+        if (blob) await uploadBlob(row.assetId, blob, row.originalFileName);
+      } catch { /* 다음에 다시 */ }
+    }
+  })();
+  return syncPromise;
+}
+
+export function loadAssets(includeDeleted = false): Asset[] {
+  void ensureAssetSync();
+  const list = assetCache ?? readLocalAssets();
   return includeDeleted ? list : list.filter(row => !row.deletedAt);
 }
 
 export function saveAssets(rows: Asset[]) {
-  localStorage.setItem(ASSET_KEY, JSON.stringify(rows));
+  const prev = assetCache ?? readLocalAssets();
+  assetCache = rows;
+  writeLocal(ASSET_KEY, rows);
   window.dispatchEvent(new CustomEvent('howtom:assets-changed', { detail: rows }));
+  if (syncState === 'server') {
+    const { changed, removed } = diffById(prev, rows, row => row.assetId);
+    removed.forEach(id => serverFileIds.delete(id));
+    const p = pendingPush.catch(() => {}).then(() => pushRows('/assets/bulk', changed, removed));
+    pendingPush = p;
+    p.catch(saveFailed);
+  }
 }
 
 export function upsertAsset(asset: Asset) {
@@ -125,13 +277,19 @@ export async function permanentlyDeleteAssets(ids: string[]) {
 }
 
 export function loadFolders(): AssetFolder[] {
-  const rows = safeParse<AssetFolder[]>(localStorage.getItem(FOLDER_KEY), []);
-  return Array.isArray(rows) ? rows : [];
+  void ensureAssetSync();
+  return folderCache ?? readLocalFolders();
 }
 
 export function saveFolders(rows: AssetFolder[]) {
-  localStorage.setItem(FOLDER_KEY, JSON.stringify(rows));
+  const prev = folderCache ?? readLocalFolders();
+  folderCache = rows;
+  writeLocal(FOLDER_KEY, rows);
   window.dispatchEvent(new CustomEvent('howtom:asset-folders-changed', { detail: rows }));
+  if (syncState === 'server') {
+    const { changed, removed } = diffById(prev, rows, row => row.folderId);
+    pushRows('/asset-folders/bulk', changed, removed).catch(saveFailed);
+  }
 }
 
 export function ensureAdvertiserFolders() {
@@ -285,7 +443,7 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveAssetBlob(assetId: string, blob: Blob) {
+async function saveLocalBlob(assetId: string, blob: Blob) {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(BLOB_STORE, 'readwrite');
@@ -296,7 +454,7 @@ export async function saveAssetBlob(assetId: string, blob: Blob) {
   db.close();
 }
 
-export async function loadAssetBlob(assetId: string): Promise<Blob | null> {
+async function loadLocalBlob(assetId: string): Promise<Blob | null> {
   const db = await openDb();
   const result = await new Promise<Blob | null>((resolve, reject) => {
     const tx = db.transaction(BLOB_STORE, 'readonly');
@@ -306,6 +464,27 @@ export async function loadAssetBlob(assetId: string): Promise<Blob | null> {
   });
   db.close();
   return result;
+}
+
+/** 원본 파일 저장: 이 브라우저(IndexedDB)에 두고, 서버 보관함을 쓰면 서버로도 올려요. 자산 줄을 먼저 저장한 뒤 부르세요. */
+export async function saveAssetBlob(assetId: string, blob: Blob, name?: string) {
+  await saveLocalBlob(assetId, blob);
+  try { await uploadBlob(assetId, blob, name); } catch (error) { saveFailed(error); }
+}
+
+/** 원본 파일 읽기: 이 브라우저에 없으면 서버에서 받아요. */
+export async function loadAssetBlob(assetId: string): Promise<Blob | null> {
+  const local = await loadLocalBlob(assetId).catch(() => null);
+  if (local) return local;
+  await ensureAssetSync();
+  if (syncState !== 'server' || !serverFileIds.has(assetId)) return null;
+  const res = await fetch(`${API_BASE}/assets/${encodeURIComponent(assetId)}/file`, { headers: authHeaders() });
+  if (!res.ok) return null;
+  const mime = decodeURIComponent(res.headers.get('X-File-Mime') || '');
+  const raw = await res.blob();
+  const blob = mime ? new Blob([raw], { type: mime }) : raw;
+  saveLocalBlob(assetId, blob).catch(() => {});
+  return blob;
 }
 
 export async function deleteAssetBlob(assetId: string) {
@@ -384,6 +563,7 @@ export async function createAssetsFromFiles(files: File[], opts: { advertiserId?
   const advertiser = advertisers.find(a => a.id === opts.advertiserId);
   const existing = loadAssets(true);
   const created: Asset[] = [];
+  const files_: Array<{ assetId: string; file: File }> = [];
   for (const file of files) {
     const assetHash = `${file.name}|${file.size}|${file.lastModified}`;
     const duplicate = existing.find(row => row.assetHash === assetHash && !row.deletedAt);
@@ -416,11 +596,15 @@ export async function createAssetsFromFiles(files: File[], opts: { advertiserId?
       createdAt: stamp,
       updatedAt: stamp,
     };
-    await saveAssetBlob(assetId, file);
+    await saveLocalBlob(assetId, file);
     created.push(asset);
     existing.push(asset);
+    files_.push({ assetId, file });
   }
   if (created.length) saveAssets([...created, ...loadAssets(true)]);
+  // 자산 줄이 서버에 저장된 뒤 원본 파일을 올려요.
+  await waitForPendingPush();
+  for (const f of files_) { try { await uploadBlob(f.assetId, f.file, f.file.name); } catch (error) { saveFailed(error); } }
   return created;
 }
 
@@ -449,8 +633,8 @@ export async function duplicateAsset(assetId: string) {
     updatedAt: stamp,
   };
   const blob = await loadAssetBlob(original.assetId);
-  if (blob) await saveAssetBlob(nextId, blob);
   saveAssets([copy, ...rows]);
+  if (blob) { await waitForPendingPush(); await saveAssetBlob(nextId, blob, original.originalFileName); }
   return copy;
 }
 

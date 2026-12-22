@@ -51,6 +51,10 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'budget-recommendations', label: 'KPI·예산 · 예산 추천', minTier: 2 },
       // 2026-12-16: 광고주 계정에 광고 캘린더(일정 이벤트)를 항상 보여줍니다.
       { key: 'operations-calendar', label: '광고 캘린더 · 일정 이벤트', minTier: 1, always: true },
+      // 2026-12-22: 광고주가 직접 승인·수정 요청하고 공유받은 자료를 받는 화면. 서버가 자기 광고주 것만 돌려줍니다
+      // (/api/advertiser-approvals, /api/asset-shares). 광고주 계정에 항상 보여요.
+      { key: 'approvals', label: '승인·공유 자료 · 승인 요청', minTier: 1, menuKey: 'my-approvals', always: true },
+      { key: 'shared-materials', label: '승인·공유 자료 · 공유 자료', minTier: 1, menuKey: 'my-shared', always: true },
     ],
   },
   {

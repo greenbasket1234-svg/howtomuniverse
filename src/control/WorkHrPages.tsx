@@ -424,7 +424,7 @@ export function HrManagerGate({ children }: { children: ReactNode }) {
 }
 
 /** 알림 받기(웹 푸시): 인사 담당은 새 요청, 직원은 내 요청 처리 결과 */
-export function PushToggle({ manager }: { manager: boolean }) {
+export function PushToggle({ manager, what: whatText }: { manager: boolean; what?: string }) {
   const [state, setState] = useState<PushState | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -436,7 +436,7 @@ export function PushToggle({ manager }: { manager: boolean }) {
     try { await fn(); setMsg(ok); } catch (e) { setError(errorText(e, '알림을 바꾸지 못했어요.')); } finally { setBusy(false); refresh(); }
   };
   if (!state) return null;
-  const what = manager ? '새 지출요청·연차 요청이 오면' : '내 지출요청·연차가 처리되면';
+  const what = whatText || (manager ? '새 지출요청·연차 요청이 오면' : '내 지출요청·연차가 처리되면');
   return <div className="hr-push">
     <Bell size={16}/>
     <span className="hr-push-text">

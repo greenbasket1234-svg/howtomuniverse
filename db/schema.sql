@@ -1533,3 +1533,70 @@ CREATE TABLE IF NOT EXISTS push_vapid_keys (
   private_key TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ============================================================
+-- 광고주 > 승인 요청 (2026-12-22): 보고서·제안서·콘텐츠 확인 요청을 광고주별로 서버에 저장.
+-- 지우지 않고 상태만 바꿉니다. 서버도 lib/advertiserApprovals.mjs로 같은 테이블을 만듭니다.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS advertiser_approval_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  target_type TEXT NOT NULL DEFAULT 'monthly-report',
+  title TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','revision_requested','cancelled')),
+  requested_by TEXT,
+  requested_by_name TEXT,
+  decided_by TEXT,
+  decided_by_name TEXT,
+  decision_note TEXT,
+  decided_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_advertiser_approvals_advertiser ON advertiser_approval_requests(tenant_id, advertiser_id, created_at DESC);
+
+-- ============================================================
+-- 자산 보관함·공유 자료 (2026-12-22): 자산 목록·폴더·파일(20MB까지)과 광고주 공유를 서버에 저장.
+-- 서버도 lib/assetLibrary.mjs로 같은 테이블을 만듭니다.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS asset_items (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  asset_id TEXT NOT NULL,
+  advertiser_id TEXT,
+  data JSONB NOT NULL,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, asset_id)
+);
+CREATE TABLE IF NOT EXISTS asset_files (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  asset_id TEXT NOT NULL,
+  name TEXT,
+  mime TEXT,
+  size INT NOT NULL DEFAULT 0,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, asset_id)
+);
+CREATE TABLE IF NOT EXISTS asset_folders (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  folder_id TEXT NOT NULL,
+  data JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, folder_id)
+);
+CREATE TABLE IF NOT EXISTS asset_shares (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  asset_id TEXT NOT NULL,
+  label TEXT,
+  shared_by TEXT,
+  shared_by_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, advertiser_id, asset_id)
+);
+CREATE INDEX IF NOT EXISTS idx_asset_shares_advertiser ON asset_shares(tenant_id, advertiser_id, created_at DESC);

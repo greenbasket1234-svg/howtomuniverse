@@ -22,6 +22,8 @@ export type UniverseMenuItem = {
   brandIcons?: string[];
   /** 잠긴 메뉴를 눌렀을 때 기본 유료 플랜 안내 대신 띄울 제목·설명(예: DB 데이터). */
   lockNotice?: { title: string; body: string };
+  /** 광고주 계정에만 보이는 메뉴(직원은 광고주 메뉴에서 같은 화면을 씁니다). */
+  advertiserOnly?: boolean;
 };
 
 export type UniverseMenuTab = {
@@ -124,6 +126,11 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'budget-recommendations', label: '예산 추천', path: '/budget-recommendations' },
       ] },
       { key: 'operations-calendar', label: '광고 캘린더', path: '/operations-calendar/schedule', prefixPath: '/operations-calendar', icon: 'schedule-slots' },
+      // 2026-12-22: 광고주 계정이 직접 승인·수정 요청하고 공유받은 자료를 받는 곳. 직원은 광고주 > 승인·공유 자료에서 같은 화면을 씁니다.
+      { key: 'my-approvals', label: '승인·공유 자료', path: '/advertisers/approvals', icon: 'approval', advertiserOnly: true, tabs: [
+        { key: 'my-approvals', label: '승인 요청', path: '/advertisers/approvals' },
+        { key: 'my-shared', label: '공유 자료', path: '/advertisers/shared-materials' },
+      ] },
     ],
   },
   {

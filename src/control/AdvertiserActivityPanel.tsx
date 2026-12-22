@@ -6,7 +6,7 @@ import { advertiserForFilter } from '../utils/advertiserMatch';
 import { apiFetch } from '../hooks/useApi';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 
-export type AdvertiserActivityCategory = 'permission' | 'manager' | 'contract' | 'connection';
+export type AdvertiserActivityCategory = 'permission' | 'manager' | 'contract' | 'share' | 'connection';
 export type AdvertiserActivityItem = {
   id: string;
   createdAt: string | null;
@@ -25,6 +25,7 @@ const FILTERS: Array<{ key: 'all' | AdvertiserActivityCategory; label: string }>
   { key: 'permission', label: '권한' },
   { key: 'manager', label: '담당자' },
   { key: 'contract', label: '계약·승인' },
+  { key: 'share', label: '공유 자료' },
   { key: 'connection', label: '연동' },
 ];
 
@@ -81,7 +82,7 @@ export function AdvertiserActivityPanel() {
   const shown = category === 'all' ? items : items.filter(i => i.category === category);
 
   return <div className="ctrl-page">
-    <PageHeader title="활동 기록" description="광고주와 관련된 권한·담당자·계약(승인)·연동 변경을 한 타임라인에서 확인합니다." />
+    <PageHeader title="활동 기록" description="광고주와 관련된 권한·담당자·계약(승인)·공유 자료·연동 변경을 한 타임라인에서 확인합니다." />
     <div className="ctrl-toolbar">
       {advertisers.length <= 1
         ? <b>{advertisers[0]?.name || '광고주 없음'}</b>

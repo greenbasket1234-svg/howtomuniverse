@@ -38,6 +38,8 @@ import {
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
+import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
+import { ADVERTISER_APPROVALS_TABLE_SQL, APPROVAL_LIST_LIMIT, APPROVAL_TARGET_LABEL, parseApprovalCreate, parseApprovalDecision, approvalRowToJson } from './lib/advertiserApprovals.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
 import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAllotmentInput, leavePersonKey, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
@@ -4095,6 +4097,14 @@ async function userKeysWithPermission(tenantId, permission) {
       WHERE m.tenant_id = $1 AND $2 = ANY(r.permission_keys) AND u.status = 'active' AND m.advertiser_ids IS NULL AND NOT u.is_advertiser_account`,
     [tenantId, permission]);
   return ['owner', ...r.rows.map(x => x.key)];
+}
+/** 이 광고주의 포털 계정(사용 중) 사용자 키 */
+async function advertiserAccountKeys(tenantId, advertiserId) {
+  const r = await pgPool.query(
+    `SELECT u.id::text AS key FROM app_users u JOIN app_memberships m ON m.user_id = u.id AND m.tenant_id = u.tenant_id
+      WHERE u.tenant_id = $1 AND u.is_advertiser_account AND u.status = 'active' AND m.advertiser_ids IS NOT NULL AND $2 = ANY(m.advertiser_ids::text[])`,
+    [tenantId, advertiserId]);
+  return r.rows.map(x => x.key);
 }
 /** 사람들에게 알림 보내기(구독한 브라우저마다). 실패해도 요청 처리는 막지 않아요. */
 async function notifyUsers(tenantId, userKeys, message, exceptKey = '') {
@@ -8411,6 +8421,259 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const items = rows.map(row => describeAdvertiserActivity(row, { viewerAdvertiserId: advertiserId, names }));
       return sendJson(res, 200, { items, nextBefore: r.rows.length > ACTIVITY_PAGE_SIZE ? items[items.length - 1].id : null });
     }
+    // ── 광고주 > 승인 요청: 서버 저장(광고주별). 지우지 않고 상태만 바꿉니다. ──
+    // 보기: 광고주 보기/관리 권한이 있는 직원(볼 수 있는 광고주 것만), 그리고 그 광고주의 포털 계정(자기 광고주 것만).
+    // 만들기: 광고주 관리 권한이 있는 직원. 승인·수정 요청: 광고주 관리 권한 직원 또는 그 광고주의 포털 계정.
+    if (pathname === '/api/advertiser-approvals' || pathname.startsWith('/api/advertiser-approvals/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const isAdvertiser = Boolean(requester.isAdvertiserAccount);
+      if (!isAdvertiser && !(hasPermission(requester, 'advertisers.view') || hasPermission(requester, 'advertisers.manage'))) {
+        return sendJson(res, 403, { error: '승인 요청을 볼 권한이 없습니다.' });
+      }
+      await ensureAdvertiserApprovalsTable();
+      const tenantId = await getCurrentTenantId();
+      const canManage = !isAdvertiser && hasPermission(requester, 'advertisers.manage');
+      const canDecide = canManage || isAdvertiser;
+      if (req.method === 'GET' && pathname === '/api/advertiser-approvals') {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const advertiserId = cleanText(q.get('advertiserId') || '', 120);
+        if (!advertiserId) return sendJson(res, 400, { error: 'advertiserId가 필요합니다.' });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        const r = await pgPool.query(
+          `SELECT * FROM advertiser_approval_requests WHERE tenant_id = $1 AND advertiser_id::text = $2
+           ORDER BY (status = 'pending') DESC, created_at DESC LIMIT $3`,
+          [tenantId, advertiserId, APPROVAL_LIST_LIMIT]
+        );
+        return sendJson(res, 200, { items: r.rows.map(approvalRowToJson), canManage, canDecide, isAdvertiser });
+      }
+      if (req.method === 'POST' && pathname === '/api/advertiser-approvals') {
+        if (!canManage) return sendJson(res, 403, { error: '승인 요청을 만들 권한이 없습니다.' });
+        const parsed = parseApprovalCreate(await readJson(req));
+        if (parsed.error) return sendJson(res, 400, { error: parsed.error });
+        const { advertiserId, title, targetType, note } = parsed.value;
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        const adv = await pgPool.query('SELECT id FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [advertiserId, tenantId]);
+        if (!adv.rows[0]) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+        const actorName = actorNameOf(requester) || '';
+        const ins = await pgPool.query(
+          `INSERT INTO advertiser_approval_requests (tenant_id, advertiser_id, target_type, title, note, requested_by, requested_by_name)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+          [tenantId, adv.rows[0].id, targetType, title, note, userKeyOf(requester), actorName || null]
+        );
+        await addLog({ action: 'advertiser_approval_requested', advertiserId: String(adv.rows[0].id), approvalId: String(ins.rows[0].id), approvalTitle: title, targetLabel: APPROVAL_TARGET_LABEL[targetType] || targetType, actorId: requester.id, actorName });
+        // 광고주 포털 계정(알림을 켠 브라우저)에 새 요청을 알려요. 실패해도 등록은 그대로예요.
+        advertiserAccountKeys(tenantId, String(adv.rows[0].id)).then(keys => notifyUsers(tenantId, keys, {
+          title: '확인 요청이 왔어요', body: `${APPROVAL_TARGET_LABEL[targetType] || '자료'} · ${title}`, url: '/advertisers/approvals',
+        })).catch(() => {});
+        return sendJson(res, 201, approvalRowToJson(ins.rows[0]));
+      }
+      const approvalMatch = pathname.match(/^\/api\/advertiser-approvals\/([0-9a-fA-F-]{36})$/);
+      if (req.method === 'PATCH' && approvalMatch) {
+        if (!canDecide) return sendJson(res, 403, { error: '승인 요청을 처리할 권한이 없습니다.' });
+        const approvalId = approvalMatch[1];
+        const existing = await pgPool.query('SELECT * FROM advertiser_approval_requests WHERE id = $1 AND tenant_id = $2', [approvalId, tenantId]);
+        const current = existing.rows[0];
+        if (!current) return sendJson(res, 404, { error: '승인 요청을 찾을 수 없습니다.' });
+        if (!canAccessAdvertiser(requester, String(current.advertiser_id))) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        const parsed = parseApprovalDecision(await readJson(req), current.status);
+        if (parsed.error) return sendJson(res, parsed.conflict ? 409 : 400, { error: parsed.error });
+        const actorName = actorNameOf(requester) || '';
+        // 확인 대기일 때만 바꿔서, 두 사람이 동시에 눌러도 한 번만 처리돼요.
+        const upd = await pgPool.query(
+          `UPDATE advertiser_approval_requests
+           SET status = $3, decision_note = $4, decided_by = $5, decided_by_name = $6, decided_at = now(), updated_at = now()
+           WHERE id = $1 AND tenant_id = $2 AND status = 'pending' RETURNING *`,
+          [approvalId, tenantId, parsed.value.status, parsed.value.decisionNote, String(requester.id), actorName || null]
+        );
+        if (!upd.rows[0]) return sendJson(res, 409, { error: '이미 처리된 요청이에요. 화면을 새로 고쳐 주세요.' });
+        await addLog({
+          action: parsed.value.status === 'approved' ? 'advertiser_approval_approved' : 'advertiser_approval_revision_requested',
+          advertiserId: String(current.advertiser_id), approvalId, approvalTitle: current.title,
+          targetLabel: APPROVAL_TARGET_LABEL[current.target_type] || current.target_type,
+          decisionNote: parsed.value.decisionNote || '', actorId: requester.id, actorName, byAdvertiser: isAdvertiser,
+        });
+        // 광고주가 답하면 요청을 올린 직원과 이 광고주의 내부 담당자에게 알려요.
+        if (isAdvertiser) {
+          pgPool.query('SELECT user_id::text AS key FROM advertiser_managers WHERE tenant_id = $1 AND advertiser_id = $2', [tenantId, current.advertiser_id])
+            .then(m => notifyUsers(tenantId, [current.requested_by, ...m.rows.map(x => x.key)].filter(Boolean), {
+              title: parsed.value.status === 'approved' ? '광고주가 승인했어요' : '광고주가 수정을 요청했어요',
+              body: [current.title, parsed.value.decisionNote].filter(Boolean).join(' · '), url: '/advertisers/approvals',
+            }, userKeyOf(requester)))
+            .catch(() => {});
+        }
+        return sendJson(res, 200, approvalRowToJson(upd.rows[0]));
+      }
+      return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
+    // ── 자산 보관함: 서버 저장(목록 asset_items, 파일 asset_files, 폴더 asset_folders) ──
+    // 회사 직원(전체 광고주 담당·대표)만 씁니다. 일부 광고주만 맡은 계정·광고주 계정은 못 써요(공통 자료가 섞여 있어서).
+    if (pathname === '/api/assets' || pathname.startsWith('/api/assets/') || pathname === '/api/asset-folders' || pathname.startsWith('/api/asset-folders/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!isCompanyStaff(requester)) return sendJson(res, 403, { error: '자산 보관함은 회사 직원만 쓸 수 있어요.', code: 'ASSET_STAFF_ONLY' });
+      await ensureAssetLibraryTables();
+      const tenantId = await getCurrentTenantId();
+      const me = userKeyOf(requester);
+      if (req.method === 'GET' && pathname === '/api/assets') {
+        const [items, folders, files] = await Promise.all([
+          pgPool.query('SELECT data FROM asset_items WHERE tenant_id = $1 ORDER BY created_at DESC', [tenantId]),
+          pgPool.query('SELECT data FROM asset_folders WHERE tenant_id = $1 ORDER BY updated_at DESC', [tenantId]),
+          pgPool.query('SELECT asset_id FROM asset_files WHERE tenant_id = $1', [tenantId]),
+        ]);
+        return sendJson(res, 200, { items: items.rows.map(r => r.data), folders: folders.rows.map(r => r.data), fileIds: files.rows.map(r => r.asset_id) });
+      }
+      const upsertAssets = async (rows) => {
+        const values = [];
+        for (const raw of rows) {
+          const n = normalizeAsset(raw);
+          if (n.error) return { error: n.error };
+          values.push(n.value);
+        }
+        for (const v of values) {
+          await pgPool.query(
+            `INSERT INTO asset_items (tenant_id, asset_id, advertiser_id, data, created_by) VALUES ($1,$2,$3,$4,$5)
+             ON CONFLICT (tenant_id, asset_id) DO UPDATE SET advertiser_id = EXCLUDED.advertiser_id, data = EXCLUDED.data, updated_at = now()`,
+            [tenantId, v.assetId, v.advertiserId, JSON.stringify(v.data), me]);
+        }
+        return { count: values.length };
+      };
+      if (req.method === 'POST' && pathname === '/api/assets/bulk') {
+        const body = await readJson(req);
+        const rows = Array.isArray(body?.items) ? body.items : [];
+        if (rows.length > ASSET_BULK_MAX) return sendJson(res, 400, { error: `한 번에 ${ASSET_BULK_MAX}개까지 저장할 수 있어요.` });
+        const r = await upsertAssets(rows);
+        if (r.error) return sendJson(res, 400, { error: r.error });
+        const removeIds = (Array.isArray(body?.removeIds) ? body.removeIds : []).filter(isAssetId).slice(0, ASSET_BULK_MAX);
+        if (removeIds.length) {
+          // 완전 삭제: 그 자료의 공유도 같이 풀려요(활동 기록에 남김).
+          const shares = await pgPool.query(`SELECT s.advertiser_id::text AS advertiser_id, s.asset_id, i.data->>'name' AS name, i.data->>'assetType' AS type
+            FROM asset_shares s LEFT JOIN asset_items i ON i.tenant_id = s.tenant_id AND i.asset_id = s.asset_id WHERE s.tenant_id = $1 AND s.asset_id = ANY($2::text[])`, [tenantId, removeIds]);
+          await pgPool.query('DELETE FROM asset_shares WHERE tenant_id = $1 AND asset_id = ANY($2::text[])', [tenantId, removeIds]);
+          await pgPool.query('DELETE FROM asset_files WHERE tenant_id = $1 AND asset_id = ANY($2::text[])', [tenantId, removeIds]);
+          await pgPool.query('DELETE FROM asset_items WHERE tenant_id = $1 AND asset_id = ANY($2::text[])', [tenantId, removeIds]);
+          for (const sh of shares.rows) await addLog({ action: 'asset_unshared', advertiserId: sh.advertiser_id, assetId: sh.asset_id, assetName: sh.name || sh.asset_id, assetTypeLabel: ASSET_TYPE_LABEL[sh.type] || '', reason: 'asset_deleted', actorId: requester.id, actorName: actorNameOf(requester) });
+        }
+        return sendJson(res, 200, { ok: true, saved: r.count, removed: removeIds.length });
+      }
+      const fileMatch = pathname.match(/^\/api\/assets\/([^/]+)\/file$/);
+      if (fileMatch) {
+        const assetId = decodeURIComponent(fileMatch[1]);
+        if (!isAssetId(assetId)) return sendJson(res, 400, { error: '자산 ID가 올바르지 않습니다.' });
+        if (req.method === 'PUT') {
+          const exists = await pgPool.query('SELECT 1 FROM asset_items WHERE tenant_id = $1 AND asset_id = $2', [tenantId, assetId]);
+          if (!exists.rows[0]) return sendJson(res, 404, { error: '자산을 먼저 저장해 주세요.' });
+          let buffer;
+          try { buffer = await readRawBody(req, ASSET_FILE_MAX_BYTES); }
+          catch (e) { if (e?.code === 'TOO_BIG') return sendJson(res, 413, { error: '파일 하나는 20MB까지 서버에 저장할 수 있어요.', code: 'ASSET_FILE_TOO_BIG' }); throw e; }
+          if (!buffer.length) return sendJson(res, 400, { error: '파일이 비어 있어요.' });
+          const name = cleanText(decodeURIComponent(String(req.headers['x-file-name'] || '')), 300) || assetId;
+          const mime = cleanText(String(req.headers['content-type'] || ''), 120) || 'application/octet-stream';
+          await pgPool.query(
+            `INSERT INTO asset_files (tenant_id, asset_id, name, mime, size, data) VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT (tenant_id, asset_id) DO UPDATE SET name = EXCLUDED.name, mime = EXCLUDED.mime, size = EXCLUDED.size, data = EXCLUDED.data, created_at = now()`,
+            [tenantId, assetId, name, mime, buffer.length, buffer]);
+          return sendJson(res, 200, { ok: true, size: buffer.length });
+        }
+        if (req.method === 'GET') {
+          const f = await pgPool.query('SELECT name, mime, data FROM asset_files WHERE tenant_id = $1 AND asset_id = $2', [tenantId, assetId]);
+          if (!f.rows[0]) return sendJson(res, 404, { error: '서버에 파일이 없어요.' });
+          res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/octet-stream', 'X-File-Mime': encodeURIComponent(f.rows[0].mime || ''), 'Content-Disposition': contentDisposition(f.rows[0].name) });
+          res.end(f.rows[0].data);
+          return true;
+        }
+      }
+      if (req.method === 'POST' && pathname === '/api/asset-folders/bulk') {
+        const body = await readJson(req);
+        const rows = Array.isArray(body?.items) ? body.items : [];
+        if (rows.length > ASSET_BULK_MAX) return sendJson(res, 400, { error: `한 번에 ${ASSET_BULK_MAX}개까지 저장할 수 있어요.` });
+        const values = [];
+        for (const raw of rows) { const n = normalizeFolder(raw); if (n.error) return sendJson(res, 400, { error: n.error }); values.push(n.value); }
+        for (const v of values) {
+          await pgPool.query(`INSERT INTO asset_folders (tenant_id, folder_id, data) VALUES ($1,$2,$3)
+            ON CONFLICT (tenant_id, folder_id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, [tenantId, v.folderId, JSON.stringify(v.data)]);
+        }
+        const removeIds = (Array.isArray(body?.removeIds) ? body.removeIds : []).filter(isAssetId).slice(0, ASSET_BULK_MAX);
+        if (removeIds.length) await pgPool.query('DELETE FROM asset_folders WHERE tenant_id = $1 AND folder_id = ANY($2::text[])', [tenantId, removeIds]);
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: '없는 주소예요.' });
+    }
+    // ── 공유 자료: 광고주에게 자산 보관함의 자료를 공유(관계만, 파일 복제 없음) ──
+    // 보기: 그 광고주를 볼 수 있는 직원(광고주 보기/관리 권한)과 그 광고주의 포털 계정.
+    // 공유·해제: 광고주 관리 권한이 있는 회사 직원. 공유·해제는 활동 기록에 남아요.
+    if (pathname === '/api/asset-shares' || pathname.startsWith('/api/asset-shares/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      const isAdvertiser = Boolean(requester.isAdvertiserAccount);
+      if (!isAdvertiser && !(hasPermission(requester, 'advertisers.view') || hasPermission(requester, 'advertisers.manage'))) {
+        return sendJson(res, 403, { error: '공유 자료를 볼 권한이 없습니다.' });
+      }
+      await ensureAssetLibraryTables();
+      const tenantId = await getCurrentTenantId();
+      const canManage = !isAdvertiser && isCompanyStaff(requester) && hasPermission(requester, 'advertisers.manage');
+      const SHARE_SELECT = `SELECT s.*, i.data AS asset_data, f.name AS file_name, f.size AS file_size
+        FROM asset_shares s LEFT JOIN asset_items i ON i.tenant_id = s.tenant_id AND i.asset_id = s.asset_id
+        LEFT JOIN asset_files f ON f.tenant_id = s.tenant_id AND f.asset_id = s.asset_id`;
+      if (req.method === 'GET' && pathname === '/api/asset-shares') {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const advertiserId = cleanText(q.get('advertiserId') || '', 120);
+        if (!advertiserId) return sendJson(res, 400, { error: 'advertiserId가 필요합니다.' });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        const r = await pgPool.query(`${SHARE_SELECT} WHERE s.tenant_id = $1 AND s.advertiser_id::text = $2 ORDER BY s.created_at DESC`, [tenantId, advertiserId]);
+        // 광고주 계정에는 지워졌거나 휴지통에 있는 자료는 빼고 보여줘요.
+        const items = r.rows.map(shareRowToJson).filter(x => !isAdvertiser || !x.missing);
+        return sendJson(res, 200, { items, canManage, isAdvertiser });
+      }
+      const shareFile = pathname.match(/^\/api\/asset-shares\/([0-9a-fA-F-]{36})\/file$/);
+      if (req.method === 'GET' && shareFile) {
+        const r = await pgPool.query(`SELECT s.advertiser_id::text AS advertiser_id, i.data->>'deletedAt' AS deleted_at, f.name, f.mime, f.data
+          FROM asset_shares s JOIN asset_items i ON i.tenant_id = s.tenant_id AND i.asset_id = s.asset_id
+          JOIN asset_files f ON f.tenant_id = s.tenant_id AND f.asset_id = s.asset_id WHERE s.id = $1 AND s.tenant_id = $2`, [shareFile[1], tenantId]);
+        const row = r.rows[0];
+        if (!row || !canAccessAdvertiser(requester, row.advertiser_id) || (isAdvertiser && row.deleted_at)) return sendJson(res, 404, { error: '파일을 찾을 수 없어요.' });
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Disposition': contentDisposition(row.name) });
+        res.end(row.data);
+        return true;
+      }
+      if (!canManage) return sendJson(res, 403, { error: '자료를 공유하거나 해제할 권한이 없습니다.' });
+      if (req.method === 'POST' && pathname === '/api/asset-shares') {
+        const body = await readJson(req);
+        const advertiserId = cleanText(body?.advertiserId || '', 120);
+        const assetId = String(body?.assetId || '');
+        if (!advertiserId || !isAssetId(assetId)) return sendJson(res, 400, { error: '광고주와 자료를 골라 주세요.' });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        const adv = await pgPool.query('SELECT id FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [advertiserId, tenantId]);
+        if (!adv.rows[0]) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+        const asset = await pgPool.query('SELECT data FROM asset_items WHERE tenant_id = $1 AND asset_id = $2', [tenantId, assetId]);
+        const a = asset.rows[0]?.data;
+        if (!a || a.deletedAt) return sendJson(res, 404, { error: '자산 보관함에 없는 자료예요. 서버에 저장된 뒤 공유할 수 있어요.' });
+        if (a.advertiserId && String(a.advertiserId) !== String(adv.rows[0].id)) return sendJson(res, 400, { error: '다른 광고주의 자료는 공유할 수 없어요.' });
+        const actorName = actorNameOf(requester) || '';
+        const ins = await pgPool.query(`INSERT INTO asset_shares (tenant_id, advertiser_id, asset_id, label, shared_by, shared_by_name) VALUES ($1,$2,$3,$4,$5,$6)
+          ON CONFLICT (tenant_id, advertiser_id, asset_id) DO NOTHING RETURNING id`, [tenantId, adv.rows[0].id, assetId, cleanText(a.name || '', 300), userKeyOf(requester), actorName || null]);
+        if (ins.rows[0]) {
+          await addLog({ action: 'asset_shared', advertiserId: String(adv.rows[0].id), assetId, assetName: a.name || assetId, assetTypeLabel: ASSET_TYPE_LABEL[a.assetType] || '', actorId: requester.id, actorName });
+        }
+        const out = await pgPool.query(`${SHARE_SELECT} WHERE s.tenant_id = $1 AND s.advertiser_id = $2 AND s.asset_id = $3`, [tenantId, adv.rows[0].id, assetId]);
+        return sendJson(res, ins.rows[0] ? 201 : 200, shareRowToJson(out.rows[0]));
+      }
+      const shareMatch = pathname.match(/^\/api\/asset-shares\/([0-9a-fA-F-]{36})$/);
+      if (req.method === 'DELETE' && shareMatch) {
+        const r = await pgPool.query(`${SHARE_SELECT} WHERE s.id = $1 AND s.tenant_id = $2`, [shareMatch[1], tenantId]);
+        const row = r.rows[0];
+        if (!row) return sendJson(res, 404, { error: '공유 자료를 찾을 수 없어요.' });
+        if (!canAccessAdvertiser(requester, String(row.advertiser_id))) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        await pgPool.query('DELETE FROM asset_shares WHERE id = $1 AND tenant_id = $2', [row.id, tenantId]);
+        const j = shareRowToJson(row);
+        await addLog({ action: 'asset_unshared', advertiserId: String(row.advertiser_id), assetId: row.asset_id, assetName: j.name, assetTypeLabel: ASSET_TYPE_LABEL[j.assetType] || '', actorId: requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: '없는 주소예요.' });
+    }
     // ── 광고주 회사 담당자(연락처) - 서버 저장, 팀 전체 공유 ──────────────
     if (pathname.startsWith('/api/advertiser-contacts')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
@@ -9068,7 +9331,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
-      if (!isCompanyStaff(requester)) return sendJson(res, 403, { error: '회사 직원만 알림을 받을 수 있어요.' });
+      // 회사 직원과 광고주 포털 계정(승인 요청 알림)이 알림을 켤 수 있어요.
+      if (!isCompanyStaff(requester) && !requester.isAdvertiserAccount) return sendJson(res, 403, { error: '이 계정은 알림을 받을 수 없어요.' });
       const tenantId = await getCurrentTenantId();
       const me = userKeyOf(requester);
       if (req.method === 'GET' && pathname === '/api/push/key') {
@@ -9091,7 +9355,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'POST' && pathname === '/api/push/test') {
-        const sent = await notifyUsers(tenantId, [me], { title: 'HOWTOM 유니버스 알림', body: '알림이 잘 와요. 새 요청이 오면 이렇게 알려 드릴게요.', url: '/work/attendance' });
+        const sent = await notifyUsers(tenantId, [me], { title: 'HOWTOM 유니버스 알림', body: '알림이 잘 와요. 새 요청이 오면 이렇게 알려 드릴게요.', url: requester.isAdvertiserAccount ? '/advertisers/approvals' : '/work/attendance' });
         return sendJson(res, 200, { sent });
       }
       return sendJson(res, 404, { error: '없는 주소예요.' });
@@ -12846,6 +13110,37 @@ function scheduleAutomationRules() {
    의심 IP를 판정해 네이버 검색광고 IP 노출 제외(/tool/ip-exclusions)와 구글 광고 캠페인 제외
    기준(ipBlock)에 등록합니다. 차단은 block_days 뒤 자동 해제, 클릭 기록은 retention_days 뒤 삭제.
    ======================================================================== */
+let assetLibraryReady = null;
+/** 자산 보관함·공유 자료 테이블 */
+async function ensureAssetLibraryTables() {
+  if (!pgPool) return;
+  if (!assetLibraryReady) assetLibraryReady = pgPool.query(ASSET_LIBRARY_SCHEMA_SQL).catch(error => { assetLibraryReady = null; throw error; });
+  await assetLibraryReady;
+}
+/** 파일 원본을 그대로 읽기(최대 maxBytes). 넘으면 413용 오류. */
+function readRawBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let tooBig = false;
+    req.on('data', chunk => {
+      if (tooBig) return;
+      size += chunk.length;
+      if (size > maxBytes) { tooBig = true; const e = new Error('too-big'); e.code = 'TOO_BIG'; reject(e); req.resume(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => { if (!tooBig) resolve(Buffer.concat(chunks)); });
+    req.on('error', reject);
+  });
+}
+let advertiserApprovalsReady = null;
+/** 광고주 > 승인 요청 테이블. schema.sql 적용이 잠금 경합으로 건너뛰어져도 있게 합니다. */
+async function ensureAdvertiserApprovalsTable() {
+  if (!pgPool) return;
+  if (!advertiserApprovalsReady) advertiserApprovalsReady = pgPool.query(ADVERTISER_APPROVALS_TABLE_SQL).catch(error => { advertiserApprovalsReady = null; throw error; });
+  await advertiserApprovalsReady;
+}
+
 let reportCheckTablesReady = null;
 /** 업무 > 보고 체크 테이블. 서버 시작 때 schema.sql 적용이 건너뛰어졌어도 처음 쓸 때 만들어 둡니다. */
 async function ensureReportCheckTables() {

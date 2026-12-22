@@ -23,7 +23,7 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     expect(perf[1].path).toBe('/report-center');
     expect(perf[1].tabs).toBeUndefined();
     const manage = groups[1].items;
-    expect(manage.map(i => i.label)).toEqual(['캠페인·키워드', '소재 관리', '광고 캘린더']);
+    expect(manage.map(i => i.label)).toEqual(['캠페인·키워드', '소재 관리', '광고 캘린더', '승인·공유 자료']);
     // 캠페인·키워드는 캠페인 전체·키워드 탭만 (메타·네이버 검색광고 탭은 빠짐)
     expect(manage[0].tabs?.map(t => t.key)).toEqual(['campaigns', 'keywords']);
     expect(groups[2].items.map(i => i.label)).toEqual(['AI 추천', '자동화']);
