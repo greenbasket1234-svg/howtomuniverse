@@ -30,7 +30,7 @@ function entryLabel(e: LedgerEntry) {
   return [e.media, e.advertiserName, e.accountNo].filter(Boolean).join(' · ');
 }
 
-/** 업무 > 요청 화면. kind가 있으면 그 종류만(메뉴 탭), 주소의 ?q=는 검색어(장부의 요청 내역 버튼). */
+/** 업무 > 업무요청 화면. kind가 있으면 그 종류만(메뉴 탭), 주소의 ?q=는 검색어(장부의 요청 내역 버튼). */
 export function AdLedgerRequestsPage({ kind }: { kind?: RequestKind }) {
   const [params] = useSearchParams();
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
@@ -43,7 +43,7 @@ export function AdLedgerRequestsPage({ kind }: { kind?: RequestKind }) {
   }, []);
   useEffect(() => { void loadLedger(); }, [loadLedger]);
   return <div className="ctrl-page ad-ledger" data-no-action-modal>
-    <PageHeader title={kind ? `요청 · ${REQUEST_KIND_LABEL[kind]}` : '요청'} description="네이버웍스 정산 게시판(신규·이관 신청, 내용 변경, 수수료지급, 광고비 입출금)을 옮겼어요. 처리 완료를 누르면 신규·변경·수수료 요청은 광고계정 장부에 바로 반영돼요."/>
+    <PageHeader title={kind ? `업무요청 · ${REQUEST_KIND_LABEL[kind]}` : '업무요청'} description="네이버웍스 정산 게시판(신규·이관 신청, 내용 변경, 수수료지급, 광고비 입출금)을 옮겼어요. 처리 완료를 누르면 신규·변경·수수료 요청은 광고계정 장부에 바로 반영돼요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     <AdLedgerRequests kind={kind} entries={entries} partners={partners} canEdit={canEdit} query={params.get('q') || ''} onLedgerChanged={loadLedger}/>
   </div>;

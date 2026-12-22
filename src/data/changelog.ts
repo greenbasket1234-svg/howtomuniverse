@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-22-work-menu-order',
+    date: '2026-12-22',
+    time: '16:50',
+    type: '변경',
+    area: '업무',
+    title: '"요청" 메뉴를 "업무요청"으로, 보고 체크는 맨 아래로',
+    details: [
+      '업무 메뉴의 "요청" 이름을 "업무요청"으로 바꿨어요. 주소와 안의 내용은 그대로예요.',
+      '보고 체크는 아직 만드는 중이라 정산 아래로 옮겼어요. 쓰던 기능과 기록은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-22-leave-hide-former',
     date: '2026-12-22',
     time: '16:40',

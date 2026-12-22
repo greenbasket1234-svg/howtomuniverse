@@ -32,7 +32,7 @@ export type RequestImportPreview = { total: number; already: number; byKind: Rec
 
 const json = (body: unknown) => ({ body: JSON.stringify(body) });
 
-/** 요청을 쓰거나 처리하면 알려서 업무 > 요청 메뉴의 처리할 건수를 다시 읽게 합니다. */
+/** 요청을 쓰거나 처리하면 알려서 업무 > 업무요청 메뉴의 처리할 건수를 다시 읽게 합니다. */
 export const LEDGER_REQUESTS_CHANGED = 'howtom:ledger-requests-changed';
 export function notifyLedgerRequestsChanged() {
   try { window.dispatchEvent(new Event(LEDGER_REQUESTS_CHANGED)); } catch { /* 서버 렌더·테스트 */ }

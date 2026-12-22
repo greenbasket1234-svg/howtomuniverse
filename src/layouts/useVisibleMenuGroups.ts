@@ -34,7 +34,7 @@ function usePendingSubscriptionRequests(enabled: boolean): number {
   return count;
 }
 
-/** 회사 직원: 업무 > 요청의 처리할(요청됨) 건수. 요청 메뉴 옆 숫자로 보여줍니다. */
+/** 회사 직원: 업무 > 업무요청의 처리할(요청됨) 건수. 업무요청 메뉴 옆 숫자로 보여줍니다. */
 function usePendingLedgerRequests(enabled: boolean): number {
   const [count, setCount] = useState(0);
   useEffect(() => {

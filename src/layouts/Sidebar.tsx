@@ -283,7 +283,7 @@ export function Sidebar() {
                   >
                     <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
                     <span>{label}</span>
-                    {item.badge && <em className="hx-sub-badge" aria-label={item.key === 'advertiser-subscription' ? `처리할 구독 신청 ${item.badge}건` : item.key === 'work-requests' ? `처리할 요청 ${item.badge}건` : undefined}>{item.badge}</em>}
+                    {item.badge && <em className="hx-sub-badge" aria-label={item.key === 'advertiser-subscription' ? `처리할 구독 신청 ${item.badge}건` : item.key === 'work-requests' ? `처리할 업무요청 ${item.badge}건` : undefined}>{item.badge}</em>}
                   </Link>
                 </li>
               );

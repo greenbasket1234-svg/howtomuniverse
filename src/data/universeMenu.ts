@@ -227,8 +227,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'ad-ledger-partners', label: '영업 경로', path: '/work/ledger/partners' },
         { key: 'ad-ledger-history', label: '변경 기록', path: '/work/ledger/history' },
       ] },
-      { key: 'report-checks', label: '보고 체크', path: '/work/report-checks', icon: 'reports' },
-      { key: 'work-requests', label: '요청', path: '/work/requests', icon: 'approval', tabs: [
+      { key: 'work-requests', label: '업무요청', path: '/work/requests', icon: 'approval', tabs: [
         { key: 'work-requests', label: '전체', path: '/work/requests' },
         { key: 'work-requests-new', label: '신규·이관', path: '/work/requests/new' },
         { key: 'work-requests-change', label: '내용 변경', path: '/work/requests/change' },
@@ -251,6 +250,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'settlement-rates', label: '수수료율', path: '/work/settlement/rates' },
         { key: 'commission-settlement-legacy', label: '예전 수당 계산', path: '/commission-settlement' },
       ] },
+      // 보고서 저장을 마치면 자동으로 완료 체크되게 만들 예정이라, 완성 전까지 맨 아래에 둡니다.
+      { key: 'report-checks', label: '보고 체크', path: '/work/report-checks', icon: 'reports' },
     ],
   },
   {
