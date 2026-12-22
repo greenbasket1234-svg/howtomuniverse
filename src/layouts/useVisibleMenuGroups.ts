@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { isAdminOnlyPath, isFullyPaidItem, isMainMenuVisible, universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu';
-import { canSeeSettlement, isFullScopeStaff } from '../utils/staffAccess';
+import { canManageHr, canSeeSettlement, isFullScopeStaff } from '../utils/staffAccess';
+import { hrApi, HR_CHANGED } from '../control/hrApi';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
 import { subscriptionApi, SUBSCRIPTION_REQUESTS_CHANGED } from '../utils/subscriptionApi';
 import { loadMenuVisibility } from '../control/controlStore';
@@ -49,6 +50,21 @@ function usePendingLedgerRequests(enabled: boolean): number {
   return count;
 }
 
+/** 인사 담당: 처리를 기다리는 지출요청·연차 수 */
+function usePendingHr(enabled: boolean) {
+  const [count, setCount] = useState({ expenses: 0, leaves: 0 });
+  useEffect(() => {
+    if (!enabled) { setCount({ expenses: 0, leaves: 0 }); return; }
+    let alive = true;
+    const load = () => hrApi.pendingCount().then(r => { if (alive) setCount({ expenses: r.expenses || 0, leaves: r.leaves || 0 }); }).catch(() => { if (alive) setCount({ expenses: 0, leaves: 0 }); });
+    void load();
+    window.addEventListener('focus', load);
+    window.addEventListener(HR_CHANGED, load);
+    return () => { alive = false; window.removeEventListener('focus', load); window.removeEventListener(HR_CHANGED, load); };
+  }, [enabled]);
+  return count;
+}
+
 /** 어드민 전용 메뉴 항목 key 목록 — 비어드민 계정에서는 숨깁니다. */
 export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
 
@@ -68,6 +84,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   // 부정클릭차단: '부정클릭차단' 구독이 없는 광고주 계정·광고주 한 곳 팀원은 잠그고 구독 안내를 띄웁니다.
   const clickGuardLocked = plan.gated && !plan.clickGuardAllowed;
   const canSettle = canSeeSettlement(user);
+  const hrManager = canManageHr(user);
+  const pendingHr = usePendingHr(hrManager);
   const pendingLedgerRequests = usePendingLedgerRequests(Boolean(user && !user.isAdvertiserAccount && (isAdmin || staff)));
   const pendingRequests = usePendingSubscriptionRequests(Boolean(user && !plan.gated && !user.isAdvertiserAccount && hasPermission('admin.plans.manage')));
 
@@ -128,7 +146,11 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .map(item => (item.key === 'db-data' && leadsLocked ? { ...item, locked: true, lockNotice: LEADS_PLAN_NOTICE } : item))
         .map(item => (item.key === 'click-guard' && clickGuardLocked ? { ...item, locked: true, lockNotice: CLICK_GUARD_PLAN_NOTICE } : item))
         .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item))
-        .map(item => (item.key === 'work-requests' && pendingLedgerRequests > 0 ? { ...item, badge: String(pendingLedgerRequests) } : item)),
+        .map(item => (item.key === 'work-requests' && pendingLedgerRequests > 0 ? { ...item, badge: String(pendingLedgerRequests) } : item))
+        // 근태관리 > 사무실 IP는 인사 담당만, 처리 기다리는 지출요청·연차 수는 인사 담당에게 숫자로
+        .map(item => (item.key === 'attendance' && !hrManager && item.tabs ? { ...item, tabs: item.tabs.filter(tab => tab.key !== 'attendance-settings') } : item))
+        .map(item => (item.key === 'expense-requests' && pendingHr.expenses > 0 ? { ...item, badge: String(pendingHr.expenses) } : item))
+        .map(item => (item.key === 'attendance' && pendingHr.leaves > 0 ? { ...item, badge: String(pendingHr.leaves) } : item)),
     }));
-  }, [isAdmin, staff, canSettle, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests]);
+  }, [isAdmin, staff, canSettle, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests]);
 }

@@ -38,6 +38,7 @@ import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSess
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
+import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
 import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
@@ -3979,6 +3980,37 @@ const DEFAULT_ROLE_SEED = [
   { name: '디자이너', description: '콘텐츠·자산·소재 인사이트 중심 권한입니다.', scope: 'internal', permission_keys: DESIGNER_PERMISSIONS, is_system: true },
 ];
 
+// ── 근태관리: 출근(사무실 IP에서 그날 처음 쓴 시각)·마지막 사용 기록 ──
+const attendanceTouched = new Map();
+const officeIpCache = new Map();
+async function loadOfficeIps(tenantId, fresh = false) {
+  const hit = officeIpCache.get(String(tenantId));
+  if (!fresh && hit && Date.now() - hit.at < 60_000) return hit.ips;
+  const r = await pgPool.query('SELECT office_ips FROM hr_settings WHERE tenant_id = $1', [tenantId]);
+  const ips = r.rows[0]?.office_ips || [];
+  officeIpCache.set(String(tenantId), { at: Date.now(), ips });
+  return ips;
+}
+async function touchAttendance(req, user, force = false) {
+  const key = userKeyOf(user);
+  if (!key) return;
+  const now = Date.now();
+  const last = attendanceTouched.get(key) || 0;
+  if (!force && now - last < 60_000) return;
+  attendanceTouched.set(key, now);
+  const tenantId = await getCurrentTenantId();
+  const ip = plainIp(clientIpFromRequest(req)) || '';
+  const office = ipInOffice(ip, await loadOfficeIps(tenantId));
+  await pgPool.query(
+    `INSERT INTO attendance_days (tenant_id, user_key, user_name, work_date, first_seen_at, first_seen_ip, check_in_at, check_in_ip, last_seen_at, last_seen_ip)
+       VALUES ($1,$2,$3,$4::date, now(), $5, CASE WHEN $6 THEN now() END, CASE WHEN $6 THEN $5 END, now(), $5)
+     ON CONFLICT (tenant_id, user_key, work_date) DO UPDATE SET
+       user_name = EXCLUDED.user_name, last_seen_at = now(), last_seen_ip = EXCLUDED.last_seen_ip,
+       check_in_ip = CASE WHEN attendance_days.check_in_at IS NULL AND EXCLUDED.check_in_at IS NOT NULL THEN EXCLUDED.check_in_ip ELSE attendance_days.check_in_ip END,
+       check_in_at = COALESCE(attendance_days.check_in_at, EXCLUDED.check_in_at)`,
+    [tenantId, key, user.name || user.email || '이름 없음', hrKstDate(), ip || null, office]);
+}
+
 async function ensureDefaultRoles(tenantId) {
   const existing = await pgPool.query('SELECT count(*) FROM app_roles WHERE tenant_id = $1', [tenantId]);
   if (Number(existing.rows[0].count) === 0) {
@@ -3994,24 +4026,32 @@ async function ensureDefaultRoles(tenantId) {
 
 // 업무 > 정산(지급액·수수료율·영업수당)은 대표(최고관리자)와 이 역할을 함께 받은 사람만 봅니다.
 // 팀원 관리에서 사람에게 '정산 담당' 역할을 더 눌러 주면 됩니다. '관리자' 역할에도 들어 있지 않아요.
-const settlementRoleReady = new Set();
+const systemRoleReady = new Set();
+const SYSTEM_EXTRA_ROLES = [
+  { key: 'settlement.manage', name: '정산 담당', description: '업무 > 정산(매출보고·수수료정산·영업수당·세금계산서 목록, 수수료율)을 보고 고칠 수 있습니다. 기존 역할에 더해서 배정하세요.' },
+  { key: 'hr.manage', name: '인사 담당', description: '업무 > 지출요청 완료·반려, 근태관리의 연차 승인·반려와 모든 직원 출퇴근 기록, 사무실 IP 설정을 할 수 있습니다. 기존 역할에 더해서 배정하세요.' },
+];
 async function ensureSettlementRole(tenantId) {
-  if (settlementRoleReady.has(String(tenantId))) return;
-  // 팀원 관리 화면은 사용자 목록과 역할 목록을 동시에 불러와서, 잠금 없이 만들면 같은 역할이 두 번 생깁니다(2026-12-21에 실제로 생김).
-  // 회사마다 잠금을 걸고 만들고, 이미 두 개 이상이면 가장 먼저 만든 하나로 합칩니다(배정은 그대로 옮김).
+  for (const role of SYSTEM_EXTRA_ROLES) await ensureSystemRole(tenantId, role);
+}
+// 팀원 관리 화면은 사용자 목록과 역할 목록을 동시에 불러와서, 잠금 없이 만들면 같은 역할이 두 번 생깁니다(2026-12-21에 실제로 생김).
+// 회사마다 잠금을 걸고 만들고, 이미 두 개 이상이면 가장 먼저 만든 하나로 합칩니다(배정은 그대로 옮김).
+async function ensureSystemRole(tenantId, { key, name, description }) {
+  const readyKey = `${tenantId}:${key}`;
+  if (systemRoleReady.has(readyKey)) return;
   const client = await pgPool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`settlement-role:${tenantId}`]);
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`system-role:${key}:${tenantId}`]);
     const roles = await client.query(
-      `SELECT id FROM app_roles WHERE tenant_id = $1 AND is_system AND name = '정산 담당' AND $2 = ANY(permission_keys) ORDER BY created_at, id`,
-      [tenantId, 'settlement.manage']);
+      `SELECT id FROM app_roles WHERE tenant_id = $1 AND is_system AND name = $3 AND $2 = ANY(permission_keys) ORDER BY created_at, id`,
+      [tenantId, key, name]);
     if (!roles.rows.length) {
-      const other = await client.query(`SELECT 1 FROM app_roles WHERE tenant_id = $1 AND $2 = ANY(permission_keys)`, [tenantId, 'settlement.manage']);
+      const other = await client.query(`SELECT 1 FROM app_roles WHERE tenant_id = $1 AND $2 = ANY(permission_keys)`, [tenantId, key]);
       if (!other.rows.length) {
         await client.query(
-          `INSERT INTO app_roles (tenant_id, name, description, scope, permission_keys, is_system) VALUES ($1,'정산 담당','업무 > 정산(매출보고·수수료정산·영업수당·세금계산서 목록, 수수료율)을 보고 고칠 수 있습니다. 기존 역할에 더해서 배정하세요.','internal',$2,true)`,
-          [tenantId, ['settlement.manage']]);
+          `INSERT INTO app_roles (tenant_id, name, description, scope, permission_keys, is_system) VALUES ($1,$2,$3,'internal',$4,true)`,
+          [tenantId, name, description, [key]]);
       }
     } else if (roles.rows.length > 1) {
       const keep = roles.rows[0].id;
@@ -4021,13 +4061,13 @@ async function ensureSettlementRole(tenantId) {
             WHERE tenant_id = $1 AND $2::uuid = ANY(role_ids)`, [tenantId, id, keep]);
         await client.query('DELETE FROM app_roles WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
       }
-      console.log(`[역할] '정산 담당' 역할 ${roles.rows.length}개를 하나로 합쳤어요(tenant ${tenantId}).`);
+      console.log(`[역할] '${name}' 역할 ${roles.rows.length}개를 하나로 합쳤어요(tenant ${tenantId}).`);
     }
     await client.query('COMMIT');
-    settlementRoleReady.add(String(tenantId));
+    systemRoleReady.add(readyKey);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('[역할] 정산 담당 역할 확인 실패:', err?.message || err);
+    console.error(`[역할] ${name} 역할 확인 실패:`, err?.message || err);
   } finally {
     client.release();
   }
@@ -5291,6 +5331,8 @@ async function handleApi(req, res, pathname) {
     // 함께 확인하는 resolveRequestUser를 사용합니다. 결과는 req.requester에 캐시합니다.
     req.requester = await resolveRequestUser(req);
     if (!req.requester) return sendJson(res, 401, { error: '로그인이 필요합니다.' });
+    // 근태관리: 회사 직원이 유니버스를 쓰면 그날 처음 쓴 시각(사무실 IP면 출근)과 마지막으로 쓴 시각을 남깁니다(1분에 한 번).
+    if (pgPool && isCompanyStaff(req.requester)) touchAttendance(req, req.requester).catch(err => console.warn('[근태] 기록 실패:', err?.message || err));
 
     // 데이터를 다루는 API(광고주·매체·키워드·소재 등)는 전부 Postgres(pgPool)를 직접 사용합니다.
     // DATABASE_URL이 설정되지 않은 환경(예: 로컬에서 npm run dev만 실행한 경우)에서는 pgPool이
@@ -8765,6 +8807,221 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
 
     // ---- 업무 > 정산(월 정산: 프로텔컴 파일 → 매출보고·수수료정산·영업수당·세금계산서 발행 목록) ----
+    // ── 업무 > 지출요청 · 근태관리(연차·출퇴근) ─────────────────────────
+    if (pathname.startsWith('/api/hr/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!isCompanyStaff(requester)) return sendJson(res, 403, { error: '회사 직원만 쓸 수 있어요.' });
+      const tenantId = await getCurrentTenantId();
+      await ensureDefaultRoles(tenantId);
+      const canManage = canManageHr(requester, hasPermission);
+      const me = userKeyOf(requester);
+      const myName = actorNameOf(requester);
+      const actor = { actorId: requester.id, actorName: myName };
+      const q = new URL(req.url, 'http://x').searchParams;
+      const ip = plainIp(clientIpFromRequest(req)) || '';
+      const validDay = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
+      const deny = () => sendJson(res, 403, { error: '인사 담당 역할이 있는 사람만 할 수 있어요.' });
+
+      // 내 오늘 근태 + 권한
+      if (req.method === 'GET' && pathname === '/api/hr/me') {
+        await touchAttendance(req, requester, true).catch(() => {});
+        const officeIps = await loadOfficeIps(tenantId);
+        const r = await pgPool.query('SELECT * FROM attendance_days WHERE tenant_id = $1 AND user_key = $2 AND work_date = $3::date', [tenantId, me, hrKstDate()]);
+        return sendJson(res, 200, { canManage, name: myName, today: r.rows[0] ? attendanceFromRow(r.rows[0]) : null, myIp: ip, inOffice: ipInOffice(ip, officeIps), officeConfigured: officeIps.length > 0 });
+      }
+      // 퇴근 버튼: 오늘 퇴근 시각을 남깁니다(다시 누르면 더 늦은 시각으로). 출근은 바꾸지 않아요.
+      if (req.method === 'POST' && pathname === '/api/hr/check-out') {
+        const r = await pgPool.query(
+          `INSERT INTO attendance_days (tenant_id, user_key, user_name, work_date, first_seen_at, first_seen_ip, check_out_at, check_out_ip, last_seen_at, last_seen_ip)
+             VALUES ($1,$2,$3,$4::date, now(), $5, now(), $5, now(), $5)
+           ON CONFLICT (tenant_id, user_key, work_date) DO UPDATE SET check_out_at = now(), check_out_ip = EXCLUDED.check_out_ip, last_seen_at = now(), last_seen_ip = EXCLUDED.last_seen_ip
+           RETURNING *`, [tenantId, me, myName, hrKstDate(), ip || null]);
+        await addLog({ action: 'attendance_check_out', userKey: me, ip, ...actor });
+        return sendJson(res, 200, { today: attendanceFromRow(r.rows[0]) });
+      }
+      // 출퇴근 기록: 인사 담당은 모두, 그 외는 나만
+      if (req.method === 'GET' && (pathname === '/api/hr/attendance' || pathname === '/api/hr/attendance/export')) {
+        const today = hrKstDate();
+        const to = validDay(q.get('to')) || today;
+        const from = validDay(q.get('from')) || `${to.slice(0, 8)}01`;
+        const params = [tenantId, from, to];
+        let where = 'tenant_id = $1 AND work_date BETWEEN $2::date AND $3::date';
+        if (!canManage) { params.push(me); where += ` AND user_key = $${params.length}`; }
+        else if (q.get('user')) { params.push(String(q.get('user')).slice(0, 80)); where += ` AND user_key = $${params.length}`; }
+        const r = await pgPool.query(`SELECT * FROM attendance_days WHERE ${where} ORDER BY work_date DESC, user_name LIMIT 5000`, params);
+        const items = r.rows.map(x => attendanceFromRow(x, today));
+        if (pathname.endsWith('/export')) {
+          const t = v => (v ? new Date(new Date(v).getTime() + 9 * 3600000).toISOString().slice(11, 16) : '');
+          const rows = [['날짜', '이름', '상태', '출근', '출근 IP', '퇴근', '퇴근 IP', '근무(분)', '처음 접속', '처음 접속 IP', '마지막 사용', '마지막 사용 IP'],
+            ...items.map(a => [a.workDate, a.userName, ATTENDANCE_STATUS_LABEL[a.status], t(a.checkInAt), a.checkInIp, t(a.checkOutAt), a.checkOutIp, workedMinutes(a) ?? '', t(a.firstSeenAt), a.firstSeenIp, t(a.lastSeenAt), a.lastSeenIp])];
+          const book = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), '출퇴근');
+          const buf = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+          const fileName = `출퇴근_${from}_${to}.xlsx`;
+          res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="attendance.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}` });
+          res.end(buf);
+          return true;
+        }
+        return sendJson(res, 200, { items, from, to, canManage });
+      }
+      // 사무실 IP 설정(인사 담당)
+      if (pathname === '/api/hr/settings') {
+        if (!canManage) return deny();
+        if (req.method === 'GET') return sendJson(res, 200, { officeIps: await loadOfficeIps(tenantId, true), myIp: ip });
+        if (req.method === 'PUT') {
+          const { value, error } = normalizeOfficeIps((await readJson(req))?.officeIps);
+          if (error) return sendJson(res, 400, { error });
+          await pgPool.query(
+            `INSERT INTO hr_settings (tenant_id, office_ips, updated_by, updated_at) VALUES ($1,$2,$3,now())
+             ON CONFLICT (tenant_id) DO UPDATE SET office_ips = EXCLUDED.office_ips, updated_by = EXCLUDED.updated_by, updated_at = now()`, [tenantId, value, myName]);
+          officeIpCache.delete(String(tenantId));
+          await addLog({ action: 'hr_office_ips_saved', count: value.length, ...actor });
+          return sendJson(res, 200, { officeIps: value, myIp: ip });
+        }
+      }
+      // 처리 기다리는 건수(인사 담당)
+      if (req.method === 'GET' && pathname === '/api/hr/pending-count') {
+        if (!canManage) return sendJson(res, 200, { expenses: 0, leaves: 0 });
+        const r = await pgPool.query(
+          `SELECT (SELECT count(*)::int FROM expense_requests WHERE tenant_id = $1 AND status = 'requested') AS expenses,
+                  (SELECT count(*)::int FROM leave_requests WHERE tenant_id = $1 AND status = 'requested') AS leaves`, [tenantId]);
+        return sendJson(res, 200, r.rows[0]);
+      }
+      if (req.method === 'GET' && pathname === '/api/hr/history') {
+        if (!canManage) return deny();
+        const r = await pgPool.query(
+          `SELECT id, action, data, created_at AS "createdAt" FROM activity_logs WHERE tenant_id = $1 AND action = ANY($2::text[]) ORDER BY id DESC LIMIT 100`, [tenantId, HR_HISTORY_ACTIONS]);
+        return sendJson(res, 200, { items: r.rows.map(describeHrHistory) });
+      }
+
+      // ---- 지출요청 ----
+      const EXP_SELECT = `SELECT e.*, COALESCE((SELECT json_agg(json_build_object('id', a.id, 'name', a.name, 'size', a.size) ORDER BY a.created_at) FROM expense_attachments a WHERE a.request_id = e.id), '[]'::json) AS attachments FROM expense_requests e`;
+      const loadExpense = async id => {
+        if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+        const r = await pgPool.query(`${EXP_SELECT} WHERE e.id = $1 AND e.tenant_id = $2`, [id, tenantId]);
+        return r.rows[0] ? expenseFromRow(r.rows[0]) : null;
+      };
+      if (req.method === 'GET' && pathname === '/api/hr/expenses') {
+        const params = [tenantId];
+        let where = 'e.tenant_id = $1';
+        if (!canManage) { params.push(me); where += ` AND e.requested_by_key = $${params.length}`; }
+        const company = q.get('company');
+        if (EXPENSE_COMPANIES.includes(company)) { params.push(company); where += ` AND e.company = $${params.length}`; }
+        const r = await pgPool.query(`${EXP_SELECT} WHERE ${where} ORDER BY (e.status = 'requested') DESC, COALESCE(e.requested_on, e.created_at::date) DESC, e.created_at DESC LIMIT 3000`, params);
+        return sendJsonCompressed(req, res, 200, { items: r.rows.map(expenseFromRow), canManage, me });
+      }
+      if (req.method === 'POST' && pathname === '/api/hr/expenses') {
+        const body = await readJson(req);
+        const { value, error } = normalizeExpenseInput(body);
+        if (error) return sendJson(res, 400, { error });
+        const files = normalizeAttachments(body?.attachments);
+        if (files.error) return sendJson(res, 400, { error: files.error });
+        const client = await pgPool.connect();
+        let id;
+        try {
+          await client.query('BEGIN');
+          const ins = await client.query(
+            `INSERT INTO expense_requests (tenant_id, company, title, amount, due_on, payee, detail, requested_by_key, requested_by, requested_on)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date) RETURNING id`,
+            [tenantId, value.company, value.title, value.amount, value.dueOn, value.payee, value.detail, me, myName, hrKstDate()]);
+          id = ins.rows[0].id;
+          for (const f of files.value) {
+            await client.query('INSERT INTO expense_attachments (tenant_id, request_id, name, mime, size, data) VALUES ($1,$2,$3,$4,$5,$6)', [tenantId, id, f.name, f.mime, f.buffer.length, f.buffer]);
+          }
+          await client.query('COMMIT');
+        } catch (err) { await client.query('ROLLBACK').catch(() => {}); throw err; } finally { client.release(); }
+        await addLog({ action: 'expense_created', requestId: String(id), title: value.title, company: value.company, amount: value.amount, ...actor });
+        return sendJson(res, 201, { item: await loadExpense(String(id)) });
+      }
+      const attMatch = pathname.match(/^\/api\/hr\/expenses\/([0-9a-f-]{36})\/attachments\/([0-9a-f-]{36})$/i);
+      if (req.method === 'GET' && attMatch) {
+        const ex = await loadExpense(attMatch[1]);
+        if (!ex || (!canManage && ex.requestedByKey !== me)) return sendJson(res, 404, { error: '파일을 찾을 수 없어요.' });
+        const a = await pgPool.query('SELECT name, mime, data FROM expense_attachments WHERE id = $1 AND request_id = $2 AND tenant_id = $3', [attMatch[2], attMatch[1], tenantId]);
+        if (!a.rows[0]) return sendJson(res, 404, { error: '파일을 찾을 수 없어요.' });
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="file"; filename*=UTF-8''${encodeURIComponent(a.rows[0].name)}` });
+        res.end(a.rows[0].data);
+        return true;
+      }
+      const expMatch = pathname.match(/^\/api\/hr\/expenses\/([0-9a-f-]{36})$/i);
+      if (expMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+        const ex = await loadExpense(expMatch[1]);
+        if (!ex) return sendJson(res, 404, { error: '지출요청을 찾을 수 없어요.' });
+        if (req.method === 'DELETE') {
+          if (!canManage && !(ex.requestedByKey === me && ex.status === 'requested')) return sendJson(res, 403, { error: '처리 전인 내 요청만 지울 수 있어요.' });
+          await pgPool.query('DELETE FROM expense_requests WHERE id = $1 AND tenant_id = $2', [ex.id, tenantId]);
+          await addLog({ action: 'expense_deleted', requestId: ex.id, title: ex.title, ...actor });
+          return sendJson(res, 200, { ok: true });
+        }
+        if (!canManage) return deny();
+        const body = await readJson(req);
+        const action = body?.action;
+        const reason = String(body?.reason || '').trim().slice(0, 1000);
+        const memo = String(body?.memo || '').trim().slice(0, 1000);
+        if (action === 'done') {
+          await pgPool.query(`UPDATE expense_requests SET status='done', handler_memo=$3, reject_reason=NULL, handled_by=$4, handled_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$2`, [ex.id, tenantId, memo || null, myName]);
+          await addLog({ action: 'expense_done', requestId: ex.id, title: ex.title, memo, ...actor });
+        } else if (action === 'rejected') {
+          if (!reason) return sendJson(res, 400, { error: '반려 사유를 적어 주세요.' });
+          await pgPool.query(`UPDATE expense_requests SET status='rejected', reject_reason=$3, handled_by=$4, handled_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$2`, [ex.id, tenantId, reason, myName]);
+          await addLog({ action: 'expense_rejected', requestId: ex.id, title: ex.title, reason, ...actor });
+        } else if (action === 'reopen') {
+          await pgPool.query(`UPDATE expense_requests SET status='requested', handled_by=NULL, handled_at=NULL, updated_at=now() WHERE id=$1 AND tenant_id=$2`, [ex.id, tenantId]);
+        } else return sendJson(res, 400, { error: '알 수 없는 처리예요.' });
+        return sendJson(res, 200, { item: await loadExpense(ex.id) });
+      }
+
+      // ---- 연차 ----
+      if (req.method === 'GET' && pathname === '/api/hr/leaves') {
+        const params = [tenantId];
+        let where = 'tenant_id = $1';
+        if (!canManage) { params.push(me); where += ` AND user_key = $${params.length}`; }
+        const r = await pgPool.query(`SELECT * FROM leave_requests WHERE ${where} ORDER BY (status = 'requested') DESC, start_on DESC, created_at DESC LIMIT 3000`, params);
+        const items = r.rows.map(leaveFromRow);
+        const year = /^\d{4}$/.test(q.get('year') || '') ? q.get('year') : hrKstDate().slice(0, 4);
+        return sendJsonCompressed(req, res, 200, { items, totals: leaveTotals(items, year), year, canManage, me });
+      }
+      if (req.method === 'POST' && pathname === '/api/hr/leaves') {
+        const { value, error } = normalizeLeaveInput(await readJson(req));
+        if (error) return sendJson(res, 400, { error });
+        const r = await pgPool.query(
+          `INSERT INTO leave_requests (tenant_id, user_key, user_name, kind, start_on, end_on, days, reason) VALUES ($1,$2,$3,$4,$5::date,$6::date,$7,$8) RETURNING *`,
+          [tenantId, me, myName, value.kind, value.startOn, value.endOn, value.days, value.reason]);
+        await addLog({ action: 'leave_created', requestId: String(r.rows[0].id), userName: myName, kind: value.kind, startOn: value.startOn, endOn: value.endOn, days: value.days, ...actor });
+        return sendJson(res, 201, { item: leaveFromRow(r.rows[0]) });
+      }
+      const leaveMatch = pathname.match(/^\/api\/hr\/leaves\/([0-9a-f-]{36})$/i);
+      if (leaveMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+        const cur = await pgPool.query('SELECT * FROM leave_requests WHERE id = $1 AND tenant_id = $2', [leaveMatch[1], tenantId]);
+        if (!cur.rows[0]) return sendJson(res, 404, { error: '연차 요청을 찾을 수 없어요.' });
+        const lv = leaveFromRow(cur.rows[0]);
+        if (req.method === 'DELETE') {
+          if (!canManage && !(lv.userKey === me && lv.status === 'requested')) return sendJson(res, 403, { error: '승인 전인 내 요청만 지울 수 있어요.' });
+          await pgPool.query('DELETE FROM leave_requests WHERE id = $1 AND tenant_id = $2', [lv.id, tenantId]);
+          await addLog({ action: 'leave_deleted', requestId: lv.id, userName: lv.userName, ...actor });
+          return sendJson(res, 200, { ok: true });
+        }
+        if (!canManage) return deny();
+        const body = await readJson(req);
+        const reason = String(body?.reason || '').trim().slice(0, 1000);
+        if (body?.action === 'approved') {
+          await pgPool.query(`UPDATE leave_requests SET status='approved', reject_reason=NULL, handled_by=$3, handled_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$2`, [lv.id, tenantId, myName]);
+          await addLog({ action: 'leave_approved', requestId: lv.id, userName: lv.userName, startOn: lv.startOn, days: lv.days, ...actor });
+        } else if (body?.action === 'rejected') {
+          if (!reason) return sendJson(res, 400, { error: '반려 사유를 적어 주세요.' });
+          await pgPool.query(`UPDATE leave_requests SET status='rejected', reject_reason=$3, handled_by=$4, handled_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$2`, [lv.id, tenantId, reason, myName]);
+          await addLog({ action: 'leave_rejected', requestId: lv.id, userName: lv.userName, reason, ...actor });
+        } else if (body?.action === 'reopen') {
+          await pgPool.query(`UPDATE leave_requests SET status='requested', handled_by=NULL, handled_at=NULL, updated_at=now() WHERE id=$1 AND tenant_id=$2`, [lv.id, tenantId]);
+        } else return sendJson(res, 400, { error: '알 수 없는 처리예요.' });
+        const after = await pgPool.query('SELECT * FROM leave_requests WHERE id = $1', [lv.id]);
+        return sendJson(res, 200, { item: leaveFromRow(after.rows[0]) });
+      }
+      return sendJson(res, 404, { error: '없는 주소예요.' });
+    }
+
     if (pathname === '/api/settlement' || pathname.startsWith('/api/settlement/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;

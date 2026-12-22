@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import { normalizeExpenseInput, normalizeLeaveInput, weekdaysBetween, normalizeOfficeIps, ipInOffice, attendanceStatus, canManageHr, isCompanyStaff, leaveTotals, normalizeAttachments, plainIp } from '../../lib/hr.mjs';
+import { canManageHr as canManageHrClient } from '../utils/staffAccess';
+
+describe('지출요청 입력', () => {
+  it('회사·제목·금액', () => {
+    expect(normalizeExpenseInput({ company: 'howtom', title: ' 도메인 연장 ', amount: '330,000원', dueOn: '2026-12-31' })).toMatchObject({ value: { company: 'howtom', title: '도메인 연장', amount: 330000, dueOn: '2026-12-31' } });
+    expect(normalizeExpenseInput({ company: 'x', title: 'a' })).toHaveProperty('error');
+    expect(normalizeExpenseInput({ company: 'etc', title: '' })).toHaveProperty('error');
+    expect(normalizeExpenseInput({ company: 'etc', title: 'a', amount: '삼만' })).toHaveProperty('error');
+  });
+  it('첨부 크기', () => {
+    expect(normalizeAttachments([{ name: 'a.pdf', data: Buffer.from('hello').toString('base64') }]).value?.[0]).toMatchObject({ name: 'a.pdf' });
+    expect(normalizeAttachments(new Array(6).fill({ name: 'a', data: 'aGk=' }))).toHaveProperty('error');
+  });
+});
+
+describe('연차', () => {
+  it('주말 빼고 세기', () => {
+    expect(weekdaysBetween('2026-12-21', '2026-12-27')).toBe(5);
+    expect(normalizeLeaveInput({ kind: 'full', startOn: '2026-12-24', endOn: '2026-12-28' }).value?.days).toBe(3);
+    expect(normalizeLeaveInput({ kind: 'am', startOn: '2026-12-24', endOn: '2026-12-30' }).value).toMatchObject({ days: 0.5, endOn: '2026-12-24' });
+    expect(normalizeLeaveInput({ kind: 'full', startOn: '2026-12-26', endOn: '2026-12-27' })).toHaveProperty('error');
+    expect(normalizeLeaveInput({ kind: 'full', startOn: '2026-12-28', endOn: '2026-12-24' })).toHaveProperty('error');
+  });
+  it('올해 승인된 일수', () => {
+    const t = leaveTotals([
+      { userKey: 'a', userName: '가', status: 'approved', startOn: '2026-03-02', days: 1 },
+      { userKey: 'a', userName: '가', status: 'approved', startOn: '2026-05-02', days: 0.5 },
+      { userKey: 'a', userName: '가', status: 'rejected', startOn: '2026-05-03', days: 1 },
+      { userKey: 'b', userName: '나', status: 'approved', startOn: '2025-12-30', days: 1 },
+    ] as never, '2026');
+    expect(t).toEqual([{ userKey: 'a', userName: '가', days: 1.5, count: 2 }]);
+  });
+});
+
+describe('사무실 IP', () => {
+  it('입력 확인', () => {
+    expect(normalizeOfficeIps('211.234.56.78\n10.0.0.0/24, ::ffff:1.2.3.4')).toEqual({ value: ['211.234.56.78', '10.0.0.0/24', '1.2.3.4'] });
+    expect(normalizeOfficeIps(['300.1.1.1'])).toHaveProperty('error');
+    expect(normalizeOfficeIps(['1.2.3.4/4'])).toHaveProperty('error');
+  });
+  it('맞추기', () => {
+    expect(ipInOffice('211.234.56.78', ['211.234.56.78'])).toBe(true);
+    expect(ipInOffice('::ffff:211.234.56.78', ['211.234.56.78'])).toBe(true);
+    expect(ipInOffice('10.0.0.77', ['10.0.0.0/24'])).toBe(true);
+    expect(ipInOffice('10.0.1.77', ['10.0.0.0/24'])).toBe(false);
+    expect(ipInOffice('1.1.1.1', [])).toBe(false);
+    expect(plainIp('::FFFF:1.2.3.4')).toBe('1.2.3.4');
+  });
+});
+
+describe('출퇴근 상태', () => {
+  it('오늘·지난 날', () => {
+    expect(attendanceStatus({ workDate: '2026-12-22', checkInAt: 'x', checkOutAt: null }, '2026-12-22')).toBe('in');
+    expect(attendanceStatus({ workDate: '2026-12-21', checkInAt: 'x', checkOutAt: null }, '2026-12-22')).toBe('no_out');
+    expect(attendanceStatus({ workDate: '2026-12-21', checkInAt: 'x', checkOutAt: 'y' }, '2026-12-22')).toBe('done');
+    expect(attendanceStatus({ workDate: '2026-12-21', checkInAt: null, checkOutAt: null }, '2026-12-22')).toBe('outside');
+  });
+});
+
+describe('권한', () => {
+  const hp = (u: { isOwner?: boolean; permissionKeys?: string[] }, k: string) => Boolean(u.isOwner || u.permissionKeys?.includes(k));
+  const staff = { isAdvertiserAccount: false, advertiserIds: null, permissionKeys: ['admin.system.manage'] };
+  it('인사 담당만 처리', () => {
+    expect(canManageHr({ isOwner: true }, hp)).toBe(true);
+    expect(canManageHr(staff, hp)).toBe(false);
+    expect(canManageHr({ ...staff, permissionKeys: ['hr.manage'] }, hp)).toBe(true);
+    expect(canManageHr({ ...staff, advertiserIds: ['a'], permissionKeys: ['hr.manage'] }, hp)).toBe(false);
+    expect(canManageHrClient({ ...staff, permissionKeys: ['hr.manage'] })).toBe(true);
+    expect(canManageHrClient(staff)).toBe(false);
+  });
+  it('회사 직원만 올리기·출퇴근', () => {
+    expect(isCompanyStaff(staff)).toBe(true);
+    expect(isCompanyStaff({ isAdvertiserAccount: true, advertiserIds: ['a'] })).toBe(false);
+    expect(isCompanyStaff({ isAdvertiserAccount: false, advertiserIds: ['a'] })).toBe(false);
+  });
+});

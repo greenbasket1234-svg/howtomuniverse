@@ -11,6 +11,8 @@ import { activeUniverseGroup, isUniverseItemActive, type UniverseMenuGroup } fro
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { PaidPlanModal } from '../features/paidPlan/PaidPlanNotice';
 import { MediaLogo } from '../components/MediaLogo';
+import { hrApi } from '../control/hrApi';
+import { isFullScopeStaff } from '../utils/staffAccess';
 
 const SIDEBAR_COLLAPSED_KEY = 'howtom-universe-v09-sidebar-collapsed';
 const OPEN_GROUPS_KEY = 'howtom-universe-v09-open-groups';
@@ -142,6 +144,11 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }) {
           <Link to="/settings/control/account" className="sidebar-footer-menu-item" onClick={() => setMenuOpen(false)}>
             <KakaoSymbol size={15} /> 카카오 로그인 연결
           </Link>
+          {user && !user.isAdvertiserAccount && (user.isOwner || isFullScopeStaff(user)) && (
+            <button type="button" className="sidebar-footer-menu-item" onClick={() => { void hrApi.checkOut().catch(() => undefined).finally(logout); }}>
+              <LogOut size={15} /> 퇴근하고 나가기
+            </button>
+          )}
           <button type="button" className="sidebar-footer-menu-item danger" onClick={logout}>
             <LogOut size={15} /> 로그아웃
           </button>

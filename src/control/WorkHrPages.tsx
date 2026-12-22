@@ -1,0 +1,284 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { Check, Download, LogOut, Paperclip, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { PageHeader } from '../components/PageHeader';
+import { ModalPortal } from '../components/ModalPortal';
+import { useAuth } from '../context/AuthContext';
+import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
+import {
+  ATTENDANCE_STATUS_LABEL, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, fileToAttachment, hrApi, kstTime, kstToday,
+  minutesText, notifyHrChanged, wonText, workedMin,
+  type Attendance, type AttendanceStatus, type Expense, type ExpenseCompany, type ExpenseInput, type HrHistory, type HrMe, type Leave, type LeaveInput,
+} from './hrApi';
+
+const errorText = (e: unknown, f: string) => (e instanceof Error && e.message ? e.message : f);
+const STATUS_TONE = { requested: 'warning', done: 'success', approved: 'success', rejected: 'danger' } as const;
+const ATT_TONE: Record<AttendanceStatus, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = { in: 'info', done: 'success', no_out: 'warning', outside: 'neutral', out_only: 'warning' };
+
+// ---------------- 지출요청 ----------------
+const emptyExpense = (company: ExpenseCompany): ExpenseInput => ({ company, title: '', amount: '', dueOn: '', payee: '', detail: '', attachments: [] });
+
+/** 업무 > 지출요청: 직원이 올리고 인사 담당이 완료·반려 */
+export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
+  const [items, setItems] = useState<Expense[] | null>(null);
+  const [canManage, setCanManage] = useState(false);
+  const [me, setMe] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [form, setForm] = useState<ExpenseInput | null>(null);
+  const [status, setStatus] = useState<'' | 'requested' | 'done' | 'rejected'>('');
+  const load = useCallback(async () => {
+    try { const r = await hrApi.expenses(company); setItems(r.items); setCanManage(r.canManage); setMe(r.me); }
+    catch (e) { setError(errorText(e, '불러오지 못했어요.')); }
+  }, [company]);
+  useEffect(() => { void load(); }, [load]);
+  const shown = useMemo(() => (items ?? []).filter(x => !status || x.status === status), [items, status]);
+  const act = async (fn: () => Promise<unknown>, message: string) => {
+    setError(''); setNotice('');
+    try { await fn(); setNotice(message); notifyHrChanged(); await load(); } catch (e) { setError(errorText(e, '처리하지 못했어요.')); }
+  };
+  const reject = (x: Expense) => {
+    const reason = window.prompt(`"${x.title}" 반려 사유를 적어 주세요.`);
+    if (reason && reason.trim()) void act(() => hrApi.handleExpense(x.id, 'rejected', { reason: reason.trim() }), '반려했어요.');
+  };
+  const done = (x: Expense) => {
+    const memo = window.prompt(`"${x.title}"을(를) 완료로 할게요. 남길 말이 있으면 적어 주세요(없으면 비워 두세요).`, '');
+    if (memo !== null) void act(() => hrApi.handleExpense(x.id, 'done', { memo }), '완료로 했어요.');
+  };
+  return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
+    <PageHeader title="지출요청" description={canManage ? '직원이 올린 지출요청을 완료하거나 반려해요. 처리를 기다리는 요청이 위에 와요.' : '회사 돈이 나가야 할 일을 올리면 인사 담당이 완료하거나 반려해요. 내가 올린 요청만 보여요.'}/>
+    {error && <div className="ctrl-form-error">{error}</div>}
+    {notice && <div className="ctrl-notice">{notice}</div>}
+    <div className="ad-ledger-filters">
+      <button type="button" className="btn primary" onClick={() => setForm(emptyExpense(company || 'howtom'))}><Plus size={15}/> 지출요청 올리기</button>
+      <select value={status} onChange={e => setStatus(e.target.value as typeof status)} aria-label="상태"><option value="">모든 상태</option>{Object.entries(EXPENSE_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+    </div>
+    {items === null ? <ControlEmpty>불러오는 중...</ControlEmpty> : !shown.length ? <ControlEmpty>지출요청이 없어요.</ControlEmpty> :
+      <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide ad-ledger-table">
+        <thead><tr><th>상태</th><th>회사</th><th>내용</th><th>금액</th><th>지급일</th><th>받는 곳</th><th>올린 사람</th><th>처리</th><th/></tr></thead>
+        <tbody>{shown.map(x => <tr key={x.id}>
+          <td><ControlStatus tone={STATUS_TONE[x.status]}>{EXPENSE_STATUS_LABEL[x.status]}</ControlStatus></td>
+          <td>{EXPENSE_COMPANY_LABEL[x.company]}</td>
+          <td><b>{x.title}</b>{x.detail && <span className="ctrl-cell-sub hr-pre">{x.detail}</span>}
+            {x.attachments.map(a => <button key={a.id} type="button" className="hr-file" onClick={() => void hrApi.download(`/hr/expenses/${x.id}/attachments/${a.id}`, a.name).catch(e => setError(errorText(e, '내려받지 못했어요.')))}><Paperclip size={12}/> {a.name}</button>)}</td>
+          <td>{wonText(x.amount)}</td><td>{x.dueOn}</td><td className="hr-pre">{x.payee}</td>
+          <td>{x.requestedBy}<span className="ctrl-cell-sub">{x.requestedOn}</span></td>
+          <td>{x.status === 'rejected' ? <span className="ctrl-cell-sub">반려: {x.rejectReason}</span> : x.status === 'done' ? <span className="ctrl-cell-sub">{x.handledBy}{x.handlerMemo ? ` · ${x.handlerMemo}` : ''}</span> : ''}</td>
+          <td><div className="ctrl-row-actions">
+            {canManage && x.status === 'requested' && <><button type="button" className="btn primary mini" onClick={() => done(x)}><Check size={13}/> 완료</button><button type="button" className="btn secondary mini" onClick={() => reject(x)}><X size={13}/> 반려</button></>}
+            {canManage && x.status !== 'requested' && <button type="button" className="icon-btn" title="다시 요청됨으로" aria-label="다시 요청됨으로" onClick={() => void act(() => hrApi.handleExpense(x.id, 'reopen'), '다시 요청됨으로 돌렸어요.')}><RotateCcw size={14}/></button>}
+            {(canManage || (x.requestedByKey === me && x.status === 'requested')) && <button type="button" className="icon-btn danger" title="지우기" aria-label="지우기" onClick={() => { if (window.confirm(`"${x.title}" 요청을 지울까요?`)) void act(() => hrApi.deleteExpense(x.id), '지웠어요.'); }}><Trash2 size={14}/></button>}
+          </div></td>
+        </tr>)}</tbody></table></div>}
+    {form && <ExpenseModal initial={form} onClose={() => setForm(null)} onSaved={async () => { setForm(null); setNotice('지출요청을 올렸어요.'); notifyHrChanged(); await load(); }}/>}
+  </div>;
+}
+
+function ExpenseModal({ initial, onClose, onSaved }: { initial: ExpenseInput; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [v, setV] = useState(initial);
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const submit = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (files.length > 5) { setError('첨부는 5개까지예요.'); return; }
+    if (files.some(f => f.size > 5 * 1024 * 1024)) { setError('파일 하나는 5MB까지예요.'); return; }
+    if (files.reduce((t, f) => t + f.size, 0) > 10 * 1024 * 1024) { setError('첨부는 모두 합쳐 10MB까지예요.'); return; }
+    setBusy(true); setError('');
+    try { await hrApi.createExpense({ ...v, attachments: await Promise.all(files.map(fileToAttachment)) }); await onSaved(); }
+    catch (e) { setError(errorText(e, '올리지 못했어요.')); setBusy(false); }
+  };
+  return <ModalPortal onClose={onClose} wide><form className="ad-ledger-modal" onSubmit={submit} data-no-action-modal>
+    <div className="modal-head"><div><h3>지출요청 올리기</h3><p>인사 담당이 확인하고 완료하거나 반려해요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
+    {error && <div className="ctrl-form-error">{error}</div>}
+    <div className="ctrl-form-grid">
+      <label>회사<select value={v.company} onChange={e => setV({ ...v, company: e.target.value as ExpenseCompany })}>{Object.entries(EXPENSE_COMPANY_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+      <label>금액(원)<input value={v.amount} inputMode="numeric" onChange={e => setV({ ...v, amount: e.target.value })} placeholder="예: 330,000"/></label>
+      <label className="ad-ledger-wide">무엇에 쓰나요<input value={v.title} onChange={e => setV({ ...v, title: e.target.value })} placeholder="예: 도메인 연장비용 입금 요청" required/></label>
+      <label>지급일<input type="date" value={v.dueOn} onChange={e => setV({ ...v, dueOn: e.target.value })}/></label>
+      <label>받는 곳(은행·계좌·예금주)<input value={v.payee} onChange={e => setV({ ...v, payee: e.target.value })}/></label>
+      <label className="ad-ledger-wide">자세한 내용<textarea rows={4} value={v.detail} onChange={e => setV({ ...v, detail: e.target.value })}/></label>
+      <label className="ad-ledger-wide">첨부(견적서·청구서 등, 5개·10MB까지)<input type="file" multiple onChange={e => setFiles([...(e.target.files || [])])}/></label>
+    </div>
+    <div className="modal-actions"><button type="button" className="btn secondary" onClick={onClose} disabled={busy}>닫기</button><button type="submit" className="btn primary" disabled={busy}>{busy ? '올리는 중…' : '올리기'}</button></div>
+  </form></ModalPortal>;
+}
+
+// ---------------- 근태관리: 출퇴근 ----------------
+function monthRange(month: string) {
+  const [y, m] = month.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, '0')}` };
+}
+
+/** 오늘 내 출퇴근과 퇴근 버튼 */
+export function MyAttendanceCard({ me, onChanged }: { me: HrMe; onChanged: () => Promise<void> }) {
+  const { logout } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const t = me.today;
+  const checkOut = async (leave: boolean) => {
+    setBusy(true); setError('');
+    try { await hrApi.checkOut(); if (leave) { logout(); return; } await onChanged(); }
+    catch (e) { setError(errorText(e, '퇴근을 남기지 못했어요.')); }
+    finally { setBusy(false); }
+  };
+  return <ControlPanel title={`오늘 내 근태 · ${me.name}`} description={!me.officeConfigured ? '사무실 IP가 아직 등록되지 않아 출근이 남지 않아요. 인사 담당이 근태관리 > 사무실 IP에서 등록해 주세요.' : me.inOffice ? '지금 사무실에서 접속 중이에요.' : `지금 사무실 밖에서 접속 중이에요(IP ${me.myIp}). 사무실 밖 접속은 출근으로 치지 않아요.`}
+    actions={<><button type="button" className="btn secondary" disabled={busy} onClick={() => void checkOut(false)}>퇴근 기록</button><button type="button" className="btn primary" disabled={busy} onClick={() => void checkOut(true)}><LogOut size={15}/> 퇴근하고 나가기</button></>}>
+    {error && <div className="ctrl-form-error">{error}</div>}
+    <div className="settle-kpis">
+      <div><span>출근</span><b>{t?.checkInAt ? kstTime(t.checkInAt) : '-'}</b></div>
+      <div><span>퇴근</span><b>{t?.checkOutAt ? kstTime(t.checkOutAt) : '-'}</b></div>
+      <div><span>처음 접속</span><b>{t?.firstSeenAt ? kstTime(t.firstSeenAt) : '-'}</b></div>
+      <div><span>상태</span><b>{t ? ATTENDANCE_STATUS_LABEL[t.status] : '-'}</b></div>
+    </div>
+  </ControlPanel>;
+}
+
+/** 업무 > 근태관리 > 출퇴근 */
+export function AttendancePage() {
+  const [me, setMe] = useState<HrMe | null>(null);
+  const [month, setMonth] = useState(kstToday().slice(0, 7));
+  const [items, setItems] = useState<Attendance[] | null>(null);
+  const [person, setPerson] = useState('');
+  const [error, setError] = useState('');
+  const loadMe = useCallback(async () => { try { setMe(await hrApi.me()); } catch (e) { setError(errorText(e, '불러오지 못했어요.')); } }, []);
+  const load = useCallback(async () => {
+    const { from, to } = monthRange(month);
+    try { setItems((await hrApi.attendance(from, to)).items); } catch (e) { setError(errorText(e, '불러오지 못했어요.')); }
+  }, [month]);
+  useEffect(() => { void loadMe(); }, [loadMe]);
+  useEffect(() => { void load(); }, [load]);
+  const people = useMemo(() => [...new Map((items ?? []).map(a => [a.userKey, a.userName])).entries()], [items]);
+  const shown = (items ?? []).filter(a => !person || a.userKey === person);
+  const { from, to } = monthRange(month);
+  return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
+    <PageHeader title="출퇴근" description="사무실 IP에서 그날 처음 유니버스를 쓴 시각이 출근, 퇴근 버튼을 누른 시각이 퇴근이에요. 퇴근 버튼을 안 누른 날은 '퇴근 미기록'과 마지막으로 쓴 시각을 보여줘요. 기록은 고칠 수 없어요."/>
+    {error && <div className="ctrl-form-error">{error}</div>}
+    {me && <MyAttendanceCard me={me} onChanged={async () => { await loadMe(); await load(); }}/>}
+    <ControlPanel title={me?.canManage ? '직원 출퇴근' : '내 출퇴근'} actions={<>
+      <input type="month" value={month} onChange={e => setMonth(e.target.value)} aria-label="달" className="hr-month"/>
+      {me?.canManage && <select value={person} onChange={e => setPerson(e.target.value)} aria-label="사람"><option value="">모든 사람</option>{people.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>}
+      {me?.canManage && <button type="button" className="btn secondary" onClick={() => void hrApi.download(`/hr/attendance/export?from=${from}&to=${to}`, `출퇴근_${month}.xlsx`).catch(e => setError(errorText(e, '내려받지 못했어요.')))}><Download size={15}/> 엑셀</button>}
+    </>}>
+      {items === null ? <ControlEmpty>불러오는 중...</ControlEmpty> : !shown.length ? <ControlEmpty>이 달 기록이 없어요.</ControlEmpty> :
+        <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide ad-ledger-table">
+          <thead><tr><th>날짜</th><th>이름</th><th>상태</th><th>출근</th><th>퇴근</th><th>근무</th><th>처음 접속</th><th>마지막 사용</th></tr></thead>
+          <tbody>{shown.map(a => <tr key={`${a.userKey}-${a.workDate}`}>
+            <td>{a.workDate}</td><td>{a.userName}</td>
+            <td><ControlStatus tone={ATT_TONE[a.status]}>{ATTENDANCE_STATUS_LABEL[a.status]}</ControlStatus></td>
+            <td>{kstTime(a.checkInAt)}<span className="ctrl-cell-sub">{a.checkInIp}</span></td>
+            <td>{kstTime(a.checkOutAt)}<span className="ctrl-cell-sub">{a.checkOutIp}</span></td>
+            <td>{minutesText(workedMin(a))}</td>
+            <td>{kstTime(a.firstSeenAt)}<span className="ctrl-cell-sub">{a.firstSeenIp}</span></td>
+            <td>{kstTime(a.lastSeenAt)}<span className="ctrl-cell-sub">{a.lastSeenIp}</span></td>
+          </tr>)}</tbody></table></div>}
+    </ControlPanel>
+  </div>;
+}
+
+// ---------------- 근태관리: 연차 ----------------
+export function LeavePage() {
+  const [data, setData] = useState<Awaited<ReturnType<typeof hrApi.leaves>> | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [form, setForm] = useState<LeaveInput>({ kind: 'full', startOn: kstToday(), endOn: kstToday(), reason: '' });
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => { try { setData(await hrApi.leaves()); } catch (e) { setError(errorText(e, '불러오지 못했어요.')); } }, []);
+  useEffect(() => { void load(); }, [load]);
+  const act = async (fn: () => Promise<unknown>, message: string) => {
+    setError(''); setNotice('');
+    try { await fn(); setNotice(message); notifyHrChanged(); await load(); } catch (e) { setError(errorText(e, '처리하지 못했어요.')); }
+  };
+  const submit = async (ev: FormEvent) => {
+    ev.preventDefault(); setBusy(true);
+    await act(() => hrApi.createLeave(form), '연차를 요청했어요.');
+    setForm(f => ({ ...f, reason: '' })); setBusy(false);
+  };
+  const reject = (l: Leave) => {
+    const reason = window.prompt(`${l.userName} ${l.startOn} 연차 반려 사유를 적어 주세요.`);
+    if (reason && reason.trim()) void act(() => hrApi.handleLeave(l.id, 'rejected', reason.trim()), '반려했어요.');
+  };
+  return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
+    <PageHeader title="연차" description={data?.canManage ? '직원 연차 요청을 승인하거나 반려해요. 올해 승인된 연차가 사람마다 쌓여 보여요.' : '연차를 요청하면 인사 담당이 승인하거나 반려해요. 내 요청만 보여요.'}/>
+    {error && <div className="ctrl-form-error">{error}</div>}
+    {notice && <div className="ctrl-notice">{notice}</div>}
+    <ControlPanel title="연차 요청하기">
+      <form className="settle-manual hr-leave-form" onSubmit={submit}>
+        <label>종류<select value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value as LeaveInput['kind'] })}>{Object.entries(LEAVE_KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <label>{form.kind === 'full' ? '시작일' : '날짜'}<input type="date" value={form.startOn} onChange={e => setForm({ ...form, startOn: e.target.value, endOn: form.endOn < e.target.value ? e.target.value : form.endOn })} required/></label>
+        {form.kind === 'full' && <label>끝나는 날<input type="date" value={form.endOn} min={form.startOn} onChange={e => setForm({ ...form, endOn: e.target.value })}/></label>}
+        <label className="hr-wide">사유<input value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} placeholder="예: 개인 사정"/></label>
+        <button type="submit" className="btn primary" disabled={busy}><Plus size={14}/> 요청</button>
+      </form>
+      <p className="ctrl-muted">연차는 주말을 빼고 셉니다(공휴일은 빼지 않아요). 반차는 0.5일이에요.</p>
+    </ControlPanel>
+    {data?.canManage && data.totals.length > 0 && <ControlPanel title={`${data.year}년 승인된 연차`}>
+      <div className="ctrl-chip-row">{data.totals.map(t => <span key={t.userKey || t.userName} className="ctrl-chip">{t.userName} {t.days}일</span>)}</div>
+    </ControlPanel>}
+    <ControlPanel title={data?.canManage ? '연차 요청' : '내 연차 요청'}>
+      {!data ? <ControlEmpty>불러오는 중...</ControlEmpty> : !data.items.length ? <ControlEmpty>연차 요청이 없어요.</ControlEmpty> :
+        <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide ad-ledger-table">
+          <thead><tr><th>상태</th><th>이름</th><th>종류</th><th>날짜</th><th>일수</th><th>사유</th><th>처리</th><th/></tr></thead>
+          <tbody>{data.items.map(l => <tr key={l.id}>
+            <td><ControlStatus tone={STATUS_TONE[l.status]}>{LEAVE_STATUS_LABEL[l.status]}</ControlStatus></td>
+            <td>{l.userName}</td><td>{LEAVE_KIND_LABEL[l.kind]}</td>
+            <td>{l.startOn}{l.endOn !== l.startOn ? ` ~ ${l.endOn}` : ''}</td><td>{l.days}일</td><td>{l.reason}</td>
+            <td>{l.status === 'rejected' ? <span className="ctrl-cell-sub">반려: {l.rejectReason}</span> : l.handledBy ? <span className="ctrl-cell-sub">{l.handledBy}</span> : ''}</td>
+            <td><div className="ctrl-row-actions">
+              {data.canManage && l.status === 'requested' && <><button type="button" className="btn primary mini" onClick={() => void act(() => hrApi.handleLeave(l.id, 'approved'), '승인했어요.')}><Check size={13}/> 승인</button><button type="button" className="btn secondary mini" onClick={() => reject(l)}><X size={13}/> 반려</button></>}
+              {data.canManage && l.status !== 'requested' && <button type="button" className="icon-btn" title="다시 요청됨으로" aria-label="다시 요청됨으로" onClick={() => void act(() => hrApi.handleLeave(l.id, 'reopen'), '다시 요청됨으로 돌렸어요.')}><RotateCcw size={14}/></button>}
+              {(data.canManage || (l.userKey === data.me && l.status === 'requested')) && <button type="button" className="icon-btn danger" title="지우기" aria-label="지우기" onClick={() => { if (window.confirm('이 연차 요청을 지울까요?')) void act(() => hrApi.deleteLeave(l.id), '지웠어요.'); }}><Trash2 size={14}/></button>}
+            </div></td>
+          </tr>)}</tbody></table></div>}
+    </ControlPanel>
+  </div>;
+}
+
+// ---------------- 근태관리: 사무실 IP(인사 담당) ----------------
+export function HrSettingsPage() {
+  const [ips, setIps] = useState('');
+  const [myIp, setMyIp] = useState('');
+  const [history, setHistory] = useState<HrHistory[]>([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const load = useCallback(async () => {
+    try { const r = await hrApi.settings(); setIps(r.officeIps.join('\n')); setMyIp(r.myIp); setHistory((await hrApi.history()).items); }
+    catch (e) { setError(errorText(e, '불러오지 못했어요.')); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const save = async (list: string[]) => {
+    setError(''); setNotice('');
+    try { const r = await hrApi.saveSettings(list); setIps(r.officeIps.join('\n')); setNotice(`사무실 IP ${r.officeIps.length}개를 저장했어요. 지금부터 이 IP에서 처음 접속한 시각이 출근으로 남아요.`); setHistory((await hrApi.history()).items); }
+    catch (e) { setError(errorText(e, '저장하지 못했어요.')); }
+  };
+  const list = ips.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+  return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
+    <PageHeader title="사무실 IP" description="여기 적힌 IP에서 들어온 것만 출근으로 쳐요. 사무실에서 이 화면을 열고 '지금 IP 넣기'를 누르면 가장 쉬워요."/>
+    {error && <div className="ctrl-form-error">{error}</div>}
+    {notice && <div className="ctrl-notice">{notice}</div>}
+    <ControlPanel title="사무실 IP" description={`지금 이 컴퓨터의 IP: ${myIp || '알 수 없음'}. 한 줄에 하나씩 적어요. 1.2.3.0/24처럼 범위도 돼요.`}>
+      <textarea className="ad-ledger-paste" rows={4} value={ips} onChange={e => setIps(e.target.value)} placeholder="예: 211.234.56.78"/>
+      <div className="ctrl-action-line">
+        {myIp && !list.includes(myIp) && <button type="button" className="btn secondary" onClick={() => void save([...list, myIp])}>지금 IP 넣기</button>}
+        <button type="button" className="btn primary" onClick={() => void save(list)}>저장</button>
+      </div>
+    </ControlPanel>
+    <ControlPanel title="처리 기록" description="지출요청·연차 처리와 사무실 IP 저장 기록이에요.">
+      {!history.length ? <ControlEmpty>기록이 없어요.</ControlEmpty> : <div className="ctrl-timeline">{history.map(h => <div key={h.id}>
+        <time>{h.createdAt ? new Date(h.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}</time>
+        <div><b>{h.title}</b>{h.detail && <small>{h.detail}</small>}</div><span className="ctrl-muted">{h.actor}</span>
+      </div>)}</div>}
+    </ControlPanel>
+  </div>;
+}
+
+/** 인사 담당만 볼 화면의 문지기(서버도 같은 기준으로 막아요) */
+export function HrManagerGate({ children }: { children: ReactNode }) {
+  const [me, setMe] = useState<HrMe | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { hrApi.me().then(setMe).catch(e => setError(errorText(e, '불러오지 못했어요.'))); }, []);
+  if (error) return <div className="ctrl-page"><div className="ctrl-form-error">{error}</div></div>;
+  if (!me) return <div className="ctrl-page"><ControlEmpty>불러오는 중...</ControlEmpty></div>;
+  if (!me.canManage) return <div className="ctrl-page"><PageHeader title="사무실 IP" description=""/><ControlEmpty>'인사 담당' 역할이 있는 사람만 볼 수 있어요.</ControlEmpty></div>;
+  return <>{children}</>;
+}

@@ -22,6 +22,7 @@ export const FEATURE_CATALOG: FeaturePermission[] = [
   {featureKey:'advertisers.view',label:'광고주 열람',group:'광고주',actions:['view'],advertiserVisible:false},
   {featureKey:'advertisers.manage',label:'광고주 관리',group:'광고주',actions:['manage'],advertiserVisible:false},
   {featureKey:'settlement.manage',label:'정산 보기·관리(지급액·수수료율·영업수당)',group:'업무',actions:['view','manage'],advertiserVisible:false},
+  {featureKey:'hr.manage',label:'인사(지출요청 처리·연차 승인·출퇴근 기록·사무실 IP)',group:'업무',actions:['view','manage'],advertiserVisible:false},
   {featureKey:'settings.manage',label:'설정 관리',group:'설정',actions:['manage'],advertiserVisible:false},
   {featureKey:'admin.users.manage',label:'사용자 관리',group:'관리자',actions:['manage'],advertiserVisible:false},
   {featureKey:'admin.roles.manage',label:'권한 관리',group:'관리자',actions:['manage'],advertiserVisible:false},

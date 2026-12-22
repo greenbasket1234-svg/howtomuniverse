@@ -1399,3 +1399,83 @@ CREATE TABLE IF NOT EXISTS app_user_kakao_logins (
   UNIQUE (tenant_id, user_key),
   UNIQUE (tenant_id, kakao_user_id)
 );
+-- 12-22 업무 > 지출요청 · 근태관리(연차·출퇴근). 처리·승인은 '인사 담당'(hr.manage) 역할. lib/hr.mjs
+CREATE TABLE IF NOT EXISTS expense_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  company TEXT NOT NULL DEFAULT 'howtom',
+  title TEXT NOT NULL,
+  amount BIGINT,
+  due_on DATE,
+  payee TEXT,
+  detail TEXT,
+  status TEXT NOT NULL DEFAULT 'requested',
+  reject_reason TEXT,
+  requested_by_key TEXT,
+  requested_by TEXT,
+  requested_on DATE,
+  handled_by TEXT,
+  handled_at TIMESTAMPTZ,
+  handler_memo TEXT,
+  source TEXT NOT NULL DEFAULT 'manual',
+  source_post_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_expense_requests_tenant ON expense_requests (tenant_id, status, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_expense_requests_source ON expense_requests (tenant_id, source_post_id) WHERE source_post_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS expense_attachments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  request_id UUID NOT NULL REFERENCES expense_requests(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  mime TEXT,
+  size INT NOT NULL DEFAULT 0,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_expense_attachments_request ON expense_attachments (request_id);
+CREATE TABLE IF NOT EXISTS leave_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_key TEXT,
+  user_name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'full',
+  start_on DATE NOT NULL,
+  end_on DATE NOT NULL,
+  days NUMERIC(5,1) NOT NULL DEFAULT 1,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'requested',
+  reject_reason TEXT,
+  handled_by TEXT,
+  handled_at TIMESTAMPTZ,
+  source TEXT NOT NULL DEFAULT 'manual',
+  source_post_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_leave_requests_tenant ON leave_requests (tenant_id, status, start_on DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_leave_requests_source ON leave_requests (tenant_id, source_post_id) WHERE source_post_id IS NOT NULL;
+-- 출퇴근: 사람·날짜마다 한 줄. 출근은 사무실 IP에서 처음 쓴 시각, 퇴근은 퇴근 버튼. 한 번 적힌 출근·퇴근은 바꾸지 않습니다.
+CREATE TABLE IF NOT EXISTS attendance_days (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_key TEXT NOT NULL,
+  user_name TEXT NOT NULL,
+  work_date DATE NOT NULL,
+  first_seen_at TIMESTAMPTZ,
+  first_seen_ip TEXT,
+  check_in_at TIMESTAMPTZ,
+  check_in_ip TEXT,
+  check_out_at TIMESTAMPTZ,
+  check_out_ip TEXT,
+  last_seen_at TIMESTAMPTZ,
+  last_seen_ip TEXT,
+  PRIMARY KEY (tenant_id, user_key, work_date)
+);
+CREATE INDEX IF NOT EXISTS idx_attendance_days_date ON attendance_days (tenant_id, work_date DESC);
+CREATE TABLE IF NOT EXISTS hr_settings (
+  tenant_id UUID PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  office_ips TEXT[] NOT NULL DEFAULT '{}',
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

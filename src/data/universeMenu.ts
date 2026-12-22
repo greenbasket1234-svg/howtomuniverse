@@ -227,6 +227,17 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'work-requests-commission', label: '수수료지급', path: '/work/requests/commission' },
         { key: 'work-requests-funds', label: '광고비 입출금', path: '/work/requests/funds' },
       ] },
+      { key: 'expense-requests', label: '지출요청', path: '/work/expenses', icon: 'approval', tabs: [
+        { key: 'expense-requests', label: '전체', path: '/work/expenses' },
+        { key: 'expense-requests-howtom', label: '하우투엠', path: '/work/expenses/howtom' },
+        { key: 'expense-requests-greenbasket', label: '그린바스켓', path: '/work/expenses/greenbasket' },
+        { key: 'expense-requests-etc', label: '기타', path: '/work/expenses/etc' },
+      ] },
+      { key: 'attendance', label: '근태관리', path: '/work/attendance', icon: 'calendar', tabs: [
+        { key: 'attendance', label: '출퇴근', path: '/work/attendance' },
+        { key: 'attendance-leave', label: '연차', path: '/work/attendance/leave' },
+        { key: 'attendance-settings', label: '사무실 IP', path: '/work/attendance/settings' },
+      ] },
       { key: 'commission-settlement', label: '정산', path: '/work/settlement', icon: 'settlement', tabs: [
         { key: 'commission-settlement', label: '월 정산', path: '/work/settlement' },
         { key: 'settlement-rates', label: '수수료율', path: '/work/settlement/rates' },

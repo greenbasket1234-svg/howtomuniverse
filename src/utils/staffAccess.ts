@@ -16,3 +16,11 @@ export function canSeeSettlement(user: Pick<AuthUser, 'isAdvertiserAccount' | 'a
   if (user.isOwner) return true;
   return isFullScopeStaff(user) && Boolean(user.permissionKeys?.includes(SETTLEMENT_PERMISSION));
 }
+
+/** 업무 > 지출요청 처리·연차 승인·사무실 IP(서버 lib/hr.mjs의 HR_PERMISSION과 같음). 팀원 관리에서 '인사 담당' 역할로 줍니다. */
+export const HR_PERMISSION = 'hr.manage';
+export function canManageHr(user: Pick<AuthUser, 'isAdvertiserAccount' | 'advertiserIds' | 'isOwner' | 'permissionKeys'> | null | undefined): boolean {
+  if (!user || user.isAdvertiserAccount) return false;
+  if (user.isOwner) return true;
+  return isFullScopeStaff(user) && Boolean(user.permissionKeys?.includes(HR_PERMISSION));
+}
