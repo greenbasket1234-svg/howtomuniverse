@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeExpenseInput, normalizeLeaveInput, weekdaysBetween, normalizeOfficeIps, ipInOffice, attendanceStatus, canManageHr, isCompanyStaff, leaveTotals, normalizeAllotmentInput, normalizeAttachments, plainIp } from '../../lib/hr.mjs';
+import { normalizeExpenseInput, normalizeLeaveInput, weekdaysBetween, normalizeOfficeIps, ipInOffice, attendanceStatus, canManageHr, isCompanyStaff, leaveTotals, visibleLeaves, visibleHrLogs, normalizeAllotmentInput, normalizeAttachments, plainIp } from '../../lib/hr.mjs';
 import { canManageHr as canManageHrClient } from '../utils/staffAccess';
 
 describe('지출요청 입력', () => {
@@ -50,6 +50,23 @@ describe('연차', () => {
     expect(by.a).toMatchObject({ days: 1.5, pending: 2, allotted: 15, remaining: 13.5 });
     expect(by['name:옛사람']).toMatchObject({ days: 3, allotted: 2, remaining: -1 });
     expect(by.c).toMatchObject({ days: 0, allotted: null, remaining: null });
+  });
+  it('숨긴 퇴사자는 빼고, 같은 이름의 지금 팀원은 남겨요', () => {
+    const rows = [
+      { userKey: '', userName: '옛 사람', status: 'approved' }, { userKey: 'gone', userName: '나간이', status: 'approved' },
+      { userKey: '', userName: '가나', status: 'requested' }, { userKey: 'a', userName: '가나', status: 'approved' },
+    ] as never;
+    const people = [{ key: 'a', name: '가나' }];
+    const names = (keys: string[]) => visibleLeaves(rows, new Set(keys), people).map((l: { userName: string }) => l.userName);
+    expect(names([])).toHaveLength(4);
+    expect(names(['name:옛사람'])).toEqual(['나간이', '가나', '가나']);
+    expect(names(['gone', 'name:가나', 'a'])).toEqual(['옛 사람', '가나', '가나']);
+  });
+  it('다른 직원의 인사 기록은 인사 담당만 봐요', () => {
+    const logs = [{ action: 'leave_created', actorId: 'a' }, { action: 'leave_rejected', actorId: 'b' }, { action: 'login', actorId: 'b' }] as never;
+    expect(visibleHrLogs(logs, { canManage: true, userId: 'a' })).toHaveLength(3);
+    expect(visibleHrLogs(logs, { canManage: false, userId: 'a' }).map((l: { action: string }) => l.action)).toEqual(['leave_created', 'login']);
+    expect(visibleHrLogs(logs, { canManage: false, userId: undefined })).toHaveLength(1);
   });
   it('받은 연차 입력', () => {
     expect(normalizeAllotmentInput({ year: '2026', personKey: 'a', userName: '가나', days: '15.5' })).toEqual({ value: { year: 2026, personKey: 'a', userName: '가나', days: 15.5 } });

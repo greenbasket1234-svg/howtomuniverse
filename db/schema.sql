@@ -1491,6 +1491,20 @@ CREATE TABLE IF NOT EXISTS leave_allotments (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, year, person_key)
 );
+-- 연차 화면에서 숨긴 퇴사자. 연차 기록은 지우지 않아요. person_key는 leave_allotments와 같은 값.
+CREATE TABLE IF NOT EXISTS leave_hidden_people (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  person_key TEXT NOT NULL,
+  user_name TEXT NOT NULL,
+  hidden BOOLEAN NOT NULL DEFAULT true,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, person_key)
+);
+-- 2026-12-22 요청으로 퇴사자 한 명을 숨겨요. 화면에서 다시 보이게 하면 hidden=false로 남아 서버가 다시 켜져도 그대로예요.
+INSERT INTO leave_hidden_people (tenant_id, person_key, user_name, updated_by)
+  SELECT id, 'name:최시윤', '최시윤', '대표 요청' FROM tenants WHERE slug = 'howtom'
+  ON CONFLICT (tenant_id, person_key) DO NOTHING;
 -- 출퇴근: 사람·날짜마다 한 줄. 출근은 사무실 IP에서 처음 쓴 시각, 퇴근은 퇴근 버튼. 한 번 적힌 출근·퇴근은 바꾸지 않습니다.
 CREATE TABLE IF NOT EXISTS attendance_days (
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

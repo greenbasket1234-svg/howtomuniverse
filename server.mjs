@@ -42,7 +42,7 @@ import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_T
 import { ADVERTISER_APPROVALS_TABLE_SQL, APPROVAL_LIST_LIMIT, APPROVAL_TARGET_LABEL, parseApprovalCreate, parseApprovalDecision, approvalRowToJson } from './lib/advertiserApprovals.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
-import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAllotmentInput, leavePersonKey, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
+import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAllotmentInput, leavePersonKey, visibleLeaves, normalizeLeaveHideInput, visibleHrLogs, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
 import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
@@ -4121,6 +4121,11 @@ async function loadHrStaff(tenantId) {
   if (ADMIN_USER.name && !staff.some(x => x.key === 'owner')) staff.push({ key: 'owner', name: ADMIN_USER.name, title: ADMIN_USER.title, active: true });
   return staff;
 }
+/** 연차 화면에서 숨긴 사람 [{ personKey, userName }] */
+async function loadHiddenLeavePeople(tenantId) {
+  const r = await pgPool.query('SELECT person_key, user_name FROM leave_hidden_people WHERE tenant_id = $1 AND hidden ORDER BY user_name', [tenantId]);
+  return r.rows.map(x => ({ personKey: x.person_key, userName: x.user_name }));
+}
 async function userKeysWithPermission(tenantId, permission) {
   const r = await pgPool.query(
     `SELECT DISTINCT m.user_id::text AS key FROM app_memberships m JOIN app_users u ON u.id = m.user_id
@@ -6033,7 +6038,8 @@ async function handleApi(req, res, pathname) {
     }
     if (req.method === 'GET' && pathname === '/api/logs') {
       const tenantId = await getCurrentTenantId();
-      const logs = (await pgReadDb(tenantId, { tables: ['logs'] })).logs;
+      // 연차·지출요청·퇴근 기록은 인사 담당만 모두 보고, 다른 직원은 자기가 한 것만 봅니다.
+      const logs = visibleHrLogs((await pgReadDb(tenantId, { tables: ['logs'] })).logs, { canManage: canManageHr(req.requester, hasPermission), userId: req.requester?.id });
       // 광고주 범위가 정해진 계정은 자기 광고주에 대한 기록만 봅니다(로그인 기록 등 광고주 없는 기록은 제외).
       const scope = aiActionAdvertiserScope(req.requester);
       return sendJson(res, 200, scope === null ? logs : logs.filter(l => l.advertiserId && inAdvertiserScope(scope, l.advertiserId)));
@@ -6052,7 +6058,9 @@ async function handleApi(req, res, pathname) {
       const scope = aiActionAdvertiserScope(requester);
       if (kind === 'admin' && requester.isAdvertiserAccount) return sendJson(res, 200, { items: [], nextBefore: null, total: 0 });
       const tenantId = await getCurrentTenantId();
-      const query = buildSecurityLogQuery({ tenantId, kind, result, scope, beforeId: parseBeforeId(q.get('before')), limit: SECURITY_LOG_PAGE_SIZE + 1 });
+      // 연차·지출요청·퇴근 기록은 인사 담당만 모두 보고, 다른 직원은 자기가 한 것만 봅니다.
+      const ownOnly = kind === 'admin' && !canManageHr(requester, hasPermission) ? { actions: HR_HISTORY_ACTIONS, actorId: requester.id } : null;
+      const query = buildSecurityLogQuery({ tenantId, kind, result, scope, ownOnly, beforeId: parseBeforeId(q.get('before')), limit: SECURITY_LOG_PAGE_SIZE + 1 });
       const [pageRes, countRes] = await Promise.all([
         pgPool.query(query.text, query.values),
         q.get('before') ? Promise.resolve(null) : pgPool.query(query.countText, query.countValues),
@@ -9473,9 +9481,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method === 'GET' && pathname === '/api/hr/pending-count') {
         if (!canManage) return sendJson(res, 200, { expenses: 0, leaves: 0 });
         const r = await pgPool.query(
-          `SELECT (SELECT count(*)::int FROM expense_requests WHERE tenant_id = $1 AND status = 'requested') AS expenses,
-                  (SELECT count(*)::int FROM leave_requests WHERE tenant_id = $1 AND status = 'requested') AS leaves`, [tenantId]);
-        return sendJson(res, 200, r.rows[0]);
+          `SELECT count(*)::int AS n FROM expense_requests WHERE tenant_id = $1 AND status = 'requested'`, [tenantId]);
+        const lv = await pgPool.query(`SELECT * FROM leave_requests WHERE tenant_id = $1 AND status = 'requested'`, [tenantId]);
+        const hidden = new Set((await loadHiddenLeavePeople(tenantId)).map(h => h.personKey));
+        const active = (await loadHrStaff(tenantId)).filter(x => x.active);
+        return sendJson(res, 200, { expenses: r.rows[0].n, leaves: visibleLeaves(lv.rows.map(leaveFromRow), hidden, active).length });
       }
       if (req.method === 'GET' && pathname === '/api/hr/history') {
         if (!canManage) return deny();
@@ -9624,16 +9634,36 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         // 직원은 내 요청만(가져온 옛 글은 계정이 없어 이름으로 맞춰요)
         if (!canManage) { params.push(me, String(myName || '').replace(/\s+/g, '')); where += ` AND (user_key = $2 OR (user_key IS NULL AND regexp_replace(user_name, '\\s', '', 'g') = $3))`; }
         const r = await pgPool.query(`SELECT * FROM leave_requests WHERE ${where} ORDER BY (status = 'requested') DESC, start_on DESC, created_at DESC LIMIT 5000`, params);
-        const items = r.rows.map(leaveFromRow);
+        let items = r.rows.map(leaveFromRow);
         const year = /^\d{4}$/.test(q.get('year') || '') ? q.get('year') : hrKstDate().slice(0, 4);
         const people = canManage ? (await loadHrStaff(tenantId)).filter(x => x.active) : [{ key: me, name: myName || '' }];
+        const activeKeys = new Set(people.map(p => String(p.key)));
+        // 숨긴 퇴사자는 표·요청 목록에서 빼요(기록은 그대로). 다시 팀원이 되면 저절로 보여요.
+        const hiddenPeople = canManage ? (await loadHiddenLeavePeople(tenantId)).filter(h => !activeKeys.has(h.personKey)) : [];
+        const hiddenKeys = new Set(hiddenPeople.map(h => h.personKey));
+        items = visibleLeaves(items, hiddenKeys, people);
         const al = await pgPool.query('SELECT person_key, user_name, days FROM leave_allotments WHERE tenant_id = $1 AND year = $2', [tenantId, Number(year)]);
         const allotments = al.rows.map(x => ({ personKey: x.person_key, userName: x.user_name, days: Number(x.days) }))
-          .filter(a => canManage || a.personKey === me || a.personKey === leavePersonKey('', myName));
+          .filter(a => canManage || a.personKey === me || a.personKey === leavePersonKey('', myName))
+          .filter(a => !hiddenKeys.has(a.personKey));
         let totals = leaveTotals(items, year, { people, allotments });
         if (!canManage) totals = totals.filter(t => t.personKey === me);
+        else totals = totals.map(t => ({ ...t, canHide: !activeKeys.has(t.personKey) }));
         const years = [...new Set([hrKstDate().slice(0, 4), ...items.map(l => l.startOn.slice(0, 4))])].filter(Boolean).sort().reverse();
-        return sendJsonCompressed(req, res, 200, { items, totals, year, years, canManage, me });
+        return sendJsonCompressed(req, res, 200, { items, totals, year, years, canManage, me, hiddenPeople });
+      }
+      // 퇴사자 숨기기·다시 보이기(인사 담당). 지금 쓰는 팀원은 숨길 수 없어요.
+      if (req.method === 'PUT' && pathname === '/api/hr/leave-hidden') {
+        if (!canManage) return deny();
+        const { value, error } = normalizeLeaveHideInput(await readJson(req));
+        if (error) return sendJson(res, 400, { error });
+        if (value.hidden && (await loadHrStaff(tenantId)).some(x => x.active && String(x.key) === value.personKey)) return sendJson(res, 400, { error: '지금 쓰는 팀원은 숨길 수 없어요.' });
+        await pgPool.query(
+          `INSERT INTO leave_hidden_people (tenant_id, person_key, user_name, hidden, updated_by) VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (tenant_id, person_key) DO UPDATE SET hidden = EXCLUDED.hidden, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+          [tenantId, value.personKey, value.userName, value.hidden, myName]);
+        await addLog({ action: value.hidden ? 'leave_person_hidden' : 'leave_person_shown', userName: value.userName, ...actor });
+        return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'PUT' && pathname === '/api/hr/leave-allotments') {
         if (!canManage) return deny();

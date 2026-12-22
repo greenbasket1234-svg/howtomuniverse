@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, BellOff, Check, Download, FileArchive, LogOut, Paperclip, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Bell, BellOff, Check, Download, EyeOff, FileArchive, LogOut, Paperclip, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { readBoardBackupPosts, type BoardPost } from './adRequestsApi';
 import { pushState, sendTestPush, turnOffPush, turnOnPush, type PushState } from '../utils/webPush';
 import { PageHeader } from '../components/PageHeader';
@@ -9,7 +9,7 @@ import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import {
   ATTENDANCE_STATUS_LABEL, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, fileToAttachment, hrApi, kstTime, kstToday,
   minutesText, notifyHrChanged, wonText, workedMin,
-  type Attendance, type AttendanceStatus, type Expense, type ExpenseCompany, type ExpenseInput, type HrHistory, type HrImportPreview, type HrMe, type Leave, type LeaveInput, type LeaveTotal,
+  type Attendance, type AttendanceStatus, type Expense, type ExpenseCompany, type ExpenseInput, type HrHistory, type HrImportPreview, type HrMe, type HiddenLeavePerson, type Leave, type LeaveInput, type LeaveTotal,
 } from './hrApi';
 
 const errorText = (e: unknown, f: string) => (e instanceof Error && e.message ? e.message : f);
@@ -18,6 +18,7 @@ const ATT_TONE: Record<AttendanceStatus, 'success' | 'warning' | 'danger' | 'inf
 
 // ---------------- 지출요청 ----------------
 const PAGE = 50;
+const LEAVE_RECENT = 10;
 const emptyExpense = (company: ExpenseCompany): ExpenseInput => ({ company, title: '', amount: '', dueOn: '', payee: '', detail: '', attachments: [] });
 
 /** 업무 > 지출요청: 직원이 올리고 인사 담당이 완료·반려 */
@@ -211,11 +212,14 @@ function MyLeaveSummary({ total }: { total?: LeaveTotal }) {
 }
 
 /** 인사 담당: 사람마다 받은 연차를 넣으면 승인된 연차·반차가 빠져 남은 연차가 보여요 */
-function LeaveTotalsTable({ year, totals, onSaved, onError }: { year: string; totals: LeaveTotal[]; onSaved: (message: string) => Promise<void>; onError: (m: string) => void }) {
+function LeaveTotalsTable({ year, totals, hiddenPeople, onHide, onSaved, onError }: { year: string; totals: LeaveTotal[]; hiddenPeople: HiddenLeavePerson[]; onHide: (p: HiddenLeavePerson, hidden: boolean) => void; onSaved: (message: string) => Promise<void>; onError: (m: string) => void }) {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState('');
   useEffect(() => { setDraft({}); }, [year, totals]);
-  if (!totals.length) return <ControlEmpty>아직 기록이 없어요.</ControlEmpty>;
+  const hiddenNote = hiddenPeople.length > 0 && <details className="ctrl-muted hr-hidden-people"><summary>숨긴 퇴사자 {hiddenPeople.length}명</summary>
+    {hiddenPeople.map(p => <div key={p.personKey}>{p.userName} <button type="button" className="btn secondary mini" onClick={() => onHide(p, false)}>다시 보이기</button></div>)}
+  </details>;
+  if (!totals.length) return <><ControlEmpty>아직 기록이 없어요.</ControlEmpty>{hiddenNote}</>;
   const value = (t: LeaveTotal) => draft[t.personKey] ?? (t.allotted === null ? '' : String(t.allotted));
   const changed = (t: LeaveTotal) => draft[t.personKey] !== undefined && draft[t.personKey] !== (t.allotted === null ? '' : String(t.allotted));
   const save = async (t: LeaveTotal) => {
@@ -228,7 +232,7 @@ function LeaveTotalsTable({ year, totals, onSaved, onError }: { year: string; to
   };
   return <>
     <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table ad-ledger-table hr-allot">
-      <thead><tr><th>이름</th><th>받은 연차</th><th>쓴 연차</th><th>승인 대기</th><th>남은 연차</th></tr></thead>
+      <thead><tr><th>이름</th><th>받은 연차</th><th>쓴 연차</th><th>승인 대기</th><th>남은 연차</th><th/></tr></thead>
       <tbody>{totals.map(t => <tr key={t.personKey}>
         <td>{t.userName}{t.title && <span className="ctrl-cell-sub">{t.title}</span>}{!t.userKey && <span className="ctrl-cell-sub">계정 없음(옛 글)</span>}</td>
         <td><form className="hr-allot-form" onSubmit={e => { e.preventDefault(); void save(t); }}>
@@ -238,8 +242,10 @@ function LeaveTotalsTable({ year, totals, onSaved, onError }: { year: string; to
         <td>{dayText(t.days)}{t.count ? <span className="ctrl-cell-sub">{t.count}번</span> : null}</td>
         <td>{t.pending ? dayText(t.pending) : ''}</td>
         <td><b className={t.remaining !== null && t.remaining < 0 ? 'hr-neg' : ''}>{t.remaining === null ? '-' : dayText(t.remaining)}</b></td>
+        <td>{t.canHide && <button type="button" className="icon-btn" title="퇴사자 숨기기" aria-label={`${t.userName} 숨기기`} onClick={() => { if (window.confirm(`${t.userName}님을 연차 표와 연차 요청에서 숨길까요? 기록은 지워지지 않고, 언제든 다시 보이게 할 수 있어요.`)) onHide(t, true); }}><EyeOff size={14}/></button>}</td>
       </tr>)}</tbody></table></div>
     <p className="ctrl-muted">받은 연차를 넣으면 그해 승인된 연차·반차·휴가가 빠져서 남은 연차가 보여요. 직원은 자기 것만 봐요.</p>
+    {hiddenNote}
   </>;
 }
 
@@ -315,7 +321,7 @@ export function LeavePage() {
   const [notice, setNotice] = useState('');
   const [form, setForm] = useState<LeaveInput>({ kind: 'full', startOn: kstToday(), endOn: kstToday(), reason: '' });
   const [busy, setBusy] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
+  const [limit, setLimit] = useState(LEAVE_RECENT);
   const [importing, setImporting] = useState(false);
   const [year, setYear] = useState('');
   const load = useCallback(async () => { try { setData(await hrApi.leaves(year)); } catch (e) { setError(errorText(e, '불러오지 못했어요.')); } }, [year]);
@@ -333,6 +339,8 @@ export function LeavePage() {
     const reason = window.prompt(`${l.userName} ${l.startOn} 연차 반려 사유를 적어 주세요.`);
     if (reason && reason.trim()) void act(() => hrApi.handleLeave(l.id, 'rejected', reason.trim()), '반려했어요.');
   };
+  // 승인 대기 요청은 서버가 맨 위로 보내요. 10개가 넘어도 모두 보여요.
+  const shown = Math.max(limit, data?.items.filter(l => l.status === 'requested').length ?? 0);
   return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
     <PageHeader title="연차" description={data?.canManage ? '직원 연차 요청을 승인하거나 반려해요. 올해 승인된 연차가 사람마다 쌓여 보여요.' : '연차를 요청하면 인사 담당이 승인하거나 반려해요. 내 요청만 보여요.'}/>
     {error && <div className="ctrl-form-error">{error}</div>}
@@ -350,14 +358,15 @@ export function LeavePage() {
     </ControlPanel>
     {data && <ControlPanel title={data.canManage ? `${data.year}년 사람별 연차` : `${data.year}년 내 연차`}
       actions={data.years.length > 1 ? <select value={data.year} onChange={e => setYear(e.target.value)} aria-label="연도">{data.years.map(y => <option key={y} value={y}>{y}년</option>)}</select> : undefined}>
-      {data.canManage ? <LeaveTotalsTable year={data.year} totals={data.totals} onSaved={async message => { setError(''); setNotice(message); await load(); }} onError={setError}/>
+      {data.canManage ? <LeaveTotalsTable year={data.year} totals={data.totals} hiddenPeople={data.hiddenPeople}
+        onHide={(p, hidden) => void act(() => hrApi.setLeaveHidden({ personKey: p.personKey, userName: p.userName, hidden }), hidden ? `${p.userName}님을 숨겼어요.` : `${p.userName}님을 다시 보이게 했어요.`)} onSaved={async message => { setError(''); setNotice(message); await load(); }} onError={setError}/>
         : <MyLeaveSummary total={data.totals[0]}/>}
     </ControlPanel>}
     <ControlPanel title={data?.canManage ? '연차 요청' : '내 연차 요청'} actions={data?.canManage ? <button type="button" className="btn secondary mini" onClick={() => setImporting(true)}><FileArchive size={13}/> 네이버웍스에서 가져오기</button> : undefined}>
       {!data ? <ControlEmpty>불러오는 중...</ControlEmpty> : !data.items.length ? <ControlEmpty>연차 요청이 없어요.</ControlEmpty> :
         <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide ad-ledger-table">
           <thead><tr><th>상태</th><th>이름</th><th>종류</th><th>날짜</th><th>일수</th><th>사유</th><th>처리</th><th/></tr></thead>
-          <tbody>{data.items.slice(0, limit).map(l => <tr key={l.id}>
+          <tbody>{data.items.slice(0, shown).map(l => <tr key={l.id}>
             <td><ControlStatus tone={STATUS_TONE[l.status]}>{LEAVE_STATUS_LABEL[l.status]}</ControlStatus></td>
             <td>{l.userName}</td><td>{LEAVE_KIND_LABEL[l.kind]}</td>
             <td>{l.startOn}{l.endOn !== l.startOn ? ` ~ ${l.endOn}` : ''}</td><td>{l.days}일</td><td>{l.reason}</td>
@@ -368,7 +377,7 @@ export function LeavePage() {
               {(data.canManage || (l.userKey === data.me && l.status === 'requested')) && <button type="button" className="icon-btn danger" title="지우기" aria-label="지우기" onClick={() => { if (window.confirm('이 연차 요청을 지울까요?')) void act(() => hrApi.deleteLeave(l.id), '지웠어요.'); }}><Trash2 size={14}/></button>}
             </div></td>
           </tr>)}</tbody></table></div>}
-      {data && data.items.length > limit && <div className="hr-more"><button type="button" className="btn secondary" onClick={() => setLimit(n => n + PAGE)}>더 보기 ({(data.items.length - limit).toLocaleString('ko-KR')}건 남음)</button></div>}
+      {data && data.items.length > shown && <div className="hr-more"><button type="button" className="btn secondary" onClick={() => setLimit(shown + PAGE)}>더 보기 ({(data.items.length - shown).toLocaleString('ko-KR')}건 남음)</button></div>}
     </ControlPanel>
     {importing && <HrImportModal onClose={() => setImporting(false)} onDone={async message => { setImporting(false); setNotice(message); notifyHrChanged(); await load(); }}/>}
   </div>;
