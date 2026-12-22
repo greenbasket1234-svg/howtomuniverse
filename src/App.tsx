@@ -12,6 +12,7 @@ import { AdvertiserDailyReportPage } from './pages/AdvertiserDailyReportPage';
 import { MonthlyReportManagementPage } from './pages/MonthlyReportManagementPage';
 import { NextMonthProposalManagementPage } from './pages/NextMonthProposalManagementPage';
 import { NaverKeywordReportPage } from './pages/NaverKeywordReportPage';
+import { KakaoMessageAdsPage } from './pages/KakaoMessageAdsPage';
 import { MetaCreativeReportPage } from './pages/MetaCreativeReportPage';
 import { KeywordAnalysisBrandListPage, KeywordAnalysisPage } from './pages/KeywordAnalysisPage';
 import { CreativeFatiguePage } from './pages/CreativeFatiguePage';
@@ -119,6 +120,7 @@ export default function App(){
 
     <Route path="conversion-funnel" element={<ConversionFunnelPage/>}/><Route path="media-performance" element={<Navigate to="/insights/media" replace/>}/>
     <Route path="search-ads/naver" element={<NaverSearchAdBrandListPage/>}/><Route path="search-ads/naver/:brandId" element={<NaverSearchAdDetailPage/>}/>
+    <Route path="kakao-messages" element={<KakaoMessageAdsPage/>}/>
     <Route path="meta-ads" element={<MetaAdBrandListPage/>}/><Route path="meta-ads/:brandId" element={<MetaAdDetailPage/>}/>
     <Route path="search-ads/google" element={<GoogleSearchAdBrandListPage/>}/><Route path="search-ads/google/:brandId" element={<GoogleSearchAdDetailPage/>}/>
     <Route path="search-ads/daangn" element={<DaangnSearchAdBrandListPage/>}/><Route path="search-ads/daangn/:brandId" element={<DaangnSearchAdDetailPage/>}/>
