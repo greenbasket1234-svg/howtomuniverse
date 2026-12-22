@@ -30,6 +30,10 @@ import { TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { ONBOARDING_INVITED, ONBOARDING_ACTIVE, normalizeEmail, validateAdvertiserOnboarding, draftAdvertiserName } from './lib/advertiserInvites.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
+import {
+  KAKAO_LOGIN_CALLBACK_PATH, KAKAO_LOGIN_STATE_COOKIE, KAKAO_LOGIN_TICKET_COOKIE, KAKAO_LOGIN_STATE_SECONDS, KAKAO_LOGIN_TICKET_SECONDS,
+  KAKAO_LOGIN_TABLE_SQL, buildKakaoLoginUrl, signKakaoLoginToken, verifyKakaoLoginToken, stateMatchesBrowser, readCookie, kakaoLoginCookie,
+} from './lib/kakaoLogin.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
@@ -4438,7 +4442,191 @@ function portalTierFromPlanName(planName) {
 }
 const PORTAL_TIER_LABEL = { 0: '미설정', 1: 'VIEW', 2: 'INSIGHT', 3: 'CONTENT PRO' };
 
+function inactiveAccountMessage(status) {
+  const messages = { invited: '아직 초대를 수락하지 않은 계정입니다. 관리자에게 문의하세요.', pending: '가입 신청이 접수되어 관리자 승인을 기다리고 있습니다. 승인 후 이용하실 수 있습니다.', rejected: '가입 신청이 승인되지 않았습니다. 관리자에게 문의하세요.', disabled: '사용이 중지된 계정입니다.' };
+  return messages[status] || '사용이 중지된 계정입니다.';
+}
+
+/** 본인 확인이 끝난 팀원·광고주 계정의 로그인 응답(비밀번호 로그인과 카카오 로그인이 같이 씁니다). */
+async function issueMemberLogin(row, now) {
+  await pgPool.query('UPDATE app_users SET last_login_at = now() WHERE id = $1', [row.id]);
+  const token = signToken(sessionClaims({ sub: row.id, email: row.email }, now, SESSION_IDLE_SECONDS));
+  const resolvedUser = await resolveRequestUser({ headers: { authorization: 'Bearer ' + token } });
+  return { token, session: sessionInfo(SESSION_IDLE_SECONDS), user: { id: row.id, email: row.email, name: row.name, role: resolvedUser?.permissionKeys?.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: resolvedUser?.permissionKeys || [], advertiserIds: resolvedUser?.advertiserIds ?? null, isOwner: false, isAdvertiserAccount: resolvedUser?.isAdvertiserAccount || false, tier: resolvedUser?.tier ?? null, tierLabel: resolvedUser?.tier != null ? PORTAL_TIER_LABEL[resolvedUser.tier] : null } };
+}
+
+/* ── 카카오 로그인 ─────────────────────────────────────────────────────
+   이미 있는 계정에 카카오계정을 연결해 두고(설정 > 내 정보), 다음부터 카카오로 로그인합니다. 새 가입은 없습니다.
+   앱 키는 카카오모먼트와 같은 환경변수(KAKAO_REST_API_KEY, KAKAO_CLIENT_SECRET)를 씁니다.
+   Redirect URI 기본값: https://app.howtom.co.kr/api/auth/kakao/callback (KAKAO_LOGIN_REDIRECT_URI로 변경 가능) */
+function kakaoLoginRedirectUri() {
+  return process.env.KAKAO_LOGIN_REDIRECT_URI || `${(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr').replace(/\/+$/, '')}${KAKAO_LOGIN_CALLBACK_PATH}`;
+}
+let kakaoLoginTableReady = null;
+/** 서버 시작 때 schema.sql 적용이 건너뛰어졌어도 처음 쓸 때 만들어 둡니다. */
+function ensureKakaoLoginTable() {
+  kakaoLoginTableReady ??= pgPool.query(KAKAO_LOGIN_TABLE_SQL).catch(error => { kakaoLoginTableReady = null; throw error; });
+  return kakaoLoginTableReady;
+}
+/** 관리자가 비밀번호를 새로 정해 주면(담당자 교체·계정 도용 등) 이전 사람의 카카오 로그인도 함께 끊습니다. */
+async function removeKakaoLoginLink(tenantId, userKey) {
+  await ensureKakaoLoginTable();
+  const r = await pgPool.query('DELETE FROM app_user_kakao_logins WHERE tenant_id=$1 AND user_key=$2 RETURNING id', [tenantId, String(userKey)]);
+  return r.rows.length > 0;
+}
+/** 인증 코드를 카카오 회원번호로 바꿉니다. 받은 카카오 토큰은 저장하지 않고 버립니다. */
+async function fetchKakaoLoginUserId(code) {
+  const tokenRes = await fetch(`${KAKAO_AUTH_BASE}/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
+    body: kakaoTokenRequestBody({ clientId: KAKAO_REST_API_KEY, clientSecret: KAKAO_CLIENT_SECRET, redirectUri: kakaoLoginRedirectUri(), code }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const token = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || !token.access_token) throw new Error(`토큰 발급 실패 ${tokenRes.status} ${token.error_code || token.error || ''}`);
+  const infoRes = await fetch(`${KAKAO_API_BASE}/v1/user/access_token_info`, { headers: { Authorization: `Bearer ${token.access_token}` }, signal: AbortSignal.timeout(15_000) });
+  const info = await infoRes.json().catch(() => ({}));
+  if (!infoRes.ok || !info.id) throw new Error(`회원번호 조회 실패 ${infoRes.status} ${info.code || ''}`);
+  return String(info.id);
+}
+
+async function handleKakaoLogin(req, res, pathname) {
+  const enabled = Boolean(KAKAO_REST_API_KEY && JWT_SECRET && ADMIN_EMAIL && ADMIN_PASSWORD && pgPool);
+  const secure = kakaoLoginRedirectUri().startsWith('https:');
+  const ip = getClientIp(req);
+
+  if (req.method === 'GET' && pathname === '/api/auth/kakao/config') { sendJson(res, 200, { enabled }); return true; }
+
+  // 카카오가 브라우저를 돌려보내는 주소입니다. 화면에는 오류 문장 대신 정해진 코드만 넘깁니다.
+  if (req.method === 'GET' && pathname === KAKAO_LOGIN_CALLBACK_PATH) {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const state = verifyKakaoLoginToken(q.get('state') || '', ['login', 'link'], JWT_SECRET);
+    const linking = state?.purpose === 'link';
+    const back = (code, ticket) => {
+      const cookies = [kakaoLoginCookie(KAKAO_LOGIN_STATE_COOKIE, '', 0, secure)];
+      if (ticket) cookies.push(kakaoLoginCookie(KAKAO_LOGIN_TICKET_COOKIE, ticket, KAKAO_LOGIN_TICKET_SECONDS, secure));
+      res.writeHead(302, { ...SECURITY_HEADERS, 'Referrer-Policy': 'no-referrer', Location: `${linking ? '/settings/control/account' : '/'}?kakao_login=${code}`, 'Cache-Control': 'no-store', 'Set-Cookie': cookies });
+      res.end();
+      return true;
+    };
+    if (!enabled) return back('unavailable');
+    if (!state || !stateMatchesBrowser(state, readCookie(req.headers.cookie, KAKAO_LOGIN_STATE_COOKIE))) return back('expired');
+    if (q.get('error')) return back(q.get('error') === 'access_denied' ? 'cancelled' : 'failed');
+    if (!q.get('code')) return back('failed');
+    try {
+      const kakaoUserId = await fetchKakaoLoginUserId(q.get('code'));
+      const tenantId = await getCurrentTenantId();
+      await ensureKakaoLoginTable();
+      if (linking) {
+        const isOwner = state.userKey === 'owner';
+        let email = ADMIN_USER.email;
+        if (!isOwner) {
+          const row = (await pgPool.query('SELECT email, status, session_revoked_at FROM app_users WHERE id=$1 AND tenant_id=$2', [state.userKey, tenantId])).rows[0];
+          if (!row || row.status !== 'active' || sessionRevoked(state, row.session_revoked_at)) return back('expired');
+          email = row.email;
+        }
+        try {
+          await pgPool.query(
+            `INSERT INTO app_user_kakao_logins (tenant_id, user_key, user_id, kakao_user_id) VALUES ($1,$2,$3,$4)
+             ON CONFLICT (tenant_id, user_key) DO UPDATE SET kakao_user_id=EXCLUDED.kakao_user_id, linked_at=now(), last_login_at=NULL`,
+            [tenantId, state.userKey, isOwner ? null : state.userKey, kakaoUserId]);
+        } catch (error) {
+          if (error?.code === '23505') return back('in_use');
+          throw error;
+        }
+        addLog({ action: 'kakao_login_linked', email, actorId: state.userKey, ip, result: 'success' });
+        return back('linked');
+      }
+      const link = (await pgPool.query('SELECT user_key FROM app_user_kakao_logins WHERE tenant_id=$1 AND kakao_user_id=$2', [tenantId, kakaoUserId])).rows[0];
+      if (!link) return back('not_linked');
+      return back('ok', signKakaoLoginToken('ticket', { userKey: link.user_key, kakaoUserId }, JWT_SECRET, KAKAO_LOGIN_TICKET_SECONDS));
+    } catch (error) {
+      console.error('[카카오 로그인] 콜백 처리 실패:', error?.message || error);
+      return back('failed');
+    }
+  }
+
+  if (!enabled) { sendJson(res, 400, { error: '카카오 로그인이 아직 설정되지 않았습니다.' }); return true; }
+  const tenantId = await getCurrentTenantId();
+  const start = (purpose, payload) => {
+    const nonce = crypto.randomBytes(24).toString('base64url');
+    const state = signKakaoLoginToken(purpose, { ...payload, nonce }, JWT_SECRET, KAKAO_LOGIN_STATE_SECONDS);
+    res.setHeader('Set-Cookie', kakaoLoginCookie(KAKAO_LOGIN_STATE_COOKIE, nonce, KAKAO_LOGIN_STATE_SECONDS, secure));
+    sendJson(res, 200, { url: buildKakaoLoginUrl({ clientId: KAKAO_REST_API_KEY, redirectUri: kakaoLoginRedirectUri(), state }) });
+    return true;
+  };
+
+  if (req.method === 'POST' && pathname === '/api/auth/kakao/start') {
+    if (!checkLoginRateLimit(ip)) { sendJson(res, 429, { error: '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.' }); return true; }
+    return start('login', {});
+  }
+
+  // 콜백이 남긴 1분짜리 표(HttpOnly 쿠키)를 실제 로그인으로 바꿉니다. 주소창에는 로그인 토큰이 남지 않습니다.
+  if (req.method === 'POST' && pathname === '/api/auth/kakao/finish') {
+    const ticket = verifyKakaoLoginToken(readCookie(req.headers.cookie, KAKAO_LOGIN_TICKET_COOKIE), ['ticket'], JWT_SECRET);
+    res.setHeader('Set-Cookie', kakaoLoginCookie(KAKAO_LOGIN_TICKET_COOKIE, '', 0, secure));
+    if (!ticket) { sendJson(res, 401, { error: '카카오 로그인 시간이 지났어요. 다시 시도해 주세요.' }); return true; }
+    await ensureKakaoLoginTable();
+    const link = (await pgPool.query('UPDATE app_user_kakao_logins SET last_login_at=now() WHERE tenant_id=$1 AND user_key=$2 AND kakao_user_id=$3 RETURNING user_key', [tenantId, ticket.userKey, ticket.kakaoUserId])).rows[0];
+    if (!link) { sendJson(res, 401, { error: '카카오 연결이 해제된 계정입니다. 아이디와 비밀번호로 로그인해 주세요.' }); return true; }
+    const now = Math.floor(Date.now() / 1000);
+    if (link.user_key === 'owner') {
+      const token = signToken(sessionClaims({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, now, SESSION_IDLE_SECONDS));
+      addLog({ action: 'login_success', email: ADMIN_USER.email, ip, method: 'kakao', result: 'success' });
+      sendJson(res, 200, { token, user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) });
+      return true;
+    }
+    const row = (await pgPool.query('SELECT id, email, name, status FROM app_users WHERE id=$1 AND tenant_id=$2', [link.user_key, tenantId])).rows[0];
+    if (!row || row.status !== 'active') {
+      addLog({ action: 'login_failed', email: row?.email || '', ip, method: 'kakao', result: 'fail' });
+      sendJson(res, 401, { error: inactiveAccountMessage(row?.status) });
+      return true;
+    }
+    const login = await issueMemberLogin(row, now);
+    addLog({ action: 'login_success', email: row.email, ip, method: 'kakao', result: 'success' });
+    sendJson(res, 200, login);
+    return true;
+  }
+
+  // 여기부터는 로그인한 본인만: 연결 상태 보기, 연결 시작, 연결 해제
+  const user = await resolveRequestUser(req);
+  if (!user) { sendJson(res, 401, { error: '인증이 만료되었거나 유효하지 않습니다.' }); return true; }
+  const userKey = String(user.id);
+  if (req.method === 'GET' && pathname === '/api/auth/kakao/link') {
+    await ensureKakaoLoginTable();
+    const row = (await pgPool.query('SELECT linked_at, last_login_at FROM app_user_kakao_logins WHERE tenant_id=$1 AND user_key=$2', [tenantId, userKey])).rows[0];
+    sendJson(res, 200, { linked: Boolean(row), linkedAt: row?.linked_at || null, lastLoginAt: row?.last_login_at || null });
+    return true;
+  }
+  // 연결하면 새 로그인 방법이 생기는 것이라, 비밀번호 변경처럼 현재 비밀번호를 한 번 확인합니다.
+  if (req.method === 'POST' && pathname === '/api/auth/kakao/link/start') {
+    if (!checkLoginRateLimit(ip)) { sendJson(res, 429, { error: '시도가 너무 많습니다. 잠시 후 다시 시도하세요.' }); return true; }
+    let body;
+    try { body = await readJson(req); } catch { sendJson(res, 400, { error: '요청 본문이 올바르지 않습니다.' }); return true; }
+    const password = String(body.currentPassword ?? '');
+    if (!password) { sendJson(res, 400, { error: '현재 비밀번호를 입력하세요.' }); return true; }
+    const ok = user.isOwner
+      ? timingSafeStringEqual(password, ADMIN_PASSWORD)
+      : verifyUserPassword(password, (await pgPool.query('SELECT password_hash FROM app_users WHERE id=$1', [user.id])).rows[0]?.password_hash);
+    if (!ok) {
+      addLog({ action: 'kakao_login_link_failed', email: user.email, actorId: user.id, ip, result: 'fail' });
+      sendJson(res, 400, { error: '현재 비밀번호가 올바르지 않습니다.', code: 'WRONG_PASSWORD' });
+      return true;
+    }
+    return start('link', { userKey });
+  }
+  if (req.method === 'DELETE' && pathname === '/api/auth/kakao/link') {
+    if (await removeKakaoLoginLink(tenantId, userKey)) addLog({ action: 'kakao_login_unlinked', email: user.email, actorId: user.id, ip, result: 'success' });
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+  sendJson(res, 404, { error: '찾을 수 없는 주소입니다.' });
+  return true;
+}
+
 async function handleAuth(req, res, pathname) {
+  if (pathname.startsWith('/api/auth/kakao/')) return handleKakaoLogin(req, res, pathname);
+
   if (req.method === 'POST' && pathname === '/api/auth/login') {
     if (!JWT_SECRET || !ADMIN_EMAIL || !ADMIN_PASSWORD) {
       sendJson(res, 500, { error: '서버에 로그인 정보가 설정되지 않았습니다. Railway 환경변수(HOWTOM_ADMIN_EMAIL, HOWTOM_ADMIN_PASSWORD, JWT_SECRET)를 확인하세요.' });
@@ -4473,15 +4661,12 @@ async function handleAuth(req, res, pathname) {
       if (row && row.password_hash && verifyUserPassword(password, row.password_hash)) {
         if (row.status !== 'active') {
           addLog({ action: 'login_failed', email, ip, result: 'fail' });
-          const messages = { invited: '아직 초대를 수락하지 않은 계정입니다. 관리자에게 문의하세요.', pending: '가입 신청이 접수되어 관리자 승인을 기다리고 있습니다. 승인 후 이용하실 수 있습니다.', rejected: '가입 신청이 승인되지 않았습니다. 관리자에게 문의하세요.', disabled: '사용이 중지된 계정입니다.' };
-          sendJson(res, 401, { error: messages[row.status] || '사용이 중지된 계정입니다.' });
+          sendJson(res, 401, { error: inactiveAccountMessage(row.status) });
           return true;
         }
-        await pgPool.query('UPDATE app_users SET last_login_at = now() WHERE id = $1', [row.id]);
-        const token = signToken(sessionClaims({ sub: row.id, email: row.email }, now, SESSION_IDLE_SECONDS));
-        const resolvedUser = await resolveRequestUser({ headers: { authorization: 'Bearer ' + token } });
+        const login = await issueMemberLogin(row, now);
         addLog({ action: 'login_success', email, ip, result: 'success' });
-        sendJson(res, 200, { token, session: sessionInfo(SESSION_IDLE_SECONDS), user: { id: row.id, email: row.email, name: row.name, role: resolvedUser?.permissionKeys?.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: resolvedUser?.permissionKeys || [], advertiserIds: resolvedUser?.advertiserIds ?? null, isOwner: false, isAdvertiserAccount: resolvedUser?.isAdvertiserAccount || false, tier: resolvedUser?.tier ?? null, tierLabel: resolvedUser?.tier != null ? PORTAL_TIER_LABEL[resolvedUser.tier] : null } });
+        sendJson(res, 200, login);
         return true;
       }
     }
@@ -7609,6 +7794,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (sets.length) {
           const upd = await pgPool.query(`UPDATE app_users SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 AND tenant_id = $2 AND is_owner = false RETURNING id`, params);
           if (!upd.rows.length) return sendJson(res, 404, { error: '팀원 계정을 찾을 수 없거나 수정할 수 없는 계정입니다.' });
+          if (body.newPassword) await removeKakaoLoginLink(tenantId, targetId);
           if (body.status !== undefined) addLog({ action: body.status === 'disabled' ? 'user_disabled' : 'user_enabled', targetUserId: targetId, actorId: requester.id });
         }
         if (body.roleIds !== undefined || body.advertiserIds !== undefined) {
@@ -7707,6 +7893,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           if (String(body.newPassword).length < 8) return sendJson(res, 400, { error: '비밀번호는 8자 이상이어야 합니다.' });
           if (!reqRow.rows[0].user_id) return sendJson(res, 400, { error: '이 요청에 연결된 계정을 찾을 수 없어 비밀번호를 바꿀 수 없습니다. 계정이 실제로 존재하는지 이메일을 다시 확인해주세요.' });
           await pgPool.query('UPDATE app_users SET password_hash=$2, session_revoked_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$3 AND is_owner=false', [reqRow.rows[0].user_id, hashUserPassword(String(body.newPassword)), tenantId]);
+          await removeKakaoLoginLink(tenantId, reqRow.rows[0].user_id);
         }
         await pgPool.query(`UPDATE password_reset_requests SET status='resolved', resolved_at=now() WHERE id=$1`, [requestId]);
         return sendJson(res, 200, { ok: true });
@@ -8948,6 +9135,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (sets.length) {
           params.push(accountId, tenantId);
           await pgPool.query(`UPDATE app_users SET ${sets.join(', ')}, updated_at = now() WHERE id = $${params.length - 1} AND tenant_id = $${params.length}`, params);
+          if (body.resetPassword) await removeKakaoLoginLink(tenantId, accountId);
         }
         if (nextAdvertiserId) {
           await pgPool.query('UPDATE app_memberships SET advertiser_ids = $1::uuid[], updated_at = now() WHERE user_id = $2', [[nextAdvertiserId], accountId]);

@@ -1,15 +1,18 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Clock, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AuthLayout } from './AuthLayout';
+import { API_BASE } from '../config/runtime';
+import { KakaoSymbol } from '../components/KakaoSymbol';
+import { clearKakaoLoginResult, kakaoLoginMessage, readKakaoLoginResult } from '../utils/kakaoLogin';
 import { IDLE_LOGOUT_REASON, LOGOUT_REASON_KEY } from '../utils/sessionIdle';
 
 /** "도입 문의하기" 버튼이 여는 메일 주소입니다. 빌드 시 VITE_INQUIRY_EMAIL로 바꿀 수 있습니다. */
 const INQUIRY_EMAIL = (import.meta.env?.VITE_INQUIRY_EMAIL || 'p.team@howtom.co.kr').trim();
 
 export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSwitchToSignup?: () => void; onSwitchToForgotPassword?: () => void }) {
-  const { login } = useAuth();
+  const { login, finishKakaoLogin } = useAuth();
   const navigate = useNavigate();
   const [id, setId] = useState('');
   const [pw, setPw] = useState('');
@@ -18,6 +21,43 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
   const [loading, setLoading] = useState(false);
   // 미사용 자동 로그아웃으로 이 화면에 왔으면 안내를 띄웁니다(로그인에 성공하면 지워집니다).
   const [idleNotice] = useState(() => { try { return localStorage.getItem(LOGOUT_REASON_KEY) === IDLE_LOGOUT_REASON; } catch { return false; } });
+
+  const [kakaoEnabled, setKakaoEnabled] = useState(false);
+  const [kakaoBusy, setKakaoBusy] = useState(false);
+  const kakaoHandled = useRef(false);
+
+  // 서버에 카카오 앱 키가 있을 때만 버튼을 보여줍니다.
+  useEffect(() => {
+    fetch(`${API_BASE}/auth/kakao/config`).then(r => r.json()).then((d: { enabled?: boolean }) => setKakaoEnabled(Boolean(d.enabled))).catch(() => {});
+  }, []);
+
+  // 카카오에서 돌아왔으면(?kakao_login=...) 로그인을 마치거나 안 된 이유를 보여줍니다.
+  useEffect(() => {
+    const result = readKakaoLoginResult(window.location.search);
+    if (!result || kakaoHandled.current) return;
+    kakaoHandled.current = true;
+    clearKakaoLoginResult();
+    if (result !== 'ok') { setError(kakaoLoginMessage(result)); return; }
+    setKakaoBusy(true);
+    finishKakaoLogin()
+      .then(() => navigate('/home', { replace: true }))
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : kakaoLoginMessage('failed')))
+      .finally(() => setKakaoBusy(false));
+  }, [finishKakaoLogin, navigate]);
+
+  const startKakao = async () => {
+    setKakaoBusy(true);
+    setError('');
+    try {
+      const res = await fetch(`${API_BASE}/auth/kakao/start`, { method: 'POST' });
+      const data = await res.json().catch(() => ({})) as { url?: string; error?: string };
+      if (!res.ok || !data.url) throw new Error(data.error ?? kakaoLoginMessage('failed'));
+      window.location.assign(data.url);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : kakaoLoginMessage('failed'));
+      setKakaoBusy(false);
+    }
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -94,6 +134,11 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
           <button type="submit" className="hx-login-submit" disabled={loading}>
             {loading ? '로그인 중...' : '로그인'}
           </button>
+          {kakaoEnabled && (
+            <button type="button" className="hx-login-kakao" onClick={startKakao} disabled={loading || kakaoBusy}>
+              <KakaoSymbol /> {kakaoBusy ? '카카오 로그인 중...' : '카카오 로그인'}
+            </button>
+          )}
 
           <div className="hx-login-divider"><span>계정이 없으신가요?</span></div>
           {inquiryHref

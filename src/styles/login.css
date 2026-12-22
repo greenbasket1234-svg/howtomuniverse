@@ -62,6 +62,10 @@
 .hx-login-submit:hover:not(:disabled){background:#5D54F0}
 .hx-login-submit:disabled{opacity:.6;cursor:not-allowed}
 
+.hx-login-kakao{height:48px;border:0;border-radius:12px;background:#FEE500;color:rgba(0,0,0,.85);font:inherit;font-size:15px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;margin-top:-6px}
+.hx-login-kakao svg{color:#000}
+.hx-login-kakao:hover:not(:disabled){background:#F5DC00}
+.hx-login-kakao:disabled{opacity:.6;cursor:not-allowed}
 .hx-login-divider{display:flex;align-items:center;gap:10px;color:#8A8DA6;font-size:12.5px}
 .hx-login-divider::before,.hx-login-divider::after{content:"";flex:1;height:1px;background:var(--lg-line)}
 .hx-login-secondary{

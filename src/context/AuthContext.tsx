@@ -36,6 +36,8 @@ type AuthState = {
 
 type AuthContextValue = AuthState & {
   login: (email: string, password: string) => Promise<void>;
+  /** 카카오에서 돌아온 직후, 서버가 남긴 1분짜리 쿠키로 로그인을 마칩니다. */
+  finishKakaoLogin: () => Promise<void>;
   /** reason='idle'이면 로그인 화면에 "사용하지 않아 로그아웃되었습니다" 안내를 띄웁니다. */
   logout: (reason?: unknown) => void;
   /** 사용 중일 때 서버에서 토큰을 새로 받아 로그인을 연장합니다(미사용 자동 로그아웃용). */
@@ -123,13 +125,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('storage', onStorage);
   }, [state.token]);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const requestLogin = useCallback(async (path: string, body: Record<string, string>) => {
     setState(s => ({ ...s, loading: true }));
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
+      const res = await fetch(`${API_BASE}${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({ error: `인증 서버 응답 오류 (${res.status})` })) as { token?: string; user?: AuthUser; error?: string; session?: { idleTimeoutSeconds?: number } };
       if (!res.ok) throw new Error(data.error ?? '로그인 실패');
@@ -145,6 +147,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw e;
     }
   }, []);
+
+  const login = useCallback((email: string, password: string) => requestLogin('/auth/login', { email, password }), [requestLogin]);
+  const finishKakaoLogin = useCallback(() => requestLogin('/auth/kakao/finish', {}), [requestLogin]);
 
   const logout = useCallback((reason?: unknown) => {
     // 버튼의 onClick={logout}처럼 이벤트가 들어올 수 있어 문자열일 때만 사유로 씁니다.
@@ -201,7 +206,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const hasPermission = useCallback((key: string) => Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes(key)), [state.user]);
 
   return (
-    <AuthContext.Provider value={{ ...state, login, logout, refreshSession, hasPermission, refreshUser, replaceToken, isAdmin: Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes('admin.system.manage')) }}>
+    <AuthContext.Provider value={{ ...state, login, finishKakaoLogin, logout, refreshSession, hasPermission, refreshUser, replaceToken, isAdmin: Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes('admin.system.manage')) }}>
       {children}
     </AuthContext.Provider>
   );
