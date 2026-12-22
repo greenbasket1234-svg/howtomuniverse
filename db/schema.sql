@@ -1387,3 +1387,15 @@ CREATE TABLE IF NOT EXISTS report_check_days (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, report_date)
 );
+-- 12-22 카카오 로그인: 이미 있는 계정에 연결해 둔 카카오계정. lib/kakaoLogin.mjs와 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS app_user_kakao_logins (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_key TEXT NOT NULL,
+  user_id UUID REFERENCES app_users(id) ON DELETE CASCADE,
+  kakao_user_id TEXT NOT NULL,
+  linked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_login_at TIMESTAMPTZ,
+  UNIQUE (tenant_id, user_key),
+  UNIQUE (tenant_id, kakao_user_id)
+);

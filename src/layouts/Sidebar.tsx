@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { KakaoSymbol } from '../components/KakaoSymbol';
 import {
   CalendarDays, ChevronDown, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images,
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
@@ -137,6 +138,9 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }) {
           <div className="sidebar-footer-menu-name">{name} · {role}</div>
           <Link to="/settings" className="sidebar-footer-menu-item" onClick={() => setMenuOpen(false)}>
             <Settings size={15} /> 설정
+          </Link>
+          <Link to="/settings/control/account" className="sidebar-footer-menu-item" onClick={() => setMenuOpen(false)}>
+            <KakaoSymbol size={15} /> 카카오 로그인 연결
           </Link>
           <button type="button" className="sidebar-footer-menu-item danger" onClick={logout}>
             <LogOut size={15} /> 로그아웃
