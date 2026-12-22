@@ -29,6 +29,7 @@ import XLSX from 'xlsx';
 import { TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { ONBOARDING_INVITED, ONBOARDING_ACTIVE, normalizeEmail, validateAdvertiserOnboarding, draftAdvertiserName } from './lib/advertiserInvites.mjs';
+import { planStaffApprovalScope, cleanRoleIds, advertiserIdForApproval, isReusableRejectedSignup, ROLE_REQUIRED_ERROR, ADVERTISER_REQUIRED_ERROR, PENDING_SIGNUP_FOR_ADVERTISER_MSG } from './lib/signupApproval.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
 import {
   KAKAO_LOGIN_CALLBACK_PATH, KAKAO_LOGIN_STATE_COOKIE, KAKAO_LOGIN_TICKET_COOKIE, KAKAO_LOGIN_PENDING_COOKIE, KAKAO_LOGIN_PENDING_SECONDS, KAKAO_LOGIN_STATE_SECONDS, KAKAO_LOGIN_TICKET_SECONDS,
@@ -4225,6 +4226,20 @@ async function ensureAdvertiserRole(tenantId) {
   return insert.rows[0].id;
 }
 
+/**
+ * 같은 이메일로 거절된 가입 신청(로그인한 적 없는 행)이 남아 있으면 지웁니다.
+ * 거절한 뒤에 그 이메일로 광고주 계정·광고주 초대·팀원 초대를 다시 할 수 있게 하려는 것입니다.
+ * @returns {Promise<boolean>} 지웠으면 true
+ */
+async function freeRejectedSignup(tenantId, email) {
+  if (!pgPool || !email) return false;
+  const found = await pgPool.query('SELECT id, status, is_advertiser_account, is_owner FROM app_users WHERE tenant_id=$1 AND lower(email)=lower($2)', [tenantId, email]);
+  const row = found.rows[0];
+  if (!isReusableRejectedSignup(row)) return false;
+  await pgPool.query(`DELETE FROM app_users WHERE id=$1 AND tenant_id=$2 AND status='rejected' AND is_advertiser_account=false AND is_owner=false`, [row.id, tenantId]);
+  return true;
+}
+
 function hashUserPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -5807,10 +5822,12 @@ async function handleApi(req, res, pathname) {
       if (!email) return sendJson(res, 400, { error: '광고주 이메일을 올바르게 입력하세요.' });
       if (ADMIN_EMAIL && email === ADMIN_EMAIL.trim().toLowerCase()) return sendJson(res, 409, { error: '이 이메일은 회사 대표 계정이에요.' });
       const tenantId = await getCurrentTenantId();
+      await freeRejectedSignup(tenantId, email);
       const existing = await pgPool.query('SELECT is_advertiser_account, status FROM app_users WHERE tenant_id=$1 AND lower(email)=lower($2)', [tenantId, email]);
       const prev = existing.rows[0];
       if (prev) {
-        const msg = !prev.is_advertiser_account ? '이 이메일은 회사 직원 계정으로 등록돼 있어요.'
+        const msg = !prev.is_advertiser_account && prev.status === 'pending' ? PENDING_SIGNUP_FOR_ADVERTISER_MSG
+          : !prev.is_advertiser_account ? '이 이메일은 회사 직원 계정으로 등록돼 있어요.'
           : prev.status === 'invited' ? '이미 초대한 이메일이에요. 광고주 목록에서 링크를 다시 만들어 주세요.'
           : '이미 광고주 포털 계정으로 등록된 이메일이에요.';
         return sendJson(res, 409, { error: msg });
@@ -7967,6 +7984,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           const adv = await pgPool.query(`SELECT id::text AS id FROM advertisers WHERE tenant_id=$1 AND id::text = ANY($2::text[])`, [tenantId, advertiserIds]);
           if (adv.rows.length !== advertiserIds.length) return sendJson(res, 400, { error: '광고주를 찾을 수 없습니다.' });
         }
+        await freeRejectedSignup(tenantId, email);
         const existing = await pgPool.query('SELECT id, status, is_advertiser_account FROM app_users WHERE tenant_id=$1 AND lower(email)=lower($2)', [tenantId, email]);
         const prev = existing.rows[0];
         if (prev && (prev.status !== 'invited' || prev.is_advertiser_account)) {
@@ -8125,26 +8143,48 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       }
 
       // ── 회원가입 승인/거절 (status='pending'인 계정만 대상) ──────────────
+      // 여기서는 회사 직원으로 승인합니다. 역할과 담당 광고주 범위를 반드시 직접 골라야 하고,
+      // "전체 광고주"도 allAdvertisers:true로 명시해야 합니다(빈 범위가 조용히 전체가 되지 않게).
+      // 광고주 측 사람은 광고주 계정으로 승인합니다: POST /api/advertiser-accounts/signups/:id/approve
       const approveMatch = pathname.match(/^\/api\/users\/([^/]+)\/approve$/);
       if (approveMatch && req.method === 'POST') {
         if (denyUnlessPermitted(res, requester, 'admin.users.manage')) return true;
         const targetId = approveMatch[1]; const body = await readJson(req);
-        const cur = await pgPool.query('SELECT status FROM app_users WHERE id=$1 AND tenant_id=$2', [targetId, tenantId]);
+        const cur = await pgPool.query('SELECT status, name, is_advertiser_account FROM app_users WHERE id::text=$1 AND tenant_id=$2', [targetId, tenantId]);
         if (!cur.rows.length) return sendJson(res, 404, { error: '가입 신청을 찾을 수 없습니다.' });
         if (cur.rows[0].status !== 'pending') return sendJson(res, 409, { error: '이미 처리된 가입 신청입니다.' });
-        const approveTarget = await pgPool.query('SELECT is_advertiser_account FROM app_users WHERE id=$1 AND tenant_id=$2', [targetId, tenantId]);
-        if (approveTarget.rows[0]?.is_advertiser_account && (Array.isArray(body.roleIds) || Array.isArray(body.advertiserIds)) && !validAdvertiserAccountScope(body.advertiserIds)) {
-          return sendJson(res, 400, { error: ADVERTISER_ACCOUNT_SCOPE_ERROR });
+        if (cur.rows[0].is_advertiser_account) return sendJson(res, 400, { error: '광고주 계정 신청은 광고주 계정으로 승인해 주세요.' });
+        const roleIdsIn = cleanRoleIds(body.roleIds);
+        const roleRows = roleIdsIn.length
+          ? await pgPool.query(`SELECT id::text AS id FROM app_roles WHERE tenant_id=$1 AND scope='internal' AND id::text = ANY($2::text[])`, [tenantId, roleIdsIn])
+          : { rows: [] };
+        const roleIds = roleRows.rows.map(r => r.id);
+        if (!roleIds.length) return sendJson(res, 400, { error: ROLE_REQUIRED_ERROR });
+        const scope = planStaffApprovalScope(body, { requesterAdvertiserIds: requester.advertiserIds || null, canAccess: id => canAccessAdvertiser(requester, id) });
+        if (!scope.ok) return sendJson(res, scope.status, { error: scope.error });
+        if (scope.advertiserIds) {
+          const adv = await pgPool.query(`SELECT id::text AS id FROM advertisers WHERE tenant_id=$1 AND id::text = ANY($2::text[])`, [tenantId, scope.advertiserIds]);
+          if (adv.rows.length !== scope.advertiserIds.length) return sendJson(res, 400, { error: '광고주를 찾을 수 없습니다.' });
         }
-        await pgPool.query(`UPDATE app_users SET status='active', updated_at=now() WHERE id=$1 AND tenant_id=$2`, [targetId, tenantId]);
-        if (Array.isArray(body.roleIds) || Array.isArray(body.advertiserIds)) {
-          await pgPool.query(
+        const client = await pgPool.connect();
+        try {
+          await client.query('BEGIN');
+          const upd = await client.query(`UPDATE app_users SET status='active', updated_at=now() WHERE id::text=$1 AND tenant_id=$2 AND status='pending' AND is_advertiser_account=false RETURNING id`, [targetId, tenantId]);
+          if (!upd.rows.length) { await client.query('ROLLBACK'); return sendJson(res, 409, { error: '이미 처리된 가입 신청입니다.' }); }
+          await client.query(
             `INSERT INTO app_memberships (tenant_id, user_id, role_ids, advertiser_ids) VALUES ($1,$2,$3,$4)
              ON CONFLICT (user_id) DO UPDATE SET role_ids = EXCLUDED.role_ids, advertiser_ids = EXCLUDED.advertiser_ids, updated_at = now()`,
-            [tenantId, targetId, body.roleIds || [], body.advertiserIds || null]
+            [tenantId, upd.rows[0].id, roleIds, scope.advertiserIds]
           );
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw error;
+        } finally {
+          client.release();
         }
-        addLog({ action: 'signup_approved', targetUserId: targetId, result: 'success' });
+        await logScopeChange({ targetUserId: targetId, targetName: cur.rows[0].name, before: [], after: scope.advertiserIds, requester, via: 'signup' });
+        addLog({ action: 'signup_approved', targetUserId: targetId, kind: 'staff', actorId: requester.id, actorName: actorNameOf(requester), result: 'success' });
         return sendJson(res, 200, { ok: true });
       }
       const rejectMatch = pathname.match(/^\/api\/users\/([^/]+)\/reject$/);
@@ -8155,7 +8195,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (!cur.rows.length) return sendJson(res, 404, { error: '가입 신청을 찾을 수 없습니다.' });
         if (cur.rows[0].status !== 'pending') return sendJson(res, 409, { error: '이미 처리된 가입 신청입니다.' });
         await pgPool.query(`UPDATE app_users SET status='rejected', updated_at=now() WHERE id=$1 AND tenant_id=$2`, [targetId, tenantId]);
-        addLog({ action: 'signup_rejected', targetUserId: targetId, result: 'success' });
+        addLog({ action: 'signup_rejected', targetUserId: targetId, actorId: requester.id, actorName: actorNameOf(requester), result: 'success' });
         return sendJson(res, 200, { ok: true });
       }
 
@@ -9668,6 +9708,51 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const accessible = filtered.filter(r => canAccessAdvertiser(requester, r.advertiser_id));
         return sendJson(res, 200, { items: accessible });
       }
+      // ── 로그인 화면에서 가입 신청한 사람(승인 대기)을 광고주 계정으로 승인 ──
+      // 승인하면 고른 광고주 1곳만 보는 포털 계정이 됩니다(is_advertiser_account=true, 역할 '광고주').
+      // 팀원 관리(설정)와 이 화면(광고주 > 포털 계정) 양쪽에서 씁니다.
+      if (req.method === 'GET' && pathname === '/api/advertiser-accounts/signups') {
+        if (!hasPermission(requester, 'advertisers.manage') && !hasPermission(requester, 'admin.users.manage')) return sendJson(res, 403, { error: '광고주 관리 권한이 필요합니다.' });
+        const rows = await pgPool.query(
+          `SELECT id, email, name, created_at FROM app_users WHERE tenant_id=$1 AND status='pending' AND is_advertiser_account=false ORDER BY created_at ASC`, [tenantId]);
+        return sendJson(res, 200, { items: rows.rows });
+      }
+      const signupApproveMatch = pathname.match(/^\/api\/advertiser-accounts\/signups\/([^/]+)\/approve$/);
+      if (req.method === 'POST' && signupApproveMatch) {
+        if (!hasPermission(requester, 'advertisers.manage') && !hasPermission(requester, 'admin.users.manage')) return sendJson(res, 403, { error: '광고주 관리 권한이 필요합니다.' });
+        if (requester.isAdvertiserAccount) return sendJson(res, 403, { error: '회사 직원만 승인할 수 있습니다.' });
+        const targetId = decodeURIComponent(signupApproveMatch[1]);
+        const body = await readJson(req);
+        const advertiserId = advertiserIdForApproval(body);
+        if (!advertiserId) return sendJson(res, 400, { error: ADVERTISER_REQUIRED_ERROR });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+        const adv = await pgPool.query('SELECT id, name FROM advertisers WHERE id::text=$1 AND tenant_id=$2', [advertiserId, tenantId]);
+        if (!adv.rows.length) return sendJson(res, 400, { error: '광고주를 찾을 수 없습니다.' });
+        const cur = await pgPool.query('SELECT id, email, name, status, is_advertiser_account FROM app_users WHERE id::text=$1 AND tenant_id=$2', [targetId, tenantId]);
+        if (!cur.rows.length) return sendJson(res, 404, { error: '가입 신청을 찾을 수 없습니다.' });
+        if (cur.rows[0].status !== 'pending' || cur.rows[0].is_advertiser_account) return sendJson(res, 409, { error: '이미 처리된 가입 신청입니다.' });
+        const roleId = await ensureAdvertiserRole(tenantId);
+        const client = await pgPool.connect();
+        try {
+          await client.query('BEGIN');
+          const upd = await client.query(
+            `UPDATE app_users SET status='active', is_advertiser_account=true, updated_at=now()
+              WHERE id=$1 AND tenant_id=$2 AND status='pending' AND is_advertiser_account=false RETURNING id`, [cur.rows[0].id, tenantId]);
+          if (!upd.rows.length) { await client.query('ROLLBACK'); return sendJson(res, 409, { error: '이미 처리된 가입 신청입니다.' }); }
+          await client.query(
+            `INSERT INTO app_memberships (tenant_id, user_id, role_ids, advertiser_ids) VALUES ($1,$2,$3,$4)
+             ON CONFLICT (user_id) DO UPDATE SET role_ids = EXCLUDED.role_ids, advertiser_ids = EXCLUDED.advertiser_ids, updated_at = now()`,
+            [tenantId, cur.rows[0].id, [roleId], [adv.rows[0].id]]);
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw error;
+        } finally {
+          client.release();
+        }
+        await addLog({ action: 'signup_approved', kind: 'advertiser', advertiserId: String(adv.rows[0].id), advertiserName: adv.rows[0].name, email: cur.rows[0].email, targetUserId: cur.rows[0].id, actorId: requester.id, actorName: actorNameOf(requester), result: 'success' });
+        return sendJson(res, 200, { ok: true, id: cur.rows[0].id, email: cur.rows[0].email, name: cur.rows[0].name, advertiser_id: String(adv.rows[0].id), advertiser_name: adv.rows[0].name });
+      }
       if (req.method === 'POST' && pathname === '/api/advertiser-accounts') {
         if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
         const body = await readJson(req);
@@ -9681,14 +9766,17 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const initialPassword = String(body.initialPassword || '');
         if (!initialPassword || initialPassword.length < 8) return sendJson(res, 400, { error: '초기 비밀번호는 8자 이상이어야 합니다.' });
         try {
-          // 팀원 계정으로 이미 등록된 이메일인지 먼저 확인합니다.
+          // 거절된 가입 신청이면 지우고 진행합니다. 팀원 계정으로 이미 등록된 이메일인지 먼저 확인합니다.
+          await freeRejectedSignup(tenantId, email);
           const existing = await pgPool.query(
-            `SELECT is_advertiser_account FROM app_users WHERE tenant_id=$1 AND lower(email)=lower($2)`,
+            `SELECT is_advertiser_account, status FROM app_users WHERE tenant_id=$1 AND lower(email)=lower($2)`,
             [tenantId, email]
           );
           if (existing.rows[0]) {
             if (existing.rows[0].is_advertiser_account) {
               return sendJson(res, 409, { error: '이미 등록된 광고주 포털 계정입니다.' });
+            } else if (existing.rows[0].status === 'pending') {
+              return sendJson(res, 409, { error: PENDING_SIGNUP_FOR_ADVERTISER_MSG });
             } else {
               return sendJson(res, 409, { error: '이 이메일은 팀원 계정으로 이미 등록되어 있습니다. 팀원 계정으로 콘텐츠 제작소에 직접 로그인할 수 있습니다.' });
             }

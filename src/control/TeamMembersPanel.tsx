@@ -4,6 +4,7 @@ import { Copy, LogOut, Mail, Plus, RefreshCw, Trash2, UserPlus } from 'lucide-re
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useAuth } from '../context/AuthContext';
 import { ControlPanel, ControlStatus } from './ControlUi';
+import { PendingSignupsPanel } from './PendingSignupsPanel';
 import { fullInviteUrl, passwordResetApi, teamApi, type AppRole, type InviteResult, type PasswordResetRequest, type TeamUserRow } from './teamApi';
 
 /**
@@ -11,6 +12,7 @@ import { fullInviteUrl, passwordResetApi, teamApi, type AppRole, type InviteResu
  * 실제 서버 계정(app_users)을 다룹니다: 초대 링크(또는 메일)로 초대 → 초대받은 사람이 비밀번호를 정해 가입,
  * 역할·담당 광고주 범위 편집, 사용 중지(퇴사자: 즉시 모든 로그인 끊김), 로그아웃시키기, 삭제.
  * 예전 "사용자 관리" 화면의 기능(가입 승인, 비밀번호 재설정 요청함, 비밀번호로 직접 만들기)도 여기 모았습니다.
+ * 가입 승인은 광고주 계정(광고주 1곳) 또는 회사 직원(역할·담당 광고주 직접 선택)으로 해요(PendingSignupsPanel).
  */
 
 function statusLabel(u: TeamUserRow) {
@@ -110,8 +112,6 @@ export function TeamMembersPanel() {
     try { setInvite(await teamApi.reissueInvite(u.id, mailOn)); } catch (e) { alert(e instanceof Error ? e.message : '링크를 만들지 못했습니다.'); }
     await refresh();
   };
-  const approveUser = (u: TeamUserRow, rid?: string) => void act(() => teamApi.approveUser(u.id, { roleIds: rid ? [rid] : [] }));
-  const rejectUser = (u: TeamUserRow) => { if (!confirm(`${u.name}(${u.email})의 가입 신청을 거절할까요?`)) return; void act(() => teamApi.rejectUser(u.id)); };
   const toggleRole = (u: TeamUserRow, rid: string) => {
     const has = (u.role_ids || []).includes(rid);
     const next = has ? (u.role_ids || []).filter(r => r !== rid) : [...(u.role_ids || []), rid];
@@ -142,15 +142,7 @@ export function TeamMembersPanel() {
   const isMe = (u: TeamUserRow) => Boolean(me && String(me.id) === u.id);
 
   return <>
-    {pendingUsers.length > 0 && <ControlPanel title={`가입 승인 대기 (${pendingUsers.length}건)`} description="로그인 화면에서 직접 가입 신청한 사람들이에요. 승인해야 로그인할 수 있어요.">
-      <div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>이름</th><th>이메일</th><th>신청일</th><th>역할 지정 후 승인</th><th></th></tr></thead><tbody>
-        {pendingUsers.map(u => <tr key={u.id}>
-          <td><b>{u.name}</b></td><td>{u.email}</td><td>{new Date(u.created_at).toLocaleString('ko-KR')}</td>
-          <td><select id={`role-${u.id}`} defaultValue={internalRoles[0]?.id || ''}>{internalRoles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></td>
-          <td><button className="btn primary sm" onClick={() => { const sel = document.getElementById(`role-${u.id}`) as HTMLSelectElement | null; approveUser(u, sel?.value); }}>승인</button>{' '}<button className="btn secondary sm" onClick={() => rejectUser(u)}>거절</button></td>
-        </tr>)}
-      </tbody></table></div>
-    </ControlPanel>}
+    <PendingSignupsPanel signups={pendingUsers} staffRoles={internalRoles} onChanged={refresh} />
 
     {openResets.length > 0 && <ControlPanel title={`비밀번호 재설정 요청함 (${openResets.length}건)`} description="새 비밀번호를 정해서 전화·메신저 등으로 직접 전달해주세요. 바꾸면 그 계정은 모든 기기에서 로그아웃돼요.">
       <div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>이메일</th><th>요청일</th><th></th></tr></thead><tbody>

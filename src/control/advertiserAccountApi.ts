@@ -11,7 +11,14 @@ export type AdvertiserAccountRow = {
   created_at: string;
 };
 
+/** 로그인 화면에서 직접 가입 신청하고 승인을 기다리는 사람 */
+export type PendingSignupRow = { id: string; email: string; name: string; created_at: string };
+
 export const advertiserAccountApi = {
+  // 가입 신청(승인 대기) 목록과, 광고주 1곳만 보는 광고주 계정으로 승인하기
+  listSignups: () => apiFetch<{ items: PendingSignupRow[] }>('/advertiser-accounts/signups').then(r => r.items),
+  approveSignup: (id: string, advertiserId: string) =>
+    apiFetch<{ ok: true; email: string; advertiser_name: string }>(`/advertiser-accounts/signups/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ advertiserId }) }),
   list: (advertiserId?: string) =>
     apiFetch<{ items: AdvertiserAccountRow[] }>(`/advertiser-accounts${advertiserId ? `?advertiserId=${encodeURIComponent(advertiserId)}` : ''}`).then(r => r.items),
   create: (input: { advertiserId: string; email: string; name: string; initialPassword: string }) =>

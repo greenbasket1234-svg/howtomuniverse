@@ -67,8 +67,9 @@ export const teamApi = {
     apiFetch<{ ok: true }>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteUser: (id: string) => apiFetch<{ ok: true }>(`/users/${id}`, { method: 'DELETE' }),
   // 회원가입 승인/거절 - status='pending'인 계정에만 적용됩니다.
-  approveUser: (id: string, input?: { roleIds?: string[]; advertiserIds?: string[] | null }) =>
-    apiFetch<{ ok: true }>(`/users/${id}/approve`, { method: 'POST', body: JSON.stringify(input || {}) }),
+  // 회사 직원으로 승인: 역할과 담당 광고주 범위를 꼭 정해야 해요. 전체 광고주는 allAdvertisers: true로 직접 골라요.
+  approveUser: (id: string, input: { roleIds: string[]; advertiserIds?: string[]; allAdvertisers?: boolean }) =>
+    apiFetch<{ ok: true }>(`/users/${id}/approve`, { method: 'POST', body: JSON.stringify(input) }),
   rejectUser: (id: string) => apiFetch<{ ok: true }>(`/users/${id}/reject`, { method: 'POST' }),
 
   listRoles: () => apiFetch<{ items: AppRole[] }>('/roles').then(r => r.items),

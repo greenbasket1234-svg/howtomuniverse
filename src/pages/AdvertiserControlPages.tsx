@@ -9,7 +9,8 @@ import { loadAssets } from '../utils/assetStore';
 import { subscriptionApi, type AdvertiserSubscriptionRow } from '../utils/subscriptionApi';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
 import { tierFromPlanName } from './AdvertiserMenuAccess';
-import { advertiserAccountApi, type AdvertiserAccountRow } from '../control/advertiserAccountApi';
+import { advertiserAccountApi, type AdvertiserAccountRow, type PendingSignupRow } from '../control/advertiserAccountApi';
+import { PendingSignupsPanel } from '../control/PendingSignupsPanel';
 import { advertiserVisibleFeatures, FEATURE_CATALOG } from '../control/permissionEngine';
 import {
   createApprovalRequest,
@@ -119,11 +120,14 @@ export function AdvertiserAccountsAdminPage(){
   const [notice,setNotice]=useState('');
   const [editingId,setEditingId]=useState<string|null>(null);
 
+  const [signups,setSignups]=useState<PendingSignupRow[]>([]);
   const reload=async()=>{
     setLoading(true);
     try{ setAccounts(await advertiserAccountApi.list()); }
     catch(e){ setFormError(e instanceof Error?e.message:'목록을 불러오지 못했습니다.'); }
     finally{ setLoading(false); }
+    // 로그인 화면에서 가입 신청한 사람(승인 대기)도 여기서 광고주 계정으로 승인할 수 있어요.
+    try{ setSignups(await advertiserAccountApi.listSignups()); }catch{ setSignups([]); }
   };
   useEffect(()=>{ void reload(); },[]);
   // 버튼 동작은 실패하면 알려 주고, 성공·실패와 상관없이 목록을 다시 읽습니다.
@@ -172,6 +176,7 @@ export function AdvertiserAccountsAdminPage(){
 
   return <div className="ctrl-page">
     <PageHeader title="광고주 포털 계정" description="광고주 본인이 로그인해서 자기 데이터만 보는 계정입니다. 회사 직원 계정(설정 > 팀원 관리)과는 따로 관리해요."/>
+    <PendingSignupsPanel signups={signups} onChanged={reload}/>
     <ControlPanel title="계정 발급" description="이메일·이름·초기 비밀번호를 정해서 발급하면, 그 계정으로 광고주 포털에 바로 로그인할 수 있습니다(이메일 발송 인프라가 없어 초기 비밀번호를 직접 전달해주세요)." actions={<BackendBadge/>}>
       {formError&&<div className="ctrl-form-error">{formError}</div>}
       <div className="ctrl-inline-form">
