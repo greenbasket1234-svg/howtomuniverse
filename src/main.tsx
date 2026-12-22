@@ -7,6 +7,7 @@ import { MetricsQueryProvider } from './context/MetricsQueryContext';
 import { AdvertiserAccountFilterSync } from './components/AdvertiserAccountFilterSync';
 import App from './App';
 import { runZeroStateMigration } from './utils/zeroStateMigration';
+import { registerServiceWorker } from './utils/webPush';
 import './index.css';
 import './control/control.css';
 import './styles/app-shell.css';
@@ -17,6 +18,7 @@ import './styles/home.css';
 import './styles/mobile.css';
 
 runZeroStateMigration();
+registerServiceWorker();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, Download, LogOut, Paperclip, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Bell, BellOff, Check, Download, LogOut, Paperclip, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { pushState, sendTestPush, turnOffPush, turnOnPush, type PushState } from '../utils/webPush';
 import { PageHeader } from '../components/PageHeader';
 import { ModalPortal } from '../components/ModalPortal';
 import { useAuth } from '../context/AuthContext';
@@ -48,6 +49,7 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
     <PageHeader title="지출요청" description={canManage ? '직원이 올린 지출요청을 완료하거나 반려해요. 처리를 기다리는 요청이 위에 와요.' : '회사 돈이 나가야 할 일을 올리면 인사 담당이 완료하거나 반려해요. 내가 올린 요청만 보여요.'}/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
+    {items !== null && <PushToggle manager={canManage}/>}
     <div className="ad-ledger-filters">
       <button type="button" className="btn primary" onClick={() => setForm(emptyExpense(company || 'howtom'))}><Plus size={15}/> 지출요청 올리기</button>
       <select value={status} onChange={e => setStatus(e.target.value as typeof status)} aria-label="상태"><option value="">모든 상태</option>{Object.entries(EXPENSE_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
@@ -154,6 +156,7 @@ export function AttendancePage() {
   return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
     <PageHeader title="출퇴근" description="사무실 IP에서 그날 처음 유니버스를 쓴 시각이 출근, 퇴근 버튼을 누른 시각이 퇴근이에요. 퇴근 버튼을 안 누른 날은 '퇴근 미기록'과 마지막으로 쓴 시각을 보여줘요. 기록은 고칠 수 없어요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
+    {me && <PushToggle manager={me.canManage}/>}
     {me && <MyAttendanceCard me={me} onChanged={async () => { await loadMe(); await load(); }}/>}
     <ControlPanel title={me?.canManage ? '직원 출퇴근' : '내 출퇴근'} actions={<>
       <input type="month" value={month} onChange={e => setMonth(e.target.value)} aria-label="달" className="hr-month"/>
@@ -202,6 +205,7 @@ export function LeavePage() {
     <PageHeader title="연차" description={data?.canManage ? '직원 연차 요청을 승인하거나 반려해요. 올해 승인된 연차가 사람마다 쌓여 보여요.' : '연차를 요청하면 인사 담당이 승인하거나 반려해요. 내 요청만 보여요.'}/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
+    {data && <PushToggle manager={data.canManage}/>}
     <ControlPanel title="연차 요청하기">
       <form className="settle-manual hr-leave-form" onSubmit={submit}>
         <label>종류<select value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value as LeaveInput['kind'] })}>{Object.entries(LEAVE_KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
@@ -281,4 +285,36 @@ export function HrManagerGate({ children }: { children: ReactNode }) {
   if (!me) return <div className="ctrl-page"><ControlEmpty>불러오는 중...</ControlEmpty></div>;
   if (!me.canManage) return <div className="ctrl-page"><PageHeader title="사무실 IP" description=""/><ControlEmpty>'인사 담당' 역할이 있는 사람만 볼 수 있어요.</ControlEmpty></div>;
   return <>{children}</>;
+}
+
+/** 알림 받기(웹 푸시): 인사 담당은 새 요청, 직원은 내 요청 처리 결과 */
+export function PushToggle({ manager }: { manager: boolean }) {
+  const [state, setState] = useState<PushState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  const refresh = useCallback(() => { pushState().then(setState).catch(() => setState('unsupported')); }, []);
+  useEffect(() => { refresh(); }, [refresh]);
+  const run = async (fn: () => Promise<void>, ok: string) => {
+    setBusy(true); setError(''); setMsg('');
+    try { await fn(); setMsg(ok); } catch (e) { setError(errorText(e, '알림을 바꾸지 못했어요.')); } finally { setBusy(false); refresh(); }
+  };
+  if (!state) return null;
+  const what = manager ? '새 지출요청·연차 요청이 오면' : '내 지출요청·연차가 처리되면';
+  return <div className="hr-push">
+    <Bell size={16}/>
+    <span className="hr-push-text">
+      {state === 'on' && `이 브라우저로 알림을 받고 있어요. ${what} 알려 드려요.`}
+      {state === 'off' && `${what} 이 브라우저로 알림을 받을 수 있어요.`}
+      {state === 'denied' && '이 브라우저에서 알림을 막아 두었어요. 주소창 왼쪽 자물쇠 아이콘에서 알림을 허용해 주세요.'}
+      {state === 'ios-home' && '아이폰은 Safari 공유 버튼 → "홈 화면에 추가"로 유니버스를 홈 화면에 넣고, 거기서 연 뒤 알림을 켤 수 있어요.'}
+      {state === 'unsupported' && '이 브라우저는 알림을 받을 수 없어요. 크롬이나 엣지에서 열어 주세요.'}
+      {msg && <b> {msg}</b>}{error && <span className="hr-push-error"> {error}</span>}
+    </span>
+    {state === 'off' && <button type="button" className="btn primary mini" disabled={busy} onClick={() => void run(turnOnPush, '알림을 켰어요.')}><Bell size={13}/> 알림 받기</button>}
+    {state === 'on' && <>
+      <button type="button" className="btn secondary mini" disabled={busy} onClick={() => void run(async () => { const r = await sendTestPush(); if (!r.sent) throw new Error('보내지 못했어요. 알림을 껐다가 다시 켜 주세요.'); }, '시험 알림을 보냈어요.')}>시험 알림</button>
+      <button type="button" className="btn secondary mini" disabled={busy} onClick={() => void run(turnOffPush, '알림을 껐어요.')}><BellOff size={13}/> 끄기</button>
+    </>}
+  </div>;
 }

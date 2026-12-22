@@ -1503,3 +1503,22 @@ CREATE TABLE IF NOT EXISTS hr_settings (
   updated_by TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 12-22 웹 푸시 알림: 브라우저마다 구독 하나. VAPID 키는 환경변수가 없으면 처음 쓸 때 만들어 여기 둡니다(개인키는 SECRET_ENCRYPTION_KEY가 있으면 암호화).
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_key TEXT NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_sent_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (tenant_id, user_key);
+CREATE TABLE IF NOT EXISTS push_vapid_keys (
+  id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  public_key TEXT NOT NULL,
+  private_key TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
