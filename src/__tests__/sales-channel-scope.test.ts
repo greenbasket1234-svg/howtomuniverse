@@ -22,3 +22,11 @@ describe('대시보드 판매처 선택 범위', () => {
     expect(salesRuleAdvertisersInScope(advs, { brandId: 'a1' }).map(a => a.id)).toEqual(['a1']);
   });
 });
+
+describe('땡큐파머스 카카오 판매처', () => {
+  it('카카오는 이름과 상관없이 자사몰', async () => {
+    const { salesChannelOf } = await import('../utils/salesChannel');
+    expect(salesChannelOf('카카오 메시지: 돼지국밥', '땡큐파머스', 'kakao')).toBe('own');
+    expect(salesChannelOf('SS_테스트', '땡큐파머스', 'kakao')).toBe('own');
+  });
+});

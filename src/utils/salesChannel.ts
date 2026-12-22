@@ -27,6 +27,8 @@ export const SALES_CHANNEL_RULES: AdvertiserRule[] = [
     media: [
       // 구글(유튜브 포함)은 전부 자사몰입니다.
       { channels: ['google', 'youtube'], fixed: 'own' },
+      // 카카오(카카오모먼트 광고·메시지)는 전부 자사몰입니다(2026-12-22 결정).
+      { channels: ['kakao'], fixed: 'own' },
       // 메타만 자사몰/스마트스토어로 나뉩니다: 이름에 TYF가 있으면 자사몰, 없으면 스마트스토어.
       // 스마트스토어 캠페인에 "SS_"를 붙이면 TYF보다 먼저 스마트스토어로 잡습니다.
       {
