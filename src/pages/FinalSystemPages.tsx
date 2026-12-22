@@ -10,6 +10,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { clearCreativeBrief, loadCreativeBrief } from '../utils/creativeBriefStore';
 import { loadAssets } from '../utils/assetStore';
 import { apiFetch } from '../hooks/useApi';
+import { linkView } from '../utils/linkStatus';
 import { MediaLogo } from '../components/MediaLogo';
 import { advertiserInviteApi, fullInviteUrl, type InviteResult } from '../control/teamApi';
 import { ADVERTISER_INDUSTRIES } from '../data/industries';
@@ -249,6 +250,8 @@ export function AdvertiserManagementPage(){
  const [query,setQuery]=useState('');
  const [editing,setEditing]=useState<Advertiser|null>(null);
  const [toast,setToast]=useState('');
+ const [saveError,setSaveError]=useState('');
+ useEffect(()=>{if(!editing)setSaveError('');},[editing]);
  const [metaAccounts,setMetaAccounts]=useState<{id:string;name:string;account_id:string}[]>([]);
  const [metaSelected,setMetaSelected]=useState('');
  const [metaLoading,setMetaLoading]=useState(false);
@@ -298,12 +301,13 @@ export function AdvertiserManagementPage(){
      })
      .filter((v):v is {channel:string;status:string;account_id:string}=>v!==null);
    const payload={name,monthly_budget:Number(f.get('monthlyBudget')||0),brand_color:String(f.get('color')||'#2563eb'),industry:String(f.get('industry')||''),website:String(f.get('website')||''),phone:String(f.get('phone')||''),address:String(f.get('address')||''),business_reg_no:String(f.get('businessRegNo')||'').trim()||null,autopost_pro_industry:String(f.get('autopostProIndustry')||'').trim()||null,accounts};
+   setSaveError('');
    try{
      if(editing.id) await apiFetch(`/advertisers/${encodeURIComponent(editing.id)}`,{method:'PATCH',body:JSON.stringify(payload)});
      else await apiFetch('/advertisers',{method:'POST',body:JSON.stringify(payload)});
      await reloadAdvertisers();
      setEditing(null);setMetaSelected('');setMetaAccounts([]);setGoogleSelected('');setGoogleAccounts([]);setToast(`${name} 광고주 정보가 서버에 저장되었습니다.`);setTimeout(()=>setToast(''),2200);
-   }catch(error){setToast(error instanceof Error?error.message:'광고주 저장에 실패했습니다.');}
+   }catch(error){setSaveError(error instanceof Error?error.message:'광고주 저장에 실패했습니다.');}
  };
  return <>
    <PageHeader title="광고주 관리" description="광고주 이메일로 초대하면 광고주가 링크에서 사업자 정보를 직접 넣어요. 월 예산·브랜드 색상·매체 연동은 직원이 정해요." action={<div className="action-row compact"><button type="button" className="btn secondary" onClick={()=>setEditing(createBlank())}><Edit3 size={14}/> 직접 입력해서 등록</button><Btn onClick={openInvite}><Plus size={15}/> 광고주 등록</Btn></div>}/>
@@ -325,11 +329,12 @@ export function AdvertiserManagementPage(){
      <div className="table-scroll" data-no-universal-filter><table className="ops-table"><thead><tr><th>매체</th><th>상태</th><th>계정</th><th>마지막 수집</th><th></th></tr></thead><tbody>
        {current.links.map(link=>{
          const connected=link.status==='연결됨';
+         const view=linkView(link);
          const ready=CONNECTABLE_CHANNELS.includes(link.channel);
          const to=`/ad-accounts/connections?advertiser=${encodeURIComponent(current.id)}&channel=${encodeURIComponent(link.channel)}`;
          return <tr key={link.channel}>
            <td><span style={{display:'inline-flex',alignItems:'center',gap:7}}><MediaLogo name={link.channel} size={18}/><b>{link.channel}</b></span></td>
-           <td><span className={`status-pill ${connected?'success':link.status==='미연동'?'':'danger'}`}>{link.status}</span></td>
+           <td title={view.error}><span className={`status-pill ${link.status==='미연동'?'':view.tone}`}>{view.label}</span></td>
            <td>{(link.accountIds?.length??0)>1?`${link.accountIds!.join(', ')} (${link.accountIds!.length}개 합산)`:(link.accountName||link.accountId||'-')}</td>
            <td>{link.lastSync||'-'}</td>
            <td>{connected
@@ -391,6 +396,7 @@ export function AdvertiserManagementPage(){
          ? <div className="final-form-meta-current">현재 연결됨: {current.accountName||current.accountId} · {current.status}</div>
          : <div className="final-form-meta-current muted">아직 연결된 구글 광고계정이 없습니다.</div>;})()}
      </div>
+     {saveError&&<div className="account-link-error" role="alert" style={{gridColumn:'1/-1'}}><span>{saveError} 광고주 정보도 저장하지 않았어요.</span></div>}
      <div className="modal-actions"><button type="button" className="btn secondary" onClick={()=>setEditing(null)}>취소</button><button className="btn primary" type="submit"><Save size={15}/> 저장</button></div>
    </form></Modal>}
  </>

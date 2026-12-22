@@ -10,6 +10,8 @@ export type AccountLink = {
   accountIds?: string[];
   status: LinkStatus;
   lastSync?: string;
+  /** 마지막 수집이 실패했을 때의 이유. 성공하면 비워집니다. */
+  lastError?: string;
   keyRegistered?: boolean;
 };
 

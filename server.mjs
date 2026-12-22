@@ -12,6 +12,7 @@ import { _isPrivateIp, SSRF_BLOCKED_HOSTS, validateSsrfUrl, canAccessAdvertiser,
 import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { normalizeMetaAccountIdList, accountIdsOfRow, splitAccountIds, mergeDailyRowsByDate, metaAccountLabel, accountFailureMessage, bareMetaAccountId } from './lib/metaAccounts.mjs';
+import { verificationTarget, verifyAccount } from './lib/accountVerify.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
 import { CAMPAIGN_LIST_CONCURRENCY, collectCampaignParts, mergeCampaignParts, dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
 import { buildOffRecommendations, normalizeThresholds, windowsFor, addDays, normalizePerformanceConfig, matchPerformanceRule, performanceRuleDue, automationAllowedFor, automationPlanScope, SIGNAL_LABEL, AI_ACTIONS_CREATIVE_SQL, AI_ACTIONS_CAMPAIGN_SQL, AI_ACTIONS_STATUS_SQL } from './lib/aiActions.mjs';
@@ -5250,6 +5251,36 @@ async function pgGetMediaAccountForSync(tenantId, advertiserId, channel) {
 }
 
 /**
+ * 광고계정을 저장하기 전에 매체에 한 번 가볍게 물어보는 확인용 호출입니다(lib/accountVerify.mjs가 부릅니다).
+ * 카페24·스마트스토어는 토큰 발급만 봅니다. 상점 정보 조회는 권한 범위가 달라, 주문 수집은 되는 키도 실패할 수 있습니다.
+ */
+function accountCheckers(tenantId) {
+  return {
+    naver: t => naverFetchCampaigns({ customerId: t.accountId, apiKey: t.apiKey, secretKey: t.secretKey }),
+    cafe24: t => cafe24GetAccessToken(t.accountId, t.apiKey, t.secretKey),
+    naver_store: t => naverStoreGetAccessToken(t.apiKey, t.secretKey),
+    meta: async t => { for (const id of t.accountIds) await metaGraphGet(`/act_${id}`, { fields: 'id' }); },
+    google: async t => { for (const id of t.accountIds) await googleAdsSearch(normalizeGoogleCustomerId(id), 'SELECT customer.id FROM customer LIMIT 1'); },
+    kakao: async t => {
+      if (!kakaoMomentConfigured()) throw new Error(`카카오모먼트 환경변수가 설정되지 않았습니다: ${kakaoMomentMissingEnv().join(', ')}`);
+      const accounts = await kakaoMomentListAdAccounts(await getKakaoMomentToken(tenantId));
+      const mine = new Set(accounts.map(a => String(a.account_id)));
+      const missing = t.accountIds.filter(id => !mine.has(id));
+      if (missing.length) throw new Error(`로그인한 카카오계정에서 광고계정 ${missing.join(', ')}이(가) 보이지 않아요. 그 광고계정의 멤버인지 확인해 주세요.`);
+    },
+  };
+}
+
+/** 새로 연결하거나 바꾸는 계정만 확인합니다. 하나라도 실패하면 던지고, 호출한 쪽은 아무것도 저장하지 않습니다. */
+async function verifyIncomingAccounts(tenantId, advertiserId, accounts) {
+  for (const incoming of Array.isArray(accounts) ? accounts : []) {
+    const current = advertiserId ? await pgGetMediaAccountForSync(tenantId, advertiserId, incoming?.channel) : null;
+    const stored = current ? { ...current, extra_account_ids: current.account_ids } : null;
+    await verifyAccount(verificationTarget(incoming, stored), accountCheckers(tenantId));
+  }
+}
+
+/**
  * 캠페인 또는 개별 소재(광고)의 ON/OFF 실행 - 직접 API 호출과 자동화 스케줄러가 공용으로
  * 씁니다. targetType이 'campaign'이면 캠페인 전체를, 'creative'면 개별 소재(광고) 하나만
  * 켜고 끕니다.
@@ -5870,6 +5901,12 @@ async function handleApi(req, res, pathname) {
       const name = cleanText(body.name, 120);
       if (!name) return sendJson(res, 400, { error: '광고주명을 입력하세요.' });
       const tenantId = await getCurrentTenantId();
+      // 저장하기 전에 확인합니다. 실패하면 광고주도 만들지 않습니다.
+      try { await verifyIncomingAccounts(tenantId, null, body.accounts); }
+      catch (error) {
+        console.warn('[매체 연결 실패]', name, error?.message || error);
+        return sendJson(res, error?.status === 400 ? 400 : 502, { error: error?.message || '계정을 확인하지 못해 연동하지 않았어요.', code: error?.code });
+      }
       const advRes = await pgPool.query(
         `INSERT INTO advertisers (tenant_id, name, monthly_budget, brand_color, industry, website, phone, address, business_reg_no)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
@@ -5996,6 +6033,13 @@ async function handleApi(req, res, pathname) {
       // Task 2: 광고주 수정도 advertisers.manage 권한 필요
       if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
 
+      // 매체에 접속이 안 되는 계정은 '연결됨'으로 저장하지 않습니다. 다른 정보도 반만 저장되지 않게 맨 먼저 확인합니다.
+      try { await verifyIncomingAccounts(tenantId, id, body.accounts); }
+      catch (error) {
+        console.warn('[매체 연결 실패]', existing.name, error?.message || error);
+        return sendJson(res, error?.status === 400 ? 400 : 502, { error: error?.message || '계정을 확인하지 못해 연동하지 않았어요.', code: error?.code });
+      }
+
       const fields = ['name','monthly_budget','brand_color','industry','website','phone','address','business_reg_no','autopost_pro_industry'];
       const updates = {};
       for (const f of fields) {
@@ -6039,7 +6083,9 @@ async function handleApi(req, res, pathname) {
                account_id = COALESCE(EXCLUDED.account_id, media_accounts.account_id),
                api_key_encrypted = COALESCE(EXCLUDED.api_key_encrypted, media_accounts.api_key_encrypted),
                secret_key_encrypted = COALESCE(EXCLUDED.secret_key_encrypted, media_accounts.secret_key_encrypted),
-               extra_account_ids = COALESCE($8::text[], media_accounts.extra_account_ids)`,
+               extra_account_ids = COALESCE($8::text[], media_accounts.extra_account_ids),
+               -- 키를 새로 넣었으면 방금 확인을 통과한 것이므로, 예전 키로 남은 오류는 지웁니다.
+               last_sync_error = CASE WHEN EXCLUDED.api_key_encrypted IS NOT NULL THEN NULL ELSE media_accounts.last_sync_error END`,
             [tenantId, id, incoming.channel, incoming.status || 'connected', split.account_id,
              incoming.api_key ? encryptSecret(incoming.api_key) : null, incoming.secret_key ? encryptSecret(incoming.secret_key) : null,
              split.extra_account_ids]
@@ -11998,7 +12044,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             [tenantId, advertiserId, rows.map(r=>r.date), rows.map(r=>r.purchases), rows.map(r=>r.revenue)]
           );
         }
-        await pgPool.query(`UPDATE media_accounts SET last_synced_at=now(), last_row_count=$1, status='connected' WHERE tenant_id=$2 AND advertiser_id=$3 AND channel='cafe24'`, [rows.length, tenantId, advertiserId]);
+        await pgPool.query(`UPDATE media_accounts SET last_synced_at=now(), last_row_count=$1, last_sync_error=NULL, status='connected' WHERE tenant_id=$2 AND advertiser_id=$3 AND channel='cafe24'`, [rows.length, tenantId, advertiserId]);
         return sendJson(res, 200, { ok: true, days, rowCount: rows.length, since, until });
       } catch (e) {
         await pgPool.query(`UPDATE media_accounts SET last_sync_error=$1 WHERE tenant_id=$2 AND advertiser_id=$3 AND channel='cafe24'`, [e?.message||'동기화 실패', tenantId, advertiserId]).catch(()=>{});
@@ -12047,7 +12093,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             [tenantId, advertiserId, rows.map(r=>r.date), rows.map(r=>r.purchases), rows.map(r=>r.revenue)]
           );
         }
-        await pgPool.query(`UPDATE media_accounts SET last_synced_at=now(), last_row_count=$1, status='connected' WHERE tenant_id=$2 AND advertiser_id=$3 AND channel='naver_store'`, [rows.length, tenantId, advertiserId]);
+        await pgPool.query(`UPDATE media_accounts SET last_synced_at=now(), last_row_count=$1, last_sync_error=NULL, status='connected' WHERE tenant_id=$2 AND advertiser_id=$3 AND channel='naver_store'`, [rows.length, tenantId, advertiserId]);
         return sendJson(res, 200, { ok: true, days, rowCount: rows.length, since, until });
       } catch (e) {
         await pgPool.query(`UPDATE media_accounts SET last_sync_error=$1 WHERE tenant_id=$2 AND advertiser_id=$3 AND channel='naver_store'`, [e?.message||'동기화 실패', tenantId, advertiserId]).catch(()=>{});

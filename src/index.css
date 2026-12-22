@@ -3306,3 +3306,9 @@ body{font-size:15.5px;line-height:1.55}
 .ai-rec-items li{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px}
 .ai-rec-items li span{color:var(--text-secondary);font-size:12.5px}
 .ai-rec-items .btn-link{background:none;border:0;padding:4px 0 0;color:var(--accent,#2563eb);font-size:12.5px;cursor:pointer}
+.save-toast.error{background:#fef2f2;color:#b91c1c;align-items:flex-start}
+.save-toast.error span{flex:1;overflow-wrap:anywhere}
+.save-toast.error .icon-btn{padding:0;color:inherit}
+.account-link-error{display:flex;align-items:flex-start;gap:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px;line-height:1.5}
+.account-link-error>svg{flex-shrink:0;margin-top:3px}
+.account-link-error>span{flex:1;overflow-wrap:anywhere}

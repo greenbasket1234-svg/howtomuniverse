@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, KeyRound, Plus, RefreshCw, Search, X, Sparkles } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, KeyRound, Plus, RefreshCw, Search, X, Sparkles } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { CHANNELS, Channel, type StoreLink } from '../data/advertisers';
 import { useAdvertisers } from '../hooks/useAdvertisers';
@@ -8,6 +8,7 @@ import { apiFetch } from '../hooks/useApi';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { MediaLogo, resolveMediaKey } from '../components/MediaLogo';
+import { linkView } from '../utils/linkStatus';
 
 const CHANNEL_META: Record<Channel, { label: string; color: string; abbr: string; implemented: boolean }> = {
   Meta:   { label: 'Meta Marketing API',  color: '#2563eb', abbr: 'M', implemented: true },
@@ -40,6 +41,10 @@ export function AdAccountsPage() {
   const [gfaForm,        setGfaForm]        = useState({ customerId: '', accessToken: '', refreshToken: '' });
   const [gfaSaving,      setGfaSaving]      = useState(false);
   const [toast,          setToast]          = useState('');
+  const [errorToast,     setErrorToast]     = useState('');
+  // 연결 창 안에 남겨 두는 실패 이유. 창을 닫지 않고 바로 고쳐 다시 시도할 수 있게 합니다.
+  const [connectError,   setConnectError]   = useState('');
+  const [storeError,     setStoreError]     = useState<{ adId: string; channel: string; message: string } | null>(null);
   const [syncing,        setSyncing]        = useState('');
   // 카카오모먼트: 하우투엠 카카오계정으로 한 번 로그인(회사 공용) → 광고주별로 광고계정 선택
   const [kakaoStatus,    setKakaoStatus]    = useState<{configured:boolean;missing:string[];connected:boolean;connectedAt:string|null;lastError:string|null;redirectUri:string}|null>(null);
@@ -123,10 +128,39 @@ export function AdAccountsPage() {
 
   const selected = advertisers.find(a => a.id === selectedId) ?? advertisers[0];
 
-  const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 2600); };
+  const showToast = (msg: string) => { setErrorToast(''); setToast(msg); setTimeout(() => setToast(''), 2600); };
+  // 실패 안내는 읽기 전에 사라지지 않게, 닫거나 다음 결과가 나올 때까지 둡니다.
+  const showError = (msg: string) => { setToast(''); setErrorToast(msg); };
+  const errorText = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback;
+
+  // 응답 코드가 없는 오류는 매체가 거절한 것이 아니라, 수집이 5분을 넘는 등으로 화면 연결만 끊긴 경우입니다(서버는 보통 계속 수집합니다).
+  const lostResponse = (label: string) => { setErrorToast(''); setToast(`${label} 데이터가 많아 결과를 기다리다 화면 연결이 끊겼어요. 데이터 수집 현황에서 결과를 확인해 주세요.`); };
+  const stillRunning = (error: unknown) => typeof (error as { status?: unknown } | null)?.status !== 'number';
+
+  /**
+   * 저장이 끝나면(서버가 매체 접속까지 확인) 바로 연결된 것으로 보여 주고, 첫 수집은 이어서 진행합니다.
+   * 저장이 거절되면 그대로 던져서 '연동되지 않음'으로 보여 줍니다.
+   */
+  const saveAndSync = async (adId: string, account: Record<string, unknown>, syncPath: string, syncBody: Record<string, unknown>, label: string, doneMessage: string) => {
+    await apiFetch(`/advertisers/${encodeURIComponent(adId)}`, { method: 'PATCH', body: JSON.stringify({ accounts: [account] }) });
+    await reload();
+    setConnectTarget(null);
+    setErrorToast('');
+    setToast(`${label} 계정이 연결됐어요. 최근 데이터를 가져오는 중이에요. 데이터가 많으면 몇 분 걸려요.`);
+    void (async () => {
+      try {
+        await apiFetch(syncPath, { method: 'POST', body: JSON.stringify({ advertiserId: adId, ...syncBody }) });
+        showToast(doneMessage);
+      } catch (error) {
+        if (stillRunning(error)) lostResponse(label);
+        else showError(`${label} 계정은 연결됐지만 데이터를 아직 가져오지 못했어요. ${errorText(error, '잠시 뒤 동기화를 눌러 주세요.')}`);
+      }
+      await reload();
+    })();
+  };
 
   const openConnect = (channel: Channel, adId: string, existing?: string[]) => {
-    setConnectTarget({ channel, adId, existing: existing?.length ? existing : undefined }); setMetaAccounts([]); setMetaSelected(''); setMetaError('');
+    setConnectTarget({ channel, adId, existing: existing?.length ? existing : undefined }); setMetaAccounts([]); setMetaSelected(''); setMetaError(''); setConnectError('');
     setNaverForm({ customerId: '', apiKey: '', secretKey: '' });
     if (channel === '카카오') { setKakaoStatus(null); loadKakaoStatus(); }
   };
@@ -155,24 +189,17 @@ export function AdAccountsPage() {
     const picked = metaAccounts.find(a => a.account_id === metaSelected);
     // Meta 계정 추가: 이미 연결된 계정 뒤에 붙여 목록 전체를 저장합니다(첫 계정은 그대로 대표 계정).
     const adding = channelKey === 'meta' && !!existing?.length;
-    setMetaConnecting(true);
+    setMetaConnecting(true); setConnectError('');
     try {
-      await apiFetch(`/advertisers/${encodeURIComponent(adId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ accounts: [adding
-          ? { channel: channelKey, status: 'connected', account_ids: [...existing!, metaSelected] }
-          : { channel: channelKey, status: 'connected', account_id: metaSelected }] }),
-      });
-      await apiFetch(`/integrations/sync`, { method: 'POST', body: JSON.stringify({ advertiserId: adId, channel: channelKey }) });
-      await reload();
-      showToast(adding
+      await saveAndSync(adId, adding
+        ? { channel: channelKey, status: 'connected', account_ids: [...existing!, metaSelected] }
+        : { channel: channelKey, status: 'connected', account_id: metaSelected }, '/integrations/sync', { channel: channelKey }, channel, adding
         ? `${picked?.name ?? metaSelected} 계정을 추가했어요. 최근 90일 성과를 계정 ${existing!.length + 1}개 합계로 다시 받았어요.`
         : `${picked?.name ?? metaSelected} 계정이 연결되고 최근 데이터가 동기화되었습니다.`);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : '연동에 실패했습니다.');
+      setConnectError(errorText(error, '계정이 연동되지 않았어요. 잠시 뒤 다시 시도해 주세요.'));
     } finally {
       setMetaConnecting(false);
-      setConnectTarget(null);
     }
   };
 
@@ -189,10 +216,10 @@ export function AdAccountsPage() {
         body: JSON.stringify({ accounts: [{ channel: 'naver_gfa', status: 'connected', account_id: customerId.trim(), api_key: accessToken.trim(), secret_key: refreshToken.trim() }] }),
       });
       await reload();
-      showToast('네이버 GFA 계정이 연결됐습니다.');
+      showToast('네이버 GFA 정보를 저장했어요. GFA 데이터 수집은 아직 준비 중이라 연동 상태는 미연동으로 보여요.');
       setGfaModalOpen(null);
       setGfaForm({ customerId: '', accessToken: '', refreshToken: '' });
-    } catch (e) { showToast(e instanceof Error ? e.message : 'GFA 연동에 실패했습니다.'); }
+    } catch (e) { showError(errorText(e, 'GFA 정보를 저장하지 못했어요.')); }
     finally { setGfaSaving(false); }
   };
 
@@ -200,19 +227,12 @@ export function AdAccountsPage() {
     if (!connectTarget) return;
     const { adId } = connectTarget;
     const { customerId, apiKey, secretKey } = naverForm;
-    if (!customerId.trim() || !apiKey.trim() || !secretKey.trim()) { showToast('CUSTOMER_ID, API Key, Secret Key를 모두 입력해주세요.'); return; }
-    setNaverSaving(true);
+    if (!customerId.trim() || !apiKey.trim() || !secretKey.trim()) { setConnectError('CUSTOMER_ID, API Key, Secret Key를 모두 입력해 주세요.'); return; }
+    setNaverSaving(true); setConnectError('');
     try {
-      await apiFetch(`/advertisers/${encodeURIComponent(adId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ accounts: [{ channel: 'naver', status: 'connected', account_id: customerId.trim(), api_key: apiKey.trim(), secret_key: secretKey.trim() }] }),
-      });
-      await apiFetch(`/integrations/sync`, { method: 'POST', body: JSON.stringify({ advertiserId: adId, channel: 'naver' }) });
-      await reload();
-      showToast('네이버 계정이 연결되고 최근 데이터가 동기화되었습니다.');
-      setConnectTarget(null);
+      await saveAndSync(adId, { channel: 'naver', status: 'connected', account_id: customerId.trim(), api_key: apiKey.trim(), secret_key: secretKey.trim() }, '/integrations/sync', { channel: 'naver' }, '네이버', '네이버 계정이 연결되고 최근 데이터가 동기화되었습니다.');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : '네이버 연동에 실패했습니다.');
+      setConnectError(errorText(error, '네이버 계정이 연동되지 않았어요. 잠시 뒤 다시 시도해 주세요.'));
     } finally {
       setNaverSaving(false);
     }
@@ -222,17 +242,10 @@ export function AdAccountsPage() {
   const connectCafe24 = async (adId: string) => {
     const { mallId, clientId, clientSecret } = cafe24Form;
     if (!mallId.trim() || !clientId.trim() || !clientSecret.trim()) { showToast('쇼핑몰 ID, Client ID, Client Secret을 모두 입력해주세요.'); return; }
-    setCafe24Saving(true);
+    setCafe24Saving(true); setStoreError(null);
     try {
-      await apiFetch(`/advertisers/${encodeURIComponent(adId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ accounts: [{ channel: 'cafe24', status: 'connected', account_id: mallId.trim(), api_key: clientId.trim(), secret_key: clientSecret.trim() }] }),
-      });
-      await apiFetch('/integrations/sync-cafe24', { method: 'POST', body: JSON.stringify({ advertiserId: adId }) });
-      await reload();
-      showToast('카페24 계정이 연결되고 주문 데이터가 동기화되었습니다.');
-      setConnectTarget(null);
-    } catch (e) { showToast(e instanceof Error ? e.message : '카페24 연동에 실패했습니다.'); }
+      await saveAndSync(adId, { channel: 'cafe24', status: 'connected', account_id: mallId.trim(), api_key: clientId.trim(), secret_key: clientSecret.trim() }, '/integrations/sync-cafe24', {}, '카페24', '카페24 계정이 연결되고 주문 데이터가 동기화되었습니다.');
+    } catch (e) { setStoreError({ adId, channel: 'cafe24', message: errorText(e, '카페24 계정이 연동되지 않았어요. 잠시 뒤 다시 시도해 주세요.') }); }
     finally { setCafe24Saving(false); }
   };
 
@@ -243,7 +256,7 @@ export function AdAccountsPage() {
     try {
       const r = await apiFetch<{ok:boolean;mallName:string}>('/integrations/cafe24/test', { method:'POST', body: JSON.stringify({ mallId: mallId.trim(), clientId: clientId.trim(), clientSecret: clientSecret.trim() }) });
       showToast(`✅ 카페24 연결 성공! (${r.mallName})`);
-    } catch (e) { showToast(`❌ ${e instanceof Error ? e.message : '연결 실패'}`); }
+    } catch (e) { showError(errorText(e, '연결 테스트에 실패했어요.')); }
     finally { setCafe24Testing(false); }
   };
 
@@ -251,17 +264,10 @@ export function AdAccountsPage() {
   const connectNaverStore = async (adId: string) => {
     const { clientId, clientSecret } = storeForm;
     if (!clientId.trim() || !clientSecret.trim()) { showToast('Application ID와 Secret Key를 모두 입력해주세요.'); return; }
-    setStoreSaving(true);
+    setStoreSaving(true); setStoreError(null);
     try {
-      await apiFetch(`/advertisers/${encodeURIComponent(adId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ accounts: [{ channel: 'naver_store', status: 'connected', account_id: clientId.trim(), api_key: clientId.trim(), secret_key: clientSecret.trim() }] }),
-      });
-      await apiFetch('/integrations/sync-naver-store', { method: 'POST', body: JSON.stringify({ advertiserId: adId }) });
-      await reload();
-      showToast('네이버 스마트스토어가 연결되고 주문 데이터가 동기화되었습니다.');
-      setConnectTarget(null);
-    } catch (e) { showToast(e instanceof Error ? e.message : '네이버 스마트스토어 연동에 실패했습니다.'); }
+      await saveAndSync(adId, { channel: 'naver_store', status: 'connected', account_id: clientId.trim(), api_key: clientId.trim(), secret_key: clientSecret.trim() }, '/integrations/sync-naver-store', {}, '네이버 스마트스토어', '네이버 스마트스토어가 연결되고 주문 데이터가 동기화되었습니다.');
+    } catch (e) { setStoreError({ adId, channel: 'naver_store', message: errorText(e, '네이버 스마트스토어 계정이 연동되지 않았어요. 잠시 뒤 다시 시도해 주세요.') }); }
     finally { setStoreSaving(false); }
   };
 
@@ -272,7 +278,7 @@ export function AdAccountsPage() {
     try {
       const r = await apiFetch<{ok:boolean;sellerName:string}>('/integrations/naver-store/test', { method:'POST', body: JSON.stringify({ clientId: clientId.trim(), clientSecret: clientSecret.trim() }) });
       showToast(`✅ 스마트스토어 연결 성공! (${r.sellerName})`);
-    } catch (e) { showToast(`❌ ${e instanceof Error ? e.message : '연결 실패'}`); }
+    } catch (e) { showError(errorText(e, '연결 테스트에 실패했어요.')); }
     finally { setStoreTesting(false); }
   };
 
@@ -288,7 +294,9 @@ export function AdAccountsPage() {
       else showToast(`${channel} 동기화 완료 · ${result.count}일치 데이터`);
       await reload();
     } catch (error) {
-      showToast(error instanceof Error ? error.message : '동기화에 실패했습니다.');
+      await reload();
+      if (stillRunning(error)) lostResponse(channel);
+      else showError(`${channel} 동기화에 실패했어요. ${errorText(error, '')}`);
     }
     setSyncing('');
   };
@@ -303,7 +311,7 @@ export function AdAccountsPage() {
       });
       showToast(`${result.message} (${result.sampleRowCount}행)`);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : '리포트 확인에 실패했습니다.');
+      showError(errorText(error, '리포트 확인에 실패했습니다.'));
     }
     setProbingConversionReport(false);
   };
@@ -320,7 +328,7 @@ export function AdAccountsPage() {
       await apiFetch('/integrations/sync', { method: 'POST', body: JSON.stringify({ advertiserId: selected.id, channel: 'meta', days: 90 }) });
       await reload();
       showToast(`광고계정 ${removeId}를 뺐어요. 90일보다 오래된 날짜는 '동기화'에서 더 긴 기간을 골라 다시 받아 주세요.`);
-    } catch (error) { showToast(error instanceof Error ? error.message : '계정을 빼지 못했습니다.'); }
+    } catch (error) { showError(errorText(error, '계정을 빼지 못했습니다.')); }
     setSyncing('');
   };
 
@@ -332,7 +340,7 @@ export function AdAccountsPage() {
       await apiFetch(`/advertisers/${encodeURIComponent(selected.id)}`, { method: 'PATCH', body: JSON.stringify({ accounts: [{ channel: channelKey, _remove: true }] }) });
       await reload();
       showToast(`${channel} 연결이 해제되었습니다.`);
-    } catch (error) { showToast(error instanceof Error ? error.message : '연결 해제에 실패했습니다.'); }
+    } catch (error) { showError(errorText(error, '연결 해제에 실패했습니다.')); }
   };
 
   return (
@@ -386,10 +394,17 @@ export function AdAccountsPage() {
         {/* 채널별 연동 카드 */}
         <main className="account-main">
           {toast && <div className="save-toast"><CheckCircle2 size={16} />{toast}</div>}
+          {errorToast && (
+            <div className="save-toast error" role="alert">
+              <AlertTriangle size={16} /><span>{errorToast}</span>
+              <button type="button" className="icon-btn" aria-label="닫기" onClick={() => setErrorToast('')}><X size={14} /></button>
+            </div>
+          )}
 
           {selected && CHANNELS.map(channel => {
             const link = selected.links.find(l => l.channel === channel)!;
             const meta = CHANNEL_META[channel];
+            const view = linkView(link);
             const gfaCard = channel === '네이버' ? (
               <section key="naver-gfa" className="card account-channel-card" style={{marginTop:0}}>
                 <div className="account-channel-head">
@@ -415,31 +430,40 @@ export function AdAccountsPage() {
               <>
               <section
                 key={channel}
-                className={`card account-channel-card ${link.status === '연결됨' ? 'connected' : ''}`}
+                className={`card account-channel-card ${view.tone === 'success' ? 'connected' : ''}`}
               >
                 <div className="account-channel-head">
                   <div className="account-channel-title">
                     {resolveMediaKey(channel) ? <MediaLogo name={channel} size={36} style={{ borderRadius: 10 }} /> : <span className="account-channel-icon" style={{ background: meta.color }}>{meta.abbr}</span>}
                     <div>
                       <h3>{meta.label} 연동</h3>
-                      <p>{link.status === '연결됨'
+                      <p>{view.error
+                        ? '계정은 등록돼 있지만 데이터를 가져오지 못하고 있어요.'
+                        : link.status === '연결됨'
                         ? `연결 성공 — ${link.accountName ?? '광고계정'}`
                         : '연결된 광고계정이 없습니다.'}
                       </p>
                     </div>
                   </div>
-                  <span className={`status-pill ${link.status === '연결됨' ? 'success' : 'warning'}`}>
-                    {link.status}
+                  <span className={`status-pill ${view.tone}`}>
+                    {view.label}
                   </span>
                 </div>
 
+                {view.error && (
+                  <div className="account-link-error" role="alert">
+                    <AlertTriangle size={15} />
+                    <span>{view.error}</span>
+                    {channel === '네이버' && <button type="button" className="btn secondary sm" onClick={() => openConnect(channel, selected.id)}>키 다시 입력</button>}
+                  </div>
+                )}
                 {link.status === '연결됨' ? (
                   <div className="account-sync-box" style={CH_KEY_MAP[channel] === 'meta' ? { flexWrap: 'wrap' } : undefined}>
                     <div>
                       <b>동기화 상태</b>
                       <p>
-                        <span className="status-pill success">{selected.name}</span>
-                        {' '}{link.accountId} · 마지막 동기화 {link.lastSync}
+                        <span className={`status-pill ${view.error ? 'neutral' : 'success'}`}>{selected.name}</span>
+                        {' '}{link.accountId} · {view.error ? '마지막 시도' : '마지막 동기화'} {link.lastSync ?? '-'}
                       </p>
                     </div>
                     <div className="account-sync-actions">
@@ -536,7 +560,7 @@ export function AdAccountsPage() {
                 await apiFetch(endpoint, { method: 'POST', body: JSON.stringify({ advertiserId: selected.id, days: 90 }) });
                 showToast('동기화가 완료됐습니다.');
                 await reload();
-              } catch (e) { showToast(e instanceof Error ? e.message : '동기화 실패'); }
+              } catch (e) { showError(errorText(e, '동기화 실패')); }
               finally { setSyncing(''); }
             };
 
@@ -549,25 +573,26 @@ export function AdAccountsPage() {
                 });
                 showToast('연결을 해제했습니다.');
                 await reload();
-              } catch (e) { showToast(e instanceof Error ? e.message : '해제 실패'); }
+              } catch (e) { showError(errorText(e, '해제 실패')); }
             };
 
             return Object.entries(STORE_META).map(([ch, meta]) => {
               const link = storeLinks.find(l => l.channel === ch);
               const isConnected = link?.status === '연결됨';
               const isCafe24 = ch === 'cafe24';
+              const view = linkView(link);
 
               return (
-                <section key={ch} className={`card account-channel-card ${isConnected ? 'connected' : ''}`}>
+                <section key={ch} className={`card account-channel-card ${view.tone === 'success' ? 'connected' : ''}`}>
                   <div className="account-channel-head">
                     <div className="account-channel-title">
                       <span className="account-channel-icon" style={{ background: meta.color, fontSize: 11, fontWeight: 800 }}>{meta.abbr}</span>
                       <div>
                         <h3>{meta.label} 연동</h3>
-                        <p>{isConnected ? `연결됨 — ${link?.accountId ?? ''}` : meta.desc}</p>
+                        <p>{view.error ? `데이터를 가져오지 못하고 있어요 — ${link?.accountId ?? ''}` : isConnected ? `연결됨 — ${link?.accountId ?? ''}` : meta.desc}</p>
                       </div>
                     </div>
-                    <span className={`status-pill ${isConnected ? 'success' : 'warning'}`}>{link?.status ?? '미연동'}</span>
+                    <span className={`status-pill ${view.tone}`}>{view.label}</span>
                   </div>
 
                   {isConnected ? (
@@ -587,6 +612,7 @@ export function AdAccountsPage() {
                     </div>
                   ) : (
                     <div className="account-empty-connect" style={{ display: 'block' }}>
+                      {storeError?.adId === selected.id && storeError.channel === ch && <div className="account-link-error" role="alert" style={{ marginBottom: 10 }}><AlertTriangle size={15} /><span>{storeError.message}</span></div>}
                       {isCafe24 ? (
                         <>
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
@@ -673,9 +699,10 @@ export function AdAccountsPage() {
                 <label className="field-label" style={{ marginTop: 10 }}>액세스라이선스 (API Key)<input value={naverForm.apiKey} onChange={e => setNaverForm({ ...naverForm, apiKey: e.target.value })} placeholder="0100000000..." /></label>
                 <label className="field-label" style={{ marginTop: 10 }}>비밀키 (Secret Key)<input type="password" value={naverForm.secretKey} onChange={e => setNaverForm({ ...naverForm, secretKey: e.target.value })} placeholder="비밀키 입력" /></label>
                 <div className="api-help">이 값들은 이 광고주 계정에만 저장되고, 화면에는 다시 표시되지 않습니다. 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.</div>
+                {connectError && <div className="account-link-error" role="alert"><AlertTriangle size={15} /><span>{connectError}</span></div>}
                 <div className="modal-actions">
                   <button className="btn secondary" onClick={() => setConnectTarget(null)}>취소</button>
-                  <button className="btn primary" onClick={connectNaver} disabled={naverSaving}>{naverSaving ? '연결 중...' : '연결 및 데이터 동기화'}</button>
+                  <button className="btn primary" onClick={connectNaver} disabled={naverSaving}>{naverSaving ? '연결 확인 중...' : '연결 및 데이터 동기화'}</button>
                 </div>
               </>
             ) : (
@@ -720,9 +747,10 @@ export function AdAccountsPage() {
                     ? '구글 OAuth 자격증명과 MCC(관리자 계정) ID는 서버 환경변수(GOOGLE_ADS_*)로만 보관됩니다. MCC에 연결된 광고계정만 목록에 나오며, 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.'
                     : 'System User Access Token은 서버 환경변수(META_ACCESS_TOKEN)로만 보관됩니다. 계정을 연결하면 즉시 최근 90일 데이터를 자동으로 가져옵니다.'}
                 </div>
+                {connectError && <div className="account-link-error" role="alert"><AlertTriangle size={15} /><span>{connectError}</span></div>}
                 <div className="modal-actions">
                   <button className="btn secondary" onClick={() => setConnectTarget(null)} disabled={metaConnecting}>취소</button>
-                  <button className="btn primary" onClick={connect} disabled={!metaSelected || metaConnecting}>{metaConnecting ? '연결 및 동기화 중... (최대 1분 정도 걸릴 수 있어요)' : '연결 및 데이터 동기화'}</button>
+                  <button className="btn primary" onClick={connect} disabled={!metaSelected || metaConnecting}>{metaConnecting ? '연결 확인 중...' : '연결 및 데이터 동기화'}</button>
                 </div>
                 {!metaSelected && <div className="footnote" style={{marginTop:6}}>⚠ 광고계정을 선택해야 버튼이 활성화됩니다. {!metaAccounts.length && '먼저 "연결된 계정 불러오기"를 눌러주세요.'}</div>}
               </>
