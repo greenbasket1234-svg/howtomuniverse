@@ -33,7 +33,7 @@ function entryLabel(e: LedgerEntry) {
 
 /** 업무 > 업무요청 화면. kind가 있으면 그 종류만(메뉴 탭), 주소의 ?q=는 검색어(장부의 요청 내역 버튼). */
 export function AdLedgerRequestsPage({ kind }: { kind?: RequestKind }) {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [partners, setPartners] = useState<LedgerPartner[]>([]);
   const [canEdit, setCanEdit] = useState(false);
@@ -46,13 +46,16 @@ export function AdLedgerRequestsPage({ kind }: { kind?: RequestKind }) {
   return <div className="ctrl-page ad-ledger" data-no-action-modal>
     <PageHeader title={kind ? `업무요청 · ${REQUEST_KIND_LABEL[kind]}` : '업무요청'} description="네이버웍스 정산 게시판(신규·이관 신청, 내용 변경, 수수료지급, 광고비 입출금)을 옮겼어요. 처리 완료를 누르면 신규·변경·수수료 요청은 광고계정 장부에 바로 반영돼요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
-    <AdLedgerRequests kind={kind} entries={entries} partners={partners} canEdit={canEdit} query={params.get('q') || ''} onLedgerChanged={loadLedger}/>
+    <AdLedgerRequests kind={kind} entries={entries} partners={partners} canEdit={canEdit} query={params.get('q') || ''} openId={params.get('open') || ''} onOpened={() => setParams(prev => { const next = new URLSearchParams(prev); next.delete('open'); return next; }, { replace: true })} onLedgerChanged={loadLedger}/>
   </div>;
 }
 
 /** 요청 목록(종류 하나 또는 전체) */
-export function AdLedgerRequests({ kind, entries, partners, canEdit, query, onLedgerChanged }: {
+export function AdLedgerRequests({ kind, entries, partners, canEdit, query, openId, onOpened, onLedgerChanged }: {
   kind?: RequestKind;
+  /** 알림 링크(?open=요청 id)로 들어오면 그 요청을 바로 열어요 */
+  openId?: string;
+  onOpened?: () => void;
   entries: LedgerEntry[];
   partners: LedgerPartner[];
   canEdit: boolean;
@@ -66,6 +69,7 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, onLe
   const [notice, setNotice] = useState('');
   const [form, setForm] = useState<{ id: string; kind: RequestKind; entryId: string; payload: AnyPayload; memo: string } | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  useEffect(() => { if (openId) { setViewing(openId); onOpened?.(); } }, [openId, onOpened]);
   const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState('');
   const [exporting, setExporting] = useState(false);

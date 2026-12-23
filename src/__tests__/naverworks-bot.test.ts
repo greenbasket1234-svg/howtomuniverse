@@ -32,5 +32,6 @@ describe('네이버웍스 봇 알림', () => {
   });
   it('알림 글', () => {
     expect(requestAlertText({ kind: 'funds', title: '충전 · 네이버 · 수림굴비' }, '이선훈')).toBe('[유니버스] 새 업무요청 · 충전 · 네이버 · 수림굴비\n올린 사람: 이선훈\nhttps://app.howtom.co.kr/work/requests/funds');
+    expect(requestAlertText({ id: 'abc-1', kind: 'new', title: '신규' }, '', 'https://x.test/')).toBe('[유니버스] 새 업무요청 · 신규\nhttps://x.test/work/requests/new?open=abc-1');
   });
 });

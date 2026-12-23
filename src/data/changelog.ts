@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-23-request-alert-link',
+    date: '2026-12-23',
+    time: '15:10',
+    type: '개선',
+    area: '업무 > 요청',
+    title: '네이버웍스 알림 링크로 요청 바로 열기',
+    details: [
+      '새 업무요청 네이버웍스 알림의 링크를 누르면 그 요청의 자세히 보기 창이 바로 열려요.',
+      '로그인이 안 돼 있으면 아이디·비밀번호로 로그인한 뒤 같은 요청이 열려요(카카오 로그인은 홈으로 가요).',
+    ],
+  },
+  {
     id: '2026-12-23-partner-end',
     date: '2026-12-23',
     time: '13:09',

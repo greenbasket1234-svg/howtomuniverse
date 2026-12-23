@@ -15,6 +15,13 @@ const INQUIRY_EMAIL = (import.meta.env?.VITE_INQUIRY_EMAIL || 'p.team@howtom.co.
 export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSwitchToSignup?: () => void; onSwitchToForgotPassword?: () => void }) {
   const { login, finishKakaoLogin, connectKakaoLogin } = useAuth();
   const navigate = useNavigate();
+  // 알림 링크처럼 특정 화면 주소로 들어왔다가 로그인하면 그 화면으로 돌아가요.
+  const [returnTo] = useState(() => {
+    if (typeof window === 'undefined') return '/home';
+    const { pathname, search } = window.location;
+    if (pathname === '/' || pathname === '/login' || pathname.startsWith('/invite') || /kakao_login=/.test(search)) return '/home';
+    return pathname + search;
+  });
   const [id, setId] = useState('');
   const [pw, setPw] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -71,11 +78,11 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
       // AuthContext.login()은 이메일/아이디 형식을 가리지 않고 그대로 인증 백엔드로 전달합니다.
       if (!connecting) {
         await login(id, pw);
-        navigate('/home', { replace: true });
+        navigate(returnTo, { replace: true });
         return;
       }
       const kakao = await connectKakaoLogin(id, pw);
-      navigate('/home', { replace: true });
+      navigate(returnTo, { replace: true });
       if (kakao === 'linked') toastSaved('카카오계정을 연결했어요. 다음부터 카카오 로그인만 누르면 돼요.');
       else showToast(kakao === 'already_linked' ? kakaoLoginMessage(kakao) : '로그인은 됐지만 카카오계정은 연결하지 못했어요. 다음에 다시 시도해 주세요.', 'error', 6000);
     } catch (err: unknown) {
