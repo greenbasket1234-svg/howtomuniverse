@@ -342,18 +342,18 @@ function RequestForm({ initial, entries, partners, onClose, onSaved }: {
         </>}
         {kind === 'tax' && <>
           <label>회사<select value={p.company || 'howtom'} onChange={e => set({ company: e.target.value as TaxCompany })}>{(Object.keys(TAX_COMPANY_LABEL) as TaxCompany[]).map(k => <option key={k} value={k}>{TAX_COMPANY_LABEL[k]}</option>)}</select></label>
-          <label>무엇에 대한 계산서인가요<select value={p.billFor || 'ad'} onChange={e => set({ billFor: e.target.value as TaxTarget })}>{(Object.keys(TAX_TARGET_LABEL) as TaxTarget[]).map(k => <option key={k} value={k}>{TAX_TARGET_LABEL[k]}</option>)}</select></label>
           <EntryPicker entries={entries} value={entryId} onChange={pickEntry} optional/>
-          <label>받는 곳(사업자명)<input value={p.advertiserName || ''} onChange={e => set({ advertiserName: e.target.value })} placeholder="예: 주식회사 리얼메타(알에스컴퍼니)" required/></label>
-          <label>사업자등록번호 (선택)<input value={p.businessNo || ''} inputMode="numeric" onChange={e => set({ businessNo: e.target.value })} placeholder="예: 123-45-67890"/></label>
-          <label>매체 (선택)<input value={p.media || ''} onChange={e => set({ media: e.target.value })} placeholder="예: 메타, 구글, 모비온"/></label>
-          <label>어느 달 몫인가요 (선택)<input type="month" value={/^\d{4}-\d{2}$/.test(p.month || '') ? p.month : ''} onChange={e => set({ month: e.target.value })}/></label>
-          <label>금액 (선택)<input value={p.amountText || ''} onChange={e => set({ amountText: e.target.value })} placeholder="예: 110만원, 330,000원"/></label>
+          <label>사업자명<input value={p.advertiserName || ''} onChange={e => set({ advertiserName: e.target.value })} placeholder="예: 오토파트너" required/></label>
+          <label>작성일자(발행일)<input type="date" value={p.issueDate || ''} onChange={e => set({ issueDate: e.target.value })}/></label>
+          <label>품목<input value={p.item || ''} onChange={e => set({ item: e.target.value })} placeholder="예: 페이스북 대행수수료, 블로그, 홈페이지 제작"/></label>
+          <label>금액<input value={p.amountText || ''} onChange={e => set({ amountText: e.target.value })} placeholder="예: 800,000원(VAT 포함)"/></label>
           <label>VAT<select value={p.vat || ''} onChange={e => set({ vat: e.target.value as 'included' | 'excluded' | '' })}><option value="included">포함</option><option value="excluded">별도</option><option value="">모름</option></select></label>
+          <label>사업자등록번호 (선택)<input value={p.businessNo || ''} inputMode="numeric" onChange={e => set({ businessNo: e.target.value })} placeholder="예: 123-45-67890"/></label>
           <label>계산서 받을 메일 (선택)<input type="email" value={p.email || ''} onChange={e => set({ email: e.target.value })}/></label>
-          <p className="ctrl-muted ad-ledger-wide">유니버스는 발행 요청만 모아요. 실제 발행은 지금처럼 홈택스나 발행 프로그램에서 하고 "발행 완료"를 눌러 주세요.</p>
+          <label>광고비·수수료<select value={p.billFor || 'ad'} onChange={e => set({ billFor: e.target.value as TaxTarget })}>{(Object.keys(TAX_TARGET_LABEL) as TaxTarget[]).map(k => <option key={k} value={k}>{TAX_TARGET_LABEL[k]}</option>)}</select></label>
+          <p className="ctrl-muted ad-ledger-wide">네이버웍스 세금계산서 게시판과 같은 칸이에요. 여러 사업자를 한 번에 요청하면 금액에 "사업자 : 금액 / 사업자 : 금액"처럼 적어 주세요. 그 밖의 요청 사항은 아래 메모(추가내용)에 적어요. 유니버스는 요청만 모으고, 발행은 지금처럼 홈택스나 발행 프로그램에서 한 뒤 "발행 완료"를 눌러요.</p>
         </>}
-        <label className="ad-ledger-wide">메모<textarea rows={2} value={memo} onChange={e => setMemo(e.target.value)}/></label>
+        <label className="ad-ledger-wide">{kind === 'tax' ? '추가내용(메모)' : '메모'}<textarea rows={2} value={memo} onChange={e => setMemo(e.target.value)}/></label>
       </div>
       <div className="modal-actions"><button type="button" className="btn secondary" onClick={onClose}>취소</button><button type="submit" className="btn primary" disabled={saving}>{saving ? '저장 중…' : initial.id ? '저장' : '요청 올리기'}</button></div>
     </form>
@@ -379,9 +379,9 @@ function RequestDetail({ id, onClose }: { id: string; onClose: () => void }) {
     ['종류', p.target === 'bonus' ? '함께 관리 추가 수당' : '수수료'], ['장부 계정', item.entryLabel || '-'], ['받는 사람', p.recipient || ''], ['매체', p.media || ''], ['계정명', p.accountName || ''], ['계정 ID', p.accountNo || ''],
     ['시작월', p.startMonth || ''], ['수수료율', p.rate !== undefined && p.rate !== '' ? `${p.rate}%` : ''], ['지급 방식', p.payMode === 'personal' ? '개인 지급' : p.payMode === 'business' ? '사업자 지급' : '-'], ['정산 메일', p.email || ''],
   ] : item.kind === 'tax' ? [
-    ['회사', p.company ? TAX_COMPANY_LABEL[p.company] : ''], ['종류', p.billFor ? TAX_TARGET_LABEL[p.billFor] : ''], ['장부 계정', item.entryLabel || ''], ['받는 곳', p.advertiserName || ''],
-    ['사업자등록번호', p.businessNo || ''], ['매체', p.media || ''], ['어느 달 몫', taxMonthLabel(p.month)],
-    ['금액', item.amount ? `${won(item.amount)}${p.amountText ? ` (${p.amountText})` : ''}` : (p.amountText || '')], ['VAT', p.vat === 'included' ? '포함' : p.vat === 'excluded' ? '별도' : ''], ['받을 메일', p.email || ''],
+    ['회사', p.company ? TAX_COMPANY_LABEL[p.company] : ''], ['장부 계정', item.entryLabel || ''], ['사업자명', p.advertiserName || ''], ['작성일자', p.issueDate || ''],
+    ['품목', p.item || ''], ['금액', item.amount ? `${won(item.amount)}${p.amountText ? ` (${p.amountText})` : ''}` : (p.amountText || '')], ['VAT', p.vat === 'included' ? '포함' : p.vat === 'excluded' ? '별도' : ''],
+    ['사업자등록번호', p.businessNo || ''], ['받을 메일', p.email || ''], ['광고비·수수료', p.billFor ? TAX_TARGET_LABEL[p.billFor] : ''], ['매체', p.media || ''], ['어느 달 몫', taxMonthLabel(p.month)], ['추가내용', p.note || ''],
   ] : [
     ['종류', FUNDS_TYPE_LABEL[(p.type || 'other') as FundsType]], ['장부 계정', item.entryLabel || '-'], ['매체', p.media || ''], ['광고주', p.advertiserName || ''], ['계정 ID', p.accountNo || ''],
     ['금액', item.amount ? `${won(item.amount)} (${p.amountText || ''})` : (p.amountText || '')], ['VAT', p.vat === 'included' ? '포함' : p.vat === 'excluded' ? '별도' : '-'], ['은행·계좌', p.bank || ''],

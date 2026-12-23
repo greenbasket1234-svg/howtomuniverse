@@ -177,4 +177,15 @@ describe('세금계산서 게시판', () => {
     expect(ok.value).toMatchObject({ kind: 'tax', amount: null, title: '세금계산서 · 다방이사 · 구글 · 11월분' });
     expect(normalizeRequestInput({ kind: 'tax', payload: { advertiserName: 'x', amountText: '330,000원' } }).value?.amount).toBe(330000);
   });
+  it('게시판 서식(사업자명·작성일자·품목·금액·추가내용)을 읽고 안내 문구는 버려요', () => {
+    const f = (label: string, ...text: string[]) => ({ label, text, options: [], selected: [] });
+    const list = [{ postId: 'q1', boardId: 'tx', title: '[하우투엠] 1월 페이스북 세금계산서 발행요청', date: '2026.02.04', author: '이선훈', extra: [], fields: [
+      f('사업자명 :', '가나치과, 다라수산'), f('작성일자 :', '세금계산서 발행일 지정', '2026.2.4 (수)'), f('품목 :', '블로그 / 홈페이지제작 / 페이스북 대행수수료 등', '페이스북 대행수수료'),
+      f('금액 :', 'VAT포함 / 별도 여부 구분해서 작성해주시기 바랍니다.', '가나치과 : 430,545원(VAT포함)', '다라수산 : 74,185원(VAT포함)'),
+      f('추가내용 :', '기타 요청 사항이 있을 경우 입력해주시기 바랍니다.', '다라수산 계산서는 tax@example.com 으로 보내주세요'),
+    ] }];
+    const [r] = boardPostsToRequests(list);
+    expect(r).toMatchObject({ kind: 'tax', amount: 504730, payload: { advertiserName: '가나치과, 다라수산', issueDate: '2026-02-04', item: '페이스북 대행수수료', media: 'Meta', billFor: 'ad', month: '2026-01', email: 'tax@example.com', vat: 'included' } });
+    expect(JSON.stringify(r.payload)).not.toMatch(/발행일 지정|기타 요청 사항/);
+  });
 });

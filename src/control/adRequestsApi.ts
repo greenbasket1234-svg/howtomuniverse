@@ -26,7 +26,7 @@ export type NewPayload = {
 export type ChangePayload = { changes: Record<string, string>; reason?: string; beforeText?: string; afterText?: string };
 export type CommissionPayload = { recipient: string; media: string; accountName: string; accountNo: string; startMonth: string; rate: string | number; payMode: 'personal' | 'business' | ''; email: string; target?: 'payee' | 'bonus' };
 export type FundsPayload = { type: FundsType; media: string; advertiserName: string; accountNo: string; amountText: string; vat: 'included' | 'excluded' | ''; bank: string };
-export type TaxPayload = { company: TaxCompany; billFor: TaxTarget; media: string; advertiserName: string; businessNo: string; month: string; amountText: string; vat: 'included' | 'excluded' | ''; email: string };
+export type TaxPayload = { company: TaxCompany; billFor: TaxTarget; media: string; advertiserName: string; businessNo: string; month: string; issueDate: string; item: string; amountText: string; vat: 'included' | 'excluded' | ''; email: string; note: string };
 export type AnyPayload = Partial<NewPayload & ChangePayload & CommissionPayload & FundsPayload & TaxPayload>;
 
 export type LedgerRequest = {
@@ -187,7 +187,7 @@ export function filterRequests(items: LedgerRequest[], f: RequestFilters) {
     if (f.month && !r.requestedOn.startsWith(f.month)) return false;
     if (!needle) return true;
     const p = r.payload || {};
-    return [r.title, r.memo, r.requestedBy, r.handledBy, r.entryLabel, p.media, p.advertiserName, p.accountNo, p.accountName, p.recipient, p.partnerName, p.loginId, p.businessNo]
+    return [r.title, r.memo, r.requestedBy, r.handledBy, r.entryLabel, p.media, p.advertiserName, p.accountNo, p.accountName, p.recipient, p.partnerName, p.loginId, p.businessNo, p.item]
       .some(v => String(v ?? '').toLowerCase().includes(needle));
   });
 }
@@ -213,6 +213,6 @@ export function requestSummary(r: LedgerRequest) {
     return p.afterText ? `→ ${p.afterText}` : '';
   }
   if (r.kind === 'commission') return [p.recipient, p.media, p.accountName || p.accountNo, p.rate !== '' && p.rate !== undefined ? `${p.rate}%` : ''].filter(Boolean).join(' · ');
-  if (r.kind === 'tax') return [p.company ? TAX_COMPANY_LABEL[p.company] : '', p.billFor ? TAX_TARGET_LABEL[p.billFor] : '', p.advertiserName, p.media, taxMonthLabel(p.month), p.businessNo].filter(Boolean).join(' · ');
+  if (r.kind === 'tax') return [p.company ? TAX_COMPANY_LABEL[p.company] : '', p.advertiserName, p.item, p.issueDate ? `작성일 ${p.issueDate}` : ''].filter(Boolean).join(' · ');
   return [FUNDS_TYPE_LABEL[(p.type || 'other') as FundsType], p.media, p.advertiserName, p.accountNo].filter(Boolean).join(' · ');
 }
