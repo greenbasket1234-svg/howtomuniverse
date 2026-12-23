@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-23-tax-requests',
     date: '2026-12-23',
-    time: '15:40',
+    time: '15:38',
     type: '추가',
     area: '업무 > 요청',
     title: '세금계산서 발행요청 탭',
