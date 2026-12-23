@@ -4,7 +4,15 @@
   "version": "1.0.0",
   "type": "module",
   "description": "장기렌트 견적·상담 신청 사이트",
-  "engines": { "node": ">=20" },
-  "scripts": { "start": "node server.mjs", "dev": "node server.mjs" },
-  "dependencies": { "pg": "^8.23.0" }
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "pg": "^8.23.0"
+  }
 }

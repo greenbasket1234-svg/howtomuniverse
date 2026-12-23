@@ -11,9 +11,12 @@ import { showToast } from '../utils/saveToast';
  */
 type LeadStatus = 'new' | 'valid' | 'invalid_number' | 'invalid_duplicate' | 'invalid_other';
 type Partner = { id: string; name: string; active: boolean };
+/** 고객이 다른 업체에서 받은 견적을 점검한 결과. 금액은 원 단위, missing은 항목 키입니다. */
+type QuoteCheck = { car: string; monthly: number | null; months: number | null; prepay: number | null; deposit: number | null; missing: string[] };
 type Lead = {
   id: string; name: string; phone: string; customerType: string; term: string; km: string; timing: string;
   car: string; engine: string | null; trim: string | null; options: string[]; priceManwon: number | null; source: Record<string, string>;
+  entry: 'quote' | 'ai' | 'check'; need: string | null; check: QuoteCheck | null;
   partners: Array<{ id: string; name: string }>; marketingAgreed: boolean; duplicate: boolean; status: LeadStatus;
   partnerId: string | null; memo: string | null; handledBy: string | null; createdAt: string; erased: boolean;
 };
@@ -37,6 +40,10 @@ const timeText = (iso: string) => new Date(iso).toLocaleString('ko-KR', { timeZo
 const carText = (l: Lead) => [l.car, l.engine, l.trim].filter(Boolean).join(' ');
 const priceText = (l: Lead) => (l.priceManwon ? `${l.priceManwon.toLocaleString('ko-KR')}만 원` : '');
 const sourceText = (s: Record<string, string>) => [s.utm_source || (s.n_media ? '네이버' : s.gclid ? '구글' : s.fbclid ? '메타' : ''), s.utm_campaign].filter(Boolean).join(' / ') || '직접 방문';
+const ENTRY: Record<Lead['entry'], string> = { quote: '직접 고르기', ai: 'AI 견적', check: '견적서 점검' };
+const checkText = (c: QuoteCheck) => [
+  c.car, c.monthly && `월 ${c.monthly.toLocaleString('ko-KR')}원`, c.months && `${c.months}개월`, c.prepay && `선납금 ${c.prepay.toLocaleString('ko-KR')}원`, c.deposit && `보증금 ${c.deposit.toLocaleString('ko-KR')}원`,
+].filter(Boolean).join(', ');
 const fieldStyle = { padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #d0d5dd)', width: '100%', minWidth: 130 };
 
 export function RentcarLeadsPage() {
@@ -77,7 +84,8 @@ export function RentcarLeadsPage() {
     } catch (e) { showToast(errMsg(e), 'error'); }
   };
   const copy = async (l: Lead) => {
-    const lines = [`이름: ${l.name}`, `연락처: ${phoneText(l.phone)}`, `차량: ${carText(l)}`, l.options.length ? `옵션: ${l.options.join(', ')}` : '', priceText(l) ? `차량 가격: ${priceText(l)}` : '', `조건: ${l.customerType}, ${l.term}, 연 ${l.km}, ${l.timing}`];
+    const lines = [`이름: ${l.name}`, `연락처: ${phoneText(l.phone)}`, `차량: ${carText(l)}`, l.options.length ? `옵션: ${l.options.join(', ')}` : '', priceText(l) ? `차량 가격: ${priceText(l)}` : '', `조건: ${l.customerType}, ${l.term}, 연 ${l.km}, ${l.timing}`,
+      l.need ? `고객이 적은 조건: ${l.need}` : '', l.check && checkText(l.check) ? `지금 받은 견적: ${checkText(l.check)}` : ''];
     try { await navigator.clipboard.writeText(lines.filter(Boolean).join('\n')); showToast('업체에 보낼 내용을 복사했어요.'); } catch { showToast('복사하지 못했어요.', 'error'); }
   };
   const addPartner = async () => {
@@ -131,9 +139,11 @@ export function RentcarLeadsPage() {
               <tbody>
                 {visible.map(l => (
                   <tr key={l.id}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{timeText(l.createdAt)}<small className="ctrl-cell-sub">{sourceText(l.source)}</small></td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{timeText(l.createdAt)}<small className="ctrl-cell-sub">{sourceText(l.source)}</small><small className="ctrl-cell-sub">{ENTRY[l.entry]}</small></td>
                     <td style={{ whiteSpace: 'nowrap' }}>{l.erased ? '정보 삭제됨' : <><b>{l.name}</b><br /><a href={`tel:${l.phone}`}>{phoneText(l.phone)}</a></>}{l.duplicate && <small className="ctrl-cell-sub">30일 안에 같은 번호로 신청함</small>}</td>
-                    <td style={{ minWidth: 200 }}><b>{carText(l)}</b>{priceText(l) && <><br />{priceText(l)}</>}<small className="ctrl-cell-sub">{l.options.join(', ') || (l.engine ? '추가 옵션 없음' : '차종만 선택')}</small></td>
+                    <td style={{ minWidth: 200 }}><b>{carText(l)}</b>{priceText(l) && <><br />{priceText(l)}</>}<small className="ctrl-cell-sub">{l.options.join(', ') || (l.engine ? '추가 옵션 없음' : '차종만 선택')}</small>
+                      {l.need && <small className="ctrl-cell-sub">고객이 적은 조건: {l.need}</small>}
+                      {l.check && <small className="ctrl-cell-sub">지금 받은 견적: {checkText(l.check) || '금액을 찾지 못함'}</small>}</td>
                     <td style={{ minWidth: 140 }}>{l.customerType}, {l.term}<small className="ctrl-cell-sub">연 {l.km}, {l.timing}</small></td>
                     <td><ControlStatus tone={STATUS[l.status].tone}>{STATUS[l.status].label}</ControlStatus>
                       <select aria-label={`${l.name} 상태`} value={l.status} onChange={e => void update(l, { status: e.target.value as LeadStatus })} style={{ ...fieldStyle, marginTop: 6 }}>

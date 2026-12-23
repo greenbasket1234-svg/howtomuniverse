@@ -1,0 +1,66 @@
+import { CHECK_ITEMS } from './catalog.js';
+import { $, esc, openForm, post, ready, site, won } from './common.js';
+
+const full = n => `${n.toLocaleString('ko-KR')}원`;
+const man = n => won(Math.round(n / 1e4));
+const ok = found => ({ state: 'ok', found }); const none = { state: 'missing', found: '' };
+let r = {
+  example: true, car: '쏘렌토 1.6 터보 하이브리드 노블레스', model: '쏘렌토', monthly: 698000, months: 60, prepay: 4637000, deposit: null, summary: '',
+  items: { months: ok('60개월'), km: ok('연 20,000km'), prepay: ok('선납금 4,637,000원'), residual: none, service: none, ins: ok('만 26세 이상'), deduct: none, cancel: none, over: none },
+};
+let photo = null;
+const missing = () => CHECK_ITEMS.filter(([k]) => r.items[k].state !== 'ok');
+
+function draw() {
+  const miss = missing(); const name = r.car || r.model;
+  $('h').textContent = `${r.example ? '예시 결과: ' : ''}${miss.length ? `더 확인할 조건이 ${miss.length}가지 있어요` : '주요 조건이 모두 적혀 있어요'}`;
+  $('sum').textContent = r.summary || (miss.length ? `${miss.slice(0, 3).map(i => i[1]).join(', ')}부터 물어보면 다른 견적과 제대로 비교할 수 있어요.` : '다른 견적도 같은 조건으로 받아 비교해 보세요.');
+  const all = r.monthly && r.months ? r.monthly * r.months + (r.prepay || 0) : null;
+  $('kp').innerHTML = [
+    ['월 납입금', r.monthly ? full(r.monthly) : '못 찾았어요', name],
+    ['계약 기간', r.months ? `${r.months}개월` : '못 찾았어요', ''],
+    ['계약 기간에 내는 돈', all ? man(all) : '계산할 수 없어요', all ? (r.prepay ? '월 납입금 합계와 선납금을 더했어요. 보증금은 뺐어요.' : '월 납입금 합계예요. 선납금이 있으면 더해야 해요.') : '월 납입금과 기간이 필요해요.'],
+  ].map(k => `<div>${k[0]}<b>${esc(k[1])}</b><small>${esc(k[2])}</small></div>`).join('');
+  const label = { missing: '안 적힘', check: '확인 필요', ok: '적혀 있음' }; const order = ['missing', 'check', 'ok'];
+  $('items').innerHTML = [...CHECK_ITEMS].sort((a, b) => order.indexOf(r.items[a[0]].state) - order.indexOf(r.items[b[0]].state)).map(([k, title, , why]) => {
+    const { state, found } = r.items[k];
+    return `<div class="it"><span class="tag ${state}">${label[state]}</span><div><h3>${title}</h3>${found ? `<p>${esc(found)}</p>` : ''}${state === 'ok' ? '' : `<p>${why}</p>`}</div></div>`;
+  }).join('');
+  $('qs').innerHTML = (miss.length ? miss : CHECK_ITEMS.slice(3, 6)).map(i => `<li>${i[2]}</li>`).join('');
+}
+
+/** 사진을 긴 변 1600px JPEG로 줄입니다. */
+async function shrink(file) {
+  const img = await createImageBitmap(file); const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  return { type: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+}
+
+$('pic').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  try { photo = await shrink(file); $('picl').textContent = '사진 바꾸기'; $('st').textContent = '사진을 골랐어요. 점검하기를 누르면 AI가 읽도록 미국 Anthropic에 전송돼요.'; } catch { photo = null; $('picl').textContent = '사진 올리기'; $('st').textContent = '이 사진은 열 수 없어요. JPG나 PNG로 올려 주세요.'; }
+});
+$('in').addEventListener('submit', async e => {
+  e.preventDefault(); const text = $('t').value.trim();
+  if (!text && !photo) { $('st').textContent = '견적 내용을 붙여 넣거나 사진을 올려 주세요.'; $('t').focus(); return; }
+  $('in-go').disabled = true; $('in-go').textContent = '읽고 있어요'; $('res').classList.add('wait');
+  try {
+    r = await post('/api/check', { text, image: photo }); draw();
+    $('st').textContent = r.ai ? '점검을 마쳤어요.' : '지금은 AI가 답하지 못해서 글에 적힌 단어만 찾아 점검했어요.';
+    $('res').scrollIntoView();
+  } catch (err) { $('st').textContent = err.message; } finally { $('in-go').disabled = false; $('in-go').textContent = 'AI로 점검하기'; $('res').classList.remove('wait'); }
+});
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText([...$('qs').children].map((l, i) => `${i + 1}. ${l.textContent}`).join('\n')); $('copy').textContent = '복사했어요'; } catch { $('copy').textContent = '복사하지 못했어요'; }
+  setTimeout(() => { $('copy').textContent = '질문 복사'; }, 2000);
+});
+$('cta').addEventListener('click', () => {
+  // 예시 결과를 고객의 견적으로 보내지 않습니다.
+  if (r.example) { openForm({ summary: '장기렌트 견적 상담을 신청해요. 차종과 조건은 상담에서 정해요.', car: { model: '차종 상담' } }); return; }
+  const terms = [r.car || r.model, r.months && `${r.months}개월`, r.items.km.found].filter(Boolean).join(', ');
+  openForm({ summary: terms ? `${terms} 조건으로 새 견적 상담을 신청해요.` : '장기렌트 견적 상담을 신청해요.', car: { model: r.model || '차종 상담' }, entry: 'check', check: r, prefill: { term: r.months ? `${r.months}개월` : '상담 후 결정' } });
+});
+draw();
+await ready;
+$('picl').hidden = !site.ai;

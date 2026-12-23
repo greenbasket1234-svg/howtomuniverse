@@ -1,0 +1,85 @@
+// 모든 화면이 같이 쓰는 도구, 차량 그림, 상담 신청서
+import { CHOICES } from './catalog.js';
+
+export const $ = id => document.getElementById(id);
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+export const won = n => `${n.toLocaleString('ko-KR')}만 원`;
+
+const KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'n_media', 'n_keyword', 'gclid', 'fbclid'];
+/** 화면을 옮겨도 처음 들어온 광고를 기억합니다(탭을 닫으면 지워짐). */
+export const store = {
+  get(key) { try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; } },
+  set(key, value) { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장을 막은 브라우저 */ } },
+};
+const params = new URLSearchParams(location.search);
+const fromUrl = Object.fromEntries(KEYS.filter(k => params.get(k)).map(k => [k, params.get(k)]));
+if (Object.keys(fromUrl).length) store.set('source', fromUrl);
+const source = store.get('source') || {};
+
+let toastTimer;
+export function toast(text) { $('toast').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3500); }
+
+/** POST 후 JSON을 받습니다. 실패하면 고객에게 보여줄 문장으로 던집니다. */
+export async function post(url, body) {
+  let res;
+  try { res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch { throw new Error('인터넷 연결을 확인하고 다시 시도해 주세요.'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '잠시 후 다시 시도해 주세요.');
+  return data;
+}
+
+let uid = 0;
+/** 차량을 단순한 옆모습으로 그립니다(실제 모습과 다릅니다). s: catalog의 shape, p: 차체 색 */
+export function art(s, p = '#5d6670') {const S={
+ van:['M70 214C66 176 74 158 100 148L196 122C246 78 290 58 352 54L640 54C690 56 716 70 726 108L742 158C748 180 746 204 738 214Z','M222 126C264 88 304 72 356 70L636 70C672 72 692 82 700 124Z',[352,508,632],186,620,47,74,742],
+ suv:['M88 214C82 176 90 156 116 148L250 128C292 84 330 64 388 62L600 62C652 64 678 78 696 112L722 150C730 170 728 200 720 214Z','M278 128C312 92 344 78 390 77L598 77C638 78 660 90 676 124Z',[392,524,630],200,610,47,92,724],
+ suvS:['M120 214C114 180 122 160 148 152L262 130C306 88 344 70 398 68L540 70C596 74 634 96 664 126L694 142C708 158 708 196 700 214Z','M290 130C324 98 356 84 400 83L536 84C580 88 610 104 636 128Z',[404,530],222,592,44,124,702],
+ sedan:['M82 214C76 186 86 166 116 160L270 144C322 106 366 90 424 88L500 88C556 92 592 112 628 142L712 154C734 164 736 196 728 214Z','M298 144C340 114 376 103 426 102L498 102C540 106 572 120 600 142Z',[420,520],206,604,43,88,732],
+ box:['M170 214C164 176 170 158 196 150L258 134C282 82 306 60 352 58L590 58C626 60 642 74 646 108L654 152C658 176 656 202 650 214Z','M284 132C304 92 322 74 356 73L586 73C612 74 622 84 626 124Z',[378,508],258,566,42,172,656],
+ mini:['M170 214C164 184 172 166 198 158L286 138C322 100 354 82 404 80L540 82C590 86 622 106 640 140L652 160C658 176 656 202 650 214Z','M312 138C340 108 366 96 406 95L536 96C574 100 598 114 612 138Z',[412,526],256,568,41,172,656]};
+ const[b,w,pil,x1,x2,r,l,e]=S[s],id='c'+(++uid),wh=x=>`<circle cx="${x}" cy="216" r="${r+8}" fill="#171612"/><circle cx="${x}" cy="216" r="${r}" fill="#2b2b2a"/><circle cx="${x}" cy="216" r="${r*.64}" fill="#c9cbca"/>${[0,72,144,216,288].map(d=>`<path d="M${x-5} 216L${x-3} ${216-r*.6}h6L${x+5} 216z" fill="#6c6e6d" transform="rotate(${d} ${x} 216)"/>`).join('')}<circle cx="${x}" cy="216" r="7" fill="#2b2b2a"/>`,ly=s==='sedan'?166:s==='mini'?164:160;
+ return`<svg viewBox="50 40 720 240" aria-hidden="true"><defs><clipPath id="${id}"><path d="${b}"/></clipPath></defs><ellipse cx="410" cy="264" rx="340" ry="11" fill="#0002"/><path d="${b}" fill="${p}"/><g clip-path="url(#${id})"><path d="M40 184H780V230H40z" fill="#000" opacity=".2"/><path d="M40 156Q400 140 780 156V161Q400 145 40 161z" fill="#fff" opacity=".45"/><path d="M40 205H780V230H40z" fill="#22221f"/></g><path d="${w}" fill="#2b383f"/><g>${pil.map(x=>`<path d="M${x-4} ${s==='sedan'?100:s==='mini'?93:80}h8v56h-8z" fill="${p}"/><path d="M${x} 146V202" stroke="#0005" stroke-width="2"/><rect x="${x+14}" y="162" width="30" height="5" rx="2" fill="#0006"/>`).join('')}</g><path d="M${l} ${ly+6}l44-7-6 14-40 5z" fill="#fff" stroke="#0004"/><path d="M${e} ${ly}l-24-4 4 26 20 4z" fill="#d3271d"/>${wh(x1)}${wh(x2)}</svg>`}
+
+/* ── 상담 신청서 ── */
+let lead = { car: {}, entry: 'quote' };
+/** summary: 신청서 위에 보여줄 말, car: { selection } 또는 { model }, prefill: 상담 조건 기본값 */
+export function openForm({ summary, car, entry = 'quote', need, check, prefill = {} }) {
+  lead = { car, entry, need, check };
+  $('dsum').textContent = summary;
+  for (const [id, value] of Object.entries(prefill)) if (CHOICES[id].includes(value)) $(id).value = value;
+  $('form').hidden = false; $('done').hidden = true; $('err').textContent = ''; $('dlg').showModal();
+}
+$('dlg').addEventListener('click', e => { if (e.target.closest('[data-close]')) $('dlg').close(); });
+$('ph').addEventListener('input', e => {
+  const d = e.target.value.replace(/\D/g, '').slice(0, 11);
+  e.target.value = d.length > 7 ? `${d.slice(0, 3)}-${d.slice(3, -4)}-${d.slice(-4)}` : d.length > 3 ? `${d.slice(0, 3)}-${d.slice(3)}` : d;
+});
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const fail = (text, id) => { $('err').textContent = text; if (id) $(id).focus(); };
+  if (!$('nm').value.trim()) return fail('이름을 적어 주세요.', 'nm');
+  if (!/^01\d-\d{3,4}-\d{4}$/.test($('ph').value)) return fail('휴대폰 번호를 확인해 주세요.', 'ph');
+  if (!$('a1').checked) return fail('개인정보 수집·이용에 동의해 주세요.', 'a1');
+  if (!$('a2').checked) return fail('제3자 제공에 동의해야 상담을 연결할 수 있어요.', 'a2');
+  $('send').disabled = true; $('err').textContent = '';
+  try {
+    const body = {
+      name: $('nm').value, phone: $('ph').value, ...Object.fromEntries(Object.keys(CHOICES).map(k => [k, $(k).value])),
+      ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, website: $('website').value, source, partnerIds: site.partners.map(p => p.id),
+      agreeCollect: $('a1').checked, agreeShare: $('a2').checked, agreeMarketing: $('a3').checked,
+    };
+    await post('/api/lead', body);
+    $('form').reset(); $('form').hidden = true; $('done').hidden = false;
+  } catch (err) { fail(err.message); } finally { $('send').disabled = !site.open; }
+});
+
+
+for (const [id, list] of Object.entries(CHOICES)) $(id).innerHTML = list.map(x => `<option>${x}</option>`).join('');
+document.querySelectorAll('.top a:not(.logo)').forEach(a => { if (a.pathname === location.pathname) a.setAttribute('aria-current', 'page'); });
+
+export let site = { open: false, partners: [], ai: false };
+export const ready = fetch('/api/site').then(r => r.json()).then(s => { site = { ...site, ...s }; }).catch(() => { /* 신청을 받지 않는 상태로 둡니다 */ }).then(() => {
+  $('partners').textContent = site.partners.map(p => p.name).join(', ') || '제휴 렌트카 업체(준비 중)';
+  $('closed').hidden = $('shut').hidden = Boolean(site.open);
+  $('send').disabled = !site.open;
+});

@@ -1,0 +1,92 @@
+import { BRANDS, CARS, FULL, awdName, colorsOf, fitOptions, hasAwd, optionsOf, quote, trimsOf } from './catalog.js';
+import { $, art, openForm, toast, won } from './common.js';
+
+const plus = n => (n ? `+${won(n)}` : '추가 없음');
+let s = { car: 'sorento', eng: 1, trim: 1, seat: 0, awd: 0, col: 0, opt: [] };
+// AI 추천에서 '옵션 바꾸기'로 오면 그 차로 시작합니다.
+try { const given = JSON.parse(new URLSearchParams(location.search).get('sel')); if (quote(given)) s = given; } catch { /* 기본 차종 */ }
+
+const radio = (key, i, name, price) => `<label class="o"><input type="radio" name="${key}" id="${key}${i}" value="${i}" ${Number(s[key]) === i ? 'checked' : ''}><span>${name}</span><em>${price}</em></label>`;
+const group = (title, html, two) => `<fieldset><legend>${title}</legend><div class="opts ${two ? 'two' : ''}">${html}</div></fieldset>`;
+
+function draw() {
+  const c = CARS[s.car]; const q = quote(s); const focused = document.activeElement?.id;
+  $('pick').innerHTML = Object.entries(CARS).map(([k, v]) => `<button id="p-${k}" data-car="${k}" aria-pressed="${k === s.car}">${v.name}</button>`).join('');
+  let h = group(c.ev ? '배터리' : '엔진', c.eng.map((e, i) => radio('eng', i, e[0], won(e[1][s.trim] || e[1].find(Boolean)))).join(''), true);
+  h += group('트림', trimsOf(c).map((t, i) => (c.eng[s.eng][1][i] ? radio('trim', i, t, won(c.eng[s.eng][1][i])) : '')).join(''));
+  if (c.seat.length > 1) h += group('좌석', c.seat.map((e, i) => radio('seat', i, e[0], plus(e[1]))).join(''), true);
+  if (hasAwd(c, s.eng, s.trim)) h += group('구동 방식', radio('awd', 0, '2WD', '추가 없음') + radio('awd', 1, awdName(c), plus(c.awd)), true);
+  const colors = colorsOf(c, s.trim);
+  if (colors.length > 1) h += group('외장 색상', colors.map((e, i) => radio('col', i, e[0], plus(e[1]))).join(''), true);
+  const options = optionsOf(c, s.eng, s.trim);
+  if (options.length) h += group('옵션', options.map((o, i) => `<label class="o"><input type="checkbox" id="op${i}" data-op="${o.name}" ${s.opt.includes(o.name) ? 'checked' : ''}><span>${o.name}${o.need ? `<small>${o.need}도 함께 골라야 해요</small>` : ''}</span><em>+${won(o.price)}</em></label>`).join(''));
+  if (c.partial) h += '<p class="fine">이 차종은 옵션 일부만 보여요. 여기 없는 옵션과 색상은 상담에서 안내해 드려요.</p>';
+  $('steps').innerHTML = h;
+  $('sname').textContent = c.name;
+  $('lines').innerHTML = q.lines.map(l => `<div><dt>${l[0]}</dt><dd>${l[1] ? won(l[1]) : '포함'}</dd></div>`).join('');
+  $('total').textContent = $('total2').textContent = won(q.sum);
+  const [y, m, d] = (c.date || '').split('-').map(Number);
+  $('src').innerHTML = `<a href="${c.url}" rel="noopener" target="_blank" style="color:inherit">제조사 공식 가격표</a> ${c.date ? `${y}년 ${m}월 ${d}일 기준이에요.` : '2026년형 기준이에요.'} ${c.ev || c.eng[s.eng][0].includes('하이브리드') ? '친환경차 세제혜택과 보조금은 빼지 않은 가격이고, ' : ''}순정 액세서리는 뺐어요. 실제 가격은 달라질 수 있어요.`;
+  $('art').innerHTML = art(c.shape, colors[s.col][2]);
+  if (focused) $(focused)?.focus({ preventScroll: true });
+}
+
+function drawBrands() {
+  const norm = x => x.toLowerCase().replace(/\s/g, ''); const q = norm($('q').value);
+  $('brands').innerHTML = Object.entries(BRANDS).map(([brand, list]) => {
+    const found = list.filter(x => !q || norm(x).includes(q) || norm(brand).includes(q));
+    return found.length ? `<div class="brand"><h3>${brand}</h3><div>${found.map(x => `<button data-model="${x}" class="${FULL[x] ? 'full' : ''}">${x}</button>`).join('')}</div></div>` : '';
+  }).join('') || '<p>찾는 차종이 없어요. 다른 이름으로 찾아 보세요.</p>';
+}
+
+function setCar(k) { s = { car: k, eng: 0, trim: CARS[k].eng[0][1].findIndex(Boolean), seat: 0, awd: 0, col: 0, opt: [] }; draw(); }
+
+function changeRadio(key, value) {
+  const c = CARS[s.car]; s[key] = value;
+  if (key !== 'trim' && key !== 'eng') return;
+  const lost = [];
+  if (!c.eng[s.eng][1][s.trim]) { s.trim = c.eng[s.eng][1].findIndex(Boolean); lost.push('선택한 트림'); }
+  const before = s.opt; s.opt = fitOptions(c, s.eng, s.trim, before);
+  lost.push(...before.filter(n => !s.opt.includes(n)));
+  const added = s.opt.filter(n => !before.includes(n));
+  if (!colorsOf(c, s.trim)[s.col]) { s.col = 0; lost.push('선택한 색상'); }
+  if (s.awd && !hasAwd(c, s.eng, s.trim)) { s.awd = 0; lost.push(awdName(c)); }
+  if (lost.length) toast(`${c.eng[s.eng][0]} ${trimsOf(c)[s.trim]}에서 고를 수 없어서 뺐어요: ${lost.join(', ')}`);
+  else if (added.length) toast(`고른 옵션에 필요한 옵션도 함께 골랐어요: ${added.join(', ')}`);
+}
+
+function changeOption(name, on) {
+  const c = CARS[s.car];
+  if (on) {
+    const next = fitOptions(c, s.eng, s.trim, [...s.opt, name]);
+    const added = next.filter(n => n !== name && !s.opt.includes(n)); s.opt = next;
+    if (added.length) toast(`${name}에 필요한 옵션도 함께 골랐어요: ${added.join(', ')}`);
+    return;
+  }
+  // 뺀 옵션이 꼭 필요한 옵션도 차례로 뺍니다.
+  const gone = [name]; const all = optionsOf(c, s.eng, s.trim).filter(o => s.opt.includes(o.name));
+  for (let i = 0; i < gone.length; i++) for (const o of all) if (o.need === gone[i] && !gone.includes(o.name)) gone.push(o.name);
+  s.opt = s.opt.filter(n => !gone.includes(n));
+  if (gone.length > 1) toast(`${name} 없이는 고를 수 없어서 뺐어요: ${gone.slice(1).join(', ')}`);
+}
+
+function apply(model) {
+  if (model) return openForm({ summary: `${model} 장기렌트 상담을 신청해요. 트림과 옵션은 상담에서 정해요.`, car: { model } });
+  const q = quote(s);
+  openForm({ summary: `${q.car} ${q.engine} ${q.trim}, 차량 가격 ${won(q.sum)}`, car: { selection: s } });
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.car) setCar(b.dataset.car);
+  else if ('open' in b.dataset) apply();
+  else if (b.dataset.model) { const k = FULL[b.dataset.model]; if (k) { setCar(k); scrollTo(0, 0); } else apply(b.dataset.model); }
+});
+$('steps').addEventListener('change', e => {
+  const t = e.target;
+  if (t.type === 'radio') changeRadio(t.name, Number(t.value)); else changeOption(t.dataset.op, t.checked);
+  draw();
+});
+$('reset').addEventListener('click', () => { s = { ...s, opt: [], seat: 0, awd: 0, col: 0 }; draw(); });
+$('q').addEventListener('input', drawBrands);
+draw(); drawBrands();

@@ -38,5 +38,10 @@ CREATE TABLE IF NOT EXISTS rentcar_leads (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   erased_at TIMESTAMPTZ            -- 보관 기간이 지나 이름·연락처를 지운 시각
 );
+-- 들어온 길: quote(직접 견적) / ai(말로 물어보는 AI 추천) / check(받은 견적서 점검)
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS entry TEXT NOT NULL DEFAULT 'quote';
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS need TEXT;           -- 고객이 AI에게 적은 조건
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS quote_check JSONB;   -- 점검한 견적 {car,monthly,months,prepay,deposit,missing[]}
+
 CREATE INDEX IF NOT EXISTS rentcar_leads_created_idx ON rentcar_leads (created_at DESC);
 CREATE INDEX IF NOT EXISTS rentcar_leads_phone_idx ON rentcar_leads (phone, created_at DESC);
