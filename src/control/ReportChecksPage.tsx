@@ -22,7 +22,7 @@ function checkTitle(c: ReportCheck) {
   return [REPORT_CHECK_SOURCE_LABEL[c.source], c.checkedBy, when].filter(Boolean).join(' · ');
 }
 
-/** 업무 > 보고 체크: 날짜 × 광고주 일일 보고 체크표. 시트 데일리 보고를 보내면 그날 칸이 자동으로 체크됩니다. */
+/** 업무 > 보고 체크: 날짜 × 광고주 일일 보고 체크표. 데일리 보고(카톡)를 완료하거나 시트 데일리 보고를 보내면 그날 칸이 자동으로 체크됩니다. */
 export function ReportChecksPage() {
   const [month, setMonth] = useState('');
   const [view, setView] = useState<ReportCheckView | null>(null);
@@ -78,7 +78,7 @@ export function ReportChecksPage() {
   };
 
   return <div className="ctrl-page report-checks" data-no-action-modal>
-    <PageHeader title="보고 체크" description="광고주별 일일 보고를 날짜마다 체크해요. 시트 데일리 보고에서 시트로 보내면 그날 칸이 자동으로 체크되고, 다른 방법으로 보고한 광고주는 칸을 눌러 체크해요."/>
+    <PageHeader title="보고 체크" description="광고주별 일일 보고를 날짜마다 체크해요. 데일리 보고에서 '보고 완료'를 누르거나 시트 데일리 보고를 보내면 오늘 칸이 자동으로 체크되고, 다른 방법으로 보고한 광고주는 칸을 눌러 체크해요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {view && <div className="report-checks-today card">
       <div>
@@ -86,12 +86,12 @@ export function ReportChecksPage() {
         <strong>{view.todaySummary.total ? `${view.todaySummary.done} / ${view.todaySummary.total}` : '-'}</strong>
       </div>
       <p>{!view.todaySummary.total ? '체크표에 넣은 광고주가 아직 없어요.'
-        : remainingToday.length ? `남은 광고주: ${remainingToday.map(c => c.name).join(', ')}`
+        : remainingToday.length ? <>남은 광고주: {remainingToday.map((c, i) => <span key={c.id}>{i > 0 && ', '}<Link to={`/daily-report?advertiserId=${c.id}`} title="데일리 보고 쓰기">{c.name}</Link></span>)}</>
         : '오늘 보고를 모두 마쳤어요.'}</p>
     </div>}
     <ControlPanel
       title={view ? monthTitle(view.month) : '보고 체크'}
-      description="칸에 마우스를 올리면 누가 언제 체크했는지 보여요. '시트'라고 적힌 칸은 시트 보고로 자동 체크된 칸이에요."
+      description="칸에 마우스를 올리면 누가 언제 체크했는지 보여요. '카톡'·'시트'라고 적힌 칸은 보고하면서 자동 체크된 칸이에요."
       actions={<>
         <button type="button" className="btn secondary" aria-label="이전 달" onClick={() => view && setMonth(shiftMonth(view.month, -1))}><ChevronLeft size={15}/></button>
         {view && view.month !== thisMonth && <button type="button" className="btn secondary" onClick={() => setMonth(thisMonth)}>이번 달</button>}
@@ -103,7 +103,7 @@ export function ReportChecksPage() {
       {!view && !error && <ControlEmpty>불러오는 중...</ControlEmpty>}
       {view && !view.columns.length && <ControlEmpty>
         체크표에 넣을 광고주가 아직 없어요. {view.canChooseAdvertisers ? '광고주 고르기에서 매일 보고하는 광고주를 골라 주세요. ' : ''}
-        <Link to="/sheet-report">시트 데일리 보고</Link>에서 시트로 보내면 그 광고주도 자동으로 들어와요.
+        <Link to="/daily-report">데일리 보고</Link>를 완료하면 그 광고주도 자동으로 들어와요.
       </ControlEmpty>}
       {view && view.columns.length > 0 && <div className="ctrl-table-wrap report-checks-wrap" data-no-universal-filter>
         <table className="ctrl-table report-checks-table">
@@ -125,6 +125,7 @@ export function ReportChecksPage() {
                     <label>
                       <input type="checkbox" checked={Boolean(check)} disabled={busyCell === key} onChange={() => void toggle(c, d.date)} aria-label={`${c.name} ${dayTitle(d.date, d.weekdayLabel)} 보고`}/>
                       {check?.source === 'sheet' && <span className="report-checks-sheet">시트</span>}
+                      {check?.source === 'kakao' && <span className="report-checks-sheet kakao">카톡</span>}
                     </label>
                   </td>;
                 })}

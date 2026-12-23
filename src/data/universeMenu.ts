@@ -99,10 +99,12 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'campaign-analysis', label: '캠페인 분석', path: '/insights/campaigns' },
         { key: 'creative-analysis', label: '소재 분석', path: '/insights/creatives' },
       ] },
-      { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center', icon: 'reports', tabs: [
-        { key: 'report-center', label: '보고서', path: '/report-center', prefixPath: '/report-center' },
-        { key: 'ad-data', label: '일간 광고 데이터', path: '/reports' },
+      { key: 'report-center', label: '보고서', path: '/daily-report', icon: 'reports', tabs: [
+        // 데일리 보고(카톡 문구)는 직원이 매일 쓰는 화면이라 첫 탭. 광고주 계정 메뉴에는 나오지 않습니다(advertiserMenu에 없음).
+        { key: 'daily-report', label: '데일리 보고', path: '/daily-report' },
         { key: 'sheet-report', label: '시트 데일리 보고', path: '/sheet-report' },
+        { key: 'ad-data', label: '일간 광고 데이터', path: '/reports' },
+        { key: 'report-center', label: '통합 보고서', path: '/report-center', prefixPath: '/report-center' },
         { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
         { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
       ] },

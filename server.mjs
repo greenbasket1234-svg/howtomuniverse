@@ -52,6 +52,7 @@ import { sendNaverWorksText, requestAlertText, expenseAlertText, naverWorksConfi
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
+import { DAILY_REPORT_SCHEMA_SQL, dailyReportRange, dailyReportWarnings, normalizeDailyReportSettings, normalizeDailyReportText } from './lib/dailyReport.mjs';
 import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBonusMigration, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
@@ -9208,6 +9209,86 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 404, { error: '찾을 수 없습니다.' });
     }
 
+    // ---- 보고서 > 데일리 보고: 카톡에 붙여넣을 광고주별 보고 문구. 완료하면 보고 체크의 오늘 칸을 체크합니다 ----
+    if (pathname.startsWith('/api/daily-reports/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!canUseReportChecks(requester)) return sendJson(res, 403, { error: '데일리 보고는 회사 직원만 쓸 수 있어요.' });
+      const qs = new URL(req.url, 'http://x').searchParams;
+      const body = req.method === 'GET' ? {} : await readJson(req);
+      const advertiserId = cleanText(qs.get('advertiserId') || body?.advertiserId || '', 60);
+      if (!/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      await ensureDailyReportTables();
+      const tenantId = await getCurrentTenantId();
+      const adv = (await pgPool.query('SELECT id::text AS id, name, kpi_revenue_basis FROM advertisers WHERE id=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
+      if (!adv) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      const actorName = actorNameOf(requester) || '';
+      const today = kstDate();
+
+      if (req.method === 'GET' && pathname === '/api/daily-reports/data') {
+        const range = dailyReportRange(String(qs.get('from') || ''), String(qs.get('to') || ''), today);
+        if (range.error) return sendJson(res, 400, { error: range.error });
+        const basis = normalizeRevenueBasis(adv.kpi_revenue_basis);
+        const [metrics, accounts, saved, message, store] = await Promise.all([
+          pgQueryWithRetry(
+            `SELECT channel, to_char(date,'YYYY-MM-DD') AS date, impressions::float8 AS impressions, clicks::float8 AS clicks, spend::float8 AS spend,
+                    db_count::float8 AS "dbCount", purchases::float8 AS purchases, revenue::float8 AS revenue, unconfirmed_count::float8 AS unconfirmed
+               FROM daily_metrics WHERE tenant_id=$1 AND advertiser_id=$2 AND date BETWEEN $3::date AND $4::date ${AD_CHANNELS_EXCLUDE_CLAUSE} ORDER BY date, channel`,
+            [tenantId, advertiserId, range.readFrom, range.to]),
+          pgPool.query(
+            `SELECT channel, last_synced_at AS "lastSyncedAt", last_sync_error AS error FROM media_accounts
+              WHERE tenant_id=$1 AND advertiser_id=$2 AND status='connected' AND channel = ANY($3::text[]) ORDER BY channel`,
+            [tenantId, advertiserId, [...IMPLEMENTED_METRIC_CHANNELS]]),
+          pgPool.query('SELECT settings FROM daily_report_settings WHERE advertiser_id=$1 AND tenant_id=$2', [advertiserId, tenantId]),
+          pgPool.query(
+            `SELECT message, to_char(data_from,'YYYY-MM-DD') AS "from", to_char(data_to,'YYYY-MM-DD') AS "to", completed_by AS "completedBy", completed_at AS "completedAt"
+               FROM daily_report_messages WHERE advertiser_id=$1 AND tenant_id=$2 AND report_date=$3::date`, [advertiserId, tenantId, today]),
+          basis === 'store' ? storeRevenueFor(tenantId, advertiserId, range.readFrom, range.to) : null,
+        ]);
+        return sendJson(res, 200, {
+          advertiser: { id: adv.id, name: adv.name }, today, range, basis,
+          rows: metrics.rows, store,
+          channels: accounts.rows.map(a => a.channel),
+          warnings: dailyReportWarnings({ accounts: accounts.rows, rows: metrics.rows, from: range.from, to: range.to }),
+          settings: saved.rows[0] ? normalizeDailyReportSettings(saved.rows[0].settings) : null,
+          message: message.rows[0] || null,
+        });
+      }
+      if (req.method === 'PUT' && pathname === '/api/daily-reports/settings') {
+        const settings = normalizeDailyReportSettings(body?.settings);
+        if (!settings.metrics.length) return sendJson(res, 400, { error: '보고할 지표를 하나 이상 골라 주세요.' });
+        await pgPool.query(
+          `INSERT INTO daily_report_settings (advertiser_id, tenant_id, settings, updated_by) VALUES ($1,$2,$3,$4)
+           ON CONFLICT (advertiser_id) DO UPDATE SET settings=EXCLUDED.settings, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+          [advertiserId, tenantId, JSON.stringify(settings), actorName || null]);
+        return sendJson(res, 200, { ok: true, settings });
+      }
+      // 보고 완료: 보낸 문구를 남기고 보고 체크의 오늘(한국 날짜) 칸을 체크합니다. 이미 체크된 칸은 그대로 둡니다.
+      if (req.method === 'POST' && pathname === '/api/daily-reports/complete') {
+        const range = dailyReportRange(String(body?.from || ''), String(body?.to || ''), today);
+        if (range.error) return sendJson(res, 400, { error: range.error });
+        const message = normalizeDailyReportText(body?.message);
+        if (!message) return sendJson(res, 400, { error: '보고 문구가 비어 있어요.' });
+        await pgPool.query(
+          `INSERT INTO daily_report_messages (tenant_id, advertiser_id, report_date, data_from, data_to, message, completed_by)
+           VALUES ($1,$2,$3::date,$4::date,$5::date,$6,$7)
+           ON CONFLICT (advertiser_id, report_date) DO UPDATE SET data_from=EXCLUDED.data_from, data_to=EXCLUDED.data_to,
+             message=EXCLUDED.message, completed_by=EXCLUDED.completed_by, completed_at=now()`,
+          [tenantId, advertiserId, today, range.from, range.to, message, actorName || null]);
+        await markReportChecked(pgPool, { tenantId, advertiserId, date: today, source: 'kakao', checkedBy: actorName, includeAdvertiser: true });
+        return sendJson(res, 200, { ok: true, date: today });
+      }
+      // 완료 취소: 오늘 칸의 체크를 풉니다(잘못 눌렀을 때). 보낸 문구 기록도 지웁니다.
+      if (req.method === 'POST' && pathname === '/api/daily-reports/cancel') {
+        await pgPool.query('DELETE FROM daily_report_messages WHERE advertiser_id=$1 AND tenant_id=$2 AND report_date=$3::date', [advertiserId, tenantId, today]);
+        await unmarkReportChecked(pgPool, { tenantId, advertiserId, date: today });
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+    }
+
     if (pathname === '/api/ad-ledger' || pathname.startsWith('/api/ad-ledger/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
@@ -13779,6 +13860,15 @@ async function ensureReportCheckTables() {
   if (!pgPool) return;
   if (!reportCheckTablesReady) reportCheckTablesReady = pgPool.query(REPORT_CHECK_SCHEMA_SQL).catch(error => { reportCheckTablesReady = null; throw error; });
   await reportCheckTablesReady;
+}
+
+let dailyReportTablesReady = null;
+/** 보고서 > 데일리 보고 테이블(보고 체크 테이블도 함께 씁니다). */
+async function ensureDailyReportTables() {
+  await ensureReportCheckTables();
+  if (!pgPool) return;
+  if (!dailyReportTablesReady) dailyReportTablesReady = pgPool.query(DAILY_REPORT_SCHEMA_SQL).catch(error => { dailyReportTablesReady = null; throw error; });
+  await dailyReportTablesReady;
 }
 
 let clickGuardTablesReady = false;
