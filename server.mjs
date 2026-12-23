@@ -9268,7 +9268,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           return v === undefined || v === null || v === '' ? '' : String(v);
         };
         return sendJsonCompressed(req, res, 200, {
-          items: r.rows.map(entryFromRow).map(e => (canSettle ? { ...e, routeRate: routeRateOf(e) } : { ...e, partnerRate: '' })),
+          items: r.rows.map(entryFromRow).map(e => {
+            const p = e.partnerId ? partnerById.get(e.partnerId) : null;
+            const routePays = Boolean(p && (p.kind === 'agency' || p.kind === 'freelancer'));
+            // 영업 경로(재대행사·프리랜서)에 주는 수수료: 율·지급 방식은 정산 담당만, 다른 팀원은 "영업 경로 지급"만
+            const routePayMode = routePays ? (canSettle ? (p.payMode || (p.kind === 'freelancer' ? 'personal' : 'business')) : 'hidden') : '';
+            return canSettle ? { ...e, routeRate: routeRateOf(e), routePayMode } : { ...e, partnerRate: '', routePayMode };
+          }),
           partners: partnersAll,
           canSettle,
           advertisers: adv.rows.map(a => ({ id: String(a.id), name: a.name })),

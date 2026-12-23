@@ -28,6 +28,16 @@ function commissionText(e: Pick<LedgerEntry, 'commissionMode' | 'commissionRecip
   return `${e.commissionRecipient || '받는 사람 미정'} · ${COMMISSION_LABEL[e.commissionMode]}${e.commissionRate ? ` · ${e.commissionRate}%` : ''}`;
 }
 
+/** 수수료 칸: 영업 경로 지급(예: 아토모스 · 사업자 7%)과 광고주 수수료를 함께 */
+function feeCell(e: LedgerEntry) {
+  const route = e.routePayMode
+    ? <span className="ad-ledger-fee">{e.routePayMode === 'hidden' ? '영업 경로 지급' : `${e.routePayMode === 'personal' ? '개인' : '사업자'} ${e.routeRate ? `${e.routeRate}%` : '율 없음'}${e.partnerRate ? '(예외)' : ''}`}<span className="ctrl-cell-sub">{e.partnerName}</span></span>
+    : null;
+  const own = e.commissionMode !== 'none' ? <span className="ad-ledger-fee">{commissionText(e)}</span> : null;
+  if (!route && !own) return '없음';
+  return <>{route}{own}</>;
+}
+
 export type LedgerView = 'entries' | 'partners' | 'history';
 
 /** 광고주 > 광고계정 장부: 네이버웍스 게시판 "광고관리"를 옮긴 장부. 유니버스 광고주와 따로 관리합니다. */
@@ -93,8 +103,8 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
     <td><b>{e.media}</b></td>
     <td>{e.accountNo || <span className="ctrl-muted">-</span>}{duplicateIds.has(e.id) && <span className="ad-ledger-dup" title="같은 매체에 같은 계정 아이디인 줄이 또 있어요. 확인하고 필요 없는 줄을 지워 주세요.">중복 의심</span>}</td>
     <td>{e.taxMode === 'yes' ? <ControlStatus tone="info">받음</ControlStatus> : e.taxMode === 'delegated' ? <ControlStatus tone="neutral">위임</ControlStatus> : <span className="ctrl-muted">안 받음</span>}</td>
-    <td>{e.partnerName || <span className="ctrl-muted">-</span>}{e.partnerName && <span className="ctrl-cell-sub">{PARTNER_KIND_LABEL[e.partnerKind || 'unknown']}{e.routeRate ? ` · ${e.routeRate}%${e.partnerRate ? '(예외)' : ''}` : ''}</span>}</td>
-    <td>{commissionText(e)}{e.bonusRecipient && <span className="ad-ledger-bonus" title="함께 관리 추가 수당: 매달 이 계정 매출의 율을 줘요(영업수당 기준과 상관없이)">+ {e.bonusRecipient} {e.bonusRate || 1}% 함께 관리</span>}</td>
+    <td>{e.partnerName || <span className="ctrl-muted">-</span>}{e.partnerName && <span className="ctrl-cell-sub">{PARTNER_KIND_LABEL[e.partnerKind || 'unknown']}</span>}</td>
+    <td>{feeCell(e)}{e.bonusRecipient && <span className="ad-ledger-bonus" title="함께 관리 추가 수당: 매달 이 계정 매출의 율을 줘요(영업수당 기준과 상관없이)">+ {e.bonusRecipient} {e.bonusRate || 1}% 함께 관리</span>}</td>
     <td>{e.status === 'active' ? <ControlStatus tone="success">운영 중</ControlStatus> : <ControlStatus tone="neutral">중지</ControlStatus>}</td>
     <td>{e.registeredOn || '-'}{e.registeredBy && <span className="ctrl-cell-sub">{e.registeredBy}</span>}</td>
     <td>{e.advertiserLinkedName ? <ControlStatus tone="info">{e.advertiserLinkedName}</ControlStatus> : <span className="ctrl-muted">-</span>}</td>
@@ -126,7 +136,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
         <select value={filters.media} onChange={e => setF({ media: e.target.value })} aria-label="매체"><option value="">매체 전체</option>{mediaOptions.map(m => <option key={m}>{m}</option>)}</select>
         <select value={filters.partnerId} onChange={e => setF({ partnerId: e.target.value })} aria-label="영업 경로"><option value="">영업 경로 전체</option><option value="__none">영업 경로 없음</option>{partners.map(p => <option key={p.id} value={p.id}>{p.name} ({PARTNER_KIND_LABEL[p.kind]})</option>)}</select>
         <select value={filters.tax} onChange={e => setF({ tax: e.target.value as LedgerFilters['tax'] })} aria-label="세금계산서"><option value="">세금계산서 전체</option><option value="yes">받음</option><option value="delegated">위임</option><option value="no">안 받음</option></select>
-        <select value={filters.commission} onChange={e => setF({ commission: e.target.value as LedgerFilters['commission'] })} aria-label="수수료"><option value="">수수료 전체</option><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select>
+        <select value={filters.commission} onChange={e => setF({ commission: e.target.value as LedgerFilters['commission'] })} aria-label="수수료"><option value="">수수료 전체</option><option value="route">영업 경로 지급</option><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select>
         <select value={filters.recipient} onChange={e => setF({ recipient: e.target.value })} aria-label="수수료 받는 사람"><option value="">받는 사람 전체</option>{recipients.map(r => <option key={r}>{r}</option>)}</select>
         <select value={filters.status} onChange={e => setF({ status: e.target.value as LedgerFilters['status'] })} aria-label="상태"><option value="">상태 전체</option><option value="active">운영 중</option><option value="stopped">중지</option></select>
         <select value={filters.duplicate} onChange={e => setF({ duplicate: e.target.value as LedgerFilters['duplicate'] })} aria-label="중복 의심"><option value="">중복 표시 전체</option><option value="only">중복 의심만 ({duplicateIds.size})</option></select>

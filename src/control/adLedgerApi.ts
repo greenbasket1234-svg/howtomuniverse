@@ -41,6 +41,8 @@ export type LedgerEntry = {
   bonusRate: string;
   /** 정산 담당에게만: 이 계정에 실제로 쓰이는 영업 경로 율(%) */
   routeRate?: string;
+  /** 영업 경로에 수수료가 나가면 지급 방식(정산 담당이 아니면 'hidden'), 아니면 '' */
+  routePayMode?: '' | 'business' | 'personal' | 'hidden';
 };
 
 export type LedgerEntryInput = Pick<LedgerEntry,
@@ -159,7 +161,7 @@ export function ledgerDuplicateIds(entries: LedgerEntry[]) {
   return out;
 }
 
-export type LedgerFilters = { query: string; media: string; partnerId: string; tax: '' | LedgerTaxMode; commission: '' | LedgerCommissionMode; recipient: string; status: '' | LedgerStatus; duplicate: '' | 'only'; bonus?: '' | 'only' };
+export type LedgerFilters = { query: string; media: string; partnerId: string; tax: '' | LedgerTaxMode; commission: '' | LedgerCommissionMode | 'route'; recipient: string; status: '' | LedgerStatus; duplicate: '' | 'only'; bonus?: '' | 'only' };
 export const emptyLedgerFilters: LedgerFilters = { query: '', media: '', partnerId: '', tax: '', commission: '', recipient: '', status: '', duplicate: '' };
 
 export function filterLedgerEntries(entries: LedgerEntry[], f: LedgerFilters, duplicateIds: Set<string> = ledgerDuplicateIds(entries)) {
@@ -170,7 +172,9 @@ export function filterLedgerEntries(entries: LedgerEntry[], f: LedgerFilters, du
     if (f.media && e.media !== f.media) return false;
     if (f.partnerId === '__none' ? Boolean(e.partnerId) : (f.partnerId && e.partnerId !== f.partnerId)) return false;
     if (f.tax && e.taxMode !== f.tax) return false;
-    if (f.commission && e.commissionMode !== f.commission) return false;
+    if (f.commission === 'route') { if (!e.routePayMode) return false; }
+    else if (f.commission === 'none') { if (e.commissionMode !== 'none' || e.routePayMode) return false; }
+    else if (f.commission && e.commissionMode !== f.commission) return false;
     if (f.recipient && e.commissionRecipient !== f.recipient && e.bonusRecipient !== f.recipient) return false;
     if (f.status && e.status !== f.status) return false;
     if (!needle) return true;
