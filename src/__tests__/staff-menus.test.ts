@@ -61,7 +61,7 @@ describe('업무 메뉴', () => {
   });
   it('업무 화면 주소는 업무 메뉴로', () => {
     for (const p of ['/work/ledger', '/work/ledger/history', '/work/requests', '/work/requests/funds', '/work/settlement', '/work/settlement/rates', '/commission-settlement', '/work/expenses/etc', '/work/attendance/leave']) expect(activeUniverseGroup(p)).toBe('work');
-    expect(universeMenuTabsFor('/work/requests/commission')?.map(t => t.label)).toEqual(['전체', '신규·이관', '내용 변경', '수수료지급', '광고비 입출금']);
+    expect(universeMenuTabsFor('/work/requests/commission')?.map(t => t.label)).toEqual(['전체', '신규·이관', '내용 변경', '수수료지급', '광고비 입출금', '세금계산서']);
     expect(universeMenuTabsFor('/work/settlement/rates')?.map(t => t.label)).toEqual(['월 정산', '수수료율', '예전 수당 계산']);
     expect(universeMenuTabsFor('/commission-settlement')?.map(t => t.label)).toEqual(['월 정산', '수수료율', '예전 수당 계산']);
     expect(universeMenuTabsFor('/work/attendance/settings')?.map(t => t.label)).toEqual(['출퇴근', '연차', '사무실 IP']);
