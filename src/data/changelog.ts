@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-23-request-alert-link',
     date: '2026-12-23',
-    time: '15:10',
+    time: '15:09',
     type: '개선',
     area: '업무 > 요청',
     title: '네이버웍스 알림 링크로 요청 바로 열기',
