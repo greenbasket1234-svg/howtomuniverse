@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-23-ledger-bonus',
     date: '2026-12-23',
-    time: '10:56',
+    time: '11:04',
     type: '추가',
     area: '업무 > 광고계정 장부 · 업무요청 · 정산',
     title: '추가 수당(함께 관리) 칸, 처리 완료 때 수수료율 카드 채우기, 네이버웍스 알림',
