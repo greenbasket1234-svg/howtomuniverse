@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-23-partner-end',
     date: '2026-12-23',
-    time: '13:08',
+    time: '13:09',
     type: '추가',
     area: '업무 > 광고계정 장부 · 정산',
     title: '영업 경로 거래 종료',
