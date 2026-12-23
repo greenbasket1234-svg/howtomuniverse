@@ -155,3 +155,26 @@ describe('요청 화면 필터·합계', () => {
     expect(fundsTotals(list)).toEqual({ charge: 1000, refund: 300 });
   });
 });
+
+describe('세금계산서 게시판', () => {
+  const post = (i: number, title: string, extra: string[] = []) => ({ postId: `t${i}`, boardId: 'tax', title, date: '2026. 11. 5. 10:00', author: '이선훈', fields: [], extra });
+  it('제목에 세금계산서가 많으면 세금계산서 게시판으로 읽고 제목에서 칸을 꺼내요', () => {
+    const list = [
+      post(1, '[하우투엠] 아토모스 10월 모비온 수수료 세금계산서 발행요청', ['사업자등록번호 : 123-45-67890', '금액 : 330,000원(VAT 포함)']),
+      post(2, '[하우투엠] 주식회사 리얼메타(알에스컴퍼니) 세금계산서 발행요청'),
+      post(3, '[하우투엠] 대전사랑이사 구글 세금계산서 발행'),
+    ];
+    expect(boardKind(list)).toBe('tax');
+    const [a, b, c] = boardPostsToRequests(list);
+    expect(a).toMatchObject({ kind: 'tax', amount: 330000, payload: { company: 'howtom', billFor: 'fee', media: '모비온', advertiserName: '아토모스', businessNo: '123-45-67890', month: '2026-10', vat: 'included' } });
+    expect(b.payload).toMatchObject({ billFor: 'ad', media: '', advertiserName: '주식회사 리얼메타(알에스컴퍼니)' });
+    expect(c.payload).toMatchObject({ media: '구글', advertiserName: '대전사랑이사' });
+    expect(planRequestApply({ kind: 'tax', payload: a.payload } as never, null, [])).toEqual({ none: true });
+  });
+  it('새 세금계산서 요청은 받는 곳이 있어야 하고 금액은 비워도 돼요', () => {
+    expect(normalizeRequestInput({ kind: 'tax', payload: {} }).error).toBeTruthy();
+    const ok = normalizeRequestInput({ kind: 'tax', payload: { advertiserName: '다방이사', media: '구글', month: '2026-11', billFor: 'ad' } });
+    expect(ok.value).toMatchObject({ kind: 'tax', amount: null, title: '세금계산서 · 다방이사 · 구글 · 11월분' });
+    expect(normalizeRequestInput({ kind: 'tax', payload: { advertiserName: 'x', amountText: '330,000원' } }).value?.amount).toBe(330000);
+  });
+});

@@ -2,11 +2,20 @@ import { apiFetch } from '../hooks/useApi';
 import { API_BASE } from '../config/runtime';
 import type { LedgerCommissionMode, LedgerTaxMode } from './adLedgerApi';
 
-/** 장부 > 요청: 네이버웍스 정산 게시판 4개를 옮긴 것 */
-export type RequestKind = 'new' | 'change' | 'commission' | 'funds';
+/** 장부 > 요청: 네이버웍스 정산 게시판 5개를 옮긴 것(세금계산서는 발행 요청 목록만, 실제 발행은 안 해요) */
+export type RequestKind = 'new' | 'change' | 'commission' | 'funds' | 'tax';
 export type RequestStatus = 'pending' | 'done' | 'rejected';
 export type FundsType = 'charge' | 'refund' | 'deposit' | 'settle' | 'other';
-export const REQUEST_KIND_LABEL: Record<RequestKind, string> = { new: '신규·이관', change: '내용 변경', commission: '수수료지급', funds: '광고비 입출금' };
+export const REQUEST_KIND_LABEL: Record<RequestKind, string> = { new: '신규·이관', change: '내용 변경', commission: '수수료지급', funds: '광고비 입출금', tax: '세금계산서' };
+export type TaxCompany = 'howtom' | 'greenbasket' | 'etc';
+export type TaxTarget = 'ad' | 'fee' | 'etc';
+export const TAX_COMPANY_LABEL: Record<TaxCompany, string> = { howtom: '하우투엠', greenbasket: '그린바스켓', etc: '기타' };
+export const TAX_TARGET_LABEL: Record<TaxTarget, string> = { ad: '광고비', fee: '수수료', etc: '기타' };
+/** "2026-11" → "11월분" */
+export function taxMonthLabel(month?: string) {
+  const m = String(month || '').match(/^(\d{4})-(\d{2})$/);
+  return m ? `${Number(m[2])}월분` : String(month || '');
+}
 export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = { pending: '요청됨', done: '처리 완료', rejected: '반려' };
 export const FUNDS_TYPE_LABEL: Record<FundsType, string> = { charge: '충전', refund: '환불', deposit: '입금', settle: '정산', other: '기타' };
 
@@ -17,7 +26,8 @@ export type NewPayload = {
 export type ChangePayload = { changes: Record<string, string>; reason?: string; beforeText?: string; afterText?: string };
 export type CommissionPayload = { recipient: string; media: string; accountName: string; accountNo: string; startMonth: string; rate: string | number; payMode: 'personal' | 'business' | ''; email: string; target?: 'payee' | 'bonus' };
 export type FundsPayload = { type: FundsType; media: string; advertiserName: string; accountNo: string; amountText: string; vat: 'included' | 'excluded' | ''; bank: string };
-export type AnyPayload = Partial<NewPayload & ChangePayload & CommissionPayload & FundsPayload>;
+export type TaxPayload = { company: TaxCompany; billFor: TaxTarget; media: string; advertiserName: string; businessNo: string; month: string; amountText: string; vat: 'included' | 'excluded' | ''; email: string };
+export type AnyPayload = Partial<NewPayload & ChangePayload & CommissionPayload & FundsPayload & TaxPayload>;
 
 export type LedgerRequest = {
   id: string; kind: RequestKind; status: RequestStatus; entryId: string; payload: AnyPayload; title: string; memo: string; amount: number | null;
@@ -177,7 +187,7 @@ export function filterRequests(items: LedgerRequest[], f: RequestFilters) {
     if (f.month && !r.requestedOn.startsWith(f.month)) return false;
     if (!needle) return true;
     const p = r.payload || {};
-    return [r.title, r.memo, r.requestedBy, r.handledBy, r.entryLabel, p.media, p.advertiserName, p.accountNo, p.accountName, p.recipient, p.partnerName, p.loginId]
+    return [r.title, r.memo, r.requestedBy, r.handledBy, r.entryLabel, p.media, p.advertiserName, p.accountNo, p.accountName, p.recipient, p.partnerName, p.loginId, p.businessNo]
       .some(v => String(v ?? '').toLowerCase().includes(needle));
   });
 }
@@ -203,5 +213,6 @@ export function requestSummary(r: LedgerRequest) {
     return p.afterText ? `→ ${p.afterText}` : '';
   }
   if (r.kind === 'commission') return [p.recipient, p.media, p.accountName || p.accountNo, p.rate !== '' && p.rate !== undefined ? `${p.rate}%` : ''].filter(Boolean).join(' · ');
+  if (r.kind === 'tax') return [p.company ? TAX_COMPANY_LABEL[p.company] : '', p.billFor ? TAX_TARGET_LABEL[p.billFor] : '', p.advertiserName, p.media, taxMonthLabel(p.month), p.businessNo].filter(Boolean).join(' · ');
   return [FUNDS_TYPE_LABEL[(p.type || 'other') as FundsType], p.media, p.advertiserName, p.accountNo].filter(Boolean).join(' · ');
 }

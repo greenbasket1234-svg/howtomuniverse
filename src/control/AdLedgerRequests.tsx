@@ -8,11 +8,12 @@ import { LedgerPager } from './LedgerPager';
 import { adLedgerApi, COMMISSION_LABEL, LEDGER_PAGE_SIZE, STATUS_LABEL, TAX_LABEL, type LedgerCommissionMode, type LedgerEntry, type LedgerPartner, type LedgerTaxMode } from './adLedgerApi';
 import {
   adRequestsApi, emptyRequestFilters, notifyLedgerRequestsChanged, filterRequests, FUNDS_TYPE_LABEL, fundsTotals, readBoardBackupPosts, REQUEST_KIND_LABEL, REQUEST_STATUS_LABEL, requestSummary,
+  TAX_COMPANY_LABEL, TAX_TARGET_LABEL, taxMonthLabel, type TaxCompany, type TaxTarget,
   type AnyPayload, type BoardPost, type FundsType, type LedgerRequest, type RequestFilters, type RequestImportPreview, type RequestKind, type RequestStatus,
   type CompleteOptions, type CompletePlan, type PartnerSetup,
 } from './adRequestsApi';
 
-const KINDS: RequestKind[] = ['new', 'change', 'commission', 'funds'];
+const KINDS: RequestKind[] = ['new', 'change', 'commission', 'funds', 'tax'];
 const FUNDS_TYPES: FundsType[] = ['charge', 'refund', 'deposit', 'settle', 'other'];
 
 function errorText(error: unknown, fallback: string) {
@@ -44,7 +45,7 @@ export function AdLedgerRequestsPage({ kind }: { kind?: RequestKind }) {
   }, []);
   useEffect(() => { void loadLedger(); }, [loadLedger]);
   return <div className="ctrl-page ad-ledger" data-no-action-modal>
-    <PageHeader title={kind ? `업무요청 · ${REQUEST_KIND_LABEL[kind]}` : '업무요청'} description="네이버웍스 정산 게시판(신규·이관 신청, 내용 변경, 수수료지급, 광고비 입출금)을 옮겼어요. 처리 완료를 누르면 신규·변경·수수료 요청은 광고계정 장부에 바로 반영돼요."/>
+    <PageHeader title={kind ? `업무요청 · ${REQUEST_KIND_LABEL[kind]}` : '업무요청'} description={kind === 'tax' ? '네이버웍스 세금계산서 게시판을 옮겼어요. 발행 요청을 모으고, 홈택스나 발행 프로그램에서 발행한 뒤 "발행 완료"를 눌러요. 유니버스가 직접 발행하지는 않아요.' : '네이버웍스 정산 게시판(신규·이관 신청, 내용 변경, 수수료지급, 광고비 입출금, 세금계산서)을 옮겼어요. 처리 완료를 누르면 신규·변경·수수료 요청은 광고계정 장부에 바로 반영돼요.'}/>
     {error && <div className="ctrl-form-error">{error}</div>}
     <AdLedgerRequests kind={kind} entries={entries} partners={partners} canEdit={canEdit} query={params.get('q') || ''} openId={params.get('open') || ''} onOpened={() => setParams(prev => { const next = new URLSearchParams(prev); next.delete('open'); return next; }, { replace: true })} onLedgerChanged={loadLedger}/>
   </div>;
@@ -104,8 +105,8 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, open
           if (plan.card || plan.newPartner) { setCompleting({ request: r, plan }); return; }
         } catch { /* 계획을 못 읽으면 예전처럼 확인만 */ } finally { setBusy(''); }
       }
-      const what = r.kind === 'new' ? '장부에 새 줄이 생겨요.' : r.kind === 'change' ? '장부 계정에 바뀐 칸이 반영돼요.' : r.kind === 'commission' ? (r.entryId ? '장부 계정의 수수료 칸이 바뀌어요.' : '장부 계정을 고르지 않아 장부는 그대로예요.') : '장부는 그대로예요.';
-      if (!window.confirm(`"${r.title}" 요청을 처리 완료로 바꿀까요?\n${what}`)) return;
+      const what = r.kind === 'new' ? '장부에 새 줄이 생겨요.' : r.kind === 'change' ? '장부 계정에 바뀐 칸이 반영돼요.' : r.kind === 'commission' ? (r.entryId ? '장부 계정의 수수료 칸이 바뀌어요.' : '장부 계정을 고르지 않아 장부는 그대로예요.') : r.kind === 'tax' ? '세금계산서는 홈택스나 발행 프로그램에서 직접 발행한 뒤 눌러 주세요. 장부는 그대로예요.' : '장부는 그대로예요.';
+      if (!window.confirm(`"${r.title}" 요청을 ${r.kind === 'tax' ? '발행 완료' : '처리 완료'}로 바꿀까요?\n${what}`)) return;
     }
     setBusy(r.id);
     try {
@@ -114,7 +115,7 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, open
       setNotice(`처리 완료로 바꿨어요. ${res.applied}.`);
       notifyLedgerRequestsChanged();
       await load();
-      if (r.kind !== 'funds') await onLedgerChanged();
+      if (r.kind !== 'funds' && r.kind !== 'tax') await onLedgerChanged();
     } catch (error) { window.alert(errorText(error, '처리하지 못했어요.')); }
     finally { setBusy(''); }
   };
@@ -169,16 +170,16 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, open
       <table className="ctrl-table wide ad-ledger-table">
         <thead><tr><th>종류</th><th>내용</th><th>금액</th><th>상태</th><th>요청</th><th>처리</th><th>관리</th></tr></thead>
         <tbody>{pageItems.map(r => <tr key={r.id}>
-          <td>{REQUEST_KIND_LABEL[r.kind]}{r.kind === 'funds' && r.payload.type && <span className="ctrl-cell-sub">{FUNDS_TYPE_LABEL[r.payload.type as FundsType]}</span>}</td>
+          <td>{REQUEST_KIND_LABEL[r.kind]}{r.kind === 'funds' && r.payload.type && <span className="ctrl-cell-sub">{FUNDS_TYPE_LABEL[r.payload.type as FundsType]}</span>}{r.kind === 'tax' && <span className="ctrl-cell-sub">{[r.payload.company ? TAX_COMPANY_LABEL[r.payload.company] : '', r.payload.billFor ? TAX_TARGET_LABEL[r.payload.billFor] : ''].filter(Boolean).join(' · ')}</span>}</td>
           <td className="ad-req-title"><b>{r.title}</b><span className="ctrl-cell-sub">{requestSummary(r)}</span>{r.memo && <span className="ctrl-cell-sub">메모: {r.memo}</span>}</td>
-          <td>{r.amount ? won(r.amount) : r.kind === 'funds' ? (r.payload.amountText || '-') : ''}{r.kind === 'funds' && r.payload.vat && <span className="ctrl-cell-sub">VAT {r.payload.vat === 'included' ? '포함' : '별도'}</span>}</td>
+          <td>{r.amount ? won(r.amount) : r.kind === 'funds' || r.kind === 'tax' ? (r.payload.amountText || '-') : ''}{(r.kind === 'funds' || r.kind === 'tax') && r.payload.vat && <span className="ctrl-cell-sub">VAT {r.payload.vat === 'included' ? '포함' : '별도'}</span>}</td>
           <td><ControlStatus tone={statusTone(r.status)}>{REQUEST_STATUS_LABEL[r.status]}</ControlStatus>{r.status === 'rejected' && r.rejectReason && <span className="ctrl-cell-sub">{r.rejectReason}</span>}</td>
           <td>{r.requestedOn || '-'}{r.requestedBy && <span className="ctrl-cell-sub">{r.requestedBy}</span>}</td>
           <td>{r.status === 'pending' ? <span className="ctrl-muted">-</span> : <>{r.source === 'import' ? '게시판에서 옮김' : day(r.handledAt)}{r.source !== 'import' && r.handledBy && <span className="ctrl-cell-sub">{r.handledBy}</span>}</>}</td>
           <td><div className="ctrl-row-actions">
             <button type="button" className="icon-btn" aria-label={`${r.title} 보기`} onClick={() => setViewing(r.id)}><Eye size={15}/></button>
             {canEdit && r.status === 'pending' && <>
-              <button type="button" className="btn primary mini" disabled={busy === r.id} onClick={() => void complete(r)}><Check size={13}/> 완료</button>
+              <button type="button" className="btn primary mini" disabled={busy === r.id} onClick={() => void complete(r)}><Check size={13}/> {r.kind === 'tax' ? '발행 완료' : '완료'}</button>
               <button type="button" className="btn secondary mini" disabled={busy === r.id} onClick={() => void reject(r)}>반려</button>
               <button type="button" className="icon-btn" aria-label={`${r.title} 고치기`} onClick={() => setForm({ id: r.id, kind: r.kind, entryId: r.entryId, payload: r.payload, memo: r.memo })}><Pencil size={15}/></button>
             </>}
@@ -197,7 +198,7 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, open
 }
 
 function defaultPayload(k: RequestKind): AnyPayload {
-  return k === 'funds' ? { type: 'charge', vat: 'included' } : k === 'new' ? { transfer: 'new', taxMode: 'yes', commissionMode: 'none' } : k === 'commission' ? { payMode: 'business' } : { changes: {} };
+  return k === 'tax' ? { company: 'howtom', billFor: 'ad', vat: 'included' } : k === 'funds' ? { type: 'charge', vat: 'included' } : k === 'new' ? { transfer: 'new', taxMode: 'yes', commissionMode: 'none' } : k === 'commission' ? { payMode: 'business' } : { changes: {} };
 }
 
 /** 장부 계정 고르기: 검색해서 고름 */
@@ -253,6 +254,7 @@ function RequestForm({ initial, entries, partners, onClose, onSaved }: {
     setEntryId(e?.id || '');
     if (!e) return;
     if (kind === 'funds') set({ media: e.media, advertiserName: e.advertiserName, accountNo: e.accountNo });
+    if (kind === 'tax') set({ media: e.media, advertiserName: e.advertiserName, businessNo: p.businessNo || e.businessNo });
     if (kind === 'commission') set({ media: e.media, accountName: e.advertiserName, accountNo: e.accountNo, recipient: p.recipient || e.commissionRecipient, rate: p.rate ?? e.commissionRate });
     if (kind === 'change') set({ changes: {} });
   };
@@ -338,6 +340,19 @@ function RequestForm({ initial, entries, partners, onClose, onSaved }: {
           <label>VAT<select value={p.vat || ''} onChange={e => set({ vat: e.target.value as 'included' | 'excluded' | '' })}><option value="included">포함</option><option value="excluded">별도</option><option value="">모름</option></select></label>
           {(p.type === 'refund' || p.type === 'deposit') && <label className="ad-ledger-wide">은행·계좌·예금주<input value={p.bank || ''} onChange={e => set({ bank: e.target.value })} placeholder="매체사 계좌 입금이나 환불일 때"/></label>}
         </>}
+        {kind === 'tax' && <>
+          <label>회사<select value={p.company || 'howtom'} onChange={e => set({ company: e.target.value as TaxCompany })}>{(Object.keys(TAX_COMPANY_LABEL) as TaxCompany[]).map(k => <option key={k} value={k}>{TAX_COMPANY_LABEL[k]}</option>)}</select></label>
+          <label>무엇에 대한 계산서인가요<select value={p.billFor || 'ad'} onChange={e => set({ billFor: e.target.value as TaxTarget })}>{(Object.keys(TAX_TARGET_LABEL) as TaxTarget[]).map(k => <option key={k} value={k}>{TAX_TARGET_LABEL[k]}</option>)}</select></label>
+          <EntryPicker entries={entries} value={entryId} onChange={pickEntry} optional/>
+          <label>받는 곳(사업자명)<input value={p.advertiserName || ''} onChange={e => set({ advertiserName: e.target.value })} placeholder="예: 주식회사 리얼메타(알에스컴퍼니)" required/></label>
+          <label>사업자등록번호 (선택)<input value={p.businessNo || ''} inputMode="numeric" onChange={e => set({ businessNo: e.target.value })} placeholder="예: 123-45-67890"/></label>
+          <label>매체 (선택)<input value={p.media || ''} onChange={e => set({ media: e.target.value })} placeholder="예: 메타, 구글, 모비온"/></label>
+          <label>어느 달 몫인가요 (선택)<input type="month" value={/^\d{4}-\d{2}$/.test(p.month || '') ? p.month : ''} onChange={e => set({ month: e.target.value })}/></label>
+          <label>금액 (선택)<input value={p.amountText || ''} onChange={e => set({ amountText: e.target.value })} placeholder="예: 110만원, 330,000원"/></label>
+          <label>VAT<select value={p.vat || ''} onChange={e => set({ vat: e.target.value as 'included' | 'excluded' | '' })}><option value="included">포함</option><option value="excluded">별도</option><option value="">모름</option></select></label>
+          <label>계산서 받을 메일 (선택)<input type="email" value={p.email || ''} onChange={e => set({ email: e.target.value })}/></label>
+          <p className="ctrl-muted ad-ledger-wide">유니버스는 발행 요청만 모아요. 실제 발행은 지금처럼 홈택스나 발행 프로그램에서 하고 "발행 완료"를 눌러 주세요.</p>
+        </>}
         <label className="ad-ledger-wide">메모<textarea rows={2} value={memo} onChange={e => setMemo(e.target.value)}/></label>
       </div>
       <div className="modal-actions"><button type="button" className="btn secondary" onClick={onClose}>취소</button><button type="submit" className="btn primary" disabled={saving}>{saving ? '저장 중…' : initial.id ? '저장' : '요청 올리기'}</button></div>
@@ -363,6 +378,10 @@ function RequestDetail({ id, onClose }: { id: string; onClose: () => void }) {
   ] : item.kind === 'commission' ? [
     ['종류', p.target === 'bonus' ? '함께 관리 추가 수당' : '수수료'], ['장부 계정', item.entryLabel || '-'], ['받는 사람', p.recipient || ''], ['매체', p.media || ''], ['계정명', p.accountName || ''], ['계정 ID', p.accountNo || ''],
     ['시작월', p.startMonth || ''], ['수수료율', p.rate !== undefined && p.rate !== '' ? `${p.rate}%` : ''], ['지급 방식', p.payMode === 'personal' ? '개인 지급' : p.payMode === 'business' ? '사업자 지급' : '-'], ['정산 메일', p.email || ''],
+  ] : item.kind === 'tax' ? [
+    ['회사', p.company ? TAX_COMPANY_LABEL[p.company] : ''], ['종류', p.billFor ? TAX_TARGET_LABEL[p.billFor] : ''], ['장부 계정', item.entryLabel || ''], ['받는 곳', p.advertiserName || ''],
+    ['사업자등록번호', p.businessNo || ''], ['매체', p.media || ''], ['어느 달 몫', taxMonthLabel(p.month)],
+    ['금액', item.amount ? `${won(item.amount)}${p.amountText ? ` (${p.amountText})` : ''}` : (p.amountText || '')], ['VAT', p.vat === 'included' ? '포함' : p.vat === 'excluded' ? '별도' : ''], ['받을 메일', p.email || ''],
   ] : [
     ['종류', FUNDS_TYPE_LABEL[(p.type || 'other') as FundsType]], ['장부 계정', item.entryLabel || '-'], ['매체', p.media || ''], ['광고주', p.advertiserName || ''], ['계정 ID', p.accountNo || ''],
     ['금액', item.amount ? `${won(item.amount)} (${p.amountText || ''})` : (p.amountText || '')], ['VAT', p.vat === 'included' ? '포함' : p.vat === 'excluded' ? '별도' : '-'], ['은행·계좌', p.bank || ''],

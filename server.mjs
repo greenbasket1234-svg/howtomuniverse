@@ -9353,6 +9353,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
               summary: r.kind === 'funds' ? [r.payload.media, r.payload.advertiserName, r.payload.amountText].filter(Boolean).join(' · ')
                 : r.kind === 'new' ? [r.payload.media, r.payload.advertiserName, r.payload.accountNo].filter(Boolean).join(' · ')
                   : r.kind === 'commission' ? [r.payload.recipient, r.payload.media, r.payload.rate !== '' ? `${r.payload.rate}%` : ''].filter(Boolean).join(' · ')
+                    : r.kind === 'tax' ? [r.payload.advertiserName, r.payload.media, r.payload.month, r.payload.amountText].filter(Boolean).join(' · ')
                     : r.payload.afterText || '',
             }));
             return sendJson(res, 200, { total: reqs.length, already: reqs.length - fresh.length, byKind, samples });

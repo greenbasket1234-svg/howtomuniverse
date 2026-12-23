@@ -233,6 +233,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'work-requests-change', label: '내용 변경', path: '/work/requests/change' },
         { key: 'work-requests-commission', label: '수수료지급', path: '/work/requests/commission' },
         { key: 'work-requests-funds', label: '광고비 입출금', path: '/work/requests/funds' },
+        { key: 'work-requests-tax', label: '세금계산서', path: '/work/requests/tax' },
       ] },
       { key: 'expense-requests', label: '지출요청', path: '/work/expenses', icon: 'approval', tabs: [
         { key: 'expense-requests', label: '전체', path: '/work/expenses' },
