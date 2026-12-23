@@ -9229,9 +9229,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       };
       const loadPartners = async () => {
         const r = await pgPool.query(
-          `SELECT p.id, p.name, p.kind, p.note, p.rates, p.pay_mode, (SELECT count(*)::int FROM ad_ledger_entries e WHERE e.partner_id = p.id) AS entry_count
+          `SELECT p.id, p.name, p.kind, p.note, p.rates, p.pay_mode, to_char(p.ended_on, 'YYYY-MM-DD') AS ended_on,
+                  (SELECT count(*)::int FROM ad_ledger_entries e WHERE e.partner_id = p.id) AS entry_count,
+                  (SELECT count(*)::int FROM ad_ledger_entries e WHERE e.partner_id = p.id AND e.status = 'active') AS active_count
              FROM ad_ledger_partners p WHERE p.tenant_id = $1 ORDER BY p.name`, [tenantId]);
-        return r.rows.map(p => ({ id: String(p.id), name: p.name, kind: p.kind, note: p.note || '', entryCount: p.entry_count, ...(canSettle ? { rates: p.rates || {}, payMode: p.pay_mode || '' } : {}) }));
+        return r.rows.map(p => ({ id: String(p.id), name: p.name, kind: p.kind, note: p.note || '', entryCount: p.entry_count, activeCount: p.active_count, endedOn: p.ended_on || '', ...(canSettle ? { rates: p.rates || {}, payMode: p.pay_mode || '' } : {}) }));
       };
       // 저장 전 확인: 연결할 유니버스 광고주·영업 경로가 이 회사 것인지
       const checkRefs = async value => {
@@ -9762,11 +9764,24 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         return sendJson(res, 201, entry);
       }
 
-      const partnerMatch = pathname.match(/^\/api\/ad-ledger\/partners(?:\/([^/]+))?$/);
+      const partnerMatch = pathname.match(/^\/api\/ad-ledger\/partners(?:\/([^/]+))?(?:\/(end))?$/);
       if (partnerMatch) {
         const partnerId = partnerMatch[1] || '';
         if (partnerId && !/^[0-9a-f-]{36}$/i.test(partnerId)) return sendJson(res, 404, { error: '영업 경로를 찾을 수 없어요.' });
+        // 거래 종료·다시 시작: 기록과 정산 계산은 그대로, 목록에서만 기본으로 숨겨요.
+        if (req.method === 'POST' && partnerId && partnerMatch[2] === 'end') {
+          const ended = Boolean((await readJson(req))?.ended);
+          const r = await pgPool.query(
+            `UPDATE ad_ledger_partners SET ended_on = CASE WHEN $3 THEN COALESCE(ended_on, (now() AT TIME ZONE 'Asia/Seoul')::date) ELSE NULL END, updated_at = now()
+              WHERE id = $1 AND tenant_id = $2 RETURNING name`, [partnerId, tenantId, ended]);
+          if (!r.rows[0]) return sendJson(res, 404, { error: '영업 경로를 찾을 수 없어요.' });
+          await addLog({ action: ended ? 'ad_ledger_partner_ended' : 'ad_ledger_partner_reopened', partnerName: r.rows[0].name, ...actor });
+          return sendJson(res, 200, { ok: true, partners: await loadPartners() });
+        }
         if (req.method === 'DELETE' && partnerId) {
+          // 계정에 한 번이라도 쓰인 이름은 지우면 장부·정산에서 누구였는지 사라져서, 거래 종료를 쓰게 해요.
+          const used = await pgPool.query('SELECT count(*)::int AS n FROM ad_ledger_entries WHERE partner_id = $1 AND tenant_id = $2', [partnerId, tenantId]);
+          if (used.rows[0].n > 0) return sendJson(res, 409, { error: `장부 계정 ${used.rows[0].n}개에 쓰인 영업 경로라 지울 수 없어요. "거래 종료"로 숨겨 주세요.` });
           const del = await pgPool.query('DELETE FROM ad_ledger_partners WHERE id = $1 AND tenant_id = $2 RETURNING name', [partnerId, tenantId]);
           if (!del.rows[0]) return sendJson(res, 404, { error: '영업 경로를 찾을 수 없어요.' });
           await addLog({ action: 'ad_ledger_partner_deleted', partnerName: del.rows[0].name, ...actor });
@@ -10193,10 +10208,12 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const loadLedger = async () => {
         const e = await pgPool.query(
           `SELECT e.*, p.name AS partner_name, p.kind AS partner_kind FROM ad_ledger_entries e LEFT JOIN ad_ledger_partners p ON p.id = e.partner_id WHERE e.tenant_id = $1`, [tenantId]);
-        const p = await pgPool.query('SELECT id, name, kind, rates, pay_mode FROM ad_ledger_partners WHERE tenant_id = $1 ORDER BY name', [tenantId]);
+        const p = await pgPool.query(`SELECT id, name, kind, rates, pay_mode, to_char(ended_on, 'YYYY-MM-DD') AS ended_on,
+            (SELECT count(*)::int FROM ad_ledger_entries x WHERE x.partner_id = ad_ledger_partners.id AND x.status = 'active') AS active_count
+            FROM ad_ledger_partners WHERE tenant_id = $1 ORDER BY name`, [tenantId]);
         return {
           entries: e.rows.map(entryFromRow),
-          partners: p.rows.map(x => ({ id: String(x.id), name: x.name, kind: x.kind, rates: x.rates || {}, payMode: x.pay_mode || '' })),
+          partners: p.rows.map(x => ({ id: String(x.id), name: x.name, kind: x.kind, rates: x.rates || {}, payMode: x.pay_mode || '', endedOn: x.ended_on || '', activeCount: x.active_count })),
         };
       };
       const loadMonth = async month => {

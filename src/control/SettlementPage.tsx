@@ -327,7 +327,19 @@ export function SettlementRatesPage() {
   useEffect(() => {
     settlementApi.partners().then(r => { setPartners(r.partners); setMedia(r.media); setCanEdit(r.canEdit); }).catch(err => setError(errorText(err, '불러오지 못했어요.')));
   }, []);
-  const list = (partners ?? []).filter(p => showAll || p.kind === 'agency' || p.kind === 'freelancer');
+  const [showEnded, setShowEnded] = useState(false);
+  const endedCount = (partners ?? []).filter(p => p.endedOn).length;
+  const list = (partners ?? []).filter(p => (showAll || p.kind === 'agency' || p.kind === 'freelancer') && (showEnded || !p.endedOn));
+  const toggleEnd = async (p: RatePartner) => {
+    const ending = !p.endedOn;
+    if (ending && !window.confirm(`${p.name}을(를) 거래 종료할까요?\n수수료율 카드와 목록에서 숨겨지고, 지난 정산과 장부 기록은 그대로 남아요.${p.activeCount ? `\n아직 운영 중인 계정이 ${p.activeCount}개 있어요. 정산은 그 계정대로 계속 계산돼요.` : ''}`)) return;
+    setError(''); setNotice('');
+    try {
+      await adLedgerApi.endPartner(p.id, ending);
+      const r = await settlementApi.partners(); setPartners(r.partners);
+      setNotice(ending ? `${p.name}을(를) 거래 종료했어요.` : `${p.name}을(를) 다시 시작했어요.`);
+    } catch (e) { setError(errorText(e, '바꾸지 못했어요.')); }
+  };
   const draftOf = (p: RatePartner) => drafts[p.id] || { rates: p.rates, payMode: p.payMode };
   const setRate = (p: RatePartner, key: string, field: 'rate' | 'feeRate', value: string) => {
     const d = draftOf(p);
@@ -352,13 +364,15 @@ export function SettlementRatesPage() {
     {canEdit && <RateImport onApplied={(next, message) => { setPartners(next); setDrafts({}); setNotice(message); }}/>}
     {canEdit && <BonusMigrate onDone={message => setNotice(message)}/>}
     <label className="ad-ledger-toggle"><input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)}/> 내부 영업자·미분류도 보기</label>
+    {endedCount > 0 && <label className="ad-ledger-toggle"><input type="checkbox" checked={showEnded} onChange={e => setShowEnded(e.target.checked)}/> 거래 종료한 영업 경로도 보기 ({endedCount})</label>}
     {!partners && !error && <ControlEmpty>불러오는 중...</ControlEmpty>}
     {partners && !list.length && <ControlEmpty>재대행사·프리랜서로 정한 영업 경로가 없어요. 광고계정 장부 &gt; 영업 경로에서 구분을 정해 주세요.</ControlEmpty>}
     {list.map(p => {
       const d = draftOf(p);
       const dirty = Boolean(drafts[p.id]);
-      return <ControlPanel key={p.id} title={p.name} description={PARTNER_KIND_LABEL[p.kind]}
+      return <ControlPanel key={p.id} title={p.name} description={`${PARTNER_KIND_LABEL[p.kind]}${p.endedOn ? ` · ${p.endedOn} 거래 종료` : ''}${p.activeCount ? ` · 운영 중 계정 ${p.activeCount}개` : ''}`}
         actions={canEdit ? <>
+          <button type="button" className="btn secondary" onClick={() => void toggleEnd(p)}>{p.endedOn ? '다시 시작' : '거래 종료'}</button>
           <select value={d.payMode || (p.kind === 'freelancer' ? 'personal' : 'business')} onChange={e => setDrafts({ ...drafts, [p.id]: { ...d, payMode: e.target.value } })} aria-label="지급 방식">
             <option value="business">사업자 지급(부가세 10%)</option><option value="personal">개인 지급(3.3% 원천)</option>
           </select>

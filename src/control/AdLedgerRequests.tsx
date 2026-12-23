@@ -286,7 +286,7 @@ function RequestForm({ initial, entries, partners, onClose, onSaved }: {
           <label>로그인 ID (선택)<input value={p.loginId || ''} onChange={e => set({ loginId: e.target.value })}/></label>
           <label>광고계정 ID<input value={p.accountNo || ''} onChange={e => set({ accountNo: e.target.value })}/></label>
           <label>담당자(영업 경로)<input list="ad-req-partners" value={p.partnerName || ''} onChange={e => set({ partnerName: e.target.value })} placeholder="재대행사, 프리랜서, 영업자 등 수당 받는 담당자"/></label>
-          <datalist id="ad-req-partners">{partners.map(x => <option key={x.id} value={x.name}/>)}</datalist>
+          <datalist id="ad-req-partners">{partners.filter(x => !x.endedOn).map(x => <option key={x.id} value={x.name}/>)}</datalist>
           <label>세금계산서<select value={p.taxMode || 'yes'} onChange={e => set({ taxMode: e.target.value as LedgerTaxMode })}>{(Object.keys(TAX_LABEL) as LedgerTaxMode[]).map(k => <option key={k} value={k}>{TAX_LABEL[k]}</option>)}</select></label>
           <label>수수료(광고주 서비스)<select value={p.commissionMode || 'none'} onChange={e => set({ commissionMode: e.target.value as LedgerCommissionMode })}>{(Object.keys(COMMISSION_LABEL) as LedgerCommissionMode[]).map(k => <option key={k} value={k}>{COMMISSION_LABEL[k]}</option>)}</select></label>
           <label>수수료 받는 사람<input value={p.commissionRecipient || ''} disabled={(p.commissionMode || 'none') === 'none'} onChange={e => set({ commissionRecipient: e.target.value })}/></label>

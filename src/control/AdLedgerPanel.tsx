@@ -65,6 +65,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
   const partners = data?.partners ?? [];
   const canEdit = Boolean(data?.canEdit);
   const duplicateIds = useMemo(() => ledgerDuplicateIds(items), [items]);
+  const endedIds = useMemo(() => new Set(partners.filter(p => p.endedOn).map(p => p.id)), [partners]);
   const shown = useMemo(() => filterLedgerEntries(items, filters, duplicateIds), [items, filters, duplicateIds]);
   const mediaOptions = useMemo(() => [...new Set(items.map(e => e.media))].sort(), [items]);
   const recipients = useMemo(() => [...new Set(items.flatMap(e => [e.commissionRecipient, e.bonusRecipient || '']).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [items]);
@@ -103,7 +104,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
     <td><b>{e.media}</b></td>
     <td>{e.accountNo || <span className="ctrl-muted">-</span>}{duplicateIds.has(e.id) && <span className="ad-ledger-dup" title="같은 매체에 같은 계정 아이디인 줄이 또 있어요. 확인하고 필요 없는 줄을 지워 주세요.">중복 의심</span>}</td>
     <td>{e.taxMode === 'yes' ? <ControlStatus tone="info">받음</ControlStatus> : e.taxMode === 'delegated' ? <ControlStatus tone="neutral">위임</ControlStatus> : <span className="ctrl-muted">안 받음</span>}</td>
-    <td>{e.partnerName || <span className="ctrl-muted">-</span>}{e.partnerName && <span className="ctrl-cell-sub">{PARTNER_KIND_LABEL[e.partnerKind || 'unknown']}</span>}</td>
+    <td>{e.partnerName || <span className="ctrl-muted">-</span>}{e.partnerName && <span className="ctrl-cell-sub">{PARTNER_KIND_LABEL[e.partnerKind || 'unknown']}{endedIds.has(e.partnerId) ? ' · 종료' : ''}</span>}</td>
     <td>{feeCell(e)}{e.bonusRecipient && <span className="ad-ledger-bonus" title="함께 관리 추가 수당: 매달 이 계정 매출의 율을 줘요(영업수당 기준과 상관없이)">+ {e.bonusRecipient} {e.bonusRate || 1}% 함께 관리</span>}</td>
     <td>{e.status === 'active' ? <ControlStatus tone="success">운영 중</ControlStatus> : <ControlStatus tone="neutral">중지</ControlStatus>}</td>
     <td>{e.registeredOn || '-'}{e.registeredBy && <span className="ctrl-cell-sub">{e.registeredBy}</span>}</td>
@@ -134,7 +135,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
       <div className="ad-ledger-filters">
         <input value={filters.query} onChange={e => setF({ query: e.target.value })} placeholder="광고주·아이디·메모 검색" aria-label="검색"/>
         <select value={filters.media} onChange={e => setF({ media: e.target.value })} aria-label="매체"><option value="">매체 전체</option>{mediaOptions.map(m => <option key={m}>{m}</option>)}</select>
-        <select value={filters.partnerId} onChange={e => setF({ partnerId: e.target.value })} aria-label="영업 경로"><option value="">영업 경로 전체</option><option value="__none">영업 경로 없음</option>{partners.map(p => <option key={p.id} value={p.id}>{p.name} ({PARTNER_KIND_LABEL[p.kind]})</option>)}</select>
+        <select value={filters.partnerId} onChange={e => setF({ partnerId: e.target.value })} aria-label="영업 경로"><option value="">영업 경로 전체</option><option value="__none">영업 경로 없음</option>{partners.map(p => <option key={p.id} value={p.id}>{p.name} ({PARTNER_KIND_LABEL[p.kind]}){p.endedOn ? ' · 종료' : ''}</option>)}</select>
         <select value={filters.tax} onChange={e => setF({ tax: e.target.value as LedgerFilters['tax'] })} aria-label="세금계산서"><option value="">세금계산서 전체</option><option value="yes">받음</option><option value="delegated">위임</option><option value="no">안 받음</option></select>
         <select value={filters.commission} onChange={e => setF({ commission: e.target.value as LedgerFilters['commission'] })} aria-label="수수료"><option value="">수수료 전체</option><option value="route">영업 경로 지급</option><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select>
         <select value={filters.recipient} onChange={e => setF({ recipient: e.target.value })} aria-label="수수료 받는 사람"><option value="">받는 사람 전체</option>{recipients.map(r => <option key={r}>{r}</option>)}</select>
@@ -233,7 +234,7 @@ function EntryModal({ initial, isNew, partners, advertisers, canSettle, onClose,
         <label>상태<select value={v.status} onChange={e => set({ status: e.target.value as LedgerEntryInput['status'] })}><option value="active">{STATUS_LABEL.active}</option><option value="stopped">{STATUS_LABEL.stopped}</option></select></label>
         <label>영업 경로<select value={partnerChoice} onChange={e => setPartnerChoice(e.target.value)}>
           <option value="">없음</option>
-          {partners.map(p => <option key={p.id} value={p.id}>{p.name} ({PARTNER_KIND_LABEL[p.kind]})</option>)}
+          {partners.filter(p => !p.endedOn || p.id === partnerChoice).map(p => <option key={p.id} value={p.id}>{p.name} ({PARTNER_KIND_LABEL[p.kind]}){p.endedOn ? ' · 거래 종료' : ''}</option>)}
           <option value={NEW_PARTNER}>+ 새로 추가</option>
         </select></label>
         {partnerChoice === NEW_PARTNER
@@ -406,31 +407,44 @@ function PartnersPanel({ partners, canEdit, onChanged, onEntriesStale }: { partn
     catch (err) { setError(errorText(err, '저장하지 못했어요.')); }
     finally { setBusy(''); }
   };
+  const [showEnded, setShowEnded] = useState(false);
+  const shown = partners.filter(p => showEnded || !p.endedOn);
+  const endedCount = partners.filter(p => p.endedOn).length;
+  const toggleEnd = async (p: LedgerPartner) => {
+    const ending = !p.endedOn;
+    if (ending && !window.confirm(`${p.name}을(를) 거래 종료할까요?\n목록과 수수료율 카드에서 숨겨지고, 지난 정산과 장부 기록은 그대로 남아요.${p.activeCount ? `\n아직 운영 중인 계정이 ${p.activeCount}개 있어요. 정산은 그 계정대로 계속 계산돼요.` : ''}`)) return;
+    setError(''); setBusy(p.id);
+    try { onChanged((await adLedgerApi.endPartner(p.id, ending)).partners); await onEntriesStale(); }
+    catch (err) { setError(errorText(err, '바꾸지 못했어요.')); }
+    finally { setBusy(''); }
+  };
   const remove = async (p: LedgerPartner) => {
-    if (!window.confirm(`영업 경로 ${p.name}을(를) 지울까요?${p.entryCount ? `\n이 경로로 적힌 계정 ${p.entryCount}건은 영업 경로가 비어요.` : ''}`)) return;
+    if (!window.confirm(`영업 경로 ${p.name}을(를) 완전히 지울까요? 장부 계정에 쓰이지 않은 이름만 지울 수 있어요.`)) return;
     setBusy(p.id);
     try { onChanged((await adLedgerApi.removePartner(p.id)).partners); await onEntriesStale(); }
     catch (err) { setError(errorText(err, '지우지 못했어요.')); }
     finally { setBusy(''); }
   };
-  return <ControlPanel title="영업 경로" description="대대행사·내부 영업자·프리랜서 이름 목록이에요. 게시판에서 가져온 새 이름은 미분류로 들어오니 구분을 골라 주세요.">
+  return <ControlPanel title="영업 경로" description="대대행사·내부 영업자·프리랜서 이름 목록이에요. 게시판에서 가져온 새 이름은 미분류로 들어오니 구분을 골라 주세요. 더 거래하지 않는 사람은 거래 종료로 숨겨요(기록은 남아요).">
     {error && <div className="ctrl-form-error">{error}</div>}
+    {endedCount > 0 && <label className="ad-ledger-toggle"><input type="checkbox" checked={showEnded} onChange={e => setShowEnded(e.target.checked)}/> 거래 종료한 영업 경로도 보기 ({endedCount})</label>}
     {canEdit && <div className="ctrl-inline-form">
       <input value={draft.name} onChange={e => setDraft(d => ({ ...d, name: e.target.value }))} placeholder="이름 (예: 아토모스)" aria-label="영업 경로 이름"/>
       <select value={draft.kind} onChange={e => setDraft(d => ({ ...d, kind: e.target.value as LedgerPartnerKind }))} aria-label="구분">{KINDS.map(k => <option key={k} value={k}>{PARTNER_KIND_LABEL[k]}</option>)}</select>
       <button type="button" className="btn primary" disabled={busy === 'new'} onClick={() => void save(draft)}><Plus size={14}/> 추가</button>
     </div>}
     <div className="ctrl-list">
-      {partners.map(p => <div className="ctrl-list-row" key={p.id}>
-        <div><b>{p.name}</b><small>계정 {p.entryCount}건</small></div>
+      {shown.map(p => <div className={`ctrl-list-row${p.endedOn ? ' ad-ledger-ended' : ''}`} key={p.id}>
+        <div><b>{p.name}</b><small>계정 {p.entryCount}건{p.activeCount !== undefined && p.activeCount !== p.entryCount ? ` · 운영 중 ${p.activeCount}건` : ''}{p.endedOn ? ` · ${p.endedOn} 거래 종료` : ''}</small></div>
         <div className="ctrl-row-actions">
           {canEdit
             ? <select className="ctrl-select ad-ledger-kind" value={p.kind} disabled={busy === p.id} aria-label={`${p.name} 구분`} onChange={e => void save({ name: p.name, kind: e.target.value as LedgerPartnerKind, note: p.note }, p.id)}>{KINDS.map(k => <option key={k} value={k}>{PARTNER_KIND_LABEL[k]}</option>)}</select>
             : <ControlStatus tone={p.kind === 'unknown' ? 'warning' : 'info'}>{PARTNER_KIND_LABEL[p.kind]}</ControlStatus>}
-          {canEdit && <button type="button" className="icon-btn danger" aria-label={`${p.name} 지우기`} disabled={busy === p.id} onClick={() => void remove(p)}><Trash2 size={15}/></button>}
+          {canEdit && <button type="button" className="btn secondary mini" disabled={busy === p.id} onClick={() => void toggleEnd(p)}>{p.endedOn ? '다시 시작' : '거래 종료'}</button>}
+          {canEdit && !p.entryCount && <button type="button" className="icon-btn danger" aria-label={`${p.name} 지우기`} title="쓰이지 않은 이름이라 지울 수 있어요" disabled={busy === p.id} onClick={() => void remove(p)}><Trash2 size={15}/></button>}
         </div>
       </div>)}
-      {!partners.length && <ControlEmpty>아직 영업 경로가 없어요.</ControlEmpty>}
+      {!shown.length && <ControlEmpty>{partners.length ? '모두 거래 종료했어요.' : '아직 영업 경로가 없어요.'}</ControlEmpty>}
     </div>
   </ControlPanel>;
 }

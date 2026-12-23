@@ -1379,6 +1379,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_ledger_requests_post ON ad_ledger_reques
 -- 12-21 정산: 영업 경로별 매체 수수료율 { 매체: { rate, feeRate } }과 지급 방식(business/personal), 계정별 예외 율
 ALTER TABLE ad_ledger_partners ADD COLUMN IF NOT EXISTS rates JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE ad_ledger_partners ADD COLUMN IF NOT EXISTS pay_mode TEXT;
+-- 거래 종료: 날짜가 있으면 목록·수수료율 카드에서 기본으로 숨겨요(기록·정산 계산은 그대로).
+ALTER TABLE ad_ledger_partners ADD COLUMN IF NOT EXISTS ended_on DATE;
 ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS partner_rate NUMERIC(6,2);
 -- 추가 수당(함께 관리): 재대행사 계정을 함께 관리하는 내부 영업자와 율(매달 그 계정 매출 × 율, 영업수당 기준과 상관없이)
 ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS bonus_recipient TEXT;

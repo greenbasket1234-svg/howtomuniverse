@@ -30,7 +30,7 @@ export type Computed = {
 };
 export type SettlementView = { month: SettlementMonth; computed: Computed; canEdit: boolean; uploaded?: { kind: string; label: string; count: number } };
 export type PartnerRates = Record<string, { rate?: number; feeRate?: number }>;
-export type RatePartner = { id: string; name: string; kind: 'agency' | 'internal' | 'freelancer' | 'unknown'; rates: PartnerRates; payMode: '' | 'business' | 'personal' };
+export type RatePartner = { id: string; name: string; kind: 'agency' | 'internal' | 'freelancer' | 'unknown'; rates: PartnerRates; payMode: '' | 'business' | 'personal'; endedOn?: string; activeCount?: number };
 export type RateImportPlan = {
   partners: Array<{ id: string; name: string; sheet: string; set: { kind?: string; payMode?: string; rates?: PartnerRates }; filled: string[]; kept: string[] }>;
   entries: Array<{ id: string; label: string; sheet: string; set: Record<string, unknown>; filled: string[]; kept: string[] }>;

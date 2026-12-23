@@ -48,7 +48,7 @@ export type LedgerEntry = {
 export type LedgerEntryInput = Pick<LedgerEntry,
   'media' | 'advertiserName' | 'loginId' | 'accountNo' | 'taxMode' | 'partnerId' | 'commissionMode' | 'commissionRecipient' | 'status' | 'memo' | 'registeredBy' | 'registeredOn' | 'advertiserId' | 'businessNo' | 'commissionRate' | 'partnerRate' | 'bonusRecipient' | 'bonusRate'>;
 
-export type LedgerPartner = { id: string; name: string; kind: LedgerPartnerKind; note: string; entryCount: number };
+export type LedgerPartner = { id: string; name: string; kind: LedgerPartnerKind; note: string; entryCount: number; activeCount?: number; endedOn?: string };
 export type LedgerData = { items: LedgerEntry[]; partners: LedgerPartner[]; advertisers: Array<{ id: string; name: string }>; canEdit: boolean; canSettle?: boolean };
 
 export type LedgerPreviewRow = {
@@ -99,6 +99,7 @@ export const adLedgerApi = {
   importText: (text: string) => apiFetch<LedgerImportResult>('/ad-ledger/import', { method: 'POST', ...json({ text }) }),
   savePartner: (input: { name: string; kind: LedgerPartnerKind; note?: string }, id?: string) =>
     apiFetch<{ partners: LedgerPartner[] }>(id ? `/ad-ledger/partners/${encodeURIComponent(id)}` : '/ad-ledger/partners', { method: id ? 'PATCH' : 'POST', ...json(input) }),
+  endPartner: (id: string, ended: boolean) => apiFetch<{ partners: LedgerPartner[] }>(`/ad-ledger/partners/${encodeURIComponent(id)}/end`, { method: 'POST', ...json({ ended }) }),
   removePartner: (id: string) => apiFetch<{ partners: LedgerPartner[] }>(`/ad-ledger/partners/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   cleanup: (apply: boolean) => apiFetch<LedgerCleanupSummary>('/ad-ledger/cleanup', { method: 'POST', ...json({ apply }) }),
   history: (before?: string) => apiFetch<{ items: LedgerHistoryItem[]; nextBefore: string | null }>(`/ad-ledger/history${before ? `?before=${encodeURIComponent(before)}` : ''}`),
