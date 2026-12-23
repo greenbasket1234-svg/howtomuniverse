@@ -1664,3 +1664,26 @@ CREATE TABLE IF NOT EXISTS asset_shares (
   UNIQUE (tenant_id, advertiser_id, asset_id)
 );
 CREATE INDEX IF NOT EXISTS idx_asset_shares_advertiser ON asset_shares(tenant_id, advertiser_id, created_at DESC);
+-- 12-24 Claude 연결(조회 전용). 토큰은 해시만 저장합니다. lib/claudeConnector.mjs와 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS claude_connections (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_key TEXT NOT NULL,
+  user_id UUID REFERENCES app_users(id) ON DELETE CASCADE,
+  owner_tag TEXT,
+  client_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  activated_at TIMESTAMPTZ,
+  last_used_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_claude_connections_user ON claude_connections (tenant_id, user_key);
+CREATE TABLE IF NOT EXISTS claude_connection_tokens (
+  token_hash TEXT PRIMARY KEY,
+  connection_id UUID NOT NULL REFERENCES claude_connections(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('code','access','refresh')),
+  redirect_uri TEXT,
+  code_challenge TEXT,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_claude_connection_tokens_conn ON claude_connection_tokens (connection_id);

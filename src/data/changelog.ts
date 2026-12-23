@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-24-claude-connector',
+    date: '2026-12-24',
+    time: '08:00',
+    type: '추가',
+    area: '설정 > 내 정보',
+    title: 'Claude에서 유니버스 성과 물어보기(조회 전용)',
+    details: [
+      'Claude에 유니버스를 연결하면 "이번 주 DB 단가가 오른 광고주 알려줘"처럼 물어볼 수 있어요. 광고주·매체·캠페인·소재·키워드 성과와 비즈머니·구글 잔여예산을 봐요.',
+      '조회만 돼요. 예산·입찰·ON/OFF는 바꿀 수 없고, 화면에서 볼 수 있는 광고주만 보여요. 회사 직원 계정만 연결할 수 있어요.',
+      '설정 > 내 정보의 "Claude 연결"에서 주소를 복사하고 연결을 끊을 수 있어요. 비밀번호를 바꾸거나 로그아웃시키기·사용 중지를 하면 연결도 끊겨요.',
+    ],
+  },
+  {
     id: '2026-12-23-rentcar-leads',
     date: '2026-12-23',
     time: '17:25',
