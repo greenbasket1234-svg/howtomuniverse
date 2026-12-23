@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-23-tax-fields',
     date: '2026-12-23',
-    time: '15:55',
+    time: '15:47',
     type: '개선',
     area: '업무 > 요청 > 세금계산서',
     title: '세금계산서 요청 칸을 게시판 서식에 맞춤',
