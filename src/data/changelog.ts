@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-23-expense-alert',
     date: '2026-12-23',
-    time: '15:30',
+    time: '15:25',
     type: '추가',
     area: '업무 > 지출요청',
     title: '지출요청 네이버웍스 알림',
