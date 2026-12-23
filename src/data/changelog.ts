@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-23-ledger-fee-column',
     date: '2026-12-23',
-    time: '11:18',
+    time: '11:19',
     type: '개선',
     area: '업무 > 광고계정 장부',
     title: '수수료 칸에 영업 경로 지급(예: 사업자 7%)도 보여요',
