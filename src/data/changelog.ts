@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-24-claude-connector',
     date: '2026-12-24',
-    time: '08:00',
+    time: '08:36',
     type: '추가',
     area: '설정 > 내 정보',
     title: 'Claude에서 유니버스 성과 물어보기(조회 전용)',
