@@ -36,10 +36,15 @@ export type LedgerEntry = {
   commissionRate: string;
   /** 이 계정만 영업 경로 수수료율이 다를 때(%) */
   partnerRate: string;
+  /** 추가 수당(함께 관리) 받는 내부 영업자와 율(%) */
+  bonusRecipient: string;
+  bonusRate: string;
+  /** 정산 담당에게만: 이 계정에 실제로 쓰이는 영업 경로 율(%) */
+  routeRate?: string;
 };
 
 export type LedgerEntryInput = Pick<LedgerEntry,
-  'media' | 'advertiserName' | 'loginId' | 'accountNo' | 'taxMode' | 'partnerId' | 'commissionMode' | 'commissionRecipient' | 'status' | 'memo' | 'registeredBy' | 'registeredOn' | 'advertiserId' | 'businessNo' | 'commissionRate' | 'partnerRate'>;
+  'media' | 'advertiserName' | 'loginId' | 'accountNo' | 'taxMode' | 'partnerId' | 'commissionMode' | 'commissionRecipient' | 'status' | 'memo' | 'registeredBy' | 'registeredOn' | 'advertiserId' | 'businessNo' | 'commissionRate' | 'partnerRate' | 'bonusRecipient' | 'bonusRate'>;
 
 export type LedgerPartner = { id: string; name: string; kind: LedgerPartnerKind; note: string; entryCount: number };
 export type LedgerData = { items: LedgerEntry[]; partners: LedgerPartner[]; advertisers: Array<{ id: string; name: string }>; canEdit: boolean; canSettle?: boolean };
@@ -83,6 +88,7 @@ export type LedgerHistoryItem = { id: string; createdAt: string | null; action: 
 const json = (body: unknown) => ({ body: JSON.stringify(body) });
 
 export const adLedgerApi = {
+  bonusMigrate: (apply: boolean) => apiFetch<{ count: number; items: Array<{ id: string; label: string; partnerName: string; recipient: string; rate: number }>; moved: number }>('/ad-ledger/bonus-migrate', { method: 'POST', ...json({ apply }) }),
   list: () => apiFetch<LedgerData>('/ad-ledger'),
   create: (input: LedgerEntryInput) => apiFetch<LedgerEntry>('/ad-ledger', { method: 'POST', ...json(input) }),
   update: (id: string, input: LedgerEntryInput) => apiFetch<LedgerEntry>(`/ad-ledger/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(input) }),
@@ -118,7 +124,7 @@ export const adLedgerApi = {
 
 export const emptyLedgerInput = (): LedgerEntryInput => ({
   media: '', advertiserName: '', loginId: '', accountNo: '', taxMode: 'no', partnerId: '', commissionMode: 'none',
-  commissionRecipient: '', status: 'active', memo: '', registeredBy: '', registeredOn: '', advertiserId: '', businessNo: '', commissionRate: '', partnerRate: '',
+  commissionRecipient: '', status: 'active', memo: '', registeredBy: '', registeredOn: '', advertiserId: '', businessNo: '', commissionRate: '', partnerRate: '', bonusRecipient: '', bonusRate: '',
 });
 
 /** 광고주 이름을 견줄 때 쓰는 값: 대소문자·띄어쓰기·(주)/주식회사 차이 무시 */
@@ -153,21 +159,22 @@ export function ledgerDuplicateIds(entries: LedgerEntry[]) {
   return out;
 }
 
-export type LedgerFilters = { query: string; media: string; partnerId: string; tax: '' | LedgerTaxMode; commission: '' | LedgerCommissionMode; recipient: string; status: '' | LedgerStatus; duplicate: '' | 'only' };
+export type LedgerFilters = { query: string; media: string; partnerId: string; tax: '' | LedgerTaxMode; commission: '' | LedgerCommissionMode; recipient: string; status: '' | LedgerStatus; duplicate: '' | 'only'; bonus?: '' | 'only' };
 export const emptyLedgerFilters: LedgerFilters = { query: '', media: '', partnerId: '', tax: '', commission: '', recipient: '', status: '', duplicate: '' };
 
 export function filterLedgerEntries(entries: LedgerEntry[], f: LedgerFilters, duplicateIds: Set<string> = ledgerDuplicateIds(entries)) {
   const needle = f.query.trim().toLowerCase();
   return entries.filter(e => {
     if (f.duplicate === 'only' && !duplicateIds.has(e.id)) return false;
+    if (f.bonus === 'only' && !e.bonusRecipient) return false;
     if (f.media && e.media !== f.media) return false;
     if (f.partnerId === '__none' ? Boolean(e.partnerId) : (f.partnerId && e.partnerId !== f.partnerId)) return false;
     if (f.tax && e.taxMode !== f.tax) return false;
     if (f.commission && e.commissionMode !== f.commission) return false;
-    if (f.recipient && e.commissionRecipient !== f.recipient) return false;
+    if (f.recipient && e.commissionRecipient !== f.recipient && e.bonusRecipient !== f.recipient) return false;
     if (f.status && e.status !== f.status) return false;
     if (!needle) return true;
-    return [e.media, e.advertiserName, e.loginId, e.accountNo, e.partnerName, e.commissionRecipient, e.memo, e.registeredBy, e.advertiserLinkedName, e.businessNo || '']
+    return [e.media, e.advertiserName, e.loginId, e.accountNo, e.partnerName, e.commissionRecipient, e.bonusRecipient || '', e.memo, e.registeredBy, e.advertiserLinkedName, e.businessNo || '']
       .some(v => v.toLowerCase().includes(needle));
   });
 }

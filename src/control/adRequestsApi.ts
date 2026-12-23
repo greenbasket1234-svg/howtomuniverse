@@ -12,10 +12,10 @@ export const FUNDS_TYPE_LABEL: Record<FundsType, string> = { charge: '충전', r
 
 export type NewPayload = {
   media: string; advertiserName: string; transfer: 'new' | 'transfer' | ''; loginId: string; accountNo: string; businessNo: string;
-  taxMode: LedgerTaxMode | ''; partnerName: string; commissionMode: LedgerCommissionMode; commissionRecipient: string; commissionRate: string | number; service?: string[];
+  taxMode: LedgerTaxMode | ''; partnerName: string; commissionMode: LedgerCommissionMode; commissionRecipient: string; commissionRate: string | number; service?: string[]; bonusRecipient?: string; bonusRate?: string | number;
 };
 export type ChangePayload = { changes: Record<string, string>; reason?: string; beforeText?: string; afterText?: string };
-export type CommissionPayload = { recipient: string; media: string; accountName: string; accountNo: string; startMonth: string; rate: string | number; payMode: 'personal' | 'business' | ''; email: string };
+export type CommissionPayload = { recipient: string; media: string; accountName: string; accountNo: string; startMonth: string; rate: string | number; payMode: 'personal' | 'business' | ''; email: string; target?: 'payee' | 'bonus' };
 export type FundsPayload = { type: FundsType; media: string; advertiserName: string; accountNo: string; amountText: string; vat: 'included' | 'excluded' | ''; bank: string };
 export type AnyPayload = Partial<NewPayload & ChangePayload & CommissionPayload & FundsPayload>;
 
@@ -27,6 +27,13 @@ export type LedgerRequest = {
 export type RequestInput = { kind: RequestKind; entryId?: string; payload: AnyPayload; memo?: string };
 
 export type BoardField = { label: string; text: string[]; options: string[]; selected: string[] };
+export type PartnerSetup = { kind: 'agency' | 'freelancer' | 'internal' | 'unknown'; payMode: '' | 'personal' | 'business'; rate: string; feeRate: string };
+export type CompleteOptions = { cardFill?: boolean; partnerSetup?: PartnerSetup };
+export type CompletePlan = {
+  canSettle: boolean;
+  card: null | { partnerId: string; partnerName: string; kind: string; mediaKey: string; field: 'rate' | 'feeRate'; rate: number; current: number | null; fill: boolean; exception: boolean; otherRoute: boolean; payMode: string };
+  newPartner: null | { name: string; exists: boolean; mediaKey: string };
+};
 export type BoardPost = { boardId: string; postId: string; title: string; date: string; author: string; fields: BoardField[]; extra: string[] };
 export type RequestImportPreview = { total: number; already: number; byKind: Record<RequestKind, number>; samples: Array<{ kind: RequestKind; title: string; requestedOn: string; summary: string }> };
 
@@ -45,7 +52,10 @@ export const adRequestsApi = {
   create: (input: RequestInput) => apiFetch<LedgerRequest>('/ad-ledger/requests', { method: 'POST', ...json(input) }),
   update: (id: string, input: RequestInput) => apiFetch<LedgerRequest>(`/ad-ledger/requests/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(input) }),
   remove: (id: string) => apiFetch<{ ok: boolean }>(`/ad-ledger/requests/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  complete: (id: string) => apiFetch<LedgerRequest & { applied: string }>(`/ad-ledger/requests/${encodeURIComponent(id)}/complete`, { method: 'POST', ...json({}) }),
+  complete: (id: string, body: CompleteOptions = {}) => apiFetch<LedgerRequest & { applied: string }>(`/ad-ledger/requests/${encodeURIComponent(id)}/complete`, { method: 'POST', ...json(body) }),
+  naverWorks: () => apiFetch<{ ready: boolean; missing: string[] }>('/ad-ledger/requests/naverworks'),
+  naverWorksTest: () => apiFetch<{ ok: boolean; missing?: string[] }>('/ad-ledger/requests/naverworks', { method: 'POST', ...json({}) }),
+  completePlan: (id: string) => apiFetch<CompletePlan>(`/ad-ledger/requests/${encodeURIComponent(id)}/complete-plan`),
   reject: (id: string, reason: string) => apiFetch<LedgerRequest>(`/ad-ledger/requests/${encodeURIComponent(id)}/reject`, { method: 'POST', ...json({ reason }) }),
   importPreview: (posts: BoardPost[]) => apiFetch<RequestImportPreview>('/ad-ledger/requests/import/preview', { method: 'POST', ...json({ posts }) }),
   importPosts: (posts: BoardPost[]) => apiFetch<{ saved: number; already: number }>('/ad-ledger/requests/import', { method: 'POST', ...json({ posts }) }),

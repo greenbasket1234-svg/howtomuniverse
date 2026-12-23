@@ -57,7 +57,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
   const duplicateIds = useMemo(() => ledgerDuplicateIds(items), [items]);
   const shown = useMemo(() => filterLedgerEntries(items, filters, duplicateIds), [items, filters, duplicateIds]);
   const mediaOptions = useMemo(() => [...new Set(items.map(e => e.media))].sort(), [items]);
-  const recipients = useMemo(() => [...new Set(items.map(e => e.commissionRecipient).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [items]);
+  const recipients = useMemo(() => [...new Set(items.flatMap(e => [e.commissionRecipient, e.bonusRecipient || '']).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [items]);
   const groups = useMemo(() => groupLedgerEntries(shown), [shown]);
   // 한 번에 다 그리지 않고 약 20줄씩 나눠 보여줍니다. 묶어 보기일 때는 한 광고주 묶음이 두 쪽에 걸치지 않아요.
   const pages = useMemo(() => paginateLedgerGroups(grouped ? groups : shown.map(e => ({ key: e.id, title: e.advertiserName, accountNo: e.accountNo, entries: [e] }))), [grouped, groups, shown]);
@@ -74,6 +74,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
     media: e.media, advertiserName: e.advertiserName, loginId: e.loginId, accountNo: e.accountNo, taxMode: e.taxMode, partnerId: e.partnerId,
     commissionMode: e.commissionMode, commissionRecipient: e.commissionRecipient, status: e.status, memo: e.memo, registeredBy: e.registeredBy,
     registeredOn: e.registeredOn, advertiserId: e.advertiserId, businessNo: e.businessNo, commissionRate: e.commissionRate, partnerRate: e.partnerRate ?? '',
+    bonusRecipient: e.bonusRecipient || '', bonusRate: e.bonusRate || '',
   } });
   const remove = async (e: LedgerEntry) => {
     if (!window.confirm(`${e.media} · ${e.advertiserName}${e.accountNo ? ` (${e.accountNo})` : ''}을(를) 장부에서 지울까요?\n지우면 되돌릴 수 없어요. 기록을 남기려면 상태를 '중지'로 바꿔 주세요.`)) return;
@@ -92,8 +93,8 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
     <td><b>{e.media}</b></td>
     <td>{e.accountNo || <span className="ctrl-muted">-</span>}{duplicateIds.has(e.id) && <span className="ad-ledger-dup" title="같은 매체에 같은 계정 아이디인 줄이 또 있어요. 확인하고 필요 없는 줄을 지워 주세요.">중복 의심</span>}</td>
     <td>{e.taxMode === 'yes' ? <ControlStatus tone="info">받음</ControlStatus> : e.taxMode === 'delegated' ? <ControlStatus tone="neutral">위임</ControlStatus> : <span className="ctrl-muted">안 받음</span>}</td>
-    <td>{e.partnerName || <span className="ctrl-muted">-</span>}{e.partnerName && <span className="ctrl-cell-sub">{PARTNER_KIND_LABEL[e.partnerKind || 'unknown']}</span>}</td>
-    <td>{commissionText(e)}</td>
+    <td>{e.partnerName || <span className="ctrl-muted">-</span>}{e.partnerName && <span className="ctrl-cell-sub">{PARTNER_KIND_LABEL[e.partnerKind || 'unknown']}{e.routeRate ? ` · ${e.routeRate}%${e.partnerRate ? '(예외)' : ''}` : ''}</span>}</td>
+    <td>{commissionText(e)}{e.bonusRecipient && <span className="ad-ledger-bonus" title="함께 관리 추가 수당: 매달 이 계정 매출의 율을 줘요(영업수당 기준과 상관없이)">+ {e.bonusRecipient} {e.bonusRate || 1}% 함께 관리</span>}</td>
     <td>{e.status === 'active' ? <ControlStatus tone="success">운영 중</ControlStatus> : <ControlStatus tone="neutral">중지</ControlStatus>}</td>
     <td>{e.registeredOn || '-'}{e.registeredBy && <span className="ctrl-cell-sub">{e.registeredBy}</span>}</td>
     <td>{e.advertiserLinkedName ? <ControlStatus tone="info">{e.advertiserLinkedName}</ControlStatus> : <span className="ctrl-muted">-</span>}</td>
@@ -129,6 +130,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
         <select value={filters.recipient} onChange={e => setF({ recipient: e.target.value })} aria-label="수수료 받는 사람"><option value="">받는 사람 전체</option>{recipients.map(r => <option key={r}>{r}</option>)}</select>
         <select value={filters.status} onChange={e => setF({ status: e.target.value as LedgerFilters['status'] })} aria-label="상태"><option value="">상태 전체</option><option value="active">운영 중</option><option value="stopped">중지</option></select>
         <select value={filters.duplicate} onChange={e => setF({ duplicate: e.target.value as LedgerFilters['duplicate'] })} aria-label="중복 의심"><option value="">중복 표시 전체</option><option value="only">중복 의심만 ({duplicateIds.size})</option></select>
+        <select value={filters.bonus || ''} onChange={e => setF({ bonus: e.target.value as '' | 'only' })} aria-label="추가 수당"><option value="">추가 수당 전체</option><option value="only">추가 수당 있는 계정만 ({items.filter(x => x.bonusRecipient).length})</option></select>
         <label className="ad-ledger-toggle"><input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)}/> 광고주별로 묶기</label>
         {filtered && <button type="button" className="btn secondary mini" onClick={() => setFilters(emptyLedgerFilters)}><X size={13}/> 필터 지우기</button>}
       </div>
@@ -234,6 +236,8 @@ function EntryModal({ initial, isNew, partners, advertisers, canSettle, onClose,
         <label>수수료<select value={v.commissionMode} onChange={e => set({ commissionMode: e.target.value as LedgerEntryInput['commissionMode'] })}><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select></label>
         <label>수수료 받는 사람<input value={v.commissionRecipient} disabled={v.commissionMode === 'none'} onChange={e => set({ commissionRecipient: e.target.value })} placeholder="예: 이선훈"/></label>
         <label>수수료율(%)<input value={v.commissionRate} inputMode="decimal" disabled={v.commissionMode === 'none'} onChange={e => set({ commissionRate: e.target.value })} placeholder="예: 5"/></label>
+        <label>추가 수당 받는 사람(함께 관리)<input value={v.bonusRecipient} onChange={e => set({ bonusRecipient: e.target.value })} placeholder="예: 이선훈 (없으면 비워요)"/></label>
+        <label>추가 수당율(%)<input value={v.bonusRate} inputMode="decimal" disabled={!v.bonusRecipient.trim()} onChange={e => set({ bonusRate: e.target.value })} placeholder="비우면 1"/></label>
         <label>등록한 사람<input value={v.registeredBy} onChange={e => set({ registeredBy: e.target.value })} placeholder={isNew ? '비우면 내 이름' : ''}/></label>
         <label>등록일<input type="date" value={v.registeredOn} onChange={e => set({ registeredOn: e.target.value })}/></label>
         <label>유니버스 광고주 연결<select value={v.advertiserId} onChange={e => set({ advertiserId: e.target.value })}><option value="">연결 안 함</option>{advertisers.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>

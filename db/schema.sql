@@ -1380,6 +1380,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_ledger_requests_post ON ad_ledger_reques
 ALTER TABLE ad_ledger_partners ADD COLUMN IF NOT EXISTS rates JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE ad_ledger_partners ADD COLUMN IF NOT EXISTS pay_mode TEXT;
 ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS partner_rate NUMERIC(6,2);
+-- 추가 수당(함께 관리): 재대행사 계정을 함께 관리하는 내부 영업자와 율(매달 그 계정 매출 × 율, 영업수당 기준과 상관없이)
+ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS bonus_recipient TEXT;
+ALTER TABLE ad_ledger_entries ADD COLUMN IF NOT EXISTS bonus_rate NUMERIC(6,2);
 -- 월 정산: 프로텔컴 파일(정산·수수료정산·세금계산서 위임)과 직접 입력한 줄. 마감하면 계산 결과를 result에 남깁니다.
 CREATE TABLE IF NOT EXISTS settlement_months (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

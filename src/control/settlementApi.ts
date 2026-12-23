@@ -15,7 +15,7 @@ export type SettlementMonth = {
 export type ComputedRow = {
   id: string; source: string; media: string; product: string; mediaKey: string; advertiserName: string; accountNo: string; amount: number; vat: number;
   entryId: string; entryLabel: string; owner: string; team: string; isFee: boolean; houseRate: number; net: number; partnerRate: number | null; partnerPay: number;
-  payee: { name: string; mode: 'personal' | 'business'; rate: number | null; pay: number } | null; salesPerson: string; salesType: '' | 'general' | 'fee'; salesExcluded: boolean; memo: string; hasFee?: boolean;
+  payee: { name: string; mode: 'personal' | 'business'; rate: number | null; pay: number } | null; bonus?: { name: string; rate: number; pay: number } | null; salesPerson: string; salesType: '' | 'general' | 'fee'; salesExcluded: boolean; memo: string; hasFee?: boolean;
 };
 export type Payout = {
   name: string; mode: 'business' | 'personal'; kindLabel: string; lines: Array<{ label: string; rate: number | null; base: number; pay: number }>;

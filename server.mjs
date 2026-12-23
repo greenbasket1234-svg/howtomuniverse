@@ -47,11 +47,12 @@ import { ADVERTISER_APPROVALS_TABLE_SQL, APPROVAL_LIST_LIMIT, APPROVAL_TARGET_LA
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
 import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAllotmentInput, leavePersonKey, visibleLeaves, normalizeLeaveHideInput, visibleHrLogs, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
-import { SETTLEMENT_MEDIA, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
+import { SETTLEMENT_MEDIA, mediaKeyOf, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
+import { sendNaverWorksText, requestAlertText, naverWorksConfig } from './lib/naverWorksBot.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
-import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
+import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
-import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
+import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBonusMigration, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
@@ -9254,9 +9255,21 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method === 'GET' && pathname === '/api/ad-ledger') {
         const r = await pgPool.query(`${ENTRY_SELECT} WHERE e.tenant_id = $1 ORDER BY e.registered_on DESC NULLS LAST, e.created_at DESC`, [tenantId]);
         const adv = await pgPool.query('SELECT id, name FROM advertisers WHERE tenant_id = $1 ORDER BY name', [tenantId]);
+        const partnersAll = await loadPartners();
+        const partnerById = new Map(partnersAll.map(p => [p.id, p]));
+        // 정산 담당에게는 계정마다 실제로 쓰이는 영업 경로 율(카드 율 또는 계정 예외)을 같이 보여 줘요.
+        const routeRateOf = e => {
+          const p = e.partnerId ? partnerById.get(e.partnerId) : null;
+          if (!p || !(p.kind === 'agency' || p.kind === 'freelancer')) return '';
+          if (e.partnerRate !== '') return e.partnerRate;
+          const fee = (e.commissionMode && e.commissionMode !== 'none') || e.bonusRecipient;
+          const t = (p.rates || {})[mediaKeyOf(e.media)] || {};
+          const v = fee ? (t.feeRate ?? t.rate) : t.rate;
+          return v === undefined || v === null || v === '' ? '' : String(v);
+        };
         return sendJsonCompressed(req, res, 200, {
-          items: r.rows.map(entryFromRow).map(e => (canSettle ? e : { ...e, partnerRate: '' })),
-          partners: await loadPartners(),
+          items: r.rows.map(entryFromRow).map(e => (canSettle ? { ...e, routeRate: routeRateOf(e) } : { ...e, partnerRate: '' })),
+          partners: partnersAll,
           canSettle,
           advertisers: adv.rows.map(a => ({ id: String(a.id), name: a.name })),
           canEdit,
@@ -9292,7 +9305,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           const r = await pgPool.query(`${REQ_SELECT} ${REQ_FROM} WHERE r.tenant_id = $1 ORDER BY r.requested_on DESC NULLS LAST, r.created_at DESC`, [tenantId]);
           return sendJsonCompressed(req, res, 200, { items: r.rows.map(x => requestFromRow(x)), canEdit });
         }
-        const one = pathname.match(/^\/api\/ad-ledger\/requests\/([0-9a-f-]{36})(?:\/(complete|reject))?$/i);
+        const one = pathname.match(/^\/api\/ad-ledger\/requests\/([0-9a-f-]{36})(?:\/(complete|reject|complete-plan))?$/i);
         if (req.method === 'GET' && one && !one[2]) {
           const item = await loadRequest(one[1], true);
           return item ? sendJson(res, 200, item) : sendJson(res, 404, { error: '요청을 찾을 수 없어요.' });
@@ -9361,6 +9374,17 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           return sendJson(res, 200, { saved, already: reqs.length - saved });
         }
 
+        // 네이버웍스 알림 상태·시험(설정값 이름만 보여 줘요)
+        if (pathname === '/api/ad-ledger/requests/naverworks') {
+          const cfg = naverWorksConfig();
+          if (req.method === 'GET') return sendJson(res, 200, { ready: cfg.ready, missing: cfg.missing });
+          if (req.method === 'POST') {
+            try {
+              const r = await sendNaverWorksText(`[유니버스] 네이버웍스 알림 시험이에요. 보낸 사람: ${actor.actorName || ''}`);
+              return sendJson(res, 200, r.skipped ? { ok: false, missing: r.missing } : { ok: true });
+            } catch (err) { return sendJson(res, 502, { error: err.message }); }
+          }
+        }
         if (req.method === 'POST' && pathname === '/api/ad-ledger/requests') {
           const { value, error } = normalizeRequestInput(await readJson(req));
           if (error) return sendJson(res, 400, { error });
@@ -9371,6 +9395,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             [tenantId, value.kind, value.entryId, JSON.stringify(value.payload), value.title, value.memo, value.amount, actor.actorName]);
           const item = await loadRequest(String(ins.rows[0].id));
           await addLog({ action: 'ad_ledger_request_created', requestId: item.id, kind: item.kind, title: item.title, ...actor });
+          // 네이버웍스 메시지 봇 알림(설정값이 없으면 아무것도 안 해요). 실패해도 요청은 저장돼요.
+          sendNaverWorksText(requestAlertText(item, actor.actorName, process.env.APP_PUBLIC_URL))
+            .then(r => { if (r.sent) console.log('[네이버웍스] 업무요청 알림 보냄'); })
+            .catch(err => console.warn('[네이버웍스] 업무요청 알림 실패:', err.message));
           return sendJson(res, 201, item);
         }
         if (!one) return sendJson(res, 404, { error: '없는 요청입니다.' });
@@ -9402,11 +9430,30 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           await addLog({ action: 'ad_ledger_request_rejected', requestId: current.id, kind: current.kind, title: current.title, reason, ...actor });
           return sendJson(res, 200, await loadRequest(current.id));
         }
+        if (req.method === 'GET' && one[2] === 'complete-plan') {
+          const entry = current.entryId ? await loadEntry(current.entryId) : null;
+          const rp = planRequestRates(current, entry, await loadPartners());
+          return sendJson(res, 200, { card: canSettle ? rp.card : null, newPartner: rp.newPartner, canSettle });
+        }
         if (req.method === 'POST' && one[2] === 'complete') {
           if (current.status !== 'pending') return sendJson(res, 409, { error: '이미 처리된 요청이에요.' });
+          const body = await readJson(req).catch(() => ({}));
           const entry = current.entryId ? await loadEntry(current.entryId) : null;
-          const plan = planRequestApply(current, entry, await loadPartners());
+          const partnersNow = await loadPartners();
+          const plan = planRequestApply(current, entry, partnersNow);
           if (plan.error) return sendJson(res, 400, { error: plan.error });
+          const ratePlan = planRequestRates(current, entry, partnersNow);
+          // 수수료지급 받는 사람이 재대행사·프리랜서 카드면: 그 사람을 영업 경로로 두고 카드 율로 계산(장부 수당 칸은 그대로)
+          const card = canSettle && body?.cardFill && ratePlan.card && !ratePlan.card.otherRoute ? ratePlan.card : null;
+          if (card && plan.update) {
+            plan.update.partnerId = card.partnerId;
+            plan.update.commissionMode = entry.commissionMode || 'none';
+            plan.update.commissionRecipient = entry.commissionRecipient || null;
+            plan.update.commissionRate = entry.commissionRate === '' || entry.commissionRate === undefined ? null : entry.commissionRate;
+          }
+          const setup = ratePlan.newPartner ? normalizePartnerSetup(body?.partnerSetup) : { value: null };
+          if (setup.error) return sendJson(res, 400, { error: setup.error });
+          const rateNotes = [];
           let applied = '장부는 그대로예요';
           let entryId = current.entryId || null;
           const client = await pgPool.connect();
@@ -9417,8 +9464,24 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             if (plan.create && plan.partnerName) {
               const p = await client.query(
                 `INSERT INTO ad_ledger_partners (tenant_id, name, kind) VALUES ($1, $2, 'unknown')
-                 ON CONFLICT (tenant_id, lower(name)) DO UPDATE SET name = ad_ledger_partners.name RETURNING id`, [tenantId, plan.partnerName]);
+                 ON CONFLICT (tenant_id, lower(name)) DO UPDATE SET name = ad_ledger_partners.name RETURNING id, kind, rates, pay_mode`, [tenantId, plan.partnerName]);
               value.partnerId = String(p.rows[0].id);
+              // 처음 보는 영업 경로: 처리 완료 화면에서 고른 구분·지급 방식·율(빈 칸만)
+              const st = setup.value;
+              if (st && ratePlan.newPartner && (!p.rows[0].kind || p.rows[0].kind === 'unknown')) {
+                const rates = { ...(p.rows[0].rates || {}) };
+                const mk = ratePlan.newPartner.mediaKey;
+                const cur = { ...(rates[mk] || {}) };
+                if (canSettle) {
+                  if (st.rate !== null && (cur.rate === undefined || cur.rate === null || cur.rate === '')) cur.rate = st.rate;
+                  if (st.feeRate !== null && (cur.feeRate === undefined || cur.feeRate === null || cur.feeRate === '')) cur.feeRate = st.feeRate;
+                  if (Object.keys(cur).length) rates[mk] = cur;
+                }
+                await client.query(
+                  `UPDATE ad_ledger_partners SET kind = $3, pay_mode = COALESCE(pay_mode, $4), rates = $5::jsonb WHERE id = $1 AND tenant_id = $2`,
+                  [value.partnerId, tenantId, st.kind, canSettle && st.payMode ? st.payMode : null, JSON.stringify(rates)]);
+                rateNotes.push(`영업 경로 ${ratePlan.newPartner.name}을(를) ${({ agency: '재대행사', freelancer: '프리랜서', internal: '내부 영업자', unknown: '미분류' })[st.kind]}로 정했어요`);
+              }
             }
             if (plan.create) {
               const ins = await client.query(
@@ -9429,6 +9492,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
                   value.commissionRecipient, value.status, value.memo, value.registeredBy || actor.actorName, value.registeredOn, actor.actorName, value.taxMode,
                   value.businessNo, value.commissionRate]);
               entryId = String(ins.rows[0].id);
+              await client.query('UPDATE ad_ledger_entries SET bonus_recipient = $3, bonus_rate = $4 WHERE id = $1 AND tenant_id = $2', [entryId, tenantId, value.bonusRecipient, value.bonusRate]);
               applied = '장부에 새 줄을 넣었어요';
             } else if (plan.update) {
               await client.query(
@@ -9437,7 +9501,22 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
                  WHERE id=$1 AND tenant_id=$2`,
                 [entry.id, tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxMode === 'yes', value.partnerId, value.commissionMode,
                   value.commissionRecipient, value.status, value.memo, value.taxMode, value.businessNo, value.commissionRate]);
+              await client.query('UPDATE ad_ledger_entries SET bonus_recipient = $3, bonus_rate = $4 WHERE id = $1 AND tenant_id = $2', [entry.id, tenantId, value.bonusRecipient, value.bonusRate]);
               applied = '장부에 반영했어요';
+              if (card) {
+                await client.query('UPDATE ad_ledger_entries SET partner_rate = $3 WHERE id = $1 AND tenant_id = $2', [entry.id, tenantId, card.exception ? card.rate : null]);
+                const col = card.field === 'feeRate' ? '수수료 계정' : '일반 계정';
+                if (card.fill || card.payMode) {
+                  const pr = await client.query('SELECT rates FROM ad_ledger_partners WHERE id = $1 AND tenant_id = $2 FOR UPDATE', [card.partnerId, tenantId]);
+                  const rates = { ...(pr.rows[0]?.rates || {}) };
+                  if (card.fill) rates[card.mediaKey] = { ...(rates[card.mediaKey] || {}), [card.field]: card.rate };
+                  await client.query('UPDATE ad_ledger_partners SET rates = $3::jsonb, pay_mode = COALESCE(pay_mode, $4) WHERE id = $1 AND tenant_id = $2',
+                    [card.partnerId, tenantId, JSON.stringify(rates), card.payMode || null]);
+                }
+                rateNotes.push(card.fill ? `${card.partnerName} 카드의 ${card.mediaKey} ${col} 율을 ${card.rate}%로 채웠어요`
+                  : card.exception ? `${card.partnerName} 카드는 ${card.current}% 그대로 두고 이 계정만 ${card.rate}%로 했어요`
+                    : `${card.partnerName} 카드의 ${card.mediaKey} ${col} 율(${card.rate}%)로 계산해요`);
+              }
             }
             await client.query(
               `UPDATE ad_ledger_requests SET status='done', entry_id=$3, handled_by=$4, handled_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$2`,
@@ -9457,6 +9536,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             const changes = changedFields(before, after);
             if (changes.length) await addLog({ action: 'ad_ledger_updated', entryId: entry.id, media: after.media, advertiserName: after.advertiserName, accountNo: after.accountNo, changes, ...actor });
           }
+          if (rateNotes.length) applied = [applied, ...rateNotes].join('. ');
           await addLog({ action: 'ad_ledger_request_done', requestId: current.id, kind: current.kind, title: current.title, applied, ...actor });
           return sendJson(res, 200, { ...(await loadRequest(current.id)), applied });
         }
@@ -9568,6 +9648,28 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         return sendJson(res, 200, { saved, linked, sameAccount, duplicates: already, invalid: checked.filter(r => r.invalid).length, unreadLines: skipped.length });
       }
 
+      // 추가 수당 칸으로 옮기기(정산 담당): 수수료 칸의 "내부 영업자 수수료지급"을 추가 수당으로. apply가 아니면 미리보기만.
+      if (req.method === 'POST' && pathname === '/api/ad-ledger/bonus-migrate') {
+        if (!canSettle) return sendJson(res, 403, { error: '정산 담당만 할 수 있어요.' });
+        const body = await readJson(req);
+        const all = await pgPool.query(`${ENTRY_SELECT} WHERE e.tenant_id = $1`, [tenantId]);
+        const partners = await pgPool.query('SELECT name, kind FROM ad_ledger_partners WHERE tenant_id = $1', [tenantId]);
+        const plan = planBonusMigration(all.rows.map(entryFromRow), partners.rows);
+        if (!body?.apply) return sendJson(res, 200, { count: plan.length, items: plan.slice(0, 200) });
+        const client = await pgPool.connect();
+        try {
+          await client.query('BEGIN');
+          for (const x of plan) {
+            await client.query(
+              `UPDATE ad_ledger_entries SET bonus_recipient = $3, bonus_rate = $4, commission_mode = 'none', commission_recipient = NULL, commission_rate = NULL, updated_at = now()
+                WHERE id = $1 AND tenant_id = $2 AND bonus_recipient IS NULL`, [x.id, tenantId, x.recipient, x.rate]);
+          }
+          await client.query('COMMIT');
+        } catch (err) { await client.query('ROLLBACK').catch(() => {}); throw err; } finally { client.release(); }
+        await addLog({ action: 'ad_ledger_bonus_migrated', count: plan.length, ...actor });
+        return sendJson(res, 200, { moved: plan.length });
+      }
+
       // 장부 정리: 가져온 줄을 지금 읽는 방식으로 다시 읽고 매체 이름을 맞춥니다. 줄을 합치거나 지우지 않아요. apply가 아니면 미리보기만.
       if (req.method === 'POST' && pathname === '/api/ad-ledger/cleanup') {
         const body = await readJson(req);
@@ -9643,6 +9745,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
               value.commissionRecipient, value.status, value.memo, value.registeredBy || actor.actorName, value.registeredOn, value.advertiserId, actor.actorName, value.taxMode,
               value.businessNo, value.commissionRate, value.partnerRate]);
           id = String(ins.rows[0].id);
+          await pgPool.query('UPDATE ad_ledger_entries SET bonus_recipient = $3, bonus_rate = $4 WHERE id = $1 AND tenant_id = $2', [id, tenantId, value.bonusRecipient, value.bonusRate]);
         } catch (err) {
           if (err?.code === '23505') return sendJson(res, 409, { error: duplicateMessage });
           throw err;
@@ -9706,6 +9809,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             [before.id, tenantId, value.media, value.advertiserName, value.loginId, value.accountNo, value.taxMode === 'yes', value.partnerId, value.commissionMode,
               value.commissionRecipient, value.status, value.memo, value.registeredBy, value.registeredOn, value.advertiserId, value.taxMode,
               value.businessNo, value.commissionRate, value.partnerRate]);
+          await pgPool.query('UPDATE ad_ledger_entries SET bonus_recipient = $3, bonus_rate = $4 WHERE id = $1 AND tenant_id = $2', [before.id, tenantId, value.bonusRecipient, value.bonusRate]);
         } catch (err) {
           if (err?.code === '23505') return sendJson(res, 409, { error: duplicateMessage });
           throw err;

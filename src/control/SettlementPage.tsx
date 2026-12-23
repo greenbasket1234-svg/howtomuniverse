@@ -278,13 +278,15 @@ function AllowanceView({ data, edit, run }: { data: SettlementView; edit: boolea
   const [rules, setRules] = useState<AllowanceRules>(c.rules);
   useEffect(() => { setRules(c.rules); }, [c.rules]);
   return <>
-    <ControlPanel title="영업수당" description="내부 영업자가 담당한 계정과, 장부 수수료 칸에 '○○ 수수료지급'으로 적힌 계정(수수료 매출)으로 계산해요. 수수료 계정은 1%, 일반 매출은 구간에 따라 3%·4%예요.">
+    <ControlPanel title="영업수당" description="내부 영업자가 담당한 계정과, 장부 수수료 칸에 '○○ 수수료지급'으로 적힌 계정(수수료 매출)으로 계산해요. 수수료 계정은 1%, 일반 매출은 구간에 따라 3%·4%예요. 장부 추가 수당 칸은 '함께 관리 수당' 줄로 더해져요.">
       {!c.allowances.length ? <ControlEmpty>영업수당 대상이 없어요. 영업 경로 구분을 "내부 영업자"로 정했는지 확인해 주세요.</ControlEmpty>
         : c.allowances.map(a => <div key={a.name} className="settle-allow">
           <div className="settle-allow-head"><b>{a.name}</b><span>일반 {won(a.general)} · 수수료 {won(a.fee)}{a.excluded ? ` · 제외 ${won(a.excluded)}` : ''}</span><b className="settle-allow-total">{won(a.total)}</b></div>
-          {a.note ? <p className="ctrl-muted">{a.note}</p> : <table className="ctrl-table settle-num"><thead><tr><th>구분</th><th>정산매출</th><th>율</th><th>수당</th></tr></thead>
+          {a.note && <p className="ctrl-muted">{a.note}</p>}
+          {a.lines.length > 0 && <table className="ctrl-table settle-num"><thead><tr><th>구분</th><th>정산매출</th><th>율</th><th>수당</th></tr></thead>
             <tbody>{a.lines.map((l, i) => <tr key={i}><td>{l.label}</td><td>{num(l.base)}</td><td>{l.rate}%</td><td>{num(l.pay)}</td></tr>)}</tbody></table>}
         </div>)}
+      <p className="ctrl-muted">함께 관리 수당은 장부의 "추가 수당" 칸으로 계산하고, 영업수당 기준(최소 매출)과 상관없이 매달 나가요.</p>
     </ControlPanel>
     <ControlPanel title="영업수당 기준" description="이 달에만 적용돼요. 바꾸면 바로 다시 계산해요.">
       <div className="settle-rules">{RULE_FIELDS.map(([k, label, hint]) => <label key={k}>{label}<input inputMode="decimal" disabled={!edit} value={String(rules[k] ?? '')} onChange={e => setRules({ ...rules, [k]: e.target.value as unknown as number })}/>{hint && <small>{hint}</small>}</label>)}</div>
@@ -348,6 +350,7 @@ export function SettlementRatesPage() {
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
     {canEdit && <RateImport onApplied={(next, message) => { setPartners(next); setDrafts({}); setNotice(message); }}/>}
+    {canEdit && <BonusMigrate onDone={message => setNotice(message)}/>}
     <label className="ad-ledger-toggle"><input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)}/> 내부 영업자·미분류도 보기</label>
     {!partners && !error && <ControlEmpty>불러오는 중...</ControlEmpty>}
     {partners && !list.length && <ControlEmpty>재대행사·프리랜서로 정한 영업 경로가 없어요. 광고계정 장부 &gt; 영업 경로에서 구분을 정해 주세요.</ControlEmpty>}
@@ -428,6 +431,28 @@ function RateImport({ onApplied }: { onApplied: (partners: RatePartner[], messag
 }
 
 /** 정산 화면 문지기: 대표(최고관리자)와 '정산 담당' 역할만. 서버도 같은 기준으로 막습니다. */
+/** 장부 수수료 칸에 "내부 영업자 수수료지급"으로 들어간 계정을 추가 수당(함께 관리) 칸으로 옮기기 */
+function BonusMigrate({ onDone }: { onDone: (message: string) => void }) {
+  const [plan, setPlan] = useState<{ count: number; items: Array<{ id: string; label: string; partnerName: string; recipient: string; rate: number }> } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { adLedgerApi.bonusMigrate(false).then(setPlan).catch(() => setPlan(null)); }, []);
+  if (!plan || !plan.count) return null;
+  const apply = async () => {
+    if (!window.confirm(`${plan.count}개 계정의 수수료 칸을 추가 수당 칸으로 옮길까요?`)) return;
+    setBusy(true); setError('');
+    try { const r = await adLedgerApi.bonusMigrate(true); setPlan({ count: 0, items: [] }); onDone(`${r.moved}개 계정을 추가 수당 칸으로 옮겼어요.`); }
+    catch (e) { setError(errorText(e, '옮기지 못했어요.')); } finally { setBusy(false); }
+  };
+  return <ControlPanel title="추가 수당 칸으로 옮기기" description="장부 수수료 칸에 내부 영업자 이름으로 들어간 계정이에요(예: 아토모스 계정 + 이선훈 1%). 옮기면 수수료 칸은 비고 추가 수당 칸에 들어가며, 정산에서 영업수당 기준과 상관없이 매달 함께 관리 수당으로 나가요.">
+    {error && <div className="ctrl-form-error">{error}</div>}
+    <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table"><thead><tr><th>계정</th><th>영업 경로</th><th>추가 수당</th></tr></thead>
+      <tbody>{plan.items.slice(0, 50).map(x => <tr key={x.id}><td>{x.label}</td><td>{x.partnerName || '-'}</td><td>{x.recipient} {x.rate}%</td></tr>)}</tbody></table></div>
+    {plan.count > 50 && <p className="ctrl-muted">외 {plan.count - 50}개</p>}
+    <button type="button" className="btn primary" disabled={busy} onClick={() => void apply()}>{plan.count}개 옮기기</button>
+  </ControlPanel>;
+}
+
 export function SettlementGate({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   if (canSeeSettlement(user)) return <>{children}</>;

@@ -9,6 +9,7 @@ import { adLedgerApi, COMMISSION_LABEL, LEDGER_PAGE_SIZE, STATUS_LABEL, TAX_LABE
 import {
   adRequestsApi, emptyRequestFilters, notifyLedgerRequestsChanged, filterRequests, FUNDS_TYPE_LABEL, fundsTotals, readBoardBackupPosts, REQUEST_KIND_LABEL, REQUEST_STATUS_LABEL, requestSummary,
   type AnyPayload, type BoardPost, type FundsType, type LedgerRequest, type RequestFilters, type RequestImportPreview, type RequestKind, type RequestStatus,
+  type CompleteOptions, type CompletePlan, type PartnerSetup,
 } from './adRequestsApi';
 
 const KINDS: RequestKind[] = ['new', 'change', 'commission', 'funds'];
@@ -89,12 +90,23 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, onLe
   const setF = (patch: Partial<RequestFilters>) => setFilters(prev => ({ ...prev, ...patch }));
   const filtered = Boolean(filters.query || filters.status || filters.month);
 
-  const complete = async (r: LedgerRequest) => {
-    const what = r.kind === 'new' ? '장부에 새 줄이 생겨요.' : r.kind === 'change' ? '장부 계정에 바뀐 칸이 반영돼요.' : r.kind === 'commission' ? (r.entryId ? '장부 계정의 수수료 칸이 바뀌어요.' : '장부 계정을 고르지 않아 장부는 그대로예요.') : '장부는 그대로예요.';
-    if (!window.confirm(`"${r.title}" 요청을 처리 완료로 바꿀까요?\n${what}`)) return;
+  const [completing, setCompleting] = useState<{ request: LedgerRequest; plan: CompletePlan } | null>(null);
+  const complete = async (r: LedgerRequest, options?: CompleteOptions) => {
+    if (!options) {
+      if (r.kind === 'new' || r.kind === 'commission') {
+        setBusy(r.id);
+        try {
+          const plan = await adRequestsApi.completePlan(r.id);
+          if (plan.card || plan.newPartner) { setCompleting({ request: r, plan }); return; }
+        } catch { /* 계획을 못 읽으면 예전처럼 확인만 */ } finally { setBusy(''); }
+      }
+      const what = r.kind === 'new' ? '장부에 새 줄이 생겨요.' : r.kind === 'change' ? '장부 계정에 바뀐 칸이 반영돼요.' : r.kind === 'commission' ? (r.entryId ? '장부 계정의 수수료 칸이 바뀌어요.' : '장부 계정을 고르지 않아 장부는 그대로예요.') : '장부는 그대로예요.';
+      if (!window.confirm(`"${r.title}" 요청을 처리 완료로 바꿀까요?\n${what}`)) return;
+    }
     setBusy(r.id);
     try {
-      const res = await adRequestsApi.complete(r.id);
+      const res = await adRequestsApi.complete(r.id, options || {});
+      setCompleting(null);
       setNotice(`처리 완료로 바꿨어요. ${res.applied}.`);
       notifyLedgerRequestsChanged();
       await load();
@@ -131,6 +143,7 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, onLe
     actions={<>
       <button type="button" className="btn secondary" disabled={exporting || !shown.length} onClick={() => void exportShown()}><FileSpreadsheet size={15}/> {exporting ? '만드는 중…' : `엑셀 (${shown.length}건)`}</button>
       {canEdit && <button type="button" className="btn secondary" onClick={() => setImportOpen(true)}><FileArchive size={15}/> 게시판 백업에서 가져오기</button>}
+      {canEdit && <NaverWorksAlert onMessage={setNotice}/>}
       {canEdit && <button type="button" className="btn primary" onClick={() => setForm({ id: '', kind: kind || 'funds', entryId: '', payload: defaultPayload(kind || 'funds'), memo: '' })}><Plus size={15}/> 요청 쓰기</button>}
     </>}>
     {loadError && <div className="ctrl-form-error">{loadError}</div>}
@@ -174,6 +187,7 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, onLe
 
     {form && <RequestForm initial={form} entries={entries} partners={partners} onClose={() => setForm(null)} onSaved={async message => { setForm(null); setNotice(message); notifyLedgerRequestsChanged(); await load(); }}/>}
     {viewing && <RequestDetail id={viewing} onClose={() => setViewing(null)}/>}
+    {completing && <CompleteRequestModal request={completing.request} plan={completing.plan} busy={busy === completing.request.id} onClose={() => setCompleting(null)} onConfirm={options => void complete(completing.request, options)}/>}
     {importOpen && <RequestImportModal onClose={() => setImportOpen(false)} onDone={async message => { setImportOpen(false); setNotice(message); await load(); }}/>}
   </ControlPanel>;
 }
@@ -202,7 +216,8 @@ export function EntryPicker({ entries, value, onChange, optional }: { entries: L
 
 const CHANGE_LABEL: Record<string, string> = {
   media: '매체', advertiserName: '광고주', loginId: '로그인 ID', accountNo: '계정 아이디', businessNo: '사업자등록번호', taxMode: '세금계산서',
-  partnerId: '영업 경로', commissionMode: '수수료', commissionRecipient: '수수료 받는 사람', commissionRate: '수수료율(%)', status: '상태', memo: '메모',
+  partnerId: '영업 경로', commissionMode: '수수료', commissionRecipient: '수수료 받는 사람', commissionRate: '수수료율(%)',
+  bonusRecipient: '추가 수당 받는 사람', bonusRate: '추가 수당율(%)', status: '상태', memo: '메모',
 };
 const CHANGE_KEYS = Object.keys(CHANGE_LABEL);
 function entryValue(e: LedgerEntry, key: string) {
@@ -276,6 +291,9 @@ function RequestForm({ initial, entries, partners, onClose, onSaved }: {
           <label>수수료(광고주 서비스)<select value={p.commissionMode || 'none'} onChange={e => set({ commissionMode: e.target.value as LedgerCommissionMode })}>{(Object.keys(COMMISSION_LABEL) as LedgerCommissionMode[]).map(k => <option key={k} value={k}>{COMMISSION_LABEL[k]}</option>)}</select></label>
           <label>수수료 받는 사람<input value={p.commissionRecipient || ''} disabled={(p.commissionMode || 'none') === 'none'} onChange={e => set({ commissionRecipient: e.target.value })}/></label>
           <label>수수료율(%)<input value={String(p.commissionRate ?? '')} inputMode="decimal" disabled={(p.commissionMode || 'none') === 'none'} onChange={e => set({ commissionRate: e.target.value })}/></label>
+          <label>추가 수당 받는 사람(함께 관리)<input value={p.bonusRecipient || ''} onChange={e => set({ bonusRecipient: e.target.value })} placeholder="예: 이선훈 (없으면 비워요)"/></label>
+          <label>추가 수당율(%)<input value={String(p.bonusRate ?? '')} inputMode="decimal" disabled={!(p.bonusRecipient || '').trim()} onChange={e => set({ bonusRate: e.target.value })} placeholder="비우면 1"/></label>
+          <p className="ctrl-muted ad-ledger-wide">추가 수당은 재대행사 계정을 회사가 함께 관리할 때 내부 영업자에게 매달 그 계정 매출의 율을 주는 칸이에요. 영업수당 기준과 상관없이 정산에 잡혀요.</p>
         </>}
         {kind === 'change' && <>
           <EntryPicker entries={entries} value={entryId} onChange={pickEntry}/>
@@ -295,13 +313,14 @@ function RequestForm({ initial, entries, partners, onClose, onSaved }: {
         </>}
         {kind === 'commission' && <>
           <EntryPicker entries={entries} value={entryId} onChange={pickEntry} optional/>
+          <label>무엇을 주나요<select value={p.target || 'payee'} onChange={e => set({ target: e.target.value as 'payee' | 'bonus' })}><option value="payee">광고주·프리랜서·재대행사 수수료</option><option value="bonus">함께 관리 추가 수당(내부 영업자)</option></select></label>
           <label>받는 사람(담당자명)<input value={p.recipient || ''} onChange={e => set({ recipient: e.target.value })} placeholder="영업자, 프리랜서, 재대행사 이름" required/></label>
           <label>매체<input value={p.media || ''} onChange={e => set({ media: e.target.value })}/></label>
           <label>계정명<input value={p.accountName || ''} onChange={e => set({ accountName: e.target.value })}/></label>
           <label>계정 ID<input value={p.accountNo || ''} onChange={e => set({ accountNo: e.target.value })} placeholder="비밀번호는 적지 마세요"/></label>
           <label>수수료지급 시작월<input value={p.startMonth || ''} onChange={e => set({ startMonth: e.target.value })} placeholder="예: 2026.12"/></label>
           <label>수수료율(%)<input value={String(p.rate ?? '')} inputMode="decimal" onChange={e => set({ rate: e.target.value })} placeholder="예: 5"/></label>
-          <label>지급 방식<select value={p.payMode || 'business'} onChange={e => set({ payMode: e.target.value as 'personal' | 'business' })}><option value="business">사업자 지급</option><option value="personal">개인 지급</option></select></label>
+          {p.target !== 'bonus' && <label>지급 방식<select value={p.payMode || 'business'} onChange={e => set({ payMode: e.target.value as 'personal' | 'business' })}><option value="business">사업자 지급</option><option value="personal">개인 지급</option></select></label>}
           <label>정산 내역 받을 메일<input type="email" value={p.email || ''} onChange={e => set({ email: e.target.value })}/></label>
           <p className="ctrl-muted ad-ledger-wide">신분증·사업자등록증·통장 사본은 여기에 올리지 말고 지금처럼 따로 받아 주세요.{entryId ? ' 처리 완료하면 고른 장부 계정의 수수료 칸이 바뀌어요.' : ' 장부 계정을 고르면 처리 완료할 때 수수료 칸이 바뀌어요.'}</p>
         </>}
@@ -332,12 +351,13 @@ function RequestDetail({ id, onClose }: { id: string; onClose: () => void }) {
     ['사업자등록번호', p.businessNo || ''], ['로그인 ID', p.loginId || ''], ['계정 아이디', p.accountNo || ''], ['영업 경로', p.partnerName || ''],
     ['세금계산서', p.taxMode ? TAX_LABEL[p.taxMode as LedgerTaxMode] : '-'], ['수수료', p.commissionMode ? COMMISSION_LABEL[p.commissionMode as LedgerCommissionMode] : '-'],
     ['수수료 받는 사람', p.commissionRecipient || ''], ['수수료율', p.commissionRate !== undefined && p.commissionRate !== '' ? `${p.commissionRate}%` : ''],
+    ['추가 수당(함께 관리)', p.bonusRecipient ? `${p.bonusRecipient} ${p.bonusRate !== undefined && p.bonusRate !== '' ? p.bonusRate : 1}%` : ''],
   ] : item.kind === 'change' ? [
     ['장부 계정', item.entryLabel || '-'],
     ...Object.entries(p.changes || {}).map(([k, v]) => [CHANGE_LABEL[k] || k, String(v)] as [string, string]),
     ['바꾸는 이유', p.reason || ''], ['바꾸기 전(게시판)', p.beforeText || ''], ['바꾼 뒤(게시판)', p.afterText || ''],
   ] : item.kind === 'commission' ? [
-    ['장부 계정', item.entryLabel || '-'], ['받는 사람', p.recipient || ''], ['매체', p.media || ''], ['계정명', p.accountName || ''], ['계정 ID', p.accountNo || ''],
+    ['종류', p.target === 'bonus' ? '함께 관리 추가 수당' : '수수료'], ['장부 계정', item.entryLabel || '-'], ['받는 사람', p.recipient || ''], ['매체', p.media || ''], ['계정명', p.accountName || ''], ['계정 ID', p.accountNo || ''],
     ['시작월', p.startMonth || ''], ['수수료율', p.rate !== undefined && p.rate !== '' ? `${p.rate}%` : ''], ['지급 방식', p.payMode === 'personal' ? '개인 지급' : p.payMode === 'business' ? '사업자 지급' : '-'], ['정산 메일', p.email || ''],
   ] : [
     ['종류', FUNDS_TYPE_LABEL[(p.type || 'other') as FundsType]], ['장부 계정', item.entryLabel || '-'], ['매체', p.media || ''], ['광고주', p.advertiserName || ''], ['계정 ID', p.accountNo || ''],
@@ -356,6 +376,65 @@ function RequestDetail({ id, onClose }: { id: string; onClose: () => void }) {
         {item.originalText && <details open={item.kind === 'change'}><summary>게시판 원문</summary><pre className="ad-req-original">{item.originalText}</pre></details>}
       </>}
       <div className="modal-actions"><button type="button" className="btn secondary" onClick={onClose}>닫기</button></div>
+    </div>
+  </ModalPortal>;
+}
+
+/** 새 요청 네이버웍스 알림: 설정이 되어 있으면 시험 보내기 */
+function NaverWorksAlert({ onMessage }: { onMessage: (m: string) => void }) {
+  const [state, setState] = useState<{ ready: boolean; missing: string[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { adRequestsApi.naverWorks().then(setState).catch(() => setState(null)); }, []);
+  if (!state) return null;
+  const test = async () => {
+    setBusy(true);
+    try {
+      const r = await adRequestsApi.naverWorksTest();
+      onMessage(r.ok ? '네이버웍스 대화방에 시험 알림을 보냈어요.' : `네이버웍스 설정값이 아직 없어요: ${(r.missing || []).join(', ')}`);
+    } catch (e) { window.alert(errorText(e, '보내지 못했어요.')); } finally { setBusy(false); }
+  };
+  return <button type="button" className="btn secondary" disabled={busy} title={state.ready ? '새 요청이 올라오면 네이버웍스 대화방에 알려요' : `설정값 필요: ${state.missing.join(', ')}`} onClick={() => void test()}>
+    {state.ready ? '네이버웍스 알림 시험' : '네이버웍스 알림 꺼짐'}</button>;
+}
+
+const PARTNER_KIND_NAME: Record<PartnerSetup['kind'], string> = { agency: '재대행사', freelancer: '프리랜서', internal: '내부 영업자', unknown: '미분류(나중에 정하기)' };
+
+/** 처리 완료 확인: 수수료율 카드 빈 칸 채우기, 처음 보는 영업 경로 구분·율 넣기 */
+function CompleteRequestModal({ request, plan, busy, onClose, onConfirm }: { request: LedgerRequest; plan: CompletePlan; busy: boolean; onClose: () => void; onConfirm: (o: CompleteOptions) => void }) {
+  const card = plan.card;
+  const np = plan.newPartner;
+  const [cardFill, setCardFill] = useState(Boolean(card && !card.otherRoute));
+  const [setup, setSetup] = useState<PartnerSetup>({ kind: 'unknown', payMode: '', rate: '', feeRate: '' });
+  const col = card?.field === 'feeRate' ? '수수료 계정' : '일반 계정';
+  return <ModalPortal onClose={onClose}>
+    <div className="ad-ledger-modal" data-no-action-modal>
+      <div className="modal-head"><div><h3>처리 완료</h3><p>{request.title}</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
+      <p>{request.kind === 'new' ? '장부에 새 줄이 생겨요.' : '고른 장부 계정에 반영돼요.'}</p>
+      {card && <div className="ad-req-rate-box">
+        {card.otherRoute
+          ? <p className="ctrl-muted">{card.partnerName}님은 수수료율 카드가 있지만 이 계정의 영업 경로가 다른 사람이라, 지금처럼 이 계정 수수료 칸에만 넣어요.</p>
+          : <label className="hr-check"><input type="checkbox" checked={cardFill} onChange={e => setCardFill(e.target.checked)}/>
+            <span><b>{card.partnerName}</b>님을 이 계정의 영업 경로로 두고 수수료율 카드로 계산하기.{' '}
+              {card.fill ? `카드의 ${card.mediaKey} ${col} 율이 비어 있어서 ${card.rate}%로 채워요.`
+                : card.exception ? `카드는 ${card.current}%라 그대로 두고, 이 계정만 ${card.rate}%(예외)로 해요.`
+                  : `카드도 ${card.rate}%라 그대로 써요.`}
+              {card.payMode ? ` 지급 방식도 ${card.payMode === 'personal' ? '개인' : '사업자'} 지급으로 채워요.` : ''}</span></label>}
+        {!card.otherRoute && !cardFill && <p className="ctrl-muted">끄면 지금처럼 이 계정 수수료 칸(받는 사람·율)에만 넣어요.</p>}
+      </div>}
+      {np && <div className="ad-req-rate-box">
+        <p><b>{np.name}</b>{np.exists ? '은(는) 구분이 아직 미분류예요.' : '은(는) 처음 보는 영업 경로예요.'} 구분{plan.canSettle ? '과 율' : ''}을 지금 정할 수 있어요.</p>
+        <div className="ctrl-form-grid">
+          <label>구분<select value={setup.kind} onChange={e => setSetup({ ...setup, kind: e.target.value as PartnerSetup['kind'] })}>{(Object.keys(PARTNER_KIND_NAME) as PartnerSetup['kind'][]).map(k => <option key={k} value={k}>{PARTNER_KIND_NAME[k]}</option>)}</select></label>
+          {plan.canSettle && (setup.kind === 'agency' || setup.kind === 'freelancer') && <>
+            <label>지급 방식<select value={setup.payMode} onChange={e => setSetup({ ...setup, payMode: e.target.value as PartnerSetup['payMode'] })}><option value="">나중에</option><option value="business">사업자 지급</option><option value="personal">개인 지급</option></select></label>
+            <label>{np.mediaKey} 일반 계정 율(%)<input value={setup.rate} inputMode="decimal" onChange={e => setSetup({ ...setup, rate: e.target.value })} placeholder="예: 7"/></label>
+            <label>{np.mediaKey} 수수료 계정 율(%)<input value={setup.feeRate} inputMode="decimal" onChange={e => setSetup({ ...setup, feeRate: e.target.value })} placeholder="비워도 돼요"/></label>
+          </>}
+        </div>
+        {plan.canSettle && <p className="ctrl-muted">율은 수수료율 탭 카드의 빈 칸에만 들어가요. 다른 매체는 수수료율 탭에서 넣어요.</p>}
+      </div>}
+      <div className="modal-actions"><button type="button" className="btn secondary" onClick={onClose}>취소</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={() => onConfirm({ cardFill: Boolean(card && cardFill), ...(np ? { partnerSetup: setup } : {}) })}><Check size={14}/> 처리 완료</button></div>
     </div>
   </ModalPortal>;
 }
