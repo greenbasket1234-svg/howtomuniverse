@@ -40,6 +40,7 @@ import {
   KAKAO_LOGIN_TABLE_SQL, buildKakaoLoginUrl, signKakaoLoginToken, verifyKakaoLoginToken, stateMatchesBrowser, readCookie, kakaoLoginCookie,
 } from './lib/kakaoLogin.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
+import { planLeadUpdate, rentcarLeadView } from './lib/rentcarLeads.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
@@ -10996,6 +10997,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
     // ── 플러스 서비스 > 백링크 자동화 (회사 직원 전용) ─────────────────────
     if (pathname.startsWith('/api/backlinks/') && await handleBacklinkApi(req, res, pathname)) return;
+    // ── 플러스 서비스 > 렌트카 디비 (회사 직원 전용) ───────────────────────
+    if (pathname.startsWith('/api/rentcar/') && await handleRentcarApi(req, res, pathname)) return;
     // ── 광고 운영 > 부정클릭차단 ────────────────────────────────────────
     // 광고주별 추적 스크립트 키·설정, 의심 클릭 현황, 차단 내역, 지금 확인, 직접 차단·해제.
     if (pathname === '/api/click-guard' || pathname.startsWith('/api/click-guard/')) {
@@ -14096,6 +14099,71 @@ async function runClickGuardForAllSites() {
 function scheduleClickGuard() {
   setInterval(() => { void runClickGuardForAllSites(); }, CLICK_GUARD_RUN_MINUTES * 60_000);
   console.log(`[부정클릭차단] 스케줄러 시작 - ${CLICK_GUARD_RUN_MINUTES}분마다 의심 IP를 확인합니다.`);
+}
+
+/* ========================================================================
+   렌트카 디비 (플러스 서비스 > 렌트카 디비, lib/rentcarLeads.mjs)
+   -----------------------------------------------------------------------
+   견적 사이트(rentcar/server.mjs)가 같은 DB의 rentcar_leads 에 저장한 상담 신청을 보고 유효·무효와 업체를 정합니다.
+   고객 연락처가 있어 회사 직원 중 '설정 관리' 권한이 있는 사람만 봅니다(홈페이지 문의와 같은 기준).
+   ======================================================================== */
+let rentcarTablesReady = false;
+async function handleRentcarApi(req, res, pathname) {
+  const send = (status, payload) => { sendJson(res, status, payload); return true; };
+  const requester = req.requester;
+  if (!requester) return send(401, { error: '인증이 필요합니다.' });
+  if (requester.isAdvertiserAccount || automationPlanScope(requester).gated) return send(403, { error: '렌트카 디비는 회사 직원만 볼 수 있어요.' });
+  if (denyUnlessPermitted(res, requester, 'settings.manage')) return true;
+  if (!pgPool) return send(400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+  if (!rentcarTablesReady) {
+    await pgPool.query(fs.readFileSync(path.join(baseDir, 'rentcar', 'schema.sql'), 'utf8'));
+    rentcarTablesReady = true;
+  }
+  const by = cleanText(requester.name || requester.email || '', 100);
+
+  if (pathname === '/api/rentcar/leads' && req.method === 'GET') {
+    const [leads, partners] = await Promise.all([
+      pgPool.query('SELECT * FROM rentcar_leads ORDER BY created_at DESC LIMIT 500'),
+      pgPool.query('SELECT id::text AS id, name, active FROM rentcar_partners ORDER BY id'),
+    ]);
+    return send(200, { leads: leads.rows.map(rentcarLeadView), partners: partners.rows });
+  }
+  const leadMatch = pathname.match(/^\/api\/rentcar\/leads\/(\d{1,18})$/);
+  if (leadMatch && req.method === 'PATCH') {
+    const body = await readJson(req);
+    const client = await pgPool.connect();
+    try {
+      await client.query('BEGIN');
+      const current = (await client.query('SELECT * FROM rentcar_leads WHERE id=$1 FOR UPDATE', [leadMatch[1]])).rows[0];
+      const plan = current ? planLeadUpdate(current, body || {}) : { error: '신청을 찾을 수 없어요.' };
+      if (plan.error) { await client.query('ROLLBACK'); return send(current ? 400 : 404, { error: plan.error }); }
+      const v = plan.value;
+      const r = await client.query(
+        `UPDATE rentcar_leads SET status=$2, partner_id=$3, assigned_at=CASE WHEN $4::boolean THEN CASE WHEN $3::bigint IS NULL THEN NULL ELSE now() END ELSE assigned_at END,
+           memo=$5, handled_by=$6, handled_at=now() WHERE id=$1 RETURNING *`,
+        [leadMatch[1], v.status, v.partnerId, v.assignedChanged, v.memo, by]);
+      await client.query('COMMIT');
+      return send(200, rentcarLeadView(r.rows[0]));
+    } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
+  }
+  // 고객이 삭제를 요청하면 신청을 지웁니다.
+  if (leadMatch && req.method === 'DELETE') {
+    await pgPool.query('DELETE FROM rentcar_leads WHERE id=$1', [leadMatch[1]]);
+    return send(200, { ok: true });
+  }
+  if (pathname === '/api/rentcar/partners' && req.method === 'POST') {
+    const name = cleanText((await readJson(req))?.name, 60);
+    if (!name) return send(400, { error: '업체 이름을 적어 주세요.' });
+    const r = await pgPool.query('INSERT INTO rentcar_partners (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id::text AS id, name, active', [name]);
+    return r.rows[0] ? send(200, r.rows[0]) : send(409, { error: '이미 등록한 업체예요.' });
+  }
+  const partnerMatch = pathname.match(/^\/api\/rentcar\/partners\/(\d{1,18})$/);
+  if (partnerMatch && req.method === 'PATCH') {
+    const active = (await readJson(req))?.active === true;
+    const r = await pgPool.query('UPDATE rentcar_partners SET active=$2 WHERE id=$1 RETURNING id::text AS id, name, active', [partnerMatch[1], active]);
+    return r.rows[0] ? send(200, r.rows[0]) : send(404, { error: '업체를 찾을 수 없어요.' });
+  }
+  return send(405, { error: '지원하지 않는 요청입니다.' });
 }
 
 /* ========================================================================

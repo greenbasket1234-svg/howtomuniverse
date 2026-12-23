@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{SITE}} | 장기렌트 신차 견적·상담</title>
+<meta name="description" content="차종과 옵션을 고르면 차량 가격이 바로 나와요. 고른 그대로 장기렌트 상담을 신청하세요.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head><body>
+<div class="note" id="closed" hidden><div class="w">준비 중인 사이트예요. 아직 상담 신청을 받지 않아요.</div></div>
+<header><div class="w">
+<nav class="top" aria-label="메뉴"><b>{{SITE}}</b><a href="#quote">견적 내기</a><a href="#cars">전체 차종</a></nav>
+<h1>원하는 옵션으로 고르고<br>장기렌트 상담 받으세요</h1><div class="cars" id="pick" role="group" aria-label="차종"></div><svg id="art" viewBox="0 0 820 300" role="img" aria-label="선택한 차량을 단순하게 그린 그림"></svg>
+</div></header>
+<main id="quote">
+<div class="w main"><div id="steps"></div>
+<aside class="sum"><h2 id="sname"></h2><dl id="lines"></dl><div class="big" id="total" aria-live="polite"></div><p class="fine">차량 가격이에요. 월 납입금은 상담에서 안내해 드려요.</p><button class="go" data-open>이 차로 상담 신청</button><button class="link" id="reset">옵션 모두 지우기</button><p class="fine" id="src"></p></aside></div>
+<section class="all" id="cars"><div class="w"><h2>전체 차종</h2><p style="margin-top:0">노란색 차종은 옵션과 가격을 바로 볼 수 있고, 나머지는 차종만 고르고 상담을 신청해요.</p><label for="q" class="fine">차종 찾기</label><br><input class="srch" id="q" type="search" placeholder="예: 싼타페" autocomplete="off"><div id="brands"></div></div></section>
+<div id="bar"><span>차량 가격<b id="total2"></b></span><button class="go" data-open>상담 신청</button></div>
+</main>
+<footer><div class="w"><p><b>{{SITE}}</b>는 (주)하우투엠이 운영하는 장기렌트 상담 신청 서비스예요. 렌트 계약은 상담한 렌트카 업체와 직접 맺어요.</p><p>대표 이상근 · 사업자등록번호 113-86-45573 · 경기도 성남시 수정구 위례광장로 322 아이플렉스 502호</p><p>031-755-8905 · p.team@howtom.co.kr · <a href="/privacy">개인정보처리방침</a></p></div></footer>
+
+<dialog id="dlg" aria-labelledby="dt"><form id="form" novalidate><div class="row"><h2 id="dt" style="margin:0">상담 신청</h2><button type="button" class="x" data-close>닫기</button></div><p id="dsum" style="margin:10px 0 18px"></p>
+<div class="g"><div class="f"><label for="nm">이름</label><input id="nm" maxlength="20" autocomplete="name"></div><div class="f"><label for="ph">휴대폰 번호</label><input id="ph" inputmode="tel" maxlength="13" placeholder="010-0000-0000" autocomplete="tel-national"></div>
+<div class="f"><label for="who">명의</label><select id="who"></select></div><div class="f"><label for="term">계약 기간</label><select id="term"></select></div>
+<div class="f"><label for="km">연간 주행거리</label><select id="km"></select></div><div class="f"><label for="timing">필요한 시기</label><select id="timing"></select></div></div>
+<div class="hp" aria-hidden="true"><label for="website">비워 두세요</label><input id="website" tabindex="-1" autocomplete="off"></div>
+<div class="agree"><label><input type="checkbox" id="a1">개인정보 수집·이용 동의 (필수)</label><p>목적: 장기렌트 상담 접수와 중복·허위 신청 확인. 항목: 이름, 휴대폰 번호, 선택한 차량과 상담 조건, 접속 IP·브라우저 정보. 보관: 3개월. 동의하지 않을 수 있지만, 그러면 상담을 신청할 수 없어요.</p></div>
+<div class="agree"><label><input type="checkbox" id="a2">개인정보 제3자 제공 동의 (필수)</label><p>받는 곳: <b id="partners"></b> 가운데 한 곳. 목적: 장기렌트 견적 상담. 항목: 이름, 휴대폰 번호, 선택한 차량과 상담 조건. 보관: 3개월. (주)하우투엠은 정보를 제공하고 업체에서 대가를 받아요. 동의하지 않을 수 있지만, 그러면 상담을 연결할 수 없어요.</p></div>
+<div class="agree"><label><input type="checkbox" id="a3">혜택·이벤트 문자 받기 (선택)</label></div>
+<p class="err" id="err" role="alert"></p><button class="go" id="send">상담 신청하기</button></form>
+<div id="done" style="padding:28px 24px" hidden><h2>상담을 신청했어요</h2><p>렌트카 업체 한 곳에서 적어 주신 번호로 연락드릴 거예요.</p><button class="go" data-close>확인</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+<noscript><p class="w">견적을 내려면 브라우저의 자바스크립트를 켜 주세요.</p></noscript>
+</body></html>
