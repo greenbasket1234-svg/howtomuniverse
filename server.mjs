@@ -48,7 +48,7 @@ import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
 import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAllotmentInput, leavePersonKey, visibleLeaves, normalizeLeaveHideInput, visibleHrLogs, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
 import { SETTLEMENT_MEDIA, mediaKeyOf, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
-import { sendNaverWorksText, requestAlertText, naverWorksConfig } from './lib/naverWorksBot.mjs';
+import { sendNaverWorksText, requestAlertText, expenseAlertText, naverWorksConfig } from './lib/naverWorksBot.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
@@ -10039,6 +10039,16 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const r = await pgPool.query(`${EXP_SELECT} WHERE ${where} ORDER BY (e.status = 'requested') DESC, COALESCE(e.requested_on, e.created_at::date) DESC, e.created_at DESC LIMIT 3000`, params);
         return sendJsonCompressed(req, res, 200, { items: r.rows.map(expenseFromRow), canManage, me });
       }
+      // 네이버웍스 지출요청 알림 상태·시험(인사 담당만, 설정값 이름만 보여 줘요)
+      if (pathname === '/api/hr/expenses/naverworks' && (req.method === 'GET' || req.method === 'POST')) {
+        if (!canManage) return sendJson(res, 403, { error: '인사 담당만 쓸 수 있어요.' });
+        const cfg = naverWorksConfig(process.env, 'expense');
+        if (req.method === 'GET') return sendJson(res, 200, { ready: cfg.ready, missing: cfg.missing });
+        try {
+          const r = await sendNaverWorksText(`[유니버스] 지출요청 알림 시험이에요. 보낸 사람: ${myName || ''}`, { channel: 'expense' });
+          return sendJson(res, 200, r.skipped ? { ok: false, missing: r.missing } : { ok: true });
+        } catch (err) { return sendJson(res, 502, { error: err.message }); }
+      }
       if (req.method === 'POST' && pathname === '/api/hr/expenses') {
         const body = await readJson(req);
         const { value, error } = normalizeExpenseInput(body);
@@ -10062,6 +10072,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         await addLog({ action: 'expense_created', requestId: String(id), title: value.title, company: value.company, amount: value.amount, ...actor });
         userKeysWithPermission(tenantId, 'hr.manage').then(keys => notifyUsers(tenantId, keys, {
           title: `지출요청 · ${myName}`, body: `${value.title}${value.amount ? ` · ${value.amount.toLocaleString('ko-KR')}원` : ''}`, url: '/work/expenses' }, me)).catch(() => {});
+        // 네이버웍스 지출요청 대화방 알림(NAVERWORKS_EXPENSE_CHANNEL_ID가 없으면 아무것도 안 해요)
+        sendNaverWorksText(expenseAlertText({ id: String(id), ...value }, myName, process.env.APP_PUBLIC_URL), { channel: 'expense' })
+          .then(r => { if (r.sent) console.log('[네이버웍스] 지출요청 알림 보냄'); })
+          .catch(err => console.warn('[네이버웍스] 지출요청 알림 실패:', err.message));
         return sendJson(res, 201, { item: await loadExpense(String(id)) });
       }
       const attMatch = pathname.match(/^\/api\/hr\/expenses\/([0-9a-f-]{36})\/attachments\/([0-9a-f-]{36})$/i);

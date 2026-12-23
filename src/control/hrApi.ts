@@ -54,6 +54,8 @@ export const hrApi = {
   expenses: (company = '') => apiFetch<{ items: Expense[]; canManage: boolean; me: string }>(`/hr/expenses${company ? `?company=${company}` : ''}`),
   createExpense: (input: ExpenseInput) => apiFetch<{ item: Expense }>('/hr/expenses', { method: 'POST', ...json(input) }),
   handleExpense: (id: string, action: 'done' | 'rejected' | 'reopen', extra: { reason?: string; memo?: string } = {}) => apiFetch<{ item: Expense }>(`/hr/expenses/${id}`, { method: 'PATCH', ...json({ action, ...extra }) }),
+  naverWorks: () => apiFetch<{ ready: boolean; missing: string[] }>('/hr/expenses/naverworks'),
+  naverWorksTest: () => apiFetch<{ ok: boolean; missing?: string[] }>('/hr/expenses/naverworks', { method: 'POST', ...json({}) }),
   deleteExpense: (id: string) => apiFetch<{ ok: boolean }>(`/hr/expenses/${id}`, { method: 'DELETE' }),
   leaves: (year = '') => apiFetch<{ items: Leave[]; totals: LeaveTotal[]; year: string; years: string[]; canManage: boolean; me: string; hiddenPeople: HiddenLeavePerson[] }>(`/hr/leaves${year ? `?year=${year}` : ''}`),
   saveAllotment: (input: { year: string; personKey: string; userName: string; days: string }) => apiFetch<{ ok: boolean }>('/hr/leave-allotments', { method: 'PUT', ...json(input) }),

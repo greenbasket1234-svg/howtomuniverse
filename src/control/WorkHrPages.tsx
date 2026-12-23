@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Bell, BellOff, Check, Download, EyeOff, FileArchive, LogOut, Paperclip, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { readBoardBackupPosts, type BoardPost } from './adRequestsApi';
 import { pushState, sendTestPush, turnOffPush, turnOnPush, type PushState } from '../utils/webPush';
@@ -34,6 +35,11 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
   const [limit, setLimit] = useState(PAGE);
   const [importing, setImporting] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
+  // 네이버웍스 알림 링크(?open=요청 id)로 들어오면 그 요청을 펼치고 그 줄로 옮겨요
+  const [params, setParams] = useSearchParams();
+  const openId = params.get('open') || '';
+  const [target, setTarget] = useState('');
+  const [scrollTo, setScrollTo] = useState('');
   const load = useCallback(async () => {
     try { const r = await hrApi.expenses(company); setItems(r.items); setCanManage(r.canManage); setMe(r.me); }
     catch (e) { setError(errorText(e, '불러오지 못했어요.')); }
@@ -45,6 +51,22 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
       && (!needle || [x.title, x.payee, x.detail, x.requestedBy, x.requestedOn].some(v => String(v || '').toLowerCase().includes(needle))));
   }, [items, status, query]);
   useEffect(() => { setLimit(PAGE); }, [status, query, company]);
+  useEffect(() => {
+    if (!openId || items === null) return;
+    const index = items.findIndex(x => x.id === openId);
+    setParams(prev => { const next = new URLSearchParams(prev); next.delete('open'); return next; }, { replace: true });
+    if (index < 0) { setNotice('알림의 지출요청을 찾지 못했어요. 지워졌거나 볼 수 없는 요청이에요.'); return; }
+    setStatus(''); setQuery('');
+    setOpen(o => new Set(o).add(openId));
+    setTarget(openId); setScrollTo(openId);
+  }, [openId, items, setParams]);
+  useEffect(() => {
+    if (!scrollTo) return;
+    const index = filtered.findIndex(x => x.id === scrollTo);
+    if (index >= limit) { setLimit(Math.ceil((index + 1) / PAGE) * PAGE); return; }
+    const t = window.setTimeout(() => { document.getElementById(`expense-${scrollTo}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); setScrollTo(''); }, 50);
+    return () => window.clearTimeout(t);
+  }, [scrollTo, limit, filtered]);
   const shown = filtered.slice(0, limit);
   const act = async (fn: () => Promise<unknown>, message: string) => {
     setError(''); setNotice('');
@@ -68,12 +90,13 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
       <select value={status} onChange={e => setStatus(e.target.value as typeof status)} aria-label="상태"><option value="">모든 상태</option>{Object.entries(EXPENSE_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
       <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="제목·받는 곳·올린 사람 찾기" aria-label="찾기"/>
       {canManage && <button type="button" className="btn secondary" onClick={() => setImporting(true)}><FileArchive size={15}/> 네이버웍스에서 가져오기</button>}
+      {canManage && <ExpenseNaverWorksAlert onMessage={m => { setError(''); setNotice(m); }} onError={setError}/>}
       {items !== null && <span className="ctrl-muted">{filtered.length.toLocaleString('ko-KR')}건</span>}
     </div>
     {items === null ? <ControlEmpty>불러오는 중...</ControlEmpty> : !shown.length ? <ControlEmpty>지출요청이 없어요.</ControlEmpty> :
       <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide ad-ledger-table">
         <thead><tr><th>상태</th><th>회사</th><th>내용</th><th>금액</th><th>지급일</th><th>받는 곳</th><th>올린 사람</th><th>처리</th><th/></tr></thead>
-        <tbody>{shown.map(x => <tr key={x.id}>
+        <tbody>{shown.map(x => <tr key={x.id} id={`expense-${x.id}`} className={x.id === target ? 'hr-target' : undefined}>
           <td><ControlStatus tone={STATUS_TONE[x.status]}>{EXPENSE_STATUS_LABEL[x.status]}</ControlStatus></td>
           <td>{EXPENSE_COMPANY_LABEL[x.company]}</td>
           <td><b>{x.title}</b>{x.detail && <span className={`ctrl-cell-sub hr-pre${open.has(x.id) ? '' : ' hr-clamp'}`} onClick={() => setOpen(o => { const n = new Set(o); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })} title={open.has(x.id) ? '' : '눌러서 펼치기'}>{x.detail}</span>}
@@ -91,6 +114,24 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
     {importing && <HrImportModal onClose={() => setImporting(false)} onDone={async message => { setImporting(false); setNotice(message); notifyHrChanged(); await load(); }}/>}
     {form && <ExpenseModal initial={form} onClose={() => setForm(null)} onSaved={async () => { setForm(null); setNotice('지출요청을 올렸어요.'); notifyHrChanged(); await load(); }}/>}
   </div>;
+}
+
+/** 지출요청 네이버웍스 대화방 알림: 설정 상태 + 시험 보내기(인사 담당) */
+function ExpenseNaverWorksAlert({ onMessage, onError }: { onMessage: (m: string) => void; onError: (m: string) => void }) {
+  const [state, setState] = useState<{ ready: boolean; missing: string[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { hrApi.naverWorks().then(setState).catch(() => setState(null)); }, []);
+  if (!state) return null;
+  const test = async () => {
+    setBusy(true);
+    try {
+      const r = await hrApi.naverWorksTest();
+      if (r.ok) onMessage('네이버웍스 지출요청 대화방에 시험 알림을 보냈어요.');
+      else onError(`네이버웍스 설정값이 아직 없어요: ${(r.missing || []).join(', ')}`);
+    } catch (e) { onError(errorText(e, '보내지 못했어요.')); } finally { setBusy(false); }
+  };
+  return <button type="button" className="btn secondary" disabled={busy} title={state.ready ? '새 지출요청이 올라오면 네이버웍스 대화방에 알려요' : `설정값 필요: ${state.missing.join(', ')}`} onClick={() => void test()}>
+    {state.ready ? '네이버웍스 알림 시험' : '네이버웍스 알림 꺼짐'}</button>;
 }
 
 function ExpenseModal({ initial, onClose, onSaved }: { initial: ExpenseInput; onClose: () => void; onSaved: () => Promise<void> }) {

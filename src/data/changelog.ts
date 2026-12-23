@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-23-expense-alert',
+    date: '2026-12-23',
+    time: '15:30',
+    type: '추가',
+    area: '업무 > 지출요청',
+    title: '지출요청 네이버웍스 알림',
+    details: [
+      '새 지출요청이 올라오면 네이버웍스의 지출요청 대화방에 회사·내용·금액·지급일·올린 사람과 링크를 보내요. 업무요청 알림과 같은 봇을 쓰고 대화방만 따로 정해요.',
+      'Railway에 NAVERWORKS_EXPENSE_CHANNEL_ID(지출요청 대화방 채널 ID)를 넣으면 켜져요. 인사 담당은 지출요청 화면의 "네이버웍스 알림 시험"으로 확인할 수 있어요.',
+      '알림의 링크를 누르면 지출요청 목록에서 그 요청이 펼쳐지고 노란색으로 표시돼요.',
+    ],
+  },
+  {
     id: '2026-12-23-request-alert-link',
     date: '2026-12-23',
     time: '15:09',
