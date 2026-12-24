@@ -1,7 +1,8 @@
 import { CARS, ESTIMATE, budgetFitOptions, estimate, parseBudget, parseMonthlyBudget, quote } from './catalog.js';
-import { $, carImg, condControls, condLabel, esc, fuelLines, manwon, openForm, post, stageCar, store, track, won } from './common.js';
+import { FUEL_NAME, compareCars, crossover } from './fuel-data.js';
+import { $, carImg, condControls, condLabel, esc, fuelLines, kmText, leadKm, manwon, openForm, post, rankRows, stageCar, store, track, won } from './common.js';
 
-const EXAMPLES = ['가족 4명, 월 50만 원 이하 SUV', '아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '출퇴근 왕복 80km, 기름값 아끼고 싶어요', '부모님까지 여섯 명이 같이 타요', '거래처 만날 때 탈 법인차'];
+const EXAMPLES = ['연 2만 타는데 쏘렌토 가솔린이 나아요, 하이브리드가 나아요?', '아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '전기차, 하이브리드, 가솔린 중에 뭐가 유리해요?', '가족 4명, 월 50만 원 이하 SUV', '선납금이랑 보증금은 뭐가 달라요?'];
 const PAINT = ['#111827', '#65a30d', '#6b7280'];
 const pick = (car, eng, trim, opt, why) => ({ selection: { car, eng, trim, seat: 0, awd: 0, col: 0, opt }, why });
 const EXAMPLE = {
@@ -107,10 +108,41 @@ function budgetNotice(rows) {
   return notes.join('');
 }
 
+const GO = { check: '받은 견적서 점검하기', cars: '옵션까지 직접 고르기', fuel: '여러 차 연료비 비교하기' };
+/** 마지막 질문을 크게, 앞서 물은 말은 작게 보여줍니다. */
+function showAsked(needs) {
+  $('asked').textContent = needs.length > 1 ? `앞에서 물은 말: ${needs.slice(0, -1).join(' / ')}` : '';
+  $('said').textContent = `“${needs.at(-1)}”`;
+}
+
+/** 받침이 있으면 '이', 없으면 '가'. 숫자와 영문자는 읽는 소리로 봅니다. */
+const iga = word => { const c = word.at(-1); const code = c.charCodeAt(0) - 0xAC00; return word + ((code >= 0 && code < 11172 ? code % 28 : /[013678LMNR]/i.test(c)) ? '이' : '가'); };
+let versus = [];
+/** 비교 답. 문장 속 숫자와 결론은 모두 계산 결과로 만듭니다. */
+function versusHtml() {
+  const list = s.picks.map(p => p.selection); versus = compareCars(list, cond);
+  const [a, b] = versus; const oneCar = versus.every(r => r.selection.car === a.selection.car);
+  const twin = r => versus.some(x => x !== r && x.selection.car === r.selection.car && x.type === r.type);
+  const label = r => (twin(r) ? `${r.q.car} ${r.q.engine} ${r.q.trim}` : oneCar ? FUEL_NAME[r.type] : `${r.q.car} ${FUEL_NAME[r.type]}`);
+  const of = r => versus.find(x => x.selection === r.selection); const gap = b.total - a.total;
+  const head = gap < 0.5 ? `연 ${kmText(cond.km)}면 <em>${label(a)}</em>, <em>${label(b)}</em>의 부담이 거의 같아요` : `연 ${kmText(cond.km)}면 <em>${iga(label(a))}</em> ${versus.length > 2 ? '2위보다 ' : ''}<span class="nb">월 ${manwon(gap)}</span> 덜 들어요`;
+  const turn = a.fuel && crossover(a.selection, b.selection, cond);
+  const line = !a.fuel ? '공인 연비를 확인하지 못한 차가 있어서 연료비는 빼고 월 납입금만 비교했어요.'
+    : turn ? `${versus.length > 2 ? `1위와 2위만 보면 ` : ''}연 ${kmText(turn.km)}보다 적게 탈 때는 ${iga(label(of(turn.less)))}, 그 이상 타면 ${iga(label(of(turn.more)))} 유리해요.`
+      : `${label(b)}보다 연 5천 km부터 6만 km까지 계속 유리해요.`;
+  const byKm = a.fuel ? `<div class="bykm" role="group" aria-label="거리별로 가장 유리한 차">${[10000, 20000, 30000, 40000].map(km => `<button type="button" data-cond="km" data-val="${km}" aria-pressed="${km === cond.km}"><span>연 ${kmText(km)}</span>${label(of(compareCars(list, { ...cond, km })[0]))}</button>`).join('')}</div>` : '';
+  const ev = versus.some(r => r.type === 'ev') ? ' 전기차 보조금은 빼지 않았어요.' : '';
+  return `<div class="verdict"><h3>${head}</h3><p>${line}</p>${byKm}<small>숫자는 AI가 짐작하지 않고 가격표, 공인 연비, 전국 평균 유가로 계산했어요. ${condLabel(cond)} 조건의 비교용 추정치예요.${ev}</small></div><ol class="rank">${rankRows(versus)}</ol>`;
+}
+
 function draw() {
-  $('said').textContent = `“${sayNeeds()}”`;
+  showAsked(s.needs);
   $('say').textContent = s.reply;
   $('cond').innerHTML = condControls(cond);
+  const compare = s.mode === 'compare';
+  $('condbox').hidden = !s.picks.length; $('cards').hidden = $('compare').hidden = compare || !s.picks.length;
+  $('versus').innerHTML = compare ? versusHtml() : GO[s.go] ? `<a class="go goto" href="/${s.go}">${GO[s.go]}</a>` : '';
+  if (compare) { $('guard').innerHTML = $('cards').innerHTML = $('compare').innerHTML = ''; return; }
   const rows = s.picks.map(p => { const q = quote(p.selection); return { p, q, est: estimate(q.sum, cond) }; });
   $('guard').innerHTML = budgetNotice(rows);
   const maxTotal = Math.max(...rows.map(r => r.est.total), 1);
@@ -144,12 +176,18 @@ async function run(text, fresh) {
   text = text.trim(); if (!text || busy) return;
   busy = true; $('ask-go').disabled = $('more-go').disabled = true;
   const before = s; const needs = fresh || s.example ? [text] : [...s.needs, text].slice(-6);
-  $('said').textContent = `“${needs.join(' / ')}”`; $('say').textContent = '조건에 맞는 차를 고르고 있어요.';
+  showAsked(needs); $('say').textContent = '질문을 읽고 계산하고 있어요.';
   $('res').classList.add('wait'); $('res').scrollIntoView();
   try {
-    const r = await post('/api/recommend', { needs, current: fresh || before.example ? [] : before.picks.map(p => p.selection) });
-    track('ai_quote');
-    s = { needs, reply: r.ai ? r.reply : `지금은 AI가 답하지 못해요. ${r.reply}`, picks: r.picks };
+    const r = await post('/api/recommend', { needs, current: fresh || before.example ? [] : before.picks.map(p => p.selection), view: fresh || before.example ? 'pick' : before.mode });
+    track('ai_quote', { mode: r.mode });
+    // 비교를 시작할 때 선납금 이야기가 없으면, 월 부담이 바로 보이게 선납금과 보증금 없이 맞춥니다.
+    // 비교가 끝나고 추천으로 돌아오면 비교 전에 고른 선납금과 보증금으로 되돌립니다.
+    const wasCompare = before.mode === 'compare';
+    const money = r.mode === 'compare' ? (wasCompare ? before.money : { prepayPct: cond.prepayPct, depositPct: cond.depositPct }) : null;
+    cond = { ...cond, ...(r.mode === 'compare' && !wasCompare ? { prepayPct: 0, depositPct: 0 } : r.mode !== 'compare' && wasCompare ? before.money : {}), ...r.cond };
+    store.set('cond', cond);
+    s = { needs, money, mode: r.mode, go: r.go, reply: r.ai ? r.reply : `지금은 AI 대신 정해 둔 계산으로 답해요. ${r.reply}`, picks: r.picks };
     store.set('ai', s); draw();
   } catch (e) { s = before; draw(); $('say').textContent = e.message; } finally {
     busy = false; $('ask-go').disabled = $('more-go').disabled = false; $('res').classList.remove('wait');
@@ -160,21 +198,23 @@ $('chips').innerHTML = EXAMPLES.map(x => `<button type="button">${x}</button>`).
 $('chips').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { $('need').value = b.textContent; run(b.textContent, true); } });
 $('ask').addEventListener('submit', e => { e.preventDefault(); if (!$('need').value.trim()) { $('need').focus(); return; } run($('need').value, true); });
 $('more').addEventListener('submit', e => { e.preventDefault(); const t = $('m').value; $('m').value = ''; run(t, false); });
-$('cond').addEventListener('click', e => {
-  const b = e.target.closest('[data-cond]'); if (!b) return;
-  cond = { ...cond, [b.dataset.cond]: Number(b.dataset.val) };
-  store.set('cond', cond); draw();
+$('res').addEventListener('click', e => {
+  const c = e.target.closest('[data-cond]'); const row = e.target.closest('[data-row]'); const pick = e.target.closest('[data-pick]');
+  if (c) {
+    cond = { ...cond, [c.dataset.cond]: Number(c.dataset.val) };
+    store.set('cond', cond); const box = c.closest('.bykm') ? '.bykm' : '#cond'; draw();
+    document.querySelector(`${box} [data-cond="${c.dataset.cond}"][data-val="${c.dataset.val}"]`)?.focus({ preventScroll: true });
+  } else if (row || pick) apply(row ? versus[row.dataset.row].selection : s.picks[pick.dataset.pick].selection);
 });
-$('cards').addEventListener('click', e => {
-  const b = e.target.closest('[data-pick]'); if (!b) return;
-  const { selection } = s.picks[b.dataset.pick]; const q = quote(selection); const est = estimate(q.sum, cond);
+function apply(selection) {
+  const q = quote(selection); const est = estimate(q.sum, cond); const lk = leadKm(cond.km);
   openForm({
     summary: `${q.car} ${q.engine} ${q.trim}, 차량 가격 ${won(q.sum)}, ${condLabel(cond)} 조건 예상 월 ${manwon(est.monthly)} (총 ${won(Math.round(est.total))})`,
-    car: { selection }, estimate: cond,
-    prefill: { term: `${cond.months}개월`, km: `${cond.km / 10000}만 km`, prepayPlan: cond.prepayPct ? `선납금 ${cond.prepayPct}% 가능` : '선납금 없이' }, 
+    car: { selection }, estimate: { ...cond, km: lk.km },
+    prefill: { term: `${cond.months}개월`, km: lk.text, prepayPlan: cond.prepayPct ? `선납금 ${cond.prepayPct}% 가능` : '선납금 없이' },
     ...(s.example ? {} : { entry: 'ai', need: sayNeeds() }),
   });
-});
+}
 draw();
 startShow();
 document.querySelector('.menu-ai').addEventListener('click', e => { e.preventDefault(); $('ask').scrollIntoView({ block: 'center' }); $('need').focus({ preventScroll: true }); });

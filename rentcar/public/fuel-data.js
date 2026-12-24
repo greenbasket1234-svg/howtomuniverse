@@ -26,7 +26,8 @@ const EFF = {
   ioniq5: [[5.2], [5.2, 4.8]], ioniq9: [[4.3, 4.1]], torres: [null, [15.7], null], grandkoleos: [[15.7], [11.1, 9.8]],
 };
 
-const typeOf = (car, engine) => (car.ev || /전기|EV/.test(engine) ? 'ev' : /하이브리드/.test(engine) ? 'hybrid' : /LP/.test(engine) ? 'lpg' : /디젤/.test(engine) ? 'diesel' : 'gasoline');
+/** 엔진 이름으로 연료를 알아냅니다. */
+export const typeOf = (car, engine) => (car.ev || /전기|EV/.test(engine) ? 'ev' : /하이브리드/.test(engine) ? 'hybrid' : /LP/.test(engine) ? 'lpg' : /디젤/.test(engine) ? 'diesel' : 'gasoline');
 
 /** 고른 차의 한 달 연료비(만원). 연비를 모르면 null입니다. */
 export function fuelCost(sel, km, charge = 'slow') {
@@ -76,4 +77,26 @@ export function breakEven(group, months = 60) {
     for (let km = 5000; km <= 60000 && from === null; km += 1000) { const [g, h] = at(km); if (h.total <= g.total) from = km; }
     return [{ car: gas.q.car, from, saving: (gas.fuel.monthly - hybrid.fuel.monthly) * 12, rentGap: hybrid.rent - gas.rent }];
   });
+}
+
+/**
+ * 고른 차들을 같은 조건으로 견줘 월 부담이 적은 순서로 돌려줍니다. 월 부담 = 월 납입금 + 월 연료비 + 선납금을 기간으로 나눈 값.
+ * 한 대라도 공인 연비를 모르면 공평하지 않으므로 모두 연료비를 뺍니다(fuel: null).
+ */
+export function compareCars(selections, cond) {
+  const rows = selections.map(selection => {
+    const q = quote(selection); const est = estimate(q.sum, cond);
+    return { selection, q, est, rent: est.monthly, upfront: est.prepay / cond.months, fuel: fuelCost(selection, cond.km), type: typeOf(CARS[selection.car], q.engine) };
+  });
+  const known = rows.every(r => r.fuel);
+  return rows.map(r => ({ ...r, fuel: known ? r.fuel : null, total: r.rent + r.upfront + (known ? r.fuel.monthly : 0) })).sort((a, b) => a.total - b.total);
+}
+
+/** 두 차의 순서가 바뀌는 연 주행거리. { km, less: 그보다 적게 탈 때 유리한 차, more: 많이 탈 때 유리한 차 }, 바뀌지 않으면 null입니다. */
+export function crossover(a, b, cond) {
+  const best = km => compareCars([a, b], { ...cond, km })[0];
+  const less = best(5000);
+  if (!less.fuel) return null;
+  for (let km = 6000; km <= 60000; km += 1000) { const now = best(km); if (now.selection !== less.selection) return { km, less, more: now }; }
+  return null;
 }

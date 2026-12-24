@@ -1,7 +1,7 @@
 // 모든 화면이 같이 쓰는 도구, 차량 그림, 상담 신청서
-import { CHOICES, CONSENT_VERSION, won } from './catalog.js';
+import { CARS, CHOICES, CONSENT_VERSION, won } from './catalog.js';
 import { CAR_IMAGES, MODEL_IMAGES } from './car-images.js';
-import { fuelCost } from './fuel-data.js';
+import { FUEL_NAME, fuelCost } from './fuel-data.js';
 export { won };
 
 export const $ = id => document.getElementById(id);
@@ -112,7 +112,9 @@ export const ready = fetch('/api/site').then(r => r.json()).then(s => { site = {
 /* ── 월 납입금 추정 조건 ── */
 /** 만원 단위 금액을 소수 한 자리까지. 65.5875 → '65.6만 원' */
 export const manwon = n => `${(Math.round(n * 10) / 10).toLocaleString('ko-KR', { minimumFractionDigits: Number.isInteger(Math.round(n * 10) / 10) ? 0 : 1 })}만 원`;
-export const condLabel = c => `${c.months}개월 · 선납금 ${c.prepayPct}%${c.depositPct ? ` · 보증금 ${c.depositPct}%` : ''} · 연 ${(c.km / 10000)}만 km`;
+/** 23000 → '2만 3천 km' */
+export const kmText = n => `${[n >= 10000 && `${Math.floor(n / 10000)}만`, n % 10000 && `${(n % 10000) / 1000}천`].filter(Boolean).join(' ')} km`;
+export const condLabel = c => `${c.months}개월 · 선납금 ${c.prepayPct}%${c.depositPct ? ` · 보증금 ${c.depositPct}%` : ''} · 연 ${kmText(c.km)}`;
 
 const COND_GROUPS = [
   ['months', '계약 기간', [[36, '36개월'], [48, '48개월'], [60, '60개월']]],
@@ -121,9 +123,14 @@ const COND_GROUPS = [
   ['km', '연 주행거리', [[10000, '1만 km'], [20000, '2만 km'], [30000, '3만 km']]],
 ];
 /** 조건 칩 묶음 HTML. 클릭 처리는 화면 쪽에서 [data-cond]로 받습니다. */
-export const condControls = cond => COND_GROUPS.map(([key, label, opts]) =>
-  `<div class="cond"><span>${label}</span><div class="seg" role="group" aria-label="${label}">${opts.map(([v, text]) =>
-    `<button type="button" data-cond="${key}" data-val="${v}" aria-pressed="${cond[key] === v}">${text}</button>`).join('')}</div></div>`).join('');
+export const condControls = cond => COND_GROUPS.map(([key, label, list]) => {
+  // 말로 적은 주행거리(예: 2만 5천 km)는 칩에 없으므로 하나 더 보여줍니다.
+  const opts = key === 'km' && !list.some(([v]) => v === cond.km) ? [...list, [cond.km, kmText(cond.km)]].sort((a, b) => a[0] - b[0]) : list;
+  return   `<div class="cond"><span>${label}</span><div class="seg" role="group" aria-label="${label}">${opts.map(([v, text]) =>
+    `<button type="button" data-cond="${key}" data-val="${v}" aria-pressed="${cond[key] === v}">${text}</button>`).join('')}</div></div>`;
+}).join('');
+/** 상담 신청서는 연 1·2·3만 km와 그 이상으로 받습니다. */
+export const leadKm = km => (km > 30000 ? { km: 30000, text: '3만 km 넘게' } : { km: Math.max(1, Math.round(km / 10000)) * 10000, text: `${Math.max(1, Math.round(km / 10000))}만 km` });
 
 /** 상단 무대. 뒤에 큰 영문 차 이름, 바닥에 빛 고리를 깔고 빛이 차를 한 번 훑고 지나갑니다. */
 export function stageCar(key, shape, paint, name) {
@@ -136,5 +143,21 @@ export function stageCar(key, shape, paint, name) {
 /** 견적 표에 붙이는 월 연료비 줄. 공인 연비를 모르는 차는 아무것도 붙이지 않습니다. */
 export function fuelLines(selection, km, rent) {
   const f = fuelCost(selection, km);
-  return f ? `<div><dt>월 ${f.type === 'ev' ? '충전비' : '연료비'} (연 ${km / 10000}만 km)</dt><dd>${manwon(f.monthly)}</dd></div><div class="sumline"><dt>월 납입금 + ${f.type === 'ev' ? '충전비' : '연료비'}</dt><dd>${manwon(rent + f.monthly)}</dd></div>` : '';
+  return f ? `<div><dt>월 ${f.type === 'ev' ? '충전비' : '연료비'} (연 ${kmText(km)})</dt><dd>${manwon(f.monthly)}</dd></div><div class="sumline"><dt>월 납입금 + ${f.type === 'ev' ? '충전비' : '연료비'}</dt><dd>${manwon(rent + f.monthly)}</dd></div>` : '';
+}
+
+export const fuelWord = type => (type === 'ev' ? '충전비' : '연료비');
+/** 월 부담이 적은 순서로 만든 비교 줄. rows: compareFuel 또는 compareCars 결과 */
+export function rankRows(rows) {
+  const max = rows.at(-1).total;
+  return rows.map((r, i) => {
+    const type = r.fuel?.type || r.type; const f = r.fuel; const up = r.upfront || 0;
+    const bar = (v, cls = '') => (v ? `<i${cls} style="width:${v / max * 100}%"></i>` : '');
+    return `<li><div class="pic">${carImg(r.selection.car, CARS[r.selection.car].shape, '#6b7280', r.q.car)}</div>
+      <div class="who"><h3>${r.q.car} <span class="ft ft-${type}">${FUEL_NAME[type]}</span></h3><p>${r.q.engine} ${r.q.trim}${f ? ` · <span class="nb">${f.eff} ${f.unit}</span>` : ''}</p></div>
+      <div class="sumup"><strong>${manwon(r.total)}</strong><small>${i ? `1위보다 월 +${manwon(r.total - rows[0].total)}` : '월 부담이 가장 적어요'}</small></div>
+      <div class="stack" aria-hidden="true">${bar(r.rent + up)}${f ? bar(f.monthly, ' class="fu"') : ''}</div>
+      <p class="parts"><span>렌트료 ${manwon(r.rent)}</span>${f ? `<span class="pf">${fuelWord(type)} ${manwon(f.monthly)}</span>` : ''}${up ? `<span class="ps">선납금 ${won(Math.round(r.est.prepay))}을 나눈 값 ${manwon(up)}</span>` : ''}${f ? `<span class="ps">1년 ${fuelWord(type)} ${won(Math.round(f.monthly * 12))}</span>` : ''}</p>
+      <button class="link" data-row="${i}">이 차로 상담 신청</button></li>`;
+  }).join('');
 }

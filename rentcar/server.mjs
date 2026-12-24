@@ -155,7 +155,7 @@ async function handleAi(req, res, kind) {
   if (kind === 'recommend') {
     const needs = (Array.isArray(d.needs) ? d.needs : []).map(n => clean(n, 600)).filter(Boolean).slice(-6);
     if (!needs.length) return sendJson(res, 400, { error: '필요한 차를 한 줄만 적어 주세요.' });
-    return sendJson(res, 200, await recommend(needs, (Array.isArray(d.current) ? d.current : []).slice(0, 3), aiReady() && aiAllowed()));
+    return sendJson(res, 200, await recommend(needs, (Array.isArray(d.current) ? d.current : []).slice(0, 4), d.view, aiReady() && aiAllowed()));
   }
   const text = String(d.text ?? '').trim().slice(0, 5000);
   const image = ['image/jpeg', 'image/png', 'image/webp'].includes(d.image?.type) && /^[A-Za-z0-9+/]+=*$/.test(d.image.data || '') ? { type: d.image.type, data: d.image.data } : null;
