@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-25-howtocar-ai-picks',
+    date: '2026-12-25',
+    time: '08:30',
+    type: '개선',
+    area: '하우투카',
+    title: 'AI가 추천한 차를 상담 DB에서 모두 보기',
+    details: [
+      'AI가 차를 여러 대 추천했으면 상담 DB와 업체 화면에 모두 나오고, 고객이 고른 차에는 "고른 차" 표시가 붙어요.',
+      '고객이 신청서에서 "아직 못 정했어요"를 고르면 그대로 표시돼요.',
+      '복사한 상담 내용과 상담 준비 메모에도 같이 들어가요. 이 기능이 생기기 전 신청은 한 대만 저장돼 있어 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-25-howtocar-call-memo',
     date: '2026-12-25',
     time: '00:00',

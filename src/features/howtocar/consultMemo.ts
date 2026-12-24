@@ -1,7 +1,7 @@
 import { CARS, CHECK_ITEMS, FULL, awdName, budgetFitOptions, estimate, modelLabel, parseMonthlyBudget, quote, trimsOf, won } from '../../../rentcar/public/catalog.js';
 import { FUEL, FUEL_NAME, GROUPS, breakEven, compareFuel, fuelCost, typeOf } from '../../../rentcar/public/fuel-data.js';
 import { iga, kmText, manwon } from '../../../rentcar/public/result.js';
-import { checkText, phoneText, type LeadBase } from './shared';
+import { checkText, phoneText, picksText, undecided, type LeadBase } from './shared';
 
 /**
  * 첫 통화 전에 보는 상담 준비 메모. 신청 내용과 하우투카 계산기(가격표, 월 추정, 연비)만으로 만듭니다.
@@ -78,7 +78,8 @@ export function buildMemo(lead: LeadBase): Memo {
   const carRows: MemoRow[] = []; let headline = '';
   if (found && est && price) {
     const q = quote(found.selection);
-    carRows.push(...row(found.exact ? '고른 차' : '관심 차', `${q.car} ${q.engine} ${q.trim}, 차량 가격 ${won(price)}${found.exact ? '' : ' (가장 낮은 트림 기준)'}`));
+    carRows.push(...row(undecided(lead) ? '첫 번째 추천 차' : found.exact ? '고른 차' : '관심 차', `${q.car} ${q.engine} ${q.trim}, 차량 가격 ${won(price)}${found.exact ? '' : ' (가장 낮은 트림 기준)'}`));
+    carRows.push(...row('추천받은 차', lead.aiPicks && picksText(lead.aiPicks)));
     const seen = lead.estimateSeen;
     carRows.push(...row('고객이 본 금액', seen && `월 ${manwon(seen.monthlyManwon)} (${seen.months}개월, 선납금 ${seen.prepayPct}%${seen.depositPct ? `, 보증금 ${seen.depositPct}%` : ''}, 연 ${kmText(seen.km)})`));
     carRows.push(...row('신청 조건 추정', `월 ${manwon(est.monthly)} (${condText})`));
@@ -122,6 +123,7 @@ export function buildMemo(lead: LeadBase): Memo {
   const ask = Object.fromEntries((CHECK_ITEMS as Array<[string, string, string]>).map(([key, name]) => [key, name]));
   const missing = (lead.check?.missing || []).map(key => ask[key]).filter(Boolean);
   const questions = [
+    undecided(lead) && `추천받으신 ${lead.aiPicks!.map(p => p.car).filter((c, i, all) => all.indexOf(c) === i).join(', ')} 가운데 어느 차가 가장 마음에 드세요?`,
     !found && lead.car === '차종 상담' && '몇 분이 타시고, 주로 출퇴근, 가족, 업무 가운데 어디에 쓰세요?',
     missing.length > 0 && `받으신 견적서에 ${missing.slice(0, 3).join(', ')} 내용이 없는데, 따로 들으신 게 있으세요?`,
     lead.timing === '1개월 안' && '한 달 안에 필요하시면, 바로 나오는 차가 있을 때 색상이나 옵션을 바꾸셔도 괜찮으세요?',

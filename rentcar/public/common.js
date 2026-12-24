@@ -2,7 +2,7 @@
 import { CARS, CHOICES, CONSENT_VERSION, won } from './catalog.js';
 import { CAR_IMAGES, MODEL_IMAGES } from './car-images.js';
 import { FUEL_NAME, fuelCost } from './fuel-data.js';
-import { condLabel, kmText, manwon } from './result.js';
+import { condLabel, kmText, leadPicks, manwon } from './result.js';
 export { condLabel, kmText, manwon, won };
 
 export const $ = id => document.getElementById(id);
@@ -63,10 +63,15 @@ export function carImg(key, shape, paint, name) {
 /* ── 상담 신청서 ── */
 let lead = { car: {}, entry: 'quote' }; let sending = false;
 /** summary: 신청서 위에 보여줄 말, car: { selection } 또는 { model }, prefill: 상담 조건 기본값
+ *  picks: 함께 추천받은 차들(selection 배열), picked: 그중 고른 차의 순서(-1이면 아직 못 정함). 두 대 이상이면 신청서에 모두 보여주고 함께 보냅니다.
  *  talk: 채팅에서 온 신청이면 true. 채팅으로 이미 아는 칸은 접어 두고 '고치기'를 누르면 펼칩니다. */
-export function openForm({ summary, car, entry = 'quote', need, check, prefill = {}, estimate = null, talk = false }) {
-  lead = { car, entry, need, check, estimate };
-  $('dsum').textContent = summary;
+export function openForm({ summary, car, entry = 'quote', need, check, prefill = {}, estimate = null, talk = false, picks = [], picked = -1 }) {
+  const list = leadPicks(picks, picks[picked], estimate);
+  lead = { car, entry, need, check, estimate, ...(list && { picks, undecided: picked < 0 }) };
+  $('dsum').textContent = list ? `${condLabel(estimate)} 조건으로 상담을 신청해요. 차량 ${list.length}대를 모두 상담사에게 보내요.` : summary;
+  $('picks').hidden = !list;
+  $('picks').innerHTML = list ? `<legend>가장 마음에 드는 차는요?</legend>${[...list.map(p => [p.car, `${p.engine} ${p.trim}`, p.monthlyManwon && `월 ${manwon(p.monthlyManwon)}`]), ['아직 못 정했어요', `${list.length}대를 비교하며 상담할게요`]].map(([name, sub, price], i) =>
+    `<label><input type="radio" name="picked" value="${i < list.length ? i : -1}"${i === (picked < 0 ? list.length : picked) ? ' checked' : ''}><span><b>${esc(name)}</b><small>${esc(sub)}</small></span>${price ? `<strong>${price}</strong>` : ''}</label>`).join('')}` : '';
   for (const [id, value] of Object.entries(prefill)) if (CHOICES[id].includes(value)) $(id).value = value;
   const known = talk ? Object.keys(CHOICES).filter(id => CHOICES[id].includes(prefill[id])) : [];
   for (const id of Object.keys(CHOICES)) $(id).closest('.f').hidden = known.includes(id);
@@ -75,6 +80,11 @@ export function openForm({ summary, car, entry = 'quote', need, check, prefill =
   $('form').hidden = false; $('done').hidden = true; $('err').textContent = ''; $('dlg').showModal();
 }
 $('dlg').addEventListener('click', e => { if (e.target.closest('[data-close]')) $('dlg').close(); });
+// 못 정했으면 맨 앞 차를 기준으로 두고, 고르지 않았다는 표시를 같이 보냅니다.
+$('picks').addEventListener('change', e => {
+  const i = Number(e.target.value);
+  lead.undecided = i < 0; lead.car = { selection: lead.picks[Math.max(0, i)] };
+});
 $('refill').addEventListener('click', () => {
   const first = document.querySelector('#form .g .f[hidden] select');
   document.querySelectorAll('#form .f[hidden]').forEach(f => { f.hidden = false; }); $('filled').hidden = true; first?.focus();
@@ -94,7 +104,7 @@ $('form').addEventListener('submit', async e => {
   try {
     const body = {
       name: $('nm').value, phone: $('ph').value, ...Object.fromEntries(Object.keys(CHOICES).map(k => [k, $(k).value])),
-      ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, estimate: lead.estimate, website: $('website').value, source, consentVersion: CONSENT_VERSION, partnerIds: site.partners.map(p => p.id),
+      ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, estimate: lead.estimate, picks: lead.picks, undecided: lead.undecided, website: $('website').value, source, consentVersion: CONSENT_VERSION, partnerIds: site.partners.map(p => p.id),
       agreeCollect: $('a1').checked, agreeShare: site.partners.length > 0 && $('a2').checked, agreeMarketing: $('a3').checked,
     };
     await post('/api/lead', body);

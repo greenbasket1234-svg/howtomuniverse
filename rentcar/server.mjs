@@ -14,7 +14,7 @@ import {
   digitsPhone, generatePartnerToken, generateRefCode, isSelfReferral, isValidPhone, isValidRefCode,
   parseCommission, parseCompanyCommission, payoutAmount, refCodeFromCookie, refCookieHeader,
 } from './referral.mjs';
-import { decodeResult, resultText } from './public/result.js';
+import { decodeResult, leadPicks, resultText } from './public/result.js';
 import { CHOICES, CONSENT_VERSION, estimate, isKnownModel, modelLabel, quote } from './public/catalog.js';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -141,7 +141,8 @@ function parseLead(d, partners) {
     if (est) seen = { months: e.months, prepayPct: e.prepayPct, depositPct: e.depositPct, km: e.km,
       monthlyManwon: Math.round(est.monthly * 10) / 10, totalManwon: Math.round(est.total) };
   }
-  return { value: { name, phone, car, source, entry, need: entry === 'ai' ? clean(d.need, 1000) || null : null, check, seen, marketing: d.agreeMarketing === true } };
+  const picks = car.sum ? leadPicks(d.picks, d.undecided === true ? null : d.selection, seen) : null;
+  return { value: { name, phone, car, picks, source, entry, need: entry === 'ai' ? clean(d.need, 1000) || null : null, check, seen, marketing: d.agreeMarketing === true } };
 }
 
 async function readJson(req, limit) {
@@ -194,11 +195,11 @@ async function handleLead(req, res) {
     if (refPartnerId) v.source.ref = refCode;
     await db.query(
       `INSERT INTO rentcar_leads (name, phone, customer_type, term, km, timing, contact_channel, contact_time, car, engine, trim, options, price_manwon, price_date, source,
-         consent_version, consent_partners, marketing_agreed, ip, user_agent, entry, need, quote_check, monthly_budget, prepay_plan, estimate_seen, ref_partner_id, duplicate)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,
+         consent_version, consent_partners, marketing_agreed, ip, user_agent, entry, need, quote_check, monthly_budget, prepay_plan, estimate_seen, ref_partner_id, ai_picks, duplicate)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
          EXISTS (SELECT 1 FROM rentcar_leads WHERE phone=$2 AND created_at > now() - interval '30 days'))`,
       [v.name, v.phone, d.who, d.term, d.km, d.timing, d.contactChannel, d.contactTime, v.car.car, v.car.engine, v.car.trim, JSON.stringify(v.car.extras), v.car.sum, v.car.date,
-        JSON.stringify(v.source), CONSENT_VERSION, JSON.stringify(state.partners), v.marketing, ip, clean(req.headers['user-agent'], 300), v.entry, v.need, v.check && JSON.stringify(v.check), d.monthlyBudget, d.prepayPlan, v.seen && JSON.stringify(v.seen), refPartnerId]);
+        JSON.stringify(v.source), CONSENT_VERSION, JSON.stringify(state.partners), v.marketing, ip, clean(req.headers['user-agent'], 300), v.entry, v.need, v.check && JSON.stringify(v.check), d.monthlyBudget, d.prepayPlan, v.seen && JSON.stringify(v.seen), refPartnerId, v.picks && JSON.stringify(v.picks)]);
     return sendJson(res, 200, { ok: true });
   } catch (e) {
     // 개인정보가 로그에 남지 않게 오류 이름만 적습니다.

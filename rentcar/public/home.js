@@ -140,7 +140,7 @@ function draw() {
   // 다음에 할 일: 상담 신청과 공유. 예시 화면이나 다른 화면으로 안내한 답에는 띄우지 않습니다.
   const best = compare ? versus[0].selection : s.picks[0]?.selection;
   $('next').hidden = Boolean(s.example || s.go === 'check'); $('next-share').hidden = !best;
-  $('next-car').textContent = best ? `${bestName(best)} 기준으로 신청해요. 다른 차로 하려면 위에서 그 차의 상담 신청을 눌러 주세요.` : '차를 아직 못 정했어도 괜찮아요. 물어보신 내용을 상담사가 보고 연락드려요.';
+  $('next-car').textContent = s.picks.length > 1 ? `위 ${s.picks.length}대를 모두 상담사에게 보내요. 마음에 드는 차가 있으면 신청서에서 골라 주세요.` : best ? `${bestName(best)} 기준으로 신청해요.` : '차를 아직 못 정했어도 괜찮아요. 물어보신 내용을 상담사가 보고 연락드려요.';
   if (compare) { $('guard').innerHTML = $('cards').innerHTML = $('compare').innerHTML = ''; return; }
   const rows = s.picks.map(p => { const q = quote(p.selection); return { p, q, est: estimate(q.sum, cond) }; });
   $('guard').innerHTML = budgetNotice(rows);
@@ -206,22 +206,24 @@ $('res').addEventListener('click', e => {
     cond = { ...cond, [c.dataset.cond]: Number(c.dataset.val) };
     store.set('cond', cond); const box = c.closest('.bykm') ? '.bykm' : '#cond'; draw();
     document.querySelector(`${box} [data-cond="${c.dataset.cond}"][data-val="${c.dataset.val}"]`)?.focus({ preventScroll: true });
-  } else if (row || pick) apply(row ? versus[row.dataset.row].selection : s.picks[pick.dataset.pick].selection);
+  } else if (row || pick) apply(Number(row ? row.dataset.row : pick.dataset.pick));
 });
 const talked = () => !s.example && s.needs.length > 0;
 const talkPrefill = () => (talked() ? prefillFromTalk(s.needs) : {});
 const talkLead = () => (talked() ? { entry: 'ai', need: sayNeeds(), talk: true } : {});
 $('next-go').addEventListener('click', () => {
-  const best = s.mode === 'compare' ? versus[0]?.selection : s.picks[0]?.selection;
-  if (best) return apply(best);
+  if (s.picks.length) return apply(s.picks.length > 1 ? -1 : 0);
   openForm({ summary: '차종은 상담하면서 정해요.', car: { model: '차종 상담' }, prefill: talkPrefill(), ...talkLead() });
 });
 $('next-share').addEventListener('click', () => { const r = { mode: s.mode, picks: s.picks, cond }; openShare(encodeResult(r), resultText(r)); });
-function apply(selection) {
+const shownCars = () => (s.mode === 'compare' ? versus : s.picks).map(p => p.selection);
+/** 화면에 나온 차를 모두 신청서에 담습니다. i는 고객이 누른 차의 순서이고, 아직 못 정했으면 -1입니다. */
+function apply(i) {
+  const cars = shownCars(); const selection = cars[Math.max(0, i)];
   const q = quote(selection); const est = estimate(q.sum, cond); const lk = leadKm(cond.km);
   openForm({
     summary: `${q.car} ${q.engine} ${q.trim}, 차량 가격 ${won(q.sum)}, ${condLabel(cond)} 조건 예상 월 ${manwon(est.monthly)} (총 ${won(Math.round(est.total))})`,
-    car: { selection }, estimate: { ...cond, km: lk.km },
+    car: { selection }, estimate: { ...cond, km: lk.km }, ...(!s.example && { picks: cars, picked: i }),
     prefill: { term: `${cond.months}개월`, km: lk.text, prepayPlan: cond.prepayPct ? `선납금 ${cond.prepayPct}% 가능` : cond.depositPct ? '보증금으로 가능' : '선납금 없이', ...talkPrefill() },
     ...talkLead(),
   });

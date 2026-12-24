@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { checkByRule, normalizeCheck, normalizePick, parseBudget, recommendByRule } from '../../rentcar/ai.mjs';
 import { BRANDS, CARS, FULL, brandOf, fitOptions, isKnownModel, modelLabel, quote, trimsOf, won } from '../../rentcar/public/catalog.js';
-import { CONSULT_STATUS as SERVER_CONSULT_STATUS, planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarPartnerCanCall, rentcarPartnerLeadView } from '../../lib/rentcarLeads.mjs';
-import { CONSULT_STATUS, type LeadBase } from '../features/howtocar/shared';
+import { CONSULT_STATUS as SERVER_CONSULT_STATUS, planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarLeadView, rentcarPartnerCanCall, rentcarPartnerLeadView } from '../../lib/rentcarLeads.mjs';
+import { CONSULT_STATUS, leadSummary, matchesQuery, type LeadBase } from '../features/howtocar/shared';
 import { buildMemo, findCar, memoText } from '../features/howtocar/consultMemo';
 import { isValidRefCode, parseCommission, payoutAmount } from '../../rentcar/referral.mjs';
 import { universeMenuGroups } from '../data/universeMenu';
@@ -192,7 +192,7 @@ describe('하우투카 상담 준비 메모', () => {
   const lead = (over: Partial<LeadBase> = {}): LeadBase => ({
     id: '1', name: '김가람', phone: '01000000001', customerType: '개인', term: '60개월', km: '2만 km', timing: '1개월 안', car: '쏘렌토', engine: '2.5 가솔린 터보', trim: '노블레스', options: ['5인승'],
     priceManwon: 4000, need: null, check: null, createdAt: '', erased: false, consultStatus: 'waiting', consultMemo: null, consultedAt: null,
-    contactChannel: '문자', contactTime: '오후 6시 이후', monthlyBudget: '월 50만 원 이하', prepayPlan: '선납금 없이', estimateSeen: null, ...over,
+    contactChannel: '문자', contactTime: '오후 6시 이후', monthlyBudget: '월 50만 원 이하', prepayPlan: '선납금 없이', estimateSeen: null, aiPicks: null, ...over,
   });
   const text = (l: LeadBase) => memoText(l, buildMemo(l));
   it('가격표의 모든 차를 저장된 이름으로 다시 찾는다', () => {
@@ -207,6 +207,15 @@ describe('하우투카 상담 준비 메모', () => {
   it('예산을 넘으면 맞추는 방법과 연료비, 연락 방법을 보여준다', () => {
     const t = text(lead());
     expect(t).toContain('예산 월 50만 원보다'); expect(t).toContain('문자, 오후 6시 이후'); expect(t).toContain('하이브리드 손익');
+  });
+  it('추천받은 차를 모두 보여주고 고른 차를 표시한다', () => {
+    const picks = [['쏘렌토', true], ['싼타페', false], ['카니발', false]].map(([car, chosen]) => ({ car: String(car), engine: '2.5 가솔린', trim: '기본', priceManwon: 4000, monthlyManwon: 62.5, chosen: Boolean(chosen) }));
+    const l = lead({ aiPicks: picks });
+    for (const t of [text(l), leadSummary(l)]) { expect(t).toContain('[고른 차] 쏘렌토'); expect(t).toContain('카니발'); }
+    expect(matchesQuery(l, '싼타페')).toBe(true);
+    const none = lead({ aiPicks: picks.map(p => ({ ...p, chosen: false })) });
+    expect(leadSummary(none)).toContain('아직 못 정함'); expect(text(none)).not.toContain('고른 차'); expect(buildMemo(none).questions[0]).toContain('쏘렌토, 싼타페, 카니발');
+    expect(rentcarLeadView({ id: 1, ai_picks: picks }).aiPicks).toEqual(picks); expect(rentcarPartnerLeadView({ id: 1 }).aiPicks).toBeNull();
   });
   it('예전 신청과 차종을 정하지 않은 신청도 만든다', () => {
     const old = lead({ car: '차종 상담', engine: null, trim: null, options: [], priceManwon: null, contactChannel: null, contactTime: null, monthlyBudget: null, prepayPlan: null, term: '상담 후 결정', km: '3만 km 넘게', customerType: '법인' });

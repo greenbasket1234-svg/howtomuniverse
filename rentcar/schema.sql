@@ -71,6 +71,8 @@ ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS contact_time TEXT;
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS monthly_budget TEXT;
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS prepay_plan TEXT;
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS estimate_seen JSONB;
+-- AI가 함께 추천(비교)한 차 전부 [{car,engine,trim,priceManwon,monthlyManwon,chosen}]. 두 대 이상일 때만 남고, 고객이 고른 차는 chosen=true, 아직 못 골랐으면 모두 false입니다.
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS ai_picks JSONB;
 
 -- 부업(추천 파트너) 시스템: 일반인이 자기 코드 링크(?ref=코드)를 공유하고, 그 링크로 들어온
 -- 상담이 차량 계약까지 되면 수수료를 받습니다. 수수료 조건은 파트너마다 다릅니다.

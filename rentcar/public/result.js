@@ -25,6 +25,18 @@ export function verdict(list, cond) {
   return { rows, label, of, line, gap, tie: gap < 0.5, car: oneCar ? a.q.car : '' };
 }
 
+/** 상담 신청에 함께 남길 추천 차 목록. 브라우저가 보낸 값은 믿지 않고 이름과 금액을 다시 만듭니다. 두 대가 안 되면 null.
+ *  chosen: 고객이 고른 차(selection). 아직 못 정했으면 비워 둡니다. */
+export function leadPicks(picks, chosen, cond) {
+  const key = s => JSON.stringify([s.car, s.eng, s.trim, s.seat, s.awd, s.col, s.opt]);
+  const list = (Array.isArray(picks) ? picks : []).slice(0, 4).flatMap(s => {
+    const q = quote(s); if (!q) return [];
+    const est = cond && estimate(q.sum, cond);
+    return [{ car: q.car, engine: q.engine, trim: q.trim, priceManwon: q.sum, monthlyManwon: est ? Math.round(est.monthly * 10) / 10 : null, chosen: Boolean(chosen) && key(s) === key(chosen) }];
+  });
+  return list.length > 1 ? list : null;
+}
+
 /* ── 공유 주소 ──
    c60-0-0-20000_sorento.0.0.0.0_sorento.1.0.0.0.2x3
    비교 c / 추천 p, 기간-선납금-보증금-거리, 차.엔진.트림.인승.사륜.옵션번호. 고객이 적은 말은 넣지 않습니다. */

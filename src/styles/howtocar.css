@@ -16,6 +16,10 @@
 .hc-table textarea.hc-field{min-width:200px;min-height:60px;resize:vertical;display:block}
 .hc-nowrap{white-space:nowrap}
 .hc-sub{display:block;font-size:12.5px;color:var(--hx-muted)}
+.hc-picks{list-style:none;margin:4px 0 8px;padding:0;display:grid;gap:4px}
+.hc-picks li{padding:6px 10px;border:1px solid var(--hx-line);border-radius:8px;background:#fff}
+.hc-picks li.is-chosen{border-color:#2f62cf;background:#eef3fd}
+.hc-picks em{display:inline-block;margin-right:6px;padding:1px 7px;border-radius:99px;background:#2f62cf;color:#fff;font-size:12px;font-style:normal;font-weight:600}
 .hc-tel{display:block;color:var(--hx-accent-strong);font-variant-numeric:tabular-nums}
 .hc-memo{white-space:pre-wrap;overflow-wrap:anywhere;min-width:140px}
 .hc-chip{appearance:none;width:100%;min-width:104px;min-height:34px;border:0!important;border-radius:17px!important;padding:0 28px 0 14px!important;font-weight:600;font-size:13.5px;cursor:pointer;

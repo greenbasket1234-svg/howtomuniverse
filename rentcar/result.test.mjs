@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { drawCard } from './card.mjs';
 import { CARS, prefillFromTalk, quote } from './public/catalog.js';
-import { decodeResult, encodeResult, resultText } from './public/result.js';
+import { decodeResult, encodeResult, resultText, leadPicks } from './public/result.js';
 
 const sel = (car, eng, trim, opt = [], awd = 0) => ({ selection: { car, eng, trim, seat: 0, awd, col: 0, opt }, why: '' });
 const cond = { months: 60, prepayPct: 0, depositPct: 0, km: 20000 };
@@ -34,4 +34,17 @@ test('채팅에서 말한 예산, 명의, 시기만 신청서에 채운다', () 
 
 test('비교와 추천 모두 공유 그림이 그려진다', async () => {
   for (const mode of ['compare', 'pick']) { const buf = await drawCard({ ...compare, mode }); assert.equal(buf.readUInt16BE(0), 0xFFD8); assert.ok(buf.length > 20000); }
+});
+
+test('상담 신청에 추천받은 차를 모두 담고, 고른 차만 표시한다', () => {
+  const at = (car, eng = 0, trim = 0) => ({ car, eng, trim, seat: 0, awd: 0, col: 0, opt: [] });
+  const cond = { months: 60, prepayPct: 0, depositPct: 0, km: 20000 };
+  const cars = [at('k9'), at('g80'), at('grandeur')];
+  const list = leadPicks(cars, at('g80'), cond);
+  assert.deepEqual(list.map(p => p.chosen), [false, true, false]);
+  assert.ok(list.every(p => p.car && p.engine && p.trim && p.priceManwon > 0 && p.monthlyManwon > 0));
+  assert.ok(leadPicks(cars, null, cond).every(p => !p.chosen));
+  // 브라우저가 보낸 금액과 이름은 쓰지 않고, 가격표에 없는 차는 뺍니다.
+  assert.deepEqual(leadPicks([{ ...cars[0], priceManwon: 1, car: 'k9' }, cars[1], at('nope'), null], null, cond).map(p => p.priceManwon), list.slice(0, 2).map(p => p.priceManwon));
+  assert.equal(leadPicks([cars[0]], cars[0], cond), null); assert.equal(leadPicks('x', null, cond), null); assert.equal(leadPicks(undefined, null, null), null);
 });

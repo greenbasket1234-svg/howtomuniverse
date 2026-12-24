@@ -16,7 +16,10 @@ export type LeadBase = {
   contactChannel: string | null; contactTime: string | null; monthlyBudget: string | null; prepayPlan: string | null;
   /** 고객이 신청할 때 화면에서 본 월 추정 조건과 금액(만원) */
   estimateSeen: { months: number; prepayPct: number; depositPct: number; km: number; monthlyManwon: number } | null;
+  /** AI가 함께 추천한 차 전부(두 대 이상일 때만). 고객이 고른 차는 chosen, 못 골랐으면 모두 false. 2026-12-25 전 신청에는 없습니다. */
+  aiPicks: AiPick[] | null;
 };
+export type AiPick = { car: string; engine: string; trim: string; priceManwon: number; monthlyManwon: number | null; chosen: boolean };
 
 /** 상담 상태 이름과 색(구글 시트에서 쓰던 색에 맞춤). 값은 서버 lib/rentcarLeads.mjs의 CONSULT_STATUS와 같습니다. */
 export const CONSULT_STATUS: Record<ConsultStatus, { label: string; bg: string; fg: string }> = {
@@ -41,15 +44,24 @@ export const checkText = (c: QuoteCheck) => [
   c.car, c.monthly && `월 ${c.monthly.toLocaleString('ko-KR')}원`, c.months && `${c.months}개월`, c.prepay && `선납금 ${c.prepay.toLocaleString('ko-KR')}원`, c.deposit && `보증금 ${c.deposit.toLocaleString('ko-KR')}원`,
 ].filter(Boolean).join(', ');
 
+const pickText = (p: AiPick) => [p.car, p.engine, p.trim].join(' ');
+export const pickPrice = (p: AiPick) => [`${p.priceManwon.toLocaleString('ko-KR')}만 원`, p.monthlyManwon && `예상 월 ${p.monthlyManwon.toLocaleString('ko-KR')}만 원`].filter(Boolean).join(', ');
+/** 추천받은 차를 한 줄에 한 대씩 */
+export const picksText = (picks: AiPick[]) => picks.map(p => `${p.chosen ? '[고른 차] ' : ''}${pickText(p)}, ${pickPrice(p)}`).join('\n');
+/** 추천받은 차가 여러 대인데 아직 고르지 않은 신청 */
+export const undecided = (l: LeadBase) => Boolean(l.aiPicks) && !l.aiPicks!.some(p => p.chosen);
+
 /** 이름·연락처·차종·메모 검색 */
 export function matchesQuery(l: LeadBase, query: string, extra = ''): boolean {
   const q = query.trim().toLowerCase(); const digits = q.replace(/\D/g, '');
-  return !q || `${l.name} ${carText(l)} ${l.consultMemo || ''} ${extra}`.toLowerCase().includes(q) || (digits.length > 2 && l.phone.includes(digits));
+  return !q || `${l.name} ${carText(l)} ${(l.aiPicks || []).map(pickText).join(' ')} ${l.consultMemo || ''} ${extra}`.toLowerCase().includes(q) || (digits.length > 2 && l.phone.includes(digits));
 }
 
 /** 카톡·문자로 보내기 좋은 상담 내용 */
 export function leadSummary(l: LeadBase): string {
-  return [`이름: ${l.name}`, `연락처: ${phoneText(l.phone)}`, `차량: ${carText(l)}`, l.options.length ? `옵션: ${l.options.join(', ')}` : '', priceText(l) ? `차량 가격: ${priceText(l)}` : '', `조건: ${l.customerType}, ${l.term}, 연 ${l.km}, ${l.timing}`,
+  const car = l.aiPicks ? [`추천받은 차 ${l.aiPicks.length}대${undecided(l) ? ' (아직 못 정함)' : ''}:\n${picksText(l.aiPicks)}`]
+    : [`차량: ${carText(l)}`, l.options.length ? `옵션: ${l.options.join(', ')}` : '', priceText(l) ? `차량 가격: ${priceText(l)}` : ''];
+  return [`이름: ${l.name}`, `연락처: ${phoneText(l.phone)}`, ...car, `조건: ${l.customerType}, ${l.term}, 연 ${l.km}, ${l.timing}`,
     l.need ? `고객이 적은 조건: ${l.need}` : '', l.check && checkText(l.check) ? `지금 받은 견적: ${checkText(l.check)}` : ''].filter(Boolean).join('\n');
 }
 
@@ -58,8 +70,11 @@ export function CustomerCell({ lead }: { lead: LeadBase }) {
 }
 
 export function CarCell({ lead }: { lead: LeadBase }) {
-  return <><b>{carText(lead)}</b>{priceText(lead) && <span className="hc-sub">{priceText(lead)}</span>}
-    <span className="hc-sub">{lead.options.join(', ') || (lead.engine ? '추가 옵션 없음' : '차종만 선택')}</span>
+  const picks = lead.aiPicks;
+  return <>{picks ? <><span className="hc-sub">AI가 추천한 차 {picks.length}대{undecided(lead) && ', 아직 못 정함'}</span>
+    <ul className="hc-picks">{picks.map(p => <li key={pickText(p)} className={p.chosen ? 'is-chosen' : undefined}>{p.chosen && <em>고른 차</em>}<b>{pickText(p)}</b><span className="hc-sub">{pickPrice(p)}</span></li>)}</ul></>
+    : <><b>{carText(lead)}</b>{priceText(lead) && <span className="hc-sub">{priceText(lead)}</span>}
+      <span className="hc-sub">{lead.options.join(', ') || (lead.engine ? '추가 옵션 없음' : '차종만 선택')}</span></>}
     {lead.need && <span className="hc-sub">고객이 적은 조건: {lead.need}</span>}
     {lead.check && <span className="hc-sub">지금 받은 견적: {checkText(lead.check) || '금액을 찾지 못함'}</span>}</>;
 }

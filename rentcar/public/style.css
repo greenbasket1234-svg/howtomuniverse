@@ -302,3 +302,9 @@ footer{padding-bottom:48px}
 .filled{margin:0 0 18px;padding:12px 16px;border-radius:14px;background:light-dark(#f7fee7,#1a2e05);border:1px solid #65a30d}.filled .link{color:inherit}.filled ul{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:2px 0 0;padding:0}.filled li{padding:5px 12px;border-radius:99px;background:#b7f04a;color:#111827;font-size:15px;font-weight:600}.filled p{margin:10px 0 0;font-size:15px;line-height:1.45;color:var(--soft);overflow-wrap:anywhere}
 .sh{padding:22px}.sh h2{margin:0}.sh img{display:block;width:100%;height:auto;border-radius:14px;margin:14px 0;background:#0b0d11}.sh .go{margin:0}.sh>input{width:100%;min-height:44px;margin:10px 0;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--plane);color:var(--soft);font-size:15px}.sh-two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sh-two a{display:grid;place-items:center;text-decoration:none}.sh #sh-st{margin:12px 0 0;font-weight:600}.sh #sh-st:empty{display:none}.sh .fine{margin:10px 0 0}
 @media(max-width:820px){.next{grid-template-columns:minmax(0,1fr);padding:18px}.next-go .go{flex:1;padding-inline:10px}}
+
+/* 신청서: 추천받은 차 고르기 */
+.picks{display:grid;gap:8px;margin:0 0 18px}.picks[hidden]{display:none}.picks legend{font-size:17px}
+.picks label{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;min-height:60px;padding:9px 14px;border:1px solid var(--line);border-radius:14px;cursor:pointer}
+.picks label:has(:checked){border-color:#65a30d;box-shadow:inset 0 0 0 1px #65a30d;background:light-dark(#f7fee7,#1a2e05)}.picks label:has(:focus-visible){outline:3px solid #65a30d;outline-offset:2px}
+.picks input{width:20px;height:20px;margin:0;accent-color:#65a30d}.picks b,.picks small{display:block}.picks small{font-size:14px;line-height:1.4;color:var(--soft)}.picks strong{font-size:16px;white-space:nowrap}
