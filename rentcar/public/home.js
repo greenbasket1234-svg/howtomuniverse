@@ -6,11 +6,11 @@ const PAINT = ['#111827', '#65a30d', '#6b7280'];
 const pick = (car, eng, trim, opt, why) => ({ selection: { car, eng, trim, seat: 0, awd: 0, col: 0, opt }, why });
 const EXAMPLE = {
   needs: [EXAMPLES[1]], example: true,
-  reply: '예시 결과예요. 네 식구와 캠핑 짐을 생각해서 실내가 넓은 SUV로 골랐어요.',
+  reply: '예시 결과예요. 네 식구와 캠핑 짐을 생각해서 실내가 넓은 차로 골랐어요.',
   picks: [
-    pick('sorento', 1, 0, ['파노라마 선루프'], '하이브리드라 장거리 캠핑에 기름값 부담이 적고, 3열 옵션도 있어요.'),
-    pick('santafe', 0, 1, ['듀얼 와이드 선루프'], '뒷문과 짐칸이 커서 텐트와 아이스박스를 싣기 편해요.'),
-    pick('sportage', 1, 1, ['드라이브 와이즈', '모니터링'], '차가 조금 작아 평소 출퇴근과 주차가 편해요.'),
+    pick('carnival', 0, 0, [], '뒷문이 옆으로 열려 아이들이 타고 내리기 쉽고, 캠핑 짐 싣기도 넉넉해요.'),
+    pick('palisade', 0, 0, [], '3열까지 있는 큰 SUV라 가족과 캠핑 짐을 함께 싣기 좋아요.'),
+    pick('torres', 1, 1, [], '하이브리드라 기름값 부담이 적고, 셋 중 크기가 작아 평소 주차가 편해요.'),
   ],
 };
 let s = store.get('ai') || EXAMPLE;
@@ -21,11 +21,11 @@ let busy = false;
 
 /** 첫 화면 대표 차량. 금액은 추천 결과와 같은 식으로 계산합니다. */
 function drawShow() {
-  const selection = { car: 'grandeur', eng: 0, trim: 0, seat: 0, awd: 0, col: 0, opt: [] };
+  const selection = { car: 'sonata', eng: 0, trim: 0, seat: 0, awd: 0, col: 0, opt: [] };
   const q = quote(selection); if (!q) return;
   const base = ESTIMATE.defaults;
   $('show').href = `/cars?sel=${encodeURIComponent(JSON.stringify(selection))}`;
-  $('show').innerHTML = `${carImg('grandeur', 'sedan', '#6b7280', q.car).replace('loading="lazy"', 'fetchpriority="high"')}
+  $('show').innerHTML = `${carImg('sonata', 'sedan', '#6b7280', q.car).replace('loading="lazy"', 'fetchpriority="high"')}
     <span class="show-tag"><span><b>${q.car}</b><small>${condLabel(base)}</small></span><span><small>예상 월</small><strong>${manwon(estimate(q.sum, base).monthly)}</strong></span></span>`;
   $('show').hidden = false;
 }

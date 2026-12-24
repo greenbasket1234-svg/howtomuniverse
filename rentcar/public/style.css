@@ -146,7 +146,7 @@ footer{border-top:1px solid var(--line);padding-block:28px 110px;font-size:14px;
 .show::before{content:"";position:absolute;z-index:-1;left:50%;top:46%;width:min(74%,430px);aspect-ratio:1;border-radius:50%;background:var(--lime);transform:translate(-50%,-50%)}
 .show .carimg{width:104%;max-width:none;margin-left:-2%}
 .show-tag{display:flex;justify-content:space-between;align-items:center;gap:20px;width:min(100%,400px);margin:-14px auto 0;background:#fff;color:#111827;border-radius:14px;padding:12px 18px;box-shadow:0 14px 34px #0006}
-.show-tag>span{display:grid}.show-tag>span:last-child{text-align:right}.show-tag small{font-size:13px;color:#4b5563}.show-tag strong{font-size:24px;line-height:1.15;letter-spacing:-.02em;white-space:nowrap}
+.show-tag>span{display:grid;min-width:0}.show-tag>span:last-child{flex:none;text-align:right}.show-tag small{font-size:13px;color:#4b5563}.show-tag strong{font-size:24px;line-height:1.15;letter-spacing:-.02em;white-space:nowrap}
 .ask{position:relative;z-index:1;border:2px solid transparent}.ask:focus-within{border-color:var(--lime)}.ask textarea:focus{outline:none}.hero .ask textarea{min-height:64px}
 .chips button{border:1px solid #ffffff55;font-size:15px}.chips button:hover{border-color:var(--lime);background:#ffffff26}
 .trust{margin:22px 0 0;gap:6px 22px}.trust li{border:0;padding:0;color:#d1d5db;font-weight:500}

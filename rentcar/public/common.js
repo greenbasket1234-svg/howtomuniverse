@@ -39,7 +39,7 @@ export async function post(url, body) {
 }
 
 /** 사진 파일을 바꾸면 올립니다. 브라우저가 사진을 7일 동안 기억하기 때문입니다. */
-const IMG_VERSION = 3;
+const IMG_VERSION = 4;
 let uid = 0;
 /** 차량을 단순한 옆모습으로 그립니다(실제 모습과 다릅니다). s: catalog의 shape, p: 차체 색 */
 export function art(s, p = '#5d6670') {const S={
