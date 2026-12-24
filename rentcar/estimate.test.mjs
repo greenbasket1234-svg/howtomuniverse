@@ -39,8 +39,8 @@ test('규칙 추천: 월 예산을 말하면 추정치가 예산 근처인 차�
 });
 
 test('새 차종 견적: 아반떼 하이브리드와 팰리세이드 HTRAC 계산', () => {
-  const avante = quote({ car: 'avante', eng: 2, trim: 3, seat: 0, awd: 0, col: 0, opt: ['선루프'] });
-  assert.equal(avante.sum, 3161 + 45);
+  const avante = quote({ car: 'avante', eng: 1, trim: 2, seat: 0, awd: 0, col: 0, opt: ['와이드 선루프'] });
+  assert.equal(avante.sum, 3699 + 90);
   const palisade = quote({ car: 'palisade', eng: 3, trim: 3, seat: 0, awd: 1, col: 0, opt: [] });
   assert.equal(palisade.sum, 6436 + 228);
   // 코나 하이브리드는 HTRAC를 고를 수 없다

@@ -45,7 +45,7 @@ function draw() {
   const pairs = breakEven(s.group, s.months);
   $('even').hidden = !pairs.length;
   $('even').innerHTML = `<h3>같은 차라면, 하이브리드는 얼마나 타야 이득일까요?</h3><div class="evens">${pairs.map(p => `<div><b>${p.car}</b><strong>${p.from === null ? '6만 km까지는 가솔린' : p.from <= 5000 ? '5천 km부터' : `연 ${kmText(p.from)}부터`}</strong><small>연 2만 km면 1년 연료비 ${won(Math.round(p.saving))} 절약, 월 렌트료는 ${manwon(p.rentGap)} 더 비싸요.</small></div>`).join('')}</div>`;
-  $('basis').innerHTML = `선납금과 보증금이 없는 조건의 비교용 추정치예요. 같은 차는 같은 트림으로, 2WD와 가장 작은 휠의 공인 복합연비로 계산했어요(${day(EFF_DATE)} 확인). 휘발유 ${FUEL.gasoline.toLocaleString()}원, LPG ${FUEL.lpg.toLocaleString()}원은 ${day(FUEL.date)} 전국 평균이고, 전기는 공공 충전기 1kWh당 완속 ${FUEL.slow}원, 급속 ${FUEL.fast}원(${day(FUEL.chargeDate)}부터)이에요. 실제 연비는 운전 습관과 날씨에 따라 달라져요. 전기차 보조금은 지역과 차종마다 달라서 위에서 고른 금액만 뺐고, 하이브리드 세제혜택은 빼지 않았어요.`;
+  $('basis').innerHTML = `선납금과 보증금이 없는 조건의 비교용 추정치예요. 같은 차는 같은 트림으로, 2WD와 가장 작은 휠의 공인 복합연비로 계산했어요(${day(EFF_DATE)} 확인). 휘발유 ${FUEL.gasoline.toLocaleString()}원, LPG ${FUEL.lpg.toLocaleString()}원은 ${day(FUEL.date)} 전국 평균이고, 전기는 공공 충전기 1kWh당 완속 ${FUEL.slow}원, 급속 ${FUEL.fast}원(${day(FUEL.chargeDate)}부터)이에요. 실제 연비는 운전 습관과 날씨에 따라 달라져요. 전기차 보조금은 지역과 차종마다 달라서 위에서 고른 금액만 뺐고, 하이브리드는 2026년 12월 31일 출고분까지만 주는 세제혜택(약 100만 원)을 빼지 않은 가격이에요.`;
 }
 
 $('dist').addEventListener('input', e => { s.km = Number(e.target.value); draw(); });

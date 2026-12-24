@@ -19,10 +19,18 @@ let cond = { ...ESTIMATE.defaults, ...(store.get('cond') || {}) };
 if (!estimate(1000, cond)) cond = { ...ESTIMATE.defaults };
 let busy = false;
 
-/* 첫 화면 대표 차량. 사진이 깨끗하고 색과 차급이 다른 차로 골라 차례로 보여줍니다. */
-const SHOW = ['sonata', 'kona', 'carnival', 'g70', 'ev3', 'niro'];
+/* 첫 화면 대표 차량. 사진이 깨끗하고 색과 차급이 다른 차로 골라 차례로 보여줍니다. 매주 월요일 0시(한국 시간)에 다음 묶음으로 넘어갑니다. */
+const LINEUPS = [
+  ['sonata', 'kona', 'carnival', 'g70', 'ev3', 'niro'],
+  ['seltos', 'palisade', 'k5', 'ev9', 'gv80', 'tucson'],
+  ['ev6', 'k8', 'ioniq9', 'avante', 'staria', 'ev5'],
+];
+const FIRST_MONDAY = Date.parse('2026-12-21T00:00:00+09:00');
+const week = Math.max(0, Math.floor((Date.now() - FIRST_MONDAY) / (7 * 864e5)));
+const SHOW = LINEUPS[week % LINEUPS.length];
 const SHOW_MS = 5000;
-const show = { at: 0, timer: 0, swap: 0, stopped: matchMedia('(prefers-reduced-motion: reduce)').matches, held: false, seen: true };
+/* 첫 차도 방문할 때마다 달라집니다. */
+const show = { at: Math.floor(Math.random() * SHOW.length), timer: 0, swap: 0, stopped: matchMedia('(prefers-reduced-motion: reduce)').matches, held: false, seen: true };
 
 /** 금액은 추천 결과와 같은 식으로 계산합니다. */
 function drawShow() {

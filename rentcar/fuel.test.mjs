@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { estimate } from './public/catalog.js';
+import { estimate, quote } from './public/catalog.js';
 import { FUEL, GROUPS, breakEven, compareFuel, fuelCost } from './public/fuel-data.js';
 
 const pick = (car, eng) => ({ car, eng, trim: 0, seat: 0, awd: 0, col: 0, opt: [] });
@@ -39,4 +39,15 @@ test('주행거리 보정: 표에 있는 값은 그대로이고 사이 값은 �
   const m = km => estimate(4000, { km }).monthly;
   assert.ok(m(10000) < m(15000) && m(15000) < m(20000) && m(20000) < m(25000) && m(25000) < m(30000) && m(30000) < m(40000));
   assert.equal(m(5000), m(10000));
+});
+
+test('새 가격: 투싼·싼타페·그랜저·아반떼가 비교에 들어가고 선택한 옵션 값이 더해진다', () => {
+  const price = (car, eng, trim, opt = []) => quote({ ...pick(car, eng), trim, opt }).sum;
+  assert.equal(price('tucson', 0, 0), 3140);
+  assert.equal(price('santafe', 1, 0), 4314);
+  assert.equal(price('grandeur', 0, 2, ['20인치 휠']), 5310 + 45);
+  assert.equal(price('avante', 0, 0, ['컨비니언스']), 2398 + 65);
+  assert.equal(price('avante', 1, 0, ['컨비니언스']), 3042 + 45);
+  const cars = Object.keys(GROUPS).flatMap(g => compareFuel(g).map(r => r.selection.car));
+  for (const car of ['tucson', 'santafe', 'grandeur', 'avante']) assert.ok(cars.includes(car), car);
 });
