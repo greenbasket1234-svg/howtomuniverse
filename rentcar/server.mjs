@@ -18,8 +18,8 @@ const SITE_NAME = process.env.SITE_NAME || '하우투카';
 const LEADS_OPEN = process.env.LEADS_OPEN === '1';
 /** 사이트 전체에서 하루에 AI를 부르는 횟수 한도(요금 보호, 서버를 다시 켜면 0부터). 넘으면 규칙으로 답합니다. */
 const AI_DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT) || 300;
-/** 이름·연락처 보관 기간. 동의 문구(3개월)와 같아야 합니다. */
-const RETENTION = '3 months';
+/** 이름·연락처 보관 기간. 동의 문구와 같아야 합니다. 3개월로 동의받은 예전 신청(consent_version에 -draft가 있는 것)은 3개월을 지킵니다. */
+const RETENTION_SQL = `CASE WHEN consent_version LIKE '%-draft%' THEN interval '3 months' ELSE interval '1 year' END`;
 const SOURCE_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'n_media', 'n_keyword', 'gclid', 'fbclid'];
 
 const HEADERS = {
@@ -148,6 +148,8 @@ async function handleLead(req, res) {
     if (!state.open) return sendJson(res, 503, { error: '아직 상담 신청을 받지 않아요.' });
     const { value: v, error } = parseLead(d, state.partners);
     if (error) return sendJson(res, 400, { error });
+    // 화면을 열어 둔 사이 동의 문구가 바뀌었으면 새 문구로 다시 동의받습니다.
+    if (d.consentVersion !== CONSENT_VERSION) return sendJson(res, 409, { error: '동의 내용이 바뀌었어요. 새로고침한 뒤 다시 확인해 주세요.' });
     // 고객이 본 업체 목록과 지금 목록이 다르면 동의를 다시 받습니다.
     const shown = Array.isArray(d.partnerIds) ? d.partnerIds.map(String).join() : '';
     if (shown !== state.partners.map(p => p.id).join()) return sendJson(res, 409, { error: '상담 업체 목록이 바뀌었어요. 새로고침한 뒤 다시 확인해 주세요.' });
@@ -174,7 +176,7 @@ async function eraseExpired() {
     if (!db) return;
     const r = await db.query(
       `UPDATE rentcar_leads SET name='', phone='', ip=NULL, user_agent=NULL, memo=NULL, need=NULL, quote_check=NULL, source=source - 'gclid' - 'fbclid', erased_at=now()
-        WHERE erased_at IS NULL AND created_at < now() - $1::interval`, [RETENTION]);
+        WHERE erased_at IS NULL AND created_at < now() - ${RETENTION_SQL}`);
     // 업체가 적은 상담 메모에도 개인정보가 있을 수 있어 같이 지웁니다. 상담 상태는 통계로 남깁니다.
     await db.query('UPDATE rentcar_consults c SET memo=NULL FROM rentcar_leads l WHERE l.id=c.lead_id AND l.erased_at IS NOT NULL AND c.memo IS NOT NULL');
     if (r.rowCount) console.log(`[rentcar] 보관 기간이 지난 신청 ${r.rowCount}건의 개인정보를 지웠습니다.`);

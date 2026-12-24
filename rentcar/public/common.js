@@ -1,5 +1,5 @@
 // 모든 화면이 같이 쓰는 도구, 차량 그림, 상담 신청서
-import { CHOICES, won } from './catalog.js';
+import { CHOICES, CONSENT_VERSION, won } from './catalog.js';
 export { won };
 
 export const $ = id => document.getElementById(id);
@@ -65,7 +65,7 @@ $('form').addEventListener('submit', async e => {
   try {
     const body = {
       name: $('nm').value, phone: $('ph').value, ...Object.fromEntries(Object.keys(CHOICES).map(k => [k, $(k).value])),
-      ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, website: $('website').value, source, partnerIds: site.partners.map(p => p.id),
+      ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, website: $('website').value, source, consentVersion: CONSENT_VERSION, partnerIds: site.partners.map(p => p.id),
       agreeCollect: $('a1').checked, agreeShare: site.partners.length > 0 && $('a2').checked, agreeMarketing: $('a3').checked,
     };
     await post('/api/lead', body);

@@ -85,7 +85,7 @@ export function RentcarLeadsPage() {
       <PageHeader title="상담 DB" description="하우투카에서 들어온 장기렌트 상담 신청이에요. 업체에 배정하면 그 업체 계정에서만 보여요."
         action={<button type="button" className="btn secondary" onClick={() => void refresh()}>새로고침</button>} />
       <ConsultSummary leads={filtered} value={consult} onChange={setConsult} />
-      <ControlPanel title="상담 신청" description="최근 500건까지 보여줘요. 내부 메모는 업체에 보이지 않아요. 이름과 연락처는 신청한 지 3개월이 지나면 자동으로 지워져요.">
+      <ControlPanel title="상담 신청" description="최근 500건까지 보여줘요. 내부 메모는 업체에 보이지 않아요. 이름과 연락처는 신청한 지 1년이 지나면 자동으로 지워져요. 12월 24일에 1년으로 바꾸기 전 신청은 3개월이에요.">
         <div className="hc-filters">
           <input type="search" className="hc-field" aria-label="이름, 연락처, 차종, 메모 검색" placeholder="이름·연락처·차종·메모 검색" value={query} onChange={e => setQuery(e.target.value)} />
           <select className="hc-field" aria-label="배정 업체로 거르기" value={partner} onChange={e => setPartner(e.target.value)}>

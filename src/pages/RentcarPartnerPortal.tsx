@@ -105,7 +105,7 @@ export function RentcarPartnerPortal() {
         {panel === 'password' && <PasswordForm onClose={() => setPanel(null)} />}
         {panel === 'sales' && manager && <SalesPanel sales={sales} onDone={refresh} />}
         <ConsultSummary leads={filtered} value={consult} onChange={setConsult} />
-        <ControlPanel title="배정받은 상담" description="고객 정보는 장기렌트 견적 상담에만 써 주세요. 이름과 연락처는 신청한 지 3개월이 지나면 자동으로 지워져요.">
+        <ControlPanel title="배정받은 상담" description="고객 정보는 장기렌트 견적 상담에만 써 주세요. 이름과 연락처는 신청한 지 1년이 지나면 자동으로 지워져요. 12월 24일에 1년으로 바꾸기 전 신청은 3개월이에요.">
           <div className="hc-filters">
             <input type="search" className="hc-field" aria-label="이름, 연락처, 차종, 메모 검색" placeholder="이름·연락처·차종·메모 검색" value={query} onChange={e => setQuery(e.target.value)} />
             {manager && <select className="hc-field" aria-label="영업사원으로 거르기" value={salesFilter} onChange={e => setSalesFilter(e.target.value)}>

@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-24-howtocar-retention',
+    date: '2026-12-24',
+    time: '15:15',
+    type: '변경',
+    area: '하우투카',
+    title: '고객 정보 보관 기간을 1년으로 변경',
+    details: [
+      '하우투카 신청 동의서와 개인정보처리방침의 보관 기간을 3개월에서 1년으로 바꿨어요. 새로 들어온 신청은 1년이 지나면 이름과 연락처가 지워져요.',
+      '바꾸기 전에 받은 신청은 고객이 동의한 대로 3개월이 지나면 지워져요.',
+    ],
+  },
+  {
     id: '2026-12-24-howtocar-sales',
     date: '2026-12-24',
     time: '15:00',
