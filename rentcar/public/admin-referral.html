@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ko"><head>
+{{>head}}<title>부업 파트너 관리 | 하우투카</title>
+<meta name="robots" content="noindex">
+<script type="module" src="/admin-referral.js"></script>
+</head><body>
+<header class="hero"><div class="w">
+<nav class="top" aria-label="메뉴"><a class="logo" href="/" aria-label="하우투카 HOWTO car 홈">하우투카 <span class="logo-en">HOWTO car</span></a></nav>
+<p class="kicker">관리자</p>
+<h1>부업 파트너 관리</h1>
+<p class="lead">파트너마다 수수료 조건을 다르게 정할 수 있어요. 정액(계약 건당 고정 금액) 또는 정률(회사 수수료의 %) 중 골라 값을 입력하세요.</p>
+</div></header>
+<main class="w res">
+<section class="condbox">
+  <h3>관리자 토큰</h3>
+  <div class="more" style="margin:0"><input id="admin-token" type="password" placeholder="REFERRAL_ADMIN_TOKEN" aria-label="관리자 토큰" autocomplete="off"><button class="go" id="save-token" type="button">저장하고 불러오기</button></div>
+  <p class="fine">토큰은 이 브라우저에만 저장돼요.</p>
+</section>
+
+<section class="condbox">
+  <h3>파트너 등록</h3>
+  <form id="partner-form">
+    <div class="g">
+      <div class="f"><label for="p-name">이름</label><input id="p-name" maxlength="30" required></div>
+      <div class="f"><label for="p-phone">휴대폰 번호</label><input id="p-phone" inputmode="tel" placeholder="010-0000-0000" required></div>
+      <div class="f"><label for="p-code">링크 코드 (비우면 자동 생성)</label><input id="p-code" maxlength="30" placeholder="예: kim2026"></div>
+      <div class="f"><label for="p-type">수수료 방식</label>
+        <select id="p-type"><option value="fixed">정액 (계약 건당 고정 금액)</option><option value="rate">정률 (회사 수수료의 %)</option></select></div>
+      <div class="f"><label for="p-value" id="p-value-label">건당 금액 (원)</label><input id="p-value" type="number" min="0" step="any" required></div>
+    </div>
+    <button class="go" style="max-width:320px">파트너 등록</button>
+  </form>
+  <div id="created" hidden></div>
+</section>
+
+<h2>파트너 목록</h2>
+<div id="partners"><p class="hint">관리자 토큰을 저장하면 목록이 나와요.</p></div>
+
+<h2 style="margin-top:36px">추천으로 들어온 신청</h2>
+<p class="fine" style="margin:0 0 12px">계약이 되면 회사 수수료를 입력하고 확정하세요. 정률 파트너는 그 금액의 %로, 정액 파트너는 정한 금액으로 지급액이 계산돼요.</p>
+<div id="leads"></div>
+
+<p class="err" id="err" role="alert"></p>
+</main>
+<div id="toast" role="status" hidden></div>
+</body></html>

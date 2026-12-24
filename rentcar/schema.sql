@@ -62,3 +62,56 @@ ALTER TABLE rentcar_consults ADD COLUMN IF NOT EXISTS sales_user_id UUID;
 CREATE INDEX IF NOT EXISTS rentcar_leads_created_idx ON rentcar_leads (created_at DESC);
 CREATE INDEX IF NOT EXISTS rentcar_leads_phone_idx ON rentcar_leads (phone, created_at DESC);
 CREATE INDEX IF NOT EXISTS rentcar_leads_partner_idx ON rentcar_leads (partner_id, assigned_at DESC);
+
+-- 고객이 고른 연락 방법과 시간대. CHOICES의 contactChannel/contactTime 값이 들어갑니다.
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS contact_channel TEXT;
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS contact_time TEXT;
+
+-- 상담 전환용: 고객이 고른 월 예산·선납금 가능 여부와, 화면에서 본 추정 조건·금액(서버 재계산)
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS monthly_budget TEXT;
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS prepay_plan TEXT;
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS estimate_seen JSONB;
+
+-- 부업(추천 파트너) 시스템: 일반인이 자기 코드 링크(?ref=코드)를 공유하고, 그 링크로 들어온
+-- 상담이 차량 계약까지 되면 수수료를 받습니다. 수수료 조건은 파트너마다 다릅니다.
+--  commission_type 'fixed': 계약 건당 정액(원). 'rate': 회사 수수료의 몇 %(소수 가능).
+CREATE TABLE IF NOT EXISTS referral_partners (
+  id BIGSERIAL PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,               -- 링크 코드. 영문 소문자·숫자로 시작, 3~30자
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,                     -- 숫자만. 자기 신청 제외와 지급 연락용
+  commission_type TEXT NOT NULL CHECK (commission_type IN ('fixed', 'rate')),
+  commission_value NUMERIC NOT NULL CHECK (commission_value >= 0),
+  active BOOLEAN NOT NULL DEFAULT true,
+  token TEXT NOT NULL UNIQUE,              -- 파트너 본인 조회 화면(/partner?token=) 비밀 토큰
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 추천 링크로 들어온 신청 표시. 파트너가 지워져도 신청 기록은 남깁니다.
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS ref_partner_id BIGINT REFERENCES referral_partners(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS rentcar_leads_ref_idx ON rentcar_leads (ref_partner_id, created_at DESC);
+
+-- 계약 확정과 지급액. 지급액은 확정 시점 조건으로 계산해 스냅샷으로 남기므로,
+-- 나중에 파트너 조건을 바꿔도 이미 확정된 지급액은 바뀌지 않습니다.
+CREATE TABLE IF NOT EXISTS referral_contracts (
+  id BIGSERIAL PRIMARY KEY,
+  lead_id BIGINT NOT NULL UNIQUE REFERENCES rentcar_leads(id) ON DELETE CASCADE,
+  partner_id BIGINT NOT NULL REFERENCES referral_partners(id),
+  company_commission BIGINT NOT NULL DEFAULT 0,  -- 회사가 받는 수수료(원). 정률 계산 기준
+  payout_amount BIGINT NOT NULL,                 -- 파트너 지급 확정액(원)
+  commission_type TEXT NOT NULL CHECK (commission_type IN ('fixed', 'rate')),
+  commission_value NUMERIC NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'cancelled')),
+  contracted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  paid_at TIMESTAMPTZ,
+  memo TEXT
+);
+CREATE INDEX IF NOT EXISTS referral_contracts_partner_idx ON referral_contracts (partner_id, contracted_at DESC);
+
+-- 추천 링크 클릭 집계. 개인정보는 저장하지 않습니다(IP·브라우저 정보 없음).
+CREATE TABLE IF NOT EXISTS referral_clicks (
+  id BIGSERIAL PRIMARY KEY,
+  partner_id BIGINT NOT NULL REFERENCES referral_partners(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS referral_clicks_partner_idx ON referral_clicks (partner_id, created_at DESC);

@@ -5,17 +5,24 @@
 //  - 신청을 실제로 받으려면 LEADS_OPEN=1과 DATABASE_URL이 필요합니다.
 //  - 켜진 제휴 업체가 없으면 하우투엠이 직접 상담하는 신청으로 받고, 제3자 제공 동의는 받지 않습니다.
 import http from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aiReady, checkQuote, normalizeCheck, recommend } from './ai.mjs';
-import { CHOICES, CONSENT_VERSION, isKnownModel, modelLabel, quote } from './public/catalog.js';
+import {
+  digitsPhone, generatePartnerToken, generateRefCode, isSelfReferral, isValidPhone, isValidRefCode,
+  parseCommission, parseCompanyCommission, payoutAmount, refCodeFromCookie, refCookieHeader,
+} from './referral.mjs';
+import { CHOICES, CONSENT_VERSION, estimate, isKnownModel, modelLabel, quote } from './public/catalog.js';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(dir, 'public');
 const PORT = Number(process.env.PORT) || 3000;
 const SITE_NAME = process.env.SITE_NAME || '하우투카';
 const LEADS_OPEN = process.env.LEADS_OPEN === '1';
+/** 부업(추천 파트너) 관리자 API 토큰. 설정하지 않으면 관리자 API는 503으로 막힙니다. */
+const REFERRAL_ADMIN_TOKEN = process.env.REFERRAL_ADMIN_TOKEN || '';
 /** 사이트 전체에서 하루에 AI를 부르는 횟수 한도(요금 보호, 서버를 다시 켜면 0부터). 넘으면 규칙으로 답합니다. */
 const AI_DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT) || 300;
 /** 이름·연락처 보관 기간. 동의 문구와 같아야 합니다. 3개월로 동의받은 예전 신청(consent_version에 -draft가 있는 것)은 3개월을 지킵니다. */
@@ -28,7 +35,7 @@ const HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
 let poolPromise = null;
 function getPool() {
@@ -112,7 +119,16 @@ function parseLead(d, partners) {
     const c = normalizeCheck(d.check);
     check = { car: c.car, monthly: c.monthly, months: c.months, prepay: c.prepay, deposit: c.deposit, missing: Object.keys(c.items).filter(k => c.items[k].state !== 'ok') };
   }
-  return { value: { name, phone, car, source, entry, need: entry === 'ai' ? clean(d.need, 1000) || null : null, check, marketing: d.agreeMarketing === true } };
+  // 고객이 화면에서 본 추정 조건. 금액은 서버가 다시 계산해서 남깁니다.
+  let seen = null;
+  const e = d.estimate;
+  if (car.sum && e && [36, 48, 60].includes(e.months) && [0, 10, 20, 30].includes(e.prepayPct)
+    && [0, 10, 20].includes(e.depositPct) && [10000, 20000, 30000].includes(e.km)) {
+    const est = estimate(car.sum, e);
+    if (est) seen = { months: e.months, prepayPct: e.prepayPct, depositPct: e.depositPct, km: e.km,
+      monthlyManwon: Math.round(est.monthly * 10) / 10, totalManwon: Math.round(est.total) };
+  }
+  return { value: { name, phone, car, source, entry, need: entry === 'ai' ? clean(d.need, 1000) || null : null, check, seen, marketing: d.agreeMarketing === true } };
 }
 
 async function readJson(req, limit) {
@@ -154,18 +170,256 @@ async function handleLead(req, res) {
     const shown = Array.isArray(d.partnerIds) ? d.partnerIds.map(String).join() : '';
     if (shown !== state.partners.map(p => p.id).join()) return sendJson(res, 409, { error: '상담 업체 목록이 바뀌었어요. 새로고침한 뒤 다시 확인해 주세요.' });
     const db = await getPool();
+    // 부업 추천 귀속: 본문이 보낸 코드가 먼저, 없으면 링크를 눌렀을 때 생긴 쿠키(30일)를 봅니다.
+    // 켜진 파트너가 아니거나 신청자가 파트너 본인이면 귀속하지 않습니다.
+    const refCode = clean(d.source?.ref, 30) || refCodeFromCookie(req.headers.cookie) || '';
+    let refPartnerId = null;
+    if (isValidRefCode(refCode)) {
+      const { rows } = await db.query('SELECT id, phone FROM referral_partners WHERE code=$1 AND active', [refCode]);
+      if (rows[0] && !isSelfReferral(v.phone, rows[0].phone)) refPartnerId = rows[0].id;
+    }
+    if (refPartnerId) v.source.ref = refCode;
     await db.query(
-      `INSERT INTO rentcar_leads (name, phone, customer_type, term, km, timing, car, engine, trim, options, price_manwon, price_date, source,
-         consent_version, consent_partners, marketing_agreed, ip, user_agent, entry, need, quote_check, duplicate)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,
+      `INSERT INTO rentcar_leads (name, phone, customer_type, term, km, timing, contact_channel, contact_time, car, engine, trim, options, price_manwon, price_date, source,
+         consent_version, consent_partners, marketing_agreed, ip, user_agent, entry, need, quote_check, monthly_budget, prepay_plan, estimate_seen, ref_partner_id, duplicate)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,
          EXISTS (SELECT 1 FROM rentcar_leads WHERE phone=$2 AND created_at > now() - interval '30 days'))`,
-      [v.name, v.phone, d.who, d.term, d.km, d.timing, v.car.car, v.car.engine, v.car.trim, JSON.stringify(v.car.extras), v.car.sum, v.car.date,
-        JSON.stringify(v.source), CONSENT_VERSION, JSON.stringify(state.partners), v.marketing, ip, clean(req.headers['user-agent'], 300), v.entry, v.need, v.check && JSON.stringify(v.check)]);
+      [v.name, v.phone, d.who, d.term, d.km, d.timing, d.contactChannel, d.contactTime, v.car.car, v.car.engine, v.car.trim, JSON.stringify(v.car.extras), v.car.sum, v.car.date,
+        JSON.stringify(v.source), CONSENT_VERSION, JSON.stringify(state.partners), v.marketing, ip, clean(req.headers['user-agent'], 300), v.entry, v.need, v.check && JSON.stringify(v.check), d.monthlyBudget, d.prepayPlan, v.seen && JSON.stringify(v.seen), refPartnerId]);
     return sendJson(res, 200, { ok: true });
   } catch (e) {
     // 개인정보가 로그에 남지 않게 오류 이름만 적습니다.
     console.error('[rentcar] 신청 저장 실패:', e.code || e.message);
     return sendJson(res, 500, { error: '접수하지 못했어요. 잠시 후 다시 시도해 주세요.' });
+  }
+}
+
+/* ── 부업(추천 파트너) ──
+   파트너는 자기 코드 링크(?ref=코드)를 공유하고, 그 링크로 들어온 상담이 계약까지 되면
+   사람마다 다르게 정한 조건(정액 또는 회사 수수료의 %)으로 수수료를 받습니다.
+   파트너 화면에는 고객 이름·전화번호를 절대 내보내지 않습니다. */
+
+const num = v => Number(v ?? 0);
+const partnerView = p => ({
+  id: Number(p.id), code: p.code, name: p.name, phone: p.phone, active: p.active,
+  commissionType: p.commission_type, commissionValue: num(p.commission_value),
+  createdAt: p.created_at, link: `/?ref=${p.code}`,
+});
+
+/** 관리자 토큰 확인. 토큰을 설정하지 않았으면 관리자 API 자체를 막습니다. */
+function adminGate(req, res) {
+  if (!REFERRAL_ADMIN_TOKEN) { sendJson(res, 503, { error: '관리자 토큰(REFERRAL_ADMIN_TOKEN)이 설정되지 않았어요.' }); return false; }
+  const given = Buffer.from(String(req.headers['x-admin-token'] || ''));
+  const want = Buffer.from(REFERRAL_ADMIN_TOKEN);
+  if (given.length !== want.length || !timingSafeEqual(given, want)) { sendJson(res, 401, { error: '관리자 토큰이 맞지 않아요.' }); return false; }
+  return true;
+}
+
+/** 파트너 본인 조회: 내 링크, 클릭·신청·계약 수, 지급 예정/완료액, 계약 목록(고객 정보 없음) */
+async function handlePartner(req, res, url) {
+  const token = clean(url.searchParams.get('token'), 100);
+  if (!token) return sendJson(res, 400, { error: '토큰이 필요해요.' });
+  const db = await getPool();
+  if (!db) return sendJson(res, 503, { error: '아직 준비 중이에요.' });
+  const { rows } = await db.query('SELECT * FROM referral_partners WHERE token=$1', [token]);
+  const p = rows[0];
+  if (!p) return sendJson(res, 404, { error: '링크를 다시 확인해 주세요.' });
+  const [clicks, leads, sums, contracts, month, progress] = await Promise.all([
+    db.query('SELECT count(*)::int AS n FROM referral_clicks WHERE partner_id=$1', [p.id]),
+    db.query('SELECT count(*)::int AS n FROM rentcar_leads WHERE ref_partner_id=$1', [p.id]),
+    db.query(
+      `SELECT count(*) FILTER (WHERE status <> 'cancelled')::int AS contracts,
+              coalesce(sum(payout_amount) FILTER (WHERE status = 'pending'), 0)::bigint AS pending,
+              coalesce(sum(payout_amount) FILTER (WHERE status = 'paid'), 0)::bigint AS paid
+         FROM referral_contracts WHERE partner_id=$1`, [p.id]),
+    db.query(
+      `SELECT c.id, c.payout_amount, c.status, c.contracted_at, c.paid_at, l.car
+         FROM referral_contracts c JOIN rentcar_leads l ON l.id = c.lead_id
+        WHERE c.partner_id=$1 ORDER BY c.contracted_at DESC LIMIT 100`, [p.id]),
+    db.query(
+      `SELECT
+         (SELECT count(*)::int FROM referral_clicks WHERE partner_id=$1 AND created_at >= date_trunc('month', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul') AS clicks,
+         (SELECT count(*)::int FROM rentcar_leads WHERE ref_partner_id=$1 AND created_at >= date_trunc('month', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul') AS leads,
+         (SELECT count(*)::int FROM referral_contracts WHERE partner_id=$1 AND status <> 'cancelled' AND contracted_at >= date_trunc('month', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul') AS contracts,
+         (SELECT coalesce(sum(payout_amount),0)::bigint FROM referral_contracts WHERE partner_id=$1 AND status <> 'cancelled' AND contracted_at >= date_trunc('month', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul') AS amount`, [p.id]),
+    db.query(
+      `SELECT l.car, l.created_at, (c.id IS NOT NULL AND c.status <> 'cancelled') AS contracted
+         FROM rentcar_leads l LEFT JOIN referral_contracts c ON c.lead_id = l.id
+        WHERE l.ref_partner_id=$1 ORDER BY l.created_at DESC LIMIT 20`, [p.id]),
+  ]);
+  const list = contracts.rows;
+  return sendJson(res, 200, {
+    name: p.name, code: p.code, active: p.active,
+    commissionType: p.commission_type, commissionValue: num(p.commission_value),
+    link: `/?ref=${p.code}`,
+    clicks: clicks.rows[0].n, leads: leads.rows[0].n,
+    contractCount: sums.rows[0].contracts,
+    pendingAmount: num(sums.rows[0].pending),
+    paidAmount: num(sums.rows[0].paid),
+    month: { clicks: month.rows[0].clicks, leads: month.rows[0].leads, contracts: month.rows[0].contracts, amount: num(month.rows[0].amount) },
+    progress: progress.rows.map(l => ({ car: l.car, createdAt: l.created_at, contracted: l.contracted })),
+    contracts: list.map(c => ({
+      id: Number(c.id), car: c.car, payoutAmount: num(c.payout_amount), status: c.status,
+      contractedAt: c.contracted_at, paidAt: c.paid_at,
+    })),
+  });
+}
+
+async function handleAdminReferral(req, res, pathname) {
+  if (!adminGate(req, res)) return;
+  const db = await getPool();
+  if (!db) return sendJson(res, 503, { error: 'DB가 연결되지 않았어요.' });
+  const partnerId = pathname.match(/^\/api\/admin\/referral\/partners\/(\d+)$/)?.[1];
+  const contractId = pathname.match(/^\/api\/admin\/referral\/contracts\/(\d+)$/)?.[1];
+
+  if (pathname === '/api/admin/referral/partners' && req.method === 'GET') {
+    const { rows } = await db.query(
+      `SELECT p.*,
+         (SELECT count(*)::int FROM referral_clicks c WHERE c.partner_id = p.id) AS clicks,
+         (SELECT count(*)::int FROM rentcar_leads l WHERE l.ref_partner_id = p.id) AS leads,
+         (SELECT count(*)::int FROM referral_contracts c WHERE c.partner_id = p.id AND c.status <> 'cancelled') AS contracts,
+         (SELECT coalesce(sum(payout_amount), 0)::bigint FROM referral_contracts c WHERE c.partner_id = p.id AND c.status = 'pending') AS pending_amount,
+         (SELECT coalesce(sum(payout_amount), 0)::bigint FROM referral_contracts c WHERE c.partner_id = p.id AND c.status = 'paid') AS paid_amount
+       FROM referral_partners p ORDER BY p.id`);
+    return sendJson(res, 200, {
+      partners: rows.map(p => ({
+        ...partnerView(p), token: p.token, clicks: p.clicks, leads: p.leads, contracts: p.contracts,
+        pendingAmount: num(p.pending_amount), paidAmount: num(p.paid_amount),
+      })),
+    });
+  }
+
+  if (pathname === '/api/admin/referral/partners' && req.method === 'POST') {
+    const d = await readJson(req);
+    if (!d) return sendJson(res, 400, { error: '잘못된 요청이에요.' });
+    const name = clean(d.name, 30);
+    if (!name) return sendJson(res, 400, { error: '파트너 이름을 적어 주세요.' });
+    if (!isValidPhone(d.phone)) return sendJson(res, 400, { error: '휴대폰 번호를 확인해 주세요.' });
+    const commission = parseCommission(d.commissionType, d.commissionValue);
+    if (commission.error) return sendJson(res, 400, { error: commission.error });
+    let code = clean(d.code, 30).toLowerCase();
+    if (code && !isValidRefCode(code)) return sendJson(res, 400, { error: '코드는 영문 소문자·숫자로 시작하는 3~30자(소문자, 숫자, -, _)로 적어 주세요.' });
+    // 코드를 비우면 자동으로 만들고, 겹치면 다시 뽑습니다.
+    for (let attempt = 0; attempt < 10; attempt++) {
+      if (!code) code = generateRefCode();
+      try {
+        const { rows } = await db.query(
+          `INSERT INTO referral_partners (code, name, phone, commission_type, commission_value, token)
+           VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+          [code, name, digitsPhone(d.phone), commission.type, commission.value, generatePartnerToken()]);
+        return sendJson(res, 201, { partner: { ...partnerView(rows[0]), token: rows[0].token } });
+      } catch (e) {
+        if (e.code !== '23505') throw e; // UNIQUE 겹침
+        if (clean(d.code, 30)) return sendJson(res, 409, { error: '이미 쓰는 코드예요. 다른 코드를 적어 주세요.' });
+        code = '';
+      }
+    }
+    return sendJson(res, 500, { error: '코드를 만들지 못했어요. 다시 시도해 주세요.' });
+  }
+
+  if (partnerId && req.method === 'PATCH') {
+    const d = await readJson(req);
+    if (!d) return sendJson(res, 400, { error: '잘못된 요청이에요.' });
+    const { rows } = await db.query('SELECT * FROM referral_partners WHERE id=$1', [partnerId]);
+    if (!rows[0]) return sendJson(res, 404, { error: '파트너를 찾지 못했어요.' });
+    const cur = rows[0];
+    // 조건은 방식과 값을 함께 바꿉니다. 한쪽만 오면 지금 값과 짝지어 검사합니다.
+    const commission = parseCommission(d.commissionType ?? cur.commission_type, d.commissionValue ?? num(cur.commission_value));
+    if (commission.error) return sendJson(res, 400, { error: commission.error });
+    const active = d.active === undefined ? cur.active : d.active === true;
+    const updated = await db.query(
+      'UPDATE referral_partners SET commission_type=$2, commission_value=$3, active=$4 WHERE id=$1 RETURNING *',
+      [partnerId, commission.type, commission.value, active]);
+    // 이미 확정된 계약 지급액은 스냅샷이라 조건을 바꿔도 그대로입니다.
+    return sendJson(res, 200, { partner: { ...partnerView(updated.rows[0]), token: updated.rows[0].token } });
+  }
+
+  if (pathname === '/api/admin/referral/leads' && req.method === 'GET') {
+    const { rows } = await db.query(
+      `SELECT l.id, l.created_at, l.name, l.car, p.name AS partner_name, p.code AS partner_code,
+              c.id AS contract_id, c.payout_amount, c.status AS contract_status
+         FROM rentcar_leads l
+         JOIN referral_partners p ON p.id = l.ref_partner_id
+         LEFT JOIN referral_contracts c ON c.lead_id = l.id
+        ORDER BY l.created_at DESC LIMIT 200`);
+    return sendJson(res, 200, {
+      leads: rows.map(l => ({
+        id: Number(l.id), createdAt: l.created_at, name: l.name, car: l.car,
+        partnerName: l.partner_name, partnerCode: l.partner_code,
+        contractId: l.contract_id ? Number(l.contract_id) : null,
+        payoutAmount: l.payout_amount === null ? null : num(l.payout_amount),
+        contractStatus: l.contract_status,
+      })),
+    });
+  }
+
+  if (pathname === '/api/admin/referral/contracts' && req.method === 'POST') {
+    const d = await readJson(req);
+    if (!d) return sendJson(res, 400, { error: '잘못된 요청이에요.' });
+    const leadId = Number(d.leadId);
+    if (!Number.isInteger(leadId) || leadId <= 0) return sendJson(res, 400, { error: '신청 번호를 확인해 주세요.' });
+    const company = parseCompanyCommission(d.companyCommission);
+    if (company.error) return sendJson(res, 400, { error: company.error });
+    const { rows } = await db.query(
+      `SELECT l.ref_partner_id, p.commission_type, p.commission_value
+         FROM rentcar_leads l LEFT JOIN referral_partners p ON p.id = l.ref_partner_id
+        WHERE l.id=$1`, [leadId]);
+    if (!rows[0]) return sendJson(res, 404, { error: '신청을 찾지 못했어요.' });
+    if (!rows[0].ref_partner_id) return sendJson(res, 400, { error: '추천 링크로 들어온 신청이 아니에요.' });
+    const payout = payoutAmount(rows[0].commission_type, num(rows[0].commission_value), company.value);
+    try {
+      const inserted = await db.query(
+        `INSERT INTO referral_contracts (lead_id, partner_id, company_commission, payout_amount, commission_type, commission_value, memo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [leadId, rows[0].ref_partner_id, company.value, payout, rows[0].commission_type, rows[0].commission_value, clean(d.memo, 200) || null]);
+      const c = inserted.rows[0];
+      return sendJson(res, 201, {
+        contract: {
+          id: Number(c.id), leadId: Number(c.lead_id), partnerId: Number(c.partner_id),
+          companyCommission: num(c.company_commission), payoutAmount: num(c.payout_amount),
+          commissionType: c.commission_type, commissionValue: num(c.commission_value),
+          status: c.status, contractedAt: c.contracted_at,
+        },
+      });
+    } catch (e) {
+      if (e.code === '23505') return sendJson(res, 409, { error: '이미 계약이 확정된 신청이에요.' });
+      throw e;
+    }
+  }
+
+  if (contractId && req.method === 'PATCH') {
+    const d = await readJson(req);
+    if (!d || !['pending', 'paid', 'cancelled'].includes(d.status)) return sendJson(res, 400, { error: '상태는 pending, paid, cancelled 중 하나예요.' });
+    const { rows } = await db.query(
+      `UPDATE referral_contracts
+          SET status=$2, paid_at = CASE WHEN $2='paid' THEN coalesce(paid_at, now()) ELSE paid_at END
+        WHERE id=$1 RETURNING *`, [contractId, d.status]);
+    if (!rows[0]) return sendJson(res, 404, { error: '계약을 찾지 못했어요.' });
+    const c = rows[0];
+    return sendJson(res, 200, { contract: { id: Number(c.id), status: c.status, payoutAmount: num(c.payout_amount), paidAt: c.paid_at } });
+  }
+
+  return sendJson(res, 404, { error: '없는 주소예요.' });
+}
+
+/**
+ * 추천 링크(?ref=코드)로 들어오면 클릭을 세고 30일 쿠키를 심습니다.
+ * 정적 파일 응답에 붙일 Set-Cookie 값을 돌려줍니다. 유효하지 않은 코드는 무시합니다.
+ */
+async function referralClickCookie(url) {
+  const code = clean(url.searchParams.get('ref'), 30);
+  if (!isValidRefCode(code)) return null;
+  try {
+    const db = await getPool();
+    if (!db) return null;
+    const { rows } = await db.query('SELECT id FROM referral_partners WHERE code=$1 AND active', [code]);
+    if (!rows[0]) return null;
+    // 클릭 집계만 남깁니다. IP 등 개인정보는 저장하지 않습니다.
+    await db.query('INSERT INTO referral_clicks (partner_id) VALUES ($1)', [rows[0].id]);
+    return refCookieHeader(code);
+  } catch (e) {
+    console.error('[rentcar] 추천 클릭 기록 실패:', e.code || e.message);
+    return null;
   }
 }
 
@@ -183,7 +437,36 @@ async function eraseExpired() {
   } catch (e) { console.error('[rentcar] 개인정보 정리 실패:', e.code || e.message); }
 }
 
-async function serveStatic(req, res, pathname) {
+// 차량 이미지는 GitHub 스냅샷 푸시가 텍스트 파일만 지원해 base64 텍스트(.webp.b64)로 저장합니다.
+// /cars/<이름>.webp 요청이 오면 디코딩해 image/webp로 보냅니다. 디코딩 결과는 메모리에 캐시합니다.
+const carImageCache = new Map();
+async function serveCarImage(req, res, pathname) {
+  const name = pathname.slice('/cars/'.length);
+  if (!/^[a-z0-9][a-z0-9_-]*\.webp$/.test(name)) { res.writeHead(404, HEADERS); return res.end('Not found'); }
+  let buf = carImageCache.get(name);
+  if (!buf) {
+    try {
+      const b64 = await readFile(path.join(PUBLIC_DIR, 'cars', `${name}.b64`), 'utf8');
+      buf = Buffer.from(b64.replace(/\s/g, ''), 'base64');
+    } catch { res.writeHead(404, HEADERS); return res.end('Not found'); }
+    if (carImageCache.size >= 200) carImageCache.clear();
+    carImageCache.set(name, buf);
+  }
+  res.writeHead(200, { ...HEADERS, 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=604800', ...(LEADS_OPEN ? {} : { 'X-Robots-Tag': 'noindex' }) });
+  res.end(req.method === 'HEAD' ? undefined : buf);
+}
+
+async function serveStatic(req, res, pathname, setCookie = null) {
+  const cookie = setCookie ? { 'Set-Cookie': setCookie } : {};
+  if (pathname.startsWith('/cars/') && pathname.endsWith('.webp')) return serveCarImage(req, res, pathname);
+  if (pathname === '/og.png') {
+    try {
+      const b64 = await readFile(path.join(PUBLIC_DIR, 'og.png.b64'), 'utf8');
+      const buf = Buffer.from(b64.replace(/\s/g, ''), 'base64');
+      res.writeHead(200, { ...HEADERS, 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=604800' });
+      return res.end(req.method === 'HEAD' ? undefined : buf);
+    } catch { res.writeHead(404, HEADERS); return res.end('Not found'); }
+  }
   if (pathname === '/robots.txt') {
     // 정식으로 열기 전에는 검색에 나오지 않게 합니다.
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -199,19 +482,24 @@ async function serveStatic(req, res, pathname) {
     for (const [tag, name] of [...html.matchAll(/\{\{>([a-z]+)\}\}/g)]) html = html.replace(tag, await readFile(path.join(dir, 'partials', `${name}.html`), 'utf8'));
     buf = Buffer.from(html.replaceAll('{{SITE}}', SITE_NAME.replace(/[<>&"]/g, '')));
   }
-  res.writeHead(200, { ...HEADERS, 'Content-Type': type, 'Cache-Control': 'no-cache', ...(LEADS_OPEN ? {} : { 'X-Robots-Tag': 'noindex' }) });
+  res.writeHead(200, { ...HEADERS, ...cookie, 'Content-Type': type, 'Cache-Control': pathname.startsWith('/cars/') ? 'public, max-age=604800' : 'no-cache', ...(LEADS_OPEN ? {} : { 'X-Robots-Tag': 'noindex' }) });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
 
 http.createServer(async (req, res) => {
   try {
-    const { pathname } = new URL(req.url, 'http://x');
+    const url = new URL(req.url, 'http://x');
+    const { pathname } = url;
     if (pathname === '/health') return sendJson(res, 200, { ok: true });
     if (pathname === '/api/lead') return req.method === 'POST' ? await handleLead(req, res) : sendJson(res, 405, {});
     if (pathname === '/api/recommend' || pathname === '/api/check') return req.method === 'POST' ? await handleAi(req, res, pathname.slice(5)) : sendJson(res, 405, {});
+    if (pathname === '/api/partner') return req.method === 'GET' ? await handlePartner(req, res, url) : sendJson(res, 405, {});
+    if (pathname.startsWith('/api/admin/referral/')) return await handleAdminReferral(req, res, pathname);
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, {});
     if (pathname === '/api/site') return sendJson(res, 200, { ...await siteState(), ai: aiReady() });
-    return await serveStatic(req, res, decodeURIComponent(pathname));
+    // 추천 링크로 들어온 첫 화면에서만 클릭을 세고 쿠키를 심습니다.
+    const setCookie = req.method === 'GET' && url.searchParams.has('ref') ? await referralClickCookie(url) : null;
+    return await serveStatic(req, res, decodeURIComponent(pathname), setCookie);
   } catch (e) {
     console.error('[rentcar]', e.code || e.message);
     if (!res.headersSent) sendJson(res, 500, { error: '문제가 생겼어요. 잠시 후 다시 시도해 주세요.' });

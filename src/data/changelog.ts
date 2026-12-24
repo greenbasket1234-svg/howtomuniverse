@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-24-howtocar-referral',
+    date: '2026-12-24',
+    time: '16:40',
+    type: '추가',
+    area: '하우투카',
+    title: '부업 파트너 메뉴 추가',
+    details: [
+      '하우투카 메뉴 아래에 "부업 파트너"가 생겼어요. 추천 링크 파트너를 등록하고, 사람마다 정액(계약 건당 금액)이나 정률(회사 수수료의 %)로 수수료 조건을 다르게 정할 수 있어요.',
+      '추천 링크로 들어온 신청이 계약되면 회사 수수료를 입력해 지급액을 확정하고, 지급 완료까지 여기서 처리해요.',
+    ],
+  },
+  {
     id: '2026-12-24-howtocar-retention',
     date: '2026-12-24',
     time: '15:15',

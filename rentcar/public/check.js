@@ -58,8 +58,11 @@ $('copy').addEventListener('click', async () => {
 $('cta').addEventListener('click', () => {
   // 예시 결과를 고객의 견적으로 보내지 않습니다.
   if (r.example) { openForm({ summary: '장기렌트 견적 상담을 신청해요. 차종과 조건은 상담에서 정해요.', car: { model: '차종 상담' } }); return; }
-  const terms = [r.car || r.model, r.months && `${r.months}개월`, r.items.km.found].filter(Boolean).join(', ');
-  openForm({ summary: terms ? `${terms} 조건으로 새 견적 상담을 신청해요.` : '장기렌트 견적 상담을 신청해요.', car: { model: r.model || '차종 상담' }, entry: 'check', check: r, prefill: { term: r.months ? `${r.months}개월` : '상담 후 결정' } });
+  const miss = missing().length;
+  const all = r.monthly && r.months ? r.monthly * r.months + (r.prepay || 0) : null;
+  const terms = [r.car || r.model, r.months && `${r.months}개월`, r.items.km.found, r.monthly && `월 ${full(r.monthly)}`, all && `총 ${man(all)}`].filter(Boolean).join(', ');
+  const kmPrefill = /3\s*만/.test(r.items.km.found) ? '3만 km' : /1\s*만/.test(r.items.km.found) ? '1만 km' : '2만 km';
+  openForm({ summary: `${terms ? `${terms} 조건으로` : '점검한 조건으로'} 새 견적 상담을 신청해요.${miss ? ` 빠진 조건 ${miss}가지도 함께 확인해 주세요.` : ''}`, car: { model: r.model || '차종 상담' }, entry: 'check', check: r, prefill: { term: r.months ? `${r.months}개월` : '상담 후 결정', km: kmPrefill } });
 });
 draw();
 await ready;

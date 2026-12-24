@@ -317,6 +317,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
     items: [
       { key: 'rentcar-leads', label: '상담 DB', path: '/howtocar/leads', icon: 'activity' },
       { key: 'howtocar-partners', label: '상담 업체', path: '/howtocar/partners', icon: 'advertisers' },
+      { key: 'howtocar-referral', label: '부업 파트너', path: '/howtocar/referral', icon: 'link' },
     ],
   },
 ];

@@ -3,6 +3,7 @@ import { checkByRule, normalizeCheck, normalizePick, parseBudget, recommendByRul
 import { BRANDS, CARS, FULL, brandOf, fitOptions, isKnownModel, modelLabel, quote, trimsOf, won } from '../../rentcar/public/catalog.js';
 import { CONSULT_STATUS as SERVER_CONSULT_STATUS, planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarPartnerCanCall, rentcarPartnerLeadView } from '../../lib/rentcarLeads.mjs';
 import { CONSULT_STATUS } from '../features/howtocar/shared';
+import { isValidRefCode, parseCommission, payoutAmount } from '../../rentcar/referral.mjs';
 import { universeMenuGroups } from '../data/universeMenu';
 import { shouldShowFilterBar } from '../data/sidebarMenuItems';
 
@@ -120,7 +121,7 @@ describe('렌트카 디비 배정', () => {
   it('플러스 서비스 메뉴에 있다', () => {
     const last = universeMenuGroups[universeMenuGroups.length - 1];
     expect(last).toMatchObject({ key: 'howtocar', label: '하우투카', staffOnly: true });
-    expect(last.items.map(i => i.path)).toEqual(['/howtocar/leads', '/howtocar/partners']);
+    expect(last.items.map(i => i.path)).toEqual(['/howtocar/leads', '/howtocar/partners', '/howtocar/referral']);
   });
 });
 
@@ -164,5 +165,24 @@ describe('하우투카 화면 상단', () => {
     for (const path of paths) expect(shouldShowFilterBar(path)).toBe(false);
     expect(shouldShowFilterBar('/dashboard')).toBe(true);
     expect(shouldShowFilterBar('/campaigns')).toBe(true);
+  });
+});
+
+describe('하우투카 부업 파트너', () => {
+  it('수수료 조건은 사람마다 정액/정률로 검사한다', () => {
+    expect(parseCommission('fixed', 200000)).toEqual({ type: 'fixed', value: 200000 });
+    expect(parseCommission('rate', 12.5)).toEqual({ type: 'rate', value: 12.5 });
+    for (const [type, value] of [['fixed', -1], ['fixed', 10000001], ['fixed', 1.5], ['rate', 101], ['rate', 1.234], ['x', 10]] as const) {
+      expect(parseCommission(type, value).error, `${type} ${value}`).toBeTruthy();
+    }
+  });
+  it('지급액은 정액은 그대로, 정률은 회사 수수료에 비율을 곱해 반올림한다', () => {
+    expect(payoutAmount('fixed', 200000, 0)).toBe(200000);
+    expect(payoutAmount('rate', 20, 1000000)).toBe(200000);
+    expect(payoutAmount('rate', 12.5, 333333)).toBe(41667);
+  });
+  it('추천 링크 코드 형식을 검사한다', () => {
+    expect(isValidRefCode('minsu')).toBe(true);
+    for (const bad of ['ab', 'Minsu', '한글', '-abc', 'a b']) expect(isValidRefCode(bad), bad).toBe(false);
   });
 });

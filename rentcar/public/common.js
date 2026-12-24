@@ -1,5 +1,6 @@
 // 모든 화면이 같이 쓰는 도구, 차량 그림, 상담 신청서
 import { CHOICES, CONSENT_VERSION, won } from './catalog.js';
+import { CAR_IMAGES, MODEL_IMAGES } from './car-images.js';
 export { won };
 
 export const $ = id => document.getElementById(id);
@@ -15,6 +16,10 @@ const params = new URLSearchParams(location.search);
 const fromUrl = Object.fromEntries(KEYS.filter(k => params.get(k)).map(k => [k, params.get(k)]));
 if (Object.keys(fromUrl).length) store.set('source', fromUrl);
 const source = store.get('source') || {};
+// 부업 추천 링크(?ref=코드): URL에 있으면 그걸, 없으면 서버가 심은 30일 쿠키를 신청에 같이 보냅니다.
+const refFromCookie = document.cookie.split(';').map(s => s.trim()).find(s => s.startsWith('ref_code='))?.slice(9);
+const refCode = params.get('ref') || (refFromCookie && decodeURIComponent(refFromCookie));
+if (refCode) source.ref = refCode;
 
 let toastTimer;
 export function toast(text) { $('toast').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3500); }
@@ -40,37 +45,44 @@ export function art(s, p = '#5d6670') {const S={
  const[b,w,pil,x1,x2,r,l,e]=S[s],id='c'+(++uid),wh=x=>`<circle cx="${x}" cy="216" r="${r+8}" fill="#171612"/><circle cx="${x}" cy="216" r="${r}" fill="#2b2b2a"/><circle cx="${x}" cy="216" r="${r*.64}" fill="#c9cbca"/>${[0,72,144,216,288].map(d=>`<path d="M${x-5} 216L${x-3} ${216-r*.6}h6L${x+5} 216z" fill="#6c6e6d" transform="rotate(${d} ${x} 216)"/>`).join('')}<circle cx="${x}" cy="216" r="7" fill="#2b2b2a"/>`,ly=s==='sedan'?166:s==='mini'?164:160;
  return`<svg viewBox="50 40 720 240" aria-hidden="true"><defs><clipPath id="${id}"><path d="${b}"/></clipPath></defs><ellipse cx="410" cy="264" rx="340" ry="11" fill="#0002"/><path d="${b}" fill="${p}"/><g clip-path="url(#${id})"><path d="M40 184H780V230H40z" fill="#000" opacity=".2"/><path d="M40 156Q400 140 780 156V161Q400 145 40 161z" fill="#fff" opacity=".45"/><path d="M40 205H780V230H40z" fill="#22221f"/></g><path d="${w}" fill="#2b383f"/><g>${pil.map(x=>`<path d="M${x-4} ${s==='sedan'?100:s==='mini'?93:80}h8v56h-8z" fill="${p}"/><path d="M${x} 146V202" stroke="#0005" stroke-width="2"/><rect x="${x+14}" y="162" width="30" height="5" rx="2" fill="#0006"/>`).join('')}</g><path d="M${l} ${ly+6}l44-7-6 14-40 5z" fill="#fff" stroke="#0004"/><path d="M${e} ${ly}l-24-4 4 26 20 4z" fill="#d3271d"/>${wh(x1)}${wh(x2)}</svg>`}
 
+/** 실제 차량 이미지. 없으면 기존 그림(art)으로 대신합니다. key: CARS 키 또는 '브랜드|차종명' */
+export function carImg(key, shape, paint, name) {
+  const src = CAR_IMAGES[key] || MODEL_IMAGES[key];
+  return src ? `<img class="carimg" src="${src}" alt="${esc(name)}" loading="lazy" width="800" height="450">` : art(shape, paint);
+}
+
 /* ── 상담 신청서 ── */
-let lead = { car: {}, entry: 'quote' };
+let lead = { car: {}, entry: 'quote' }; let sending = false;
 /** summary: 신청서 위에 보여줄 말, car: { selection } 또는 { model }, prefill: 상담 조건 기본값 */
-export function openForm({ summary, car, entry = 'quote', need, check, prefill = {} }) {
-  lead = { car, entry, need, check };
+export function openForm({ summary, car, entry = 'quote', need, check, prefill = {}, estimate = null }) {
+  lead = { car, entry, need, check, estimate };
   $('dsum').textContent = summary;
   for (const [id, value] of Object.entries(prefill)) if (CHOICES[id].includes(value)) $(id).value = value;
   $('form').hidden = false; $('done').hidden = true; $('err').textContent = ''; $('dlg').showModal();
 }
 $('dlg').addEventListener('click', e => { if (e.target.closest('[data-close]')) $('dlg').close(); });
 $('ph').addEventListener('input', e => {
-  const d = e.target.value.replace(/\D/g, '').slice(0, 11);
+  let d = e.target.value.replace(/\D/g, ''); if (d.startsWith('82')) d = '0' + d.slice(2); d = d.slice(0, 11);
   e.target.value = d.length > 7 ? `${d.slice(0, 3)}-${d.slice(3, -4)}-${d.slice(-4)}` : d.length > 3 ? `${d.slice(0, 3)}-${d.slice(3)}` : d;
 });
 $('form').addEventListener('submit', async e => {
-  e.preventDefault();
+  e.preventDefault(); if (sending) return;
   const fail = (text, id) => { $('err').textContent = text; if (id) $(id).focus(); };
   if (!$('nm').value.trim()) return fail('이름을 적어 주세요.', 'nm');
   if (!/^01\d-\d{3,4}-\d{4}$/.test($('ph').value)) return fail('휴대폰 번호를 확인해 주세요.', 'ph');
   if (!$('a1').checked) return fail('개인정보 수집·이용에 동의해 주세요.', 'a1');
   if (site.partners.length && !$('a2').checked) return fail('제3자 제공에 동의해야 상담을 연결할 수 있어요.', 'a2');
-  $('send').disabled = true; $('err').textContent = '';
+  sending = true; $('send').disabled = true; $('send').textContent = '신청 중이에요…'; $('err').textContent = '';
   try {
     const body = {
       name: $('nm').value, phone: $('ph').value, ...Object.fromEntries(Object.keys(CHOICES).map(k => [k, $(k).value])),
-      ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, website: $('website').value, source, consentVersion: CONSENT_VERSION, partnerIds: site.partners.map(p => p.id),
+      ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, estimate: lead.estimate, website: $('website').value, source, consentVersion: CONSENT_VERSION, partnerIds: site.partners.map(p => p.id),
       agreeCollect: $('a1').checked, agreeShare: site.partners.length > 0 && $('a2').checked, agreeMarketing: $('a3').checked,
     };
     await post('/api/lead', body);
     $('form').reset(); $('form').hidden = true; $('done').hidden = false;
-  } catch (err) { fail(err.message); } finally { $('send').disabled = !site.open; }
+    $('done-next').textContent = `${$('contactChannel').value === '문자' ? '문자로 먼저' : '전화로'} ${$('contactTime').value === '상관없어요' ? '업무 시간에' : $('contactTime').value + '에'} 연락드릴게요. 상담에서 실제 견적을 확정하고, 계약 의무는 없어요.`;
+  } catch (err) { fail(err.message); } finally { sending = false; $('send').disabled = !site.open; $('send').textContent = '상담 신청하기'; }
 });
 
 
@@ -87,3 +99,19 @@ export const ready = fetch('/api/site').then(r => r.json()).then(s => { site = {
   $('closed').hidden = $('shut').hidden = Boolean(site.open);
   $('send').disabled = !site.open;
 });
+
+/* ── 월 납입금 추정 조건 ── */
+/** 만원 단위 금액을 소수 한 자리까지. 65.5875 → '65.6만 원' */
+export const manwon = n => `${(Math.round(n * 10) / 10).toLocaleString('ko-KR', { minimumFractionDigits: Number.isInteger(Math.round(n * 10) / 10) ? 0 : 1 })}만 원`;
+export const condLabel = c => `${c.months}개월 · 선납금 ${c.prepayPct}%${c.depositPct ? ` · 보증금 ${c.depositPct}%` : ''} · 연 ${(c.km / 10000)}만 km`;
+
+const COND_GROUPS = [
+  ['months', '계약 기간', [[36, '36개월'], [48, '48개월'], [60, '60개월']]],
+  ['prepayPct', '선납금', [[0, '없음'], [10, '10%'], [20, '20%'], [30, '30%']]],
+  ['depositPct', '보증금', [[0, '없음'], [10, '10%'], [20, '20%']]],
+  ['km', '연 주행거리', [[10000, '1만 km'], [20000, '2만 km'], [30000, '3만 km']]],
+];
+/** 조건 칩 묶음 HTML. 클릭 처리는 화면 쪽에서 [data-cond]로 받습니다. */
+export const condControls = cond => COND_GROUPS.map(([key, label, opts]) =>
+  `<div class="cond"><span>${label}</span><div class="seg" role="group" aria-label="${label}">${opts.map(([v, text]) =>
+    `<button type="button" data-cond="${key}" data-val="${v}" aria-pressed="${cond[key] === v}">${text}</button>`).join('')}</div></div>`).join('');

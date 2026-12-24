@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ko"><head>
+{{>head}}<title>내 추천 현황 | 하우투카 HOWTO car</title>
+<meta name="robots" content="noindex">
+<script type="module" src="/partner.js"></script>
+</head><body>
+<header class="hero"><div class="w">
+<nav class="top" aria-label="메뉴"><a class="logo" href="/" aria-label="하우투카 HOWTO car 홈">하우투카 <span class="logo-en">HOWTO car</span></a></nav>
+<p class="kicker">추천 파트너</p>
+<h1>내 추천 현황</h1>
+<p class="lead" id="hello">불러오는 중이에요…</p>
+</div></header>
+<main class="w res">
+<div id="need-token" hidden>
+  <div class="guard ok"><b>전용 링크로 들어와 주세요</b>
+  <p>이 화면은 파트너 전용 링크(토큰이 붙은 주소)로만 열려요. 받으신 링크를 그대로 눌러 주세요. 링크를 잃어버리셨으면 하우투엠에 문의해 주세요.</p></div>
+</div>
+<div id="panel" hidden>
+  <section class="condbox">
+    <h3>내 추천 링크</h3>
+    <p class="fine" style="margin:0 0 10px">이 링크를 공유하세요. 링크로 들어와 30일 안에 상담을 신청하고 차량 계약까지 되면 수수료가 쌓여요.</p>
+    <div class="more" style="margin:0"><input id="my-link" readonly aria-label="내 추천 링크"><button class="go" id="copy-link" type="button">링크 복사</button></div>
+    <p class="fine" id="my-cond"></p>
+    <div class="more" style="margin:10px 0 0">
+      <button class="go" id="share-link" type="button">공유하기</button>
+      <button class="go" style="background:var(--ink);color:#fff" id="copy-text" type="button">소개 문구 복사</button>
+    </div>
+  </section>
+  <section class="condbox">
+    <h3 id="month-title">이번 달 실적</h3>
+    <div class="kp" style="margin:0">
+      <div><b id="m-clicks">-</b><small>링크 클릭</small></div>
+      <div><b id="m-leads">-</b><small>상담 신청</small></div>
+      <div><b id="m-contracts">-</b><small>계약 확정</small></div>
+      <div><b id="m-amount">-</b><small>확정 수수료</small></div>
+    </div>
+    <p class="fine" id="funnel" style="margin:10px 0 0"></p>
+  </section>
+  <div class="kp">
+    <div><b id="n-clicks">-</b><small>링크 클릭</small></div>
+    <div><b id="n-leads">-</b><small>상담 신청</small></div>
+    <div><b id="n-contracts">-</b><small>계약 확정</small></div>
+    <div><b id="n-pending">-</b><small>지급 예정액</small></div>
+    <div><b id="n-paid">-</b><small>지급 완료액</small></div>
+  </div>
+  <h2>상담 진행 현황</h2>
+  <p class="fine" style="margin:0 0 12px">내 링크로 들어온 상담 신청이에요. 고객 이름·연락처는 보여드리지 않아요.</p>
+  <div id="progress"></div>
+  <h2>계약 내역</h2>
+  <p class="fine" style="margin:0 0 12px">고객 개인정보 보호를 위해 이름·연락처는 보여드리지 않아요. 지급액은 세금 공제 전 금액이에요.</p>
+  <div id="contracts"></div>
+  <section class="condbox" style="margin-top:24px">
+    <h3>자주 묻는 질문</h3>
+    <p class="fine"><b>수수료는 언제 받나요?</b><br>계약이 확정되면 지급 예정액에 쌓이고, 정산일에 지급돼요. 지급액은 사업소득세 3.3%가 공제된 뒤 입금돼요.</p>
+    <p class="fine"><b>링크를 눌렀는데 바로 신청하지 않으면요?</b><br>링크를 누른 뒤 30일 안에 상담을 신청하면 내 것으로 잡혀요.</p>
+    <p class="fine"><b>내가 직접 신청해도 되나요?</b><br>본인 번호로 신청한 건은 수수료 대상이 아니에요.</p>
+    <p class="fine" style="margin-bottom:0"><b>링크를 어디에 공유하면 좋나요?</b><br>차 바꿀 때가 된 지인, 사업자·법인 차량이 필요한 분에게 소개 문구와 함께 보내 보세요. "최저가 보장" 같은 표현은 피해 주세요.</p>
+  </section>
+</div>
+<p class="err" id="err" role="alert"></p>
+</main>
+<div id="toast" role="status" hidden></div>
+</body></html>

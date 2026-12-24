@@ -1,11 +1,11 @@
-import { CARS, quote } from './catalog.js';
-import { $, art, esc, openForm, post, store, won } from './common.js';
+import { CARS, ESTIMATE, budgetFitOptions, estimate, parseBudget, parseMonthlyBudget, quote } from './catalog.js';
+import { $, carImg, condControls, condLabel, esc, manwon, openForm, post, store, won } from './common.js';
 
-const EXAMPLES = ['아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '출퇴근 왕복 80km, 기름값 아끼고 싶어요', '혼자 가게 하면서 짐 실을 작은 차', '부모님까지 여섯 명이 같이 타요', '거래처 만날 때 탈 법인차'];
-const PAINT = ['#3f5f8a', '#a33a2c', '#5d6670'];
+const EXAMPLES = ['가족 4명, 월 50만 원 이하 SUV', '아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '출퇴근 왕복 80km, 기름값 아끼고 싶어요', '부모님까지 여섯 명이 같이 타요', '거래처 만날 때 탈 법인차'];
+const PAINT = ['#111827', '#65a30d', '#6b7280'];
 const pick = (car, eng, trim, opt, why) => ({ selection: { car, eng, trim, seat: 0, awd: 0, col: 0, opt }, why });
 const EXAMPLE = {
-  needs: [EXAMPLES[0]], example: true,
+  needs: [EXAMPLES[1]], example: true,
   reply: '예시 결과예요. 네 식구와 캠핑 짐을 생각해서 실내가 넓은 SUV로 골랐어요.',
   picks: [
     pick('sorento', 1, 0, ['파노라마 선루프'], '하이브리드라 장거리 캠핑에 기름값 부담이 적고, 3열 옵션도 있어요.'),
@@ -15,20 +15,67 @@ const EXAMPLE = {
 };
 let s = store.get('ai') || EXAMPLE;
 if (!s.picks?.every(p => quote(p.selection))) s = EXAMPLE;
+let cond = { ...ESTIMATE.defaults, ...(store.get('cond') || {}) };
+if (!estimate(1000, cond)) cond = { ...ESTIMATE.defaults };
 let busy = false;
 
 const sayNeeds = () => s.needs.join(' / ');
 
+/** 예산 가드레일: 말한 예산과 추정치를 대조해 솔직하게 알려줍니다. */
+function budgetNotice(rows) {
+  const text = sayNeeds();
+  const monthlyBudget = s.example ? null : parseMonthlyBudget(text);
+  const priceBudget = s.example ? null : parseBudget(text);
+  const notes = [];
+  if (monthlyBudget && rows.length) {
+    const cheapest = rows.reduce((a, b) => (a.est.monthly < b.est.monthly ? a : b));
+    if (cheapest.est.monthly > monthlyBudget) {
+      const over = cheapest.est.monthly - monthlyBudget;
+      const fits = budgetFitOptions(cheapest.q.sum, cond, monthlyBudget);
+      notes.push(`<div class="guard warn"><b>월 ${monthlyBudget}만 원 예산을 넘는 견적이에요.</b>
+        <p>가장 낮은 ${cheapest.q.car}도 ${condLabel(cond)} 조건 추정 월 ${manwon(cheapest.est.monthly)}로, 예산보다 월 ${manwon(over)} 높아요. 예산 안에 든다고 말하지 않을게요.</p>
+        ${fits.length ? `<p class="guard-t">이렇게 바꾸면 낮아져요</p><ul>${fits.map(f => `<li>${f.label} 월 ${manwon(f.est.monthly)}${f.fits ? ' <b class="ok">예산 안</b>' : ''}</li>`).join('')}<li>한 급 작은 차로 바꾸면 <a href="/cars">직접 골라 보기</a></li></ul>` : ''}</div>`);
+    } else {
+      notes.push(`<div class="guard ok"><b>월 ${monthlyBudget}만 원 예산 안에 드는 차가 있어요.</b><p>${condLabel(cond)} 조건 추정 기준이에요. 조건을 바꾸면 다시 계산해요.</p></div>`);
+    }
+  }
+  if (priceBudget && rows.length) {
+    const over = rows.filter(r => r.q.sum > priceBudget);
+    if (over.length) notes.push(`<div class="guard warn"><b>차량 가격 ${won(priceBudget)} 예산을 넘는 차가 ${over.length}대 있어요.</b><p>${over.map(r => `${r.q.car} ${won(r.q.sum)}`).join(', ')}예요. 옵션을 빼거나 낮은 트림으로 바꾸면 낮아져요.</p></div>`);
+  }
+  return notes.join('');
+}
+
 function draw() {
   $('said').textContent = `“${sayNeeds()}”`;
   $('say').textContent = s.reply;
-  $('cards').innerHTML = s.picks.map((p, i) => {
-    const q = quote(p.selection); const c = CARS[p.selection.car];
-    return `<article class="card">${art(c.shape, PAINT[i])}<div><h3>${q.car}</h3><p>${q.engine} ${q.trim}</p></div><p>${esc(p.why)}</p>
-      <dl>${q.lines.map(l => `<div><dt>${l[0]}</dt><dd>${l[1] ? won(l[1]) : '포함'}</dd></div>`).join('')}</dl>
-      <div><small>차량 가격</small><div class="big">${won(q.sum)}</div></div>
+  $('cond').innerHTML = condControls(cond);
+  const rows = s.picks.map(p => { const q = quote(p.selection); return { p, q, est: estimate(q.sum, cond) }; });
+  $('guard').innerHTML = budgetNotice(rows);
+  const maxTotal = Math.max(...rows.map(r => r.est.total), 1);
+  const monthlyBudget = s.example ? null : parseMonthlyBudget(sayNeeds());
+  $('cards').innerHTML = rows.map(({ p, q, est }, i) => {
+    const c = CARS[p.selection.car];
+    const over = monthlyBudget && est.monthly > monthlyBudget;
+    return `<article class="card">${carImg(p.selection.car, c.shape, PAINT[i % PAINT.length], q.car)}
+      <div><h3>${q.car}</h3><p class="trim">${q.engine} ${q.trim}</p></div><p>${esc(p.why)}</p>
+      <div class="est">
+        <div class="est-main"><small>예상 월 납입금${over ? ` <b class="over">예산 초과</b>` : ''}</small><div class="big">${manwon(est.monthly)}</div></div>
+        <div class="bar" role="img" aria-label="계약 기간 총 납입액 ${won(Math.round(est.total))}"><i style="width:${Math.max(8, est.total / maxTotal * 100)}%"></i></div>
+        <dl class="est-lines">
+          <div><dt>계약 기간 총 납입액</dt><dd>${won(Math.round(est.total))}</dd></div>
+          <div><dt>선납금 ${cond.prepayPct}%</dt><dd>${est.prepay ? won(Math.round(est.prepay)) : '없음'}</dd></div>
+          ${est.deposit ? `<div><dt>보증금 ${cond.depositPct}% (만기 반환)</dt><dd>${won(Math.round(est.deposit))}</dd></div>` : ''}
+          <div><dt>차량 가격</dt><dd>${won(q.sum)}</dd></div>
+        </dl>
+        <small class="est-note">${condLabel(cond)} 조건 추정치예요. 총 납입액은 선납금과 월 납입금 합계를 더했고 보증금은 뺐어요.</small>
+      </div>
+      <details><summary>가격 구성 보기</summary><dl>${q.lines.map(l => `<div><dt>${l[0]}</dt><dd>${l[1] ? won(l[1]) : '포함'}</dd></div>`).join('')}</dl></details>
       <button class="go" data-pick="${i}">이 차로 상담 신청</button><a class="link" href="/cars?sel=${encodeURIComponent(JSON.stringify(p.selection))}">옵션 바꾸기</a></article>`;
   }).join('');
+  $('compare').innerHTML = rows.length > 1 ? `<h3>총비용으로 비교하면</h3><div class="cmp">${[...rows].sort((a, b) => a.est.total - b.est.total).map(({ q, est }) =>
+    `<div class="cmp-row"><span>${q.car}</span><div class="bar"><i style="width:${Math.max(8, est.total / maxTotal * 100)}%"></i></div><b>${won(Math.round(est.total))}</b><small>월 ${manwon(est.monthly)}</small></div>`).join('')}</div>
+    <p class="fine">월 납입금만 보면 선납금·기간 차이로 실제 총액이 달라져요. 같은 조건(${condLabel(cond)})으로 맞춘 총 납입액이에요.</p>` : '';
 }
 
 async function run(text, fresh) {
@@ -50,9 +97,19 @@ $('chips').innerHTML = EXAMPLES.map(x => `<button type="button">${x}</button>`).
 $('chips').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { $('need').value = b.textContent; run(b.textContent, true); } });
 $('ask').addEventListener('submit', e => { e.preventDefault(); if (!$('need').value.trim()) { $('need').focus(); return; } run($('need').value, true); });
 $('more').addEventListener('submit', e => { e.preventDefault(); const t = $('m').value; $('m').value = ''; run(t, false); });
+$('cond').addEventListener('click', e => {
+  const b = e.target.closest('[data-cond]'); if (!b) return;
+  cond = { ...cond, [b.dataset.cond]: Number(b.dataset.val) };
+  store.set('cond', cond); draw();
+});
 $('cards').addEventListener('click', e => {
   const b = e.target.closest('[data-pick]'); if (!b) return;
-  const { selection } = s.picks[b.dataset.pick]; const q = quote(selection);
-  openForm({ summary: `${q.car} ${q.engine} ${q.trim}, 차량 가격 ${won(q.sum)}`, car: { selection }, ...(s.example ? {} : { entry: 'ai', need: sayNeeds() }) });
+  const { selection } = s.picks[b.dataset.pick]; const q = quote(selection); const est = estimate(q.sum, cond);
+  openForm({
+    summary: `${q.car} ${q.engine} ${q.trim}, 차량 가격 ${won(q.sum)}, ${condLabel(cond)} 조건 예상 월 ${manwon(est.monthly)} (총 ${won(Math.round(est.total))})`,
+    car: { selection }, estimate: cond,
+    prefill: { term: `${cond.months}개월`, km: `${cond.km / 10000}만 km`, prepayPlan: cond.prepayPct ? `선납금 ${cond.prepayPct}% 가능` : '선납금 없이' }, 
+    ...(s.example ? {} : { entry: 'ai', need: sayNeeds() }),
+  });
 });
 draw();

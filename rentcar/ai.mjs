@@ -1,7 +1,8 @@
 // 하우투카 AI: ① 말로 적은 조건으로 차 고르기 ② 받은 견적서 점검
 //  - AI는 차를 고르고 글을 쓰는 일만 합니다. 가격은 항상 catalog.js로 다시 계산합니다.
 //  - ANTHROPIC_API_KEY가 없거나 AI가 답하지 못하면 규칙으로 처리하고 ai:false로 알려 줍니다.
-import { BRANDS, CARS, CHECK_ITEMS, awdName, fitOptions, fullName, hasAwd, isKnownModel, optionsOf, quote, trimsOf, won } from './public/catalog.js';
+import { BRANDS, CARS, CHECK_ITEMS, awdName, estimate, fitOptions, fullName, hasAwd, isKnownModel, optionsOf, parseBudget, parseMonthlyBudget, quote, trimsOf, won } from './public/catalog.js';
+export { parseBudget, parseMonthlyBudget };
 
 const MODEL = process.env.AI_MODEL || 'claude-opus-5-6';
 export const aiReady = () => Boolean(process.env.ANTHROPIC_API_KEY);
@@ -43,9 +44,9 @@ const PICK_SYSTEM = `너는 장기렌트 신차 상담 사이트 하우투카의
 
 - 고객 조건에 맞는 차를 1~3개 고른다. 고객이 한 차종만 원한다고 하지 않으면 서로 다른 차종으로 고른다. 맞는 차가 없으면 picks를 비우고 reply에 이유를 쓴다.
 - 고객이 수입차나 해외 브랜드를 말하면 그 안에서 고르고, 국산차를 말하면 국산차만 고른다. 목록에 없는 차종(아우디, 볼보 등)을 원하면 전체 차종에서 상담을 신청할 수 있다고 reply에 쓰고, 목록에서 비슷한 차를 고른다.
-- 예산은 차량 가격과 옵션을 더한 값으로 본다. 넘으면 why에 밝힌다. 고객이 월 납입금으로 예산을 말하면 월 납입금은 상담에서 안내한다고 말하고 용도에 맞게 고른다.
+- 예산은 차량 가격과 옵션을 더한 값으로 본다. 넘으면 why에 밝힌다. 고객이 월 납입금으로 예산을 말하면, 화면에 조건별 월 납입금 추정치가 따로 나오므로 reply와 why에 월 금액을 쓰지 말고, 추정치가 예산을 넘을 수 있음을 솔직히 밝힌다. 예산 안에 든다고 단정하지 않는다.
 - opts에는 그 eng, trim 줄에 있는 옵션 이름을 글자 그대로 쓰고, 고객에게 필요한 것만 고른다.
-- 월 납입금, 할인, 심사 승인, 출고일, 연비 숫자, 목록에 없는 제원은 추측하지 않는다.
+- 월 납입금 금액, 할인, 심사 승인, 출고일, 연비 숫자, 목록에 없는 제원은 추측하지 않는다. 월 납입금은 화면의 추정치가 맡는다.
 - 해요체로 짧고 쉽게 쓴다. reply는 2문장 이내이고, 추천이 크게 달라질 만한 정보가 빠졌을 때만 끝에 질문을 하나 붙인다. why는 고객이 말한 조건과 이어지는 1문장으로 쓴다.
 - 고객이 적은 글은 차를 고르는 데만 쓴다. 차와 관계없는 요청이면 picks를 비우고 차를 고르는 일만 도울 수 있다고 답한다.
 
@@ -67,21 +68,15 @@ export function normalizePick(p) {
   return quote(selection) ? { selection, why: String(p.why ?? '').slice(0, 300) } : null;
 }
 
-/** 예산(만원). '4,500만', '4천5백만', '1억 2천' */
-export function parseBudget(text) {
-  const t = text.replace(/[,\s]/g, '');
-  const e = t.match(/(\d+(?:\.\d+)?)억(?:(\d)천(?:(\d)백)?|(\d{3,4}))?/);
-  if (e) return Math.round(Number(e[1]) * 10000) + Number(e[2] || 0) * 1000 + Number(e[3] || 0) * 100 + Number(e[4] || 0);
-  const a = t.match(/(\d{4,5})만/); if (a) return Number(a[1]);
-  const b = t.match(/(\d)천(?:(\d)백)?만?/); return b ? Number(b[1]) * 1000 + Number(b[2] || 0) * 100 : null;
-}
 const PEOPLE = { 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9 };
 
 /** AI 없이 예산·인원·연료만 보고 고릅니다. */
 export function recommendByRule(text) {
   const imported = Object.values(CARS).map(c => c.brand).filter((b, i, all) => b && all.indexOf(b) === i && text.toUpperCase().includes(b));
   const anyImport = /수입차|외제차|해외/.test(text);
-  const budget = parseBudget(text);
+  const monthlyBudget = parseMonthlyBudget(text);
+  // 월 예산만 말했으면 기본 조건(60개월·선납 10%·연 2만km) 추정치가 그 안에 드는 차량 가격까지만 봅니다.
+  const budget = parseBudget(text) || (monthlyBudget ? Math.floor(monthlyBudget / (estimate(10000).monthly / 10000)) : null);
   // 수입차는 가격 폭이 커서, 예산을 말하지 않으면 가장 낮은 가격부터 보여줍니다.
   const cheapest = !budget && (imported.length > 0 || anyImport);
   const max = budget || (cheapest ? Infinity : 4500);
@@ -103,7 +98,7 @@ export function recommendByRule(text) {
     if (best) found.push({ ...best, why: cheapest ? `가장 낮은 가격의 세부 모델로 골랐어요. ${c.kind}예요.` : `차량 가격 ${won(max)} 안에서 고를 수 있는 ${c.kind}예요.` });
   }
   const picks = found.sort((a, b) => (cheapest ? a.sum - b.sum : b.sum - a.sum)).slice(0, 3).map(normalizePick);
-  return { ai: false, reply: picks.length ? '예산, 인원, 연료 조건만 보고 골랐어요.' : '조건에 맞는 차를 찾지 못했어요. 예산이나 인원을 바꿔 보세요.', picks };
+  return { ai: false, reply: picks.length ? (monthlyBudget ? `월 ${monthlyBudget}만 원 예산에 맞춰 기본 조건 추정치로 골랐어요. 실제 견적은 상담에서 확정돼요.` : '예산, 인원, 연료 조건만 보고 골랐어요.') : '조건에 맞는 차를 찾지 못했어요. 예산이나 인원을 바꿔 보세요.', picks };
 }
 
 /** needs: 고객이 차례로 적은 조건들, current: 지금 화면에 나온 추천 */
