@@ -2,7 +2,7 @@ import { CARS, ESTIMATE, budgetFitOptions, estimate, parseBudget, parseMonthlyBu
 import { FUEL_NAME, compareCars, crossover } from './fuel-data.js';
 import { $, carImg, condControls, condLabel, esc, fuelLines, kmText, leadKm, manwon, openForm, post, rankRows, stageCar, store, track, won } from './common.js';
 
-const EXAMPLES = ['연 2만 타는데 쏘렌토 가솔린이 나아요, 하이브리드가 나아요?', '아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '전기차, 하이브리드, 가솔린 중에 뭐가 유리해요?', '가족 4명, 월 50만 원 이하 SUV', '선납금이랑 보증금은 뭐가 달라요?'];
+const EXAMPLES = ['쏘렌토, 연 2만 km면 가솔린이 나아요, 하이브리드가 나아요?', '아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '가족 4명, 월 50만 원 이하 SUV', '선납금이랑 보증금은 뭐가 달라요?'];
 const PAINT = ['#111827', '#65a30d', '#6b7280'];
 const pick = (car, eng, trim, opt, why) => ({ selection: { car, eng, trim, seat: 0, awd: 0, col: 0, opt }, why });
 const EXAMPLE = {
@@ -112,7 +112,7 @@ const GO = { check: '받은 견적서 점검하기', cars: '옵션까지 직접 
 /** 마지막 질문을 크게, 앞서 물은 말은 작게 보여줍니다. */
 function showAsked(needs) {
   $('asked').textContent = needs.length > 1 ? `앞에서 물은 말: ${needs.slice(0, -1).join(' / ')}` : '';
-  $('said').textContent = `“${needs.at(-1)}”`;
+  $('said').textContent = needs.at(-1);
 }
 
 /** 받침이 있으면 '이', 없으면 '가'. 숫자와 영문자는 읽는 소리로 봅니다. */
@@ -189,15 +189,17 @@ async function run(text, fresh) {
     store.set('cond', cond);
     s = { needs, money, mode: r.mode, go: r.go, reply: r.ai ? r.reply : `지금은 AI 대신 정해 둔 계산으로 답해요. ${r.reply}`, picks: r.picks };
     store.set('ai', s); draw();
-  } catch (e) { s = before; draw(); $('say').textContent = e.message; } finally {
+  } catch (e) { s = before; draw(); $('say').textContent = e.message; $(fresh ? 'need' : 'm').value = text; } finally {
     busy = false; $('ask-go').disabled = $('more-go').disabled = false; $('res').classList.remove('wait');
   }
 }
 
 $('chips').innerHTML = EXAMPLES.map(x => `<button type="button">${x}</button>`).join('');
-$('chips').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { $('need').value = b.textContent; run(b.textContent, true); } });
-$('ask').addEventListener('submit', e => { e.preventDefault(); if (!$('need').value.trim()) { $('need').focus(); return; } run($('need').value, true); });
-$('more').addEventListener('submit', e => { e.preventDefault(); const t = $('m').value; $('m').value = ''; run(t, false); });
+$('chips').addEventListener('click', e => { const b = e.target.closest('button'); if (b) run(b.textContent, true); });
+$('ask').addEventListener('submit', e => { e.preventDefault(); const t = $('need').value; if (!t.trim() || busy) { $('need').focus(); return; } $('need').value = ''; run(t, true); });
+// 메신저처럼 Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 한글을 조합하는 중의 Enter는 보내지 않습니다.
+$('need').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('ask').requestSubmit(); } });
+$('more').addEventListener('submit', e => { e.preventDefault(); const t = $('m').value; if (!t.trim() || busy) { $('m').focus(); return; } $('m').value = ''; run(t, false); });
 $('res').addEventListener('click', e => {
   const c = e.target.closest('[data-cond]'); const row = e.target.closest('[data-row]'); const pick = e.target.closest('[data-pick]');
   if (c) {
