@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkByRule, normalizeCheck, normalizePick, parseBudget, recommendByRule } from '../../rentcar/ai.mjs';
 import { BRANDS, CARS, FULL, brandOf, fitOptions, isKnownModel, modelLabel, quote, trimsOf, won } from '../../rentcar/public/catalog.js';
-import { CONSULT_STATUS as SERVER_CONSULT_STATUS, planConsultUpdate, planLeadUpdate, planPartnerAccount, rentcarPartnerCanCall, rentcarPartnerLeadView } from '../../lib/rentcarLeads.mjs';
+import { CONSULT_STATUS as SERVER_CONSULT_STATUS, planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarPartnerCanCall, rentcarPartnerLeadView } from '../../lib/rentcarLeads.mjs';
 import { CONSULT_STATUS } from '../features/howtocar/shared';
 import { universeMenuGroups } from '../data/universeMenu';
 import { shouldShowFilterBar } from '../data/sidebarMenuItems';
@@ -100,8 +100,16 @@ describe('렌트카 디비 배정', () => {
     expect(planLeadUpdate(lead, { partnerId: '2' }).error).toBeTruthy();
   });
   it('업체 제공 동의가 없는 신청은 배정하지 않는다', () => {
-    expect(planLeadUpdate({ ...lead, consent_partners: [] }, { partnerId: '1' }).error).toContain('직접 상담');
+    expect(planLeadUpdate({ ...lead, consent_partners: [] }, { partnerId: '1' }).error).toContain('동의');
+    expect(planLeadUpdate({ ...lead, consent_partners: [] }, { partnerId: '1', consentConfirmed: true }).error).toBeTruthy(); // 관리자가 아니면 확인해도 안 됨
     expect(planLeadUpdate({ ...lead, consent_partners: [] }, { status: 'valid' }).value).toMatchObject({ status: 'valid', partnerId: null });
+  });
+  it('관리자는 따로 동의받은 것을 확인하면 다른 업체에도 배정하고 기록한다', () => {
+    const none = { ...lead, consent_partners: [] };
+    expect(planLeadUpdate(none, { partnerId: '1' }, { isAdmin: true }).error).toContain('동의');
+    expect(planLeadUpdate(none, { partnerId: '1', consentConfirmed: true }, { isAdmin: true }).value).toMatchObject({ partnerId: '1', newConsent: true });
+    expect(planLeadUpdate({ ...none, extra_consents: [{ id: '1', name: '가' }] }, { partnerId: '1' }).value).toMatchObject({ partnerId: '1', newConsent: false });
+    expect(planLeadUpdate({ ...none, status: 'invalid_number' }, { partnerId: '1', consentConfirmed: true }, { isAdmin: true }).error).toBeTruthy();
   });
   it('무효·보관 기간이 지난 디비는 배정하지 않는다', () => {
     expect(planLeadUpdate({ ...lead, status: 'invalid_number' }, { partnerId: '1' }).error).toBeTruthy();
@@ -132,6 +140,15 @@ describe('하우투카 상담 업체 계정', () => {
     expect(planConsultUpdate({ consultMemo: '' })).toEqual({ value: { status: null, memo: '' } });
     expect(planConsultUpdate({ consultStatus: 'x' }).error).toBeTruthy();
     expect(planConsultUpdate({}).error).toBeTruthy();
+  });
+  it('영업사원 나눠주기는 업체 관리자만 한다', () => {
+    const id = '0b0e7a52-1111-4222-8333-444455556666';
+    expect(planPartnerLeadUpdate({ salesUserId: id }, { isSales: false }).value).toEqual({ status: null, memo: null, assigns: true, salesUserId: id });
+    expect(planPartnerLeadUpdate({ salesUserId: null }, { isSales: false }).value).toMatchObject({ assigns: true, salesUserId: null });
+    expect(planPartnerLeadUpdate({ consultStatus: 'prospect' }, { isSales: true }).value).toMatchObject({ status: 'prospect', assigns: false });
+    expect(planPartnerLeadUpdate({ salesUserId: id, consultStatus: 'prospect' }, { isSales: true }).error).toBeTruthy();
+    expect(planPartnerLeadUpdate({ salesUserId: 'x' }, { isSales: false }).error).toBeTruthy();
+    expect(planPartnerLeadUpdate({}, { isSales: false }).error).toBeTruthy();
   });
   it('아이디 발급 값을 검사한다', () => {
     const ok = { partnerId: '1', loginId: ' Partner01 ', name: '담당', password: '12345678' };

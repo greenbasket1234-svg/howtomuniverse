@@ -143,7 +143,7 @@ export const CHOICES = {
   km: ['2만 km', '1만 km', '3만 km', '3만 km 넘게'],
   timing: ['1개월 안', '3개월 안', '아직 알아보는 중'],
 };
-export const CONSENT_VERSION = '2026-12-24-draft3';
+export const CONSENT_VERSION = '2026-12-24-draft4';
 
 /** 만원 단위 금액을 읽기 쉽게 씁니다. 17120 → '1억 7,120만 원' */
 export const won = n => {

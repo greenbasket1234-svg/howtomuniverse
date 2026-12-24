@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PageHeader } from '../components/PageHeader';
+import { useAuth } from '../context/AuthContext';
 import { ControlEmpty, ControlPanel } from '../control/ControlUi';
 import { apiFetch } from '../hooks/useApi';
 import { CarCell, ConditionCell, ConsultSelect, ConsultSummary, CustomerCell, errMsg, json, leadSummary, matchesQuery, timeText, type ConsultStatus, type LeadBase } from '../features/howtocar/shared';
@@ -8,16 +10,16 @@ import { showToast } from '../utils/saveToast';
 /**
  * 하우투카 > 상담 DB (회사 직원 전용)
  * 견적 사이트 하우투카(rentcar/)의 상담 신청에 업체를 배정하고, 업체가 남긴 상담 상태와 메모를 봅니다.
- * 고객이 정보 제공에 동의한 업체에만 배정할 수 있습니다(서버도 막습니다).
+ * 고객이 정보 제공에 동의한 업체에 배정합니다. 관리자는 따로 동의받은 것을 확인하면 다른 업체에도 배정하고, 확인한 기록이 남습니다(서버도 막습니다).
  */
 type LeadStatus = 'new' | 'valid' | 'invalid_number' | 'invalid_duplicate' | 'invalid_other';
 type Partner = { id: string; name: string; active: boolean };
 type Lead = LeadBase & {
   source: Record<string, string>; entry: 'quote' | 'ai' | 'check';
   partners: Array<{ id: string; name: string }>; duplicate: boolean; status: LeadStatus;
-  partnerId: string | null; memo: string | null; handledBy: string | null;
+  partnerId: string | null; memo: string | null; handledBy: string | null; salesName: string | null;
 };
-type LeadPatch = Partial<{ status: LeadStatus; partnerId: string | null; memo: string; consultStatus: ConsultStatus }>;
+type LeadPatch = Partial<{ status: LeadStatus; partnerId: string | null; memo: string; consultStatus: ConsultStatus; consentConfirmed: true }>;
 
 const STATUS: Record<LeadStatus, string> = {
   new: '확인 전', valid: '유효', invalid_number: '무효 (결번·허위)', invalid_duplicate: '무효 (중복)', invalid_other: '무효 (기타)',
@@ -26,6 +28,7 @@ const ENTRY: Record<Lead['entry'], string> = { quote: '직접 고르기', ai: 'A
 const channelText = (s: Record<string, string>) => s.utm_source || (s.n_media ? '네이버' : s.gclid ? '구글' : s.fbclid ? '메타' : '직접 방문');
 
 export function RentcarLeadsPage() {
+  const { isAdmin } = useAuth();
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [partners, setPartners] = useState<Partner[]>([]);
   const [error, setError] = useState('');
@@ -57,6 +60,13 @@ export function RentcarLeadsPage() {
       setLeads(list => (list || []).map(l => (l.id === lead.id ? next : l)));
       showToast('저장했어요.');
     } catch (e) { showToast(errMsg(e), 'error'); }
+  };
+  /** 배정을 바꿀 때 고를 수 있는 업체. 관리자에게는 고객이 신청할 때 동의하지 않은 업체도 보여 줍니다. */
+  const extraPartners = (l: Lead) => (isAdmin ? partners.filter(p => p.active && !l.partners.some(c => c.id === p.id)) : []);
+  const assign = (lead: Lead, partnerId: string) => {
+    const extra = extraPartners(lead).find(p => p.id === partnerId);
+    if (!extra) return void update(lead, { partnerId: partnerId || null });
+    if (window.confirm(`${lead.name} 고객은 ${extra.name}에 정보를 넘기는 데 아직 동의하지 않았어요.\n\n전화나 문자로 업체 이름을 알리고 동의를 받았으면 확인을 눌러 주세요. 확인한 사람과 시각이 기록돼요.`)) void update(lead, { partnerId, consentConfirmed: true });
   };
   const remove = async (lead: Lead) => {
     if (!window.confirm(`${lead.name || '이'} 신청을 삭제할까요? 삭제하면 되돌릴 수 없어요.`)) return;
@@ -100,9 +110,11 @@ export function RentcarLeadsPage() {
                 {visible.map(l => (
                   <tr key={l.id}>
                     <td data-label="번호·날짜">{l.id}<span className="hc-sub">{timeText(l.createdAt)}</span></td>
-                    <td data-label="배정"><select className="hc-field" aria-label={`${l.name} 배정 업체`} value={l.partnerId || ''} disabled={l.erased || !l.partners.length} onChange={e => void update(l, { partnerId: e.target.value || null })}>
+                    <td data-label="배정"><select className="hc-field" aria-label={`${l.name} 배정 업체`} value={l.partnerId || ''} disabled={l.erased || !(l.partners.length || extraPartners(l).length)} onChange={e => assign(l, e.target.value)}>
                       <option value="">{l.partners.length ? '배정 전' : '하우투엠 직접 상담'}</option>{l.partners.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select></td>
+                      {extraPartners(l).map(p => <option key={p.id} value={p.id}>{p.name} (동의 확인 필요)</option>)}
+                    </select>{l.salesName && <span className="hc-sub">영업사원 {l.salesName}</span>}
+                      {!partners.length && <Link className="hc-sub" to="/howtocar/partners">상담 업체를 먼저 등록해 주세요</Link>}</td>
                     <td data-label="플랫폼">{channelText(l.source)}{l.source.utm_campaign && <span className="hc-sub">{l.source.utm_campaign}</span>}<span className="hc-sub">{ENTRY[l.entry]}</span></td>
                     <td data-label="차종·조건" style={{ minWidth: 180 }}><CarCell lead={l} /><ConditionCell lead={l} /></td>
                     <td data-label="고객" className="hc-nowrap"><CustomerCell lead={l} />{l.duplicate && <span className="hc-sub">30일 안에 같은 번호로 신청함</span>}</td>

@@ -43,6 +43,9 @@ ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS entry TEXT NOT NULL DEFAULT '
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS need TEXT;           -- 고객이 AI에게 적은 조건
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS quote_check JSONB;   -- 점검한 견적 {car,monthly,months,prepay,deposit,missing[]}
 
+-- 신청 뒤 전화·문자로 따로 동의받은 업체 [{id,name,by,at}]. 관리자가 배정하면서 확인한 기록이고, consent_partners(신청할 때의 동의)와 섞지 않습니다.
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS extra_consents JSONB NOT NULL DEFAULT '[]'::jsonb;
+
 -- 상담 결과. 업체마다 따로 남겨서, 배정을 바꿔도 앞 업체가 적은 메모가 다음 업체에 보이지 않습니다. partner_id 0은 하우투엠 직접 상담입니다.
 CREATE TABLE IF NOT EXISTS rentcar_consults (
   lead_id BIGINT NOT NULL REFERENCES rentcar_leads(id) ON DELETE CASCADE,
@@ -53,6 +56,8 @@ CREATE TABLE IF NOT EXISTS rentcar_consults (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (lead_id, partner_id)
 );
+-- 업체가 상담을 나눠준 영업사원(app_users.id). 업체마다 따로 남아서 배정이 바뀌면 다음 업체에는 보이지 않습니다.
+ALTER TABLE rentcar_consults ADD COLUMN IF NOT EXISTS sales_user_id UUID;
 
 CREATE INDEX IF NOT EXISTS rentcar_leads_created_idx ON rentcar_leads (created_at DESC);
 CREATE INDEX IF NOT EXISTS rentcar_leads_phone_idx ON rentcar_leads (phone, created_at DESC);

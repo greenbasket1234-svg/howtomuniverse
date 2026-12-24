@@ -45,7 +45,7 @@ import {
   checkAuthorizeRequest, authorizeRedirect, sameResource, pkceMatches, connectorLoginPage, handleMcpMessage, runConnectorTool,
 } from './lib/claudeConnector.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
-import { planConsultUpdate, planLeadUpdate, planPartnerAccount, rentcarLeadView, rentcarPartnerCanCall, rentcarPartnerLeadView } from './lib/rentcarLeads.mjs';
+import { planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarLeadView, rentcarPartnerCanCall, rentcarPartnerLeadView } from './lib/rentcarLeads.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
@@ -4513,7 +4513,7 @@ async function resolveUserFromClaims(payload) {
   }
   if (!pgPool || typeof payload.sub !== 'string') return null;
   const result = await pgPool.query(
-    `SELECT u.id, u.email, u.name, u.status, u.is_advertiser_account, u.session_revoked_at, ${RENTCAR_PARTNER_ID_SQL} AS rentcar_partner_id, m.id AS membership_id, m.role_ids, m.advertiser_ids FROM app_users u LEFT JOIN app_memberships m ON m.user_id = u.id WHERE u.id = $1`,
+    `SELECT u.id, u.email, u.name, u.status, u.is_advertiser_account, u.session_revoked_at, ${RENTCAR_PARTNER_ID_SQL} AS rentcar_partner_id, to_jsonb(u)->>'rentcar_partner_role' AS rentcar_partner_role, m.id AS membership_id, m.role_ids, m.advertiser_ids FROM app_users u LEFT JOIN app_memberships m ON m.user_id = u.id WHERE u.id = $1`,
     [payload.sub]
   );
   const row = result.rows[0];
@@ -4525,7 +4525,7 @@ async function resolveUserFromClaims(payload) {
   // BOLA 취약점(advertiserIds=null → !user.advertiserIds=true → 전체 허용)을 방지합니다.
   if (!row.membership_id) return null;
   // 하우투카 상담 업체 계정: 권한도 광고주도 없고, 요청 분기(rentcarPartnerCanCall)에서 업체용 API만 엽니다.
-  if (row.rentcar_partner_id) return { id: row.id, email: row.email, name: row.name, isOwner: false, permissionKeys: [], advertiserIds: [], status: row.status, isAdvertiserAccount: true, tier: null, rentcarPartnerId: row.rentcar_partner_id };
+  if (row.rentcar_partner_id) return { id: row.id, email: row.email, name: row.name, isOwner: false, permissionKeys: [], advertiserIds: [], status: row.status, isAdvertiserAccount: true, tier: null, rentcarPartnerId: row.rentcar_partner_id, rentcarSales: row.rentcar_partner_role !== null };
   const roleIds = row.role_ids || [];
   let permissionKeys = [];
   if (roleIds.length) {
@@ -14489,38 +14489,116 @@ async function ensureRentcarTables() {
   if (rentcarTablesReady) return;
   await pgPool.query(fs.readFileSync(path.join(baseDir, 'rentcar', 'schema.sql'), 'utf8'));
   // 서버 시작 때 db/schema.sql 적용이 건너뛰어졌어도 업체 계정 칸은 있게 합니다.
-  await pgPool.query('ALTER TABLE app_users ADD COLUMN IF NOT EXISTS rentcar_partner_id BIGINT');
+  await pgPool.query('ALTER TABLE app_users ADD COLUMN IF NOT EXISTS rentcar_partner_id BIGINT, ADD COLUMN IF NOT EXISTS rentcar_partner_role TEXT');
   rentcarTablesReady = true;
 }
-const RENTCAR_LEAD_SELECT = `SELECT l.*, c.status AS consult_status, c.memo AS consult_memo, c.updated_at AS consulted_at
-  FROM rentcar_leads l LEFT JOIN rentcar_consults c ON c.lead_id = l.id AND c.partner_id = COALESCE(l.partner_id, 0)`;
+const RENTCAR_LEAD_SELECT = `SELECT l.*, c.status AS consult_status, c.memo AS consult_memo, c.updated_at AS consulted_at, c.sales_user_id, s.name AS sales_name
+  FROM rentcar_leads l LEFT JOIN rentcar_consults c ON c.lead_id = l.id AND c.partner_id = COALESCE(l.partner_id, 0) LEFT JOIN app_users s ON s.id = c.sales_user_id`;
 
-/** 상담 업체 계정: 자기 업체에 배정된 상담을 보고 상담 상태·메모만 바꿉니다. 업체 번호는 로그인한 계정에서만 가져옵니다. */
+/** 업체 로그인 계정을 만듭니다. v는 planPartnerAccount 결과, role은 null(업체 관리자) 또는 'sales'(영업사원)입니다. 아이디가 겹치면 null */
+async function createRentcarAccount(tenantId, v, role, partnerName, requester) {
+  const client = await pgPool.connect();
+  try {
+    await client.query('BEGIN');
+    const u = (await client.query(
+      `INSERT INTO app_users (tenant_id, email, password_hash, name, status, is_advertiser_account, rentcar_partner_id, rentcar_partner_role)
+       VALUES ($1,$2,$3,$4,'active',true,$5,$6) ON CONFLICT (tenant_id, email) DO NOTHING RETURNING id`,
+      [tenantId, v.loginId, hashUserPassword(v.password), v.name, v.partnerId, role])).rows[0];
+    if (!u) { await client.query('ROLLBACK'); return null; }
+    await client.query(`INSERT INTO app_memberships (tenant_id, user_id, role_ids, advertiser_ids) VALUES ($1,$2,'{}','{}')`, [tenantId, u.id]);
+    await client.query('COMMIT');
+    await addLog({ action: 'rentcar_account_created', email: v.loginId, partnerName, targetUserId: u.id, actorId: requester.id, actorName: actorNameOf(requester) });
+    return u.id;
+  } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
+}
+
+/** 업체 로그인 계정 삭제, 비밀번호 재설정, 사용 중지. account는 호출한 쪽이 범위를 확인한 계정입니다. 응답 [상태, 내용]을 돌려줍니다. */
+async function changeRentcarAccount(req, tenantId, account, requester) {
+  const log = action => addLog({ action, email: account.email, targetUserId: account.id, actorId: requester.id, actorName: actorNameOf(requester) });
+  if (req.method === 'DELETE') {
+    // 지운 영업사원의 상담은 '나눠주기 전'으로 돌립니다.
+    await pgPool.query('WITH d AS (DELETE FROM app_users WHERE id=$1 RETURNING id) UPDATE rentcar_consults c SET sales_user_id=NULL FROM d WHERE c.sales_user_id=d.id', [account.id]);
+    await log('rentcar_account_deleted');
+    return [200, { ok: true }];
+  }
+  const body = await readJson(req);
+  if (body?.password !== undefined) {
+    const password = String(body.password ?? '');
+    if (password.length < 8 || password.length > 200) return [400, { error: '비밀번호는 8자 이상으로 적어 주세요.' }];
+    await pgPool.query('UPDATE app_users SET password_hash=$2, session_revoked_at=now(), updated_at=now() WHERE id=$1', [account.id, hashUserPassword(password)]);
+    await removeKakaoLoginLink(tenantId, account.id);
+    await log('rentcar_account_password_reset');
+    return [200, { ok: true }];
+  }
+  if (!['active', 'disabled'].includes(body?.status)) return [400, { error: '바꿀 내용이 없어요.' }];
+  await pgPool.query(`UPDATE app_users SET status=$2, session_revoked_at=CASE WHEN $2='disabled' THEN now() ELSE session_revoked_at END, updated_at=now() WHERE id=$1`, [account.id, body.status]);
+  await log(body.status === 'disabled' ? 'rentcar_account_disabled' : 'rentcar_account_enabled');
+  return [200, { ok: true }];
+}
+
+const RENTCAR_SALES_LIMIT = 100;
+/**
+ * 상담 업체 계정: 업체 관리자는 자기 업체에 배정된 상담을 보고 영업사원에게 나눠주며, 영업사원은 나눠받은 상담만 봅니다.
+ * 업체 번호와 영업사원 여부는 로그인한 계정에서만 가져옵니다.
+ */
 async function handleRentcarPartnerApi(req, res, pathname) {
   const send = (status, payload) => { sendJson(res, status, payload); return true; };
   const partnerId = req.requester?.rentcarPartnerId;
   if (!partnerId) return send(403, { error: '상담 업체 계정만 쓸 수 있어요.' });
   await ensureRentcarTables();
+  const requester = req.requester;
+  const salesId = requester.rentcarSales ? requester.id : null; // 영업사원이면 나눠받은 상담으로 범위를 좁힙니다
+  const mine = 'l.partner_id=$1 AND ($2::uuid IS NULL OR c.sales_user_id=$2)';
   if (pathname === '/api/rentcar-partner/leads' && req.method === 'GET') {
-    const [partner, leads] = await Promise.all([
+    const [partner, leads, sales] = await Promise.all([
       pgPool.query('SELECT name FROM rentcar_partners WHERE id=$1', [partnerId]),
-      pgPool.query(`${RENTCAR_LEAD_SELECT} WHERE l.partner_id=$1 ORDER BY l.assigned_at DESC NULLS LAST, l.id DESC LIMIT 1000`, [partnerId]),
+      pgPool.query(`${RENTCAR_LEAD_SELECT} WHERE ${mine} ORDER BY l.assigned_at DESC NULLS LAST, l.id DESC LIMIT 1000`, [partnerId, salesId]),
+      salesId ? { rows: [] } : pgPool.query(
+        `SELECT id, email AS "loginId", name, status, last_login_at AS "lastLoginAt" FROM app_users WHERE rentcar_partner_id=$1 AND rentcar_partner_role='sales' ORDER BY created_at`, [partnerId]),
     ]);
-    return send(200, { partnerName: partner.rows[0]?.name || '', leads: leads.rows.map(rentcarPartnerLeadView) });
+    return send(200, { partnerName: partner.rows[0]?.name || '', manager: !salesId, sales: sales.rows, leads: leads.rows.map(rentcarPartnerLeadView) });
   }
   const leadMatch = pathname.match(/^\/api\/rentcar-partner\/leads\/(\d{1,18})$/);
   if (leadMatch && req.method === 'PATCH') {
-    const plan = planConsultUpdate(await readJson(req));
+    const plan = planPartnerLeadUpdate(await readJson(req), { isSales: Boolean(salesId) });
     if (plan.error) return send(400, { error: plan.error });
+    const v = plan.value;
+    if (v.salesUserId) {
+      const target = await pgPool.query(`SELECT 1 FROM app_users WHERE id=$1 AND rentcar_partner_id=$2 AND rentcar_partner_role='sales' AND status='active'`, [v.salesUserId, partnerId]);
+      if (!target.rows[0]) return send(400, { error: '지금 쓸 수 있는 영업사원이 아니에요. 새로고침한 뒤 다시 골라 주세요.' });
+    }
+    // 나눠주기만 하면 상담 기록 시각(updated_at)은 그대로 둡니다.
     const saved = await pgPool.query(
-      `INSERT INTO rentcar_consults (lead_id, partner_id, status, memo, updated_by)
-         SELECT id, partner_id, COALESCE($3, 'waiting'), $4, $5 FROM rentcar_leads WHERE id=$1 AND partner_id=$2 AND erased_at IS NULL
-       ON CONFLICT (lead_id, partner_id) DO UPDATE SET status=COALESCE($3, rentcar_consults.status), memo=COALESCE($4, rentcar_consults.memo), updated_by=$5, updated_at=now()
-       RETURNING lead_id`,
-      [leadMatch[1], partnerId, plan.value.status, plan.value.memo, cleanText(req.requester.name || req.requester.email || '', 100)]);
+      `INSERT INTO rentcar_consults AS c (lead_id, partner_id, status, memo, updated_by, sales_user_id)
+         SELECT l.id, l.partner_id, COALESCE($4, 'waiting'), $5, $6, $8::uuid FROM rentcar_leads l LEFT JOIN rentcar_consults c ON c.lead_id=l.id AND c.partner_id=l.partner_id
+          WHERE l.id=$3 AND ${mine} AND l.erased_at IS NULL
+       ON CONFLICT (lead_id, partner_id) DO UPDATE SET status=COALESCE($4, c.status), memo=COALESCE($5, c.memo),
+         updated_by=CASE WHEN $9::boolean THEN $6 ELSE c.updated_by END, updated_at=CASE WHEN $9::boolean THEN now() ELSE c.updated_at END,
+         sales_user_id=CASE WHEN $7::boolean THEN $8::uuid ELSE c.sales_user_id END
+         WHERE $2::uuid IS NULL OR c.sales_user_id=$2
+       RETURNING c.lead_id`,
+      [partnerId, salesId, leadMatch[1], v.status, v.memo, cleanText(requester.name || requester.email || '', 100), v.assigns, v.salesUserId, v.status !== null || v.memo !== null]);
     if (!saved.rows[0]) return send(404, { error: '상담을 찾을 수 없어요. 배정이 바뀌었을 수 있으니 새로고침해 주세요.' });
-    const lead = (await pgPool.query(`${RENTCAR_LEAD_SELECT} WHERE l.id=$1 AND l.partner_id=$2`, [leadMatch[1], partnerId])).rows[0];
+    const lead = (await pgPool.query(`${RENTCAR_LEAD_SELECT} WHERE ${mine} AND l.id=$3`, [partnerId, salesId, leadMatch[1]])).rows[0];
     return lead ? send(200, rentcarPartnerLeadView(lead)) : send(404, { error: '상담을 찾을 수 없어요.' });
+  }
+  // 영업사원 아이디: 업체 관리자가 자기 업체 것만 만들고 바꿉니다.
+  if (pathname === '/api/rentcar-partner/sales' || pathname.startsWith('/api/rentcar-partner/sales/')) {
+    if (salesId) return send(403, { error: '영업사원 아이디는 업체 관리자만 관리할 수 있어요.' });
+    const tenantId = await getCurrentTenantId();
+    if (pathname === '/api/rentcar-partner/sales' && req.method === 'POST') {
+      const plan = planPartnerAccount({ ...(await readJson(req)), partnerId });
+      if (plan.error) return send(400, { error: plan.error });
+      const info = (await pgPool.query(`SELECT p.name, (SELECT count(*)::int FROM app_users WHERE rentcar_partner_id=p.id) AS n FROM rentcar_partners p WHERE p.id=$1`, [partnerId])).rows[0];
+      if (!info || info.n >= RENTCAR_SALES_LIMIT) return send(400, { error: `아이디는 업체마다 ${RENTCAR_SALES_LIMIT}개까지 만들 수 있어요.` });
+      const id = await createRentcarAccount(tenantId, plan.value, 'sales', info.name, requester);
+      return id ? send(201, { id }) : send(409, { error: '이미 쓰고 있는 아이디예요.' });
+    }
+    const salesMatch = pathname.match(/^\/api\/rentcar-partner\/sales\/([0-9a-f-]{36})$/i);
+    if (salesMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      const account = (await pgPool.query(`SELECT id, email FROM app_users WHERE id=$1 AND tenant_id=$2 AND rentcar_partner_id=$3 AND rentcar_partner_role='sales'`, [salesMatch[1], tenantId, partnerId])).rows[0];
+      return account ? send(...await changeRentcarAccount(req, tenantId, account, requester)) : send(404, { error: '계정을 찾을 수 없어요.' });
+    }
   }
   return send(405, { error: '지원하지 않는 요청입니다.' });
 }
@@ -14534,6 +14612,7 @@ async function handleRentcarApi(req, res, pathname) {
   if (!pgPool) return send(400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
   await ensureRentcarTables();
   const by = cleanText(requester.name || requester.email || '', 100);
+  const isAdmin = requester.isOwner || requester.permissionKeys.includes('admin.system.manage');
 
   if (pathname === '/api/rentcar/leads' && req.method === 'GET') {
     const [leads, partners] = await Promise.all([
@@ -14551,9 +14630,15 @@ async function handleRentcarApi(req, res, pathname) {
     try {
       await client.query('BEGIN');
       const current = (await client.query('SELECT * FROM rentcar_leads WHERE id=$1 FOR UPDATE', [leadMatch[1]])).rows[0];
-      const plan = current ? planLeadUpdate(current, body || {}) : { error: '신청을 찾을 수 없어요.' };
+      const plan = current ? planLeadUpdate(current, body || {}, { isAdmin }) : { error: '신청을 찾을 수 없어요.' };
       if (plan.error) { await client.query('ROLLBACK'); return send(current ? 400 : 404, { error: plan.error }); }
       const v = plan.value;
+      let consentPartner = null;
+      if (v.newConsent) {
+        consentPartner = (await client.query('SELECT id::text AS id, name FROM rentcar_partners WHERE id=$1 AND active', [v.partnerId])).rows[0];
+        if (!consentPartner) { await client.query('ROLLBACK'); return send(400, { error: '켜 둔 업체에만 배정할 수 있어요.' }); }
+        await client.query('UPDATE rentcar_leads SET extra_consents = extra_consents || $2::jsonb WHERE id=$1', [leadMatch[1], JSON.stringify([{ ...consentPartner, by, at: new Date().toISOString() }])]);
+      }
       await client.query(
         `UPDATE rentcar_leads SET status=$2, partner_id=$3, assigned_at=CASE WHEN $4::boolean THEN CASE WHEN $3::bigint IS NULL THEN NULL ELSE now() END ELSE assigned_at END,
            memo=$5, handled_by=$6, handled_at=now() WHERE id=$1`,
@@ -14563,6 +14648,7 @@ async function handleRentcarApi(req, res, pathname) {
          ON CONFLICT (lead_id, partner_id) DO UPDATE SET status=$3, updated_by=$4, updated_at=now()`, [leadMatch[1], v.partnerId, consult.value.status, by]);
       const r = await client.query(`${RENTCAR_LEAD_SELECT} WHERE l.id=$1`, [leadMatch[1]]);
       await client.query('COMMIT');
+      if (consentPartner) await addLog({ action: 'rentcar_consent_confirmed', leadId: leadMatch[1], partnerName: consentPartner.name, actorId: requester.id, actorName: actorNameOf(requester) });
       return send(200, rentcarLeadView(r.rows[0]));
     } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
   }
@@ -14592,7 +14678,7 @@ async function handleRentcarApi(req, res, pathname) {
   const tenantId = await getCurrentTenantId();
   if (pathname === '/api/rentcar/accounts' && req.method === 'GET') {
     const r = await pgPool.query(
-      `SELECT id, email AS "loginId", name, status, rentcar_partner_id::text AS "partnerId", last_login_at AS "lastLoginAt", created_at AS "createdAt"
+      `SELECT id, email AS "loginId", name, status, rentcar_partner_id::text AS "partnerId", rentcar_partner_role IS NOT NULL AS sales, last_login_at AS "lastLoginAt", created_at AS "createdAt"
          FROM app_users WHERE tenant_id=$1 AND rentcar_partner_id IS NOT NULL ORDER BY created_at`, [tenantId]);
     return send(200, { accounts: r.rows });
   }
@@ -14602,43 +14688,13 @@ async function handleRentcarApi(req, res, pathname) {
     const v = plan.value;
     const partner = (await pgPool.query('SELECT name FROM rentcar_partners WHERE id=$1', [v.partnerId])).rows[0];
     if (!partner) return send(404, { error: '업체를 찾을 수 없어요.' });
-    const client = await pgPool.connect();
-    try {
-      await client.query('BEGIN');
-      const u = (await client.query(
-        `INSERT INTO app_users (tenant_id, email, password_hash, name, status, is_advertiser_account, rentcar_partner_id)
-         VALUES ($1,$2,$3,$4,'active',true,$5) ON CONFLICT (tenant_id, email) DO NOTHING RETURNING id`,
-        [tenantId, v.loginId, hashUserPassword(v.password), v.name, v.partnerId])).rows[0];
-      if (!u) { await client.query('ROLLBACK'); return send(409, { error: '이미 쓰고 있는 아이디예요.' }); }
-      await client.query(`INSERT INTO app_memberships (tenant_id, user_id, role_ids, advertiser_ids) VALUES ($1,$2,'{}','{}')`, [tenantId, u.id]);
-      await client.query('COMMIT');
-      await addLog({ action: 'rentcar_account_created', email: v.loginId, partnerName: partner.name, targetUserId: u.id, actorId: requester.id, actorName: actorNameOf(requester) });
-      return send(201, { id: u.id });
-    } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
+    const id = await createRentcarAccount(tenantId, v, null, partner.name, requester);
+    return id ? send(201, { id }) : send(409, { error: '이미 쓰고 있는 아이디예요.' });
   }
   const accountMatch = pathname.match(/^\/api\/rentcar\/accounts\/([0-9a-f-]{36})$/i);
   if (accountMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
     const account = (await pgPool.query('SELECT id, email FROM app_users WHERE id=$1 AND tenant_id=$2 AND rentcar_partner_id IS NOT NULL', [accountMatch[1], tenantId])).rows[0];
-    if (!account) return send(404, { error: '계정을 찾을 수 없어요.' });
-    const log = action => addLog({ action, email: account.email, targetUserId: account.id, actorId: requester.id, actorName: actorNameOf(requester) });
-    if (req.method === 'DELETE') {
-      await pgPool.query('DELETE FROM app_users WHERE id=$1', [account.id]);
-      await log('rentcar_account_deleted');
-      return send(200, { ok: true });
-    }
-    const body = await readJson(req);
-    if (body?.password !== undefined) {
-      const password = String(body.password ?? '');
-      if (password.length < 8 || password.length > 200) return send(400, { error: '비밀번호는 8자 이상으로 적어 주세요.' });
-      await pgPool.query('UPDATE app_users SET password_hash=$2, session_revoked_at=now(), updated_at=now() WHERE id=$1', [account.id, hashUserPassword(password)]);
-      await removeKakaoLoginLink(tenantId, account.id);
-      await log('rentcar_account_password_reset');
-      return send(200, { ok: true });
-    }
-    if (!['active', 'disabled'].includes(body?.status)) return send(400, { error: '바꿀 내용이 없어요.' });
-    await pgPool.query(`UPDATE app_users SET status=$2, session_revoked_at=CASE WHEN $2='disabled' THEN now() ELSE session_revoked_at END, updated_at=now() WHERE id=$1`, [account.id, body.status]);
-    await log(body.status === 'disabled' ? 'rentcar_account_disabled' : 'rentcar_account_enabled');
-    return send(200, { ok: true });
+    return account ? send(...await changeRentcarAccount(req, tenantId, account, requester)) : send(404, { error: '계정을 찾을 수 없어요.' });
   }
   return send(405, { error: '지원하지 않는 요청입니다.' });
 }

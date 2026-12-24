@@ -1,3 +1,8 @@
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { ControlStatus } from '../../control/ControlUi';
+import { apiFetch } from '../../hooks/useApi';
+import { showToast } from '../../utils/saveToast';
+
 /** 하우투카 상담 DB(회사 직원)와 상담 업체 화면이 같이 쓰는 타입·표시 도구 */
 
 export type ConsultStatus = 'waiting' | 'no_answer' | 'prospect' | 'low_credit' | 'refused' | 'credit_denied' | 'not_needed' | 'wrong_number';
@@ -78,4 +83,72 @@ export function ConsultSummary({ leads, value, onChange }: { leads: LeadBase[]; 
       </button>;
     })}
   </div>;
+}
+
+export type Account = { id: string; loginId: string; name: string; status: string; lastLoginAt: string | null };
+const EMPTY_ACCOUNT = { loginId: '', name: '', password: '' };
+
+/** 저장하고 결과를 알립니다. 성공하면 true */
+export async function saveWithToast(path: string, init: RequestInit, done: string): Promise<boolean> {
+  try { await apiFetch(path, init); showToast(done); return true; } catch (e) { showToast(errMsg(e), 'error'); return false; }
+}
+
+/** 아이디 만들기 칸. children에는 앞에 붙일 칸(업체 고르기)을, onCreate는 성공하면 true를 돌려줍니다. */
+export function AccountForm({ nameLabel, submitLabel, children, onCreate }: { nameLabel: string; submitLabel: string; children?: ReactNode; onCreate: (value: typeof EMPTY_ACCOUNT) => Promise<boolean> }) {
+  const [form, setForm] = useState(EMPTY_ACCOUNT);
+  const set = (key: keyof typeof EMPTY_ACCOUNT) => (e: { target: { value: string } }) => setForm(f => ({ ...f, [key]: e.target.value }));
+  const submit = async (e: FormEvent) => { e.preventDefault(); if (await onCreate(form)) setForm(EMPTY_ACCOUNT); };
+  return (
+    <form className="hc-form" onSubmit={e => void submit(e)}>
+      {children}
+      <label>아이디<input className="hc-field" required autoComplete="off" autoCapitalize="none" placeholder="영문 소문자·숫자 4자 이상" value={form.loginId} onChange={set('loginId')} /></label>
+      <label>{nameLabel}<input className="hc-field" required maxLength={100} value={form.name} onChange={set('name')} /></label>
+      <label>처음 비밀번호<input className="hc-field" required type="text" autoComplete="off" minLength={8} placeholder="8자 이상" value={form.password} onChange={set('password')} /></label>
+      <button type="submit" className="btn primary">{submitLabel}</button>
+    </form>
+  );
+}
+
+/** 아이디 한 개의 비밀번호 바꾸기·사용 중지·삭제. base는 계정 API 주소입니다. */
+function AccountActions({ account: a, base, onDone }: { account: Account; base: string; onDone: () => Promise<void> }) {
+  const [password, setPassword] = useState<string | null>(null);
+  const active = a.status === 'active';
+  const run = async (init: RequestInit, done: string) => { const ok = await saveWithToast(`${base}/${a.id}`, init, done); if (ok) await onDone(); return ok; };
+  const submit = async (e: FormEvent) => { e.preventDefault(); if (await run(json('PATCH', { password }), '비밀번호를 바꿨어요.')) setPassword(null); };
+  if (password !== null) return (
+    <form className="hc-filters" style={{ margin: 0 }} onSubmit={e => void submit(e)}>
+      <input className="hc-field" aria-label={`${a.loginId} 새 비밀번호`} type="text" autoComplete="off" autoFocus required minLength={8} placeholder="새 비밀번호 8자 이상" value={password} onChange={e => setPassword(e.target.value)} />
+      <button type="submit" className="btn primary">저장</button><button type="button" className="btn secondary" onClick={() => setPassword(null)}>취소</button>
+    </form>
+  );
+  return (
+    <div className="hc-filters" style={{ margin: 0 }}>
+      <button type="button" className="btn secondary" onClick={() => setPassword('')}>비밀번호 바꾸기</button>
+      <button type="button" className="btn secondary" onClick={() => void run(json('PATCH', { status: active ? 'disabled' : 'active' }), active ? '사용을 중지했어요.' : '다시 쓸 수 있어요.')}>{active ? '사용 중지' : '다시 사용'}</button>
+      <button type="button" className="btn secondary" onClick={() => { if (window.confirm(`${a.loginId} 계정을 삭제할까요? 상담 기록은 남아요.`)) void run(json('DELETE'), '계정을 삭제했어요.'); }}>삭제</button>
+    </div>
+  );
+}
+
+/** 아이디 목록. group을 주면 맨 앞에 그 칸(업체·구분)을 보여 줍니다. */
+export function AccountTable<T extends Account>({ accounts, base, nameLabel, group, onDone }: { accounts: T[]; base: string; nameLabel: string; group?: { label: string; render: (account: T) => ReactNode }; onDone: () => Promise<void> }) {
+  return (
+    <div className="hc-wrap" data-no-universal-filter data-no-mobile-cards>
+      <table className="hc-table">
+        <thead><tr>{group && <th>{group.label}</th>}<th>아이디</th><th>{nameLabel}</th><th>상태</th><th>마지막 로그인</th><th>관리</th></tr></thead>
+        <tbody>
+          {accounts.map(a => (
+            <tr key={a.id}>
+              {group && <td data-label={group.label}>{group.render(a)}</td>}
+              <td data-label="아이디">{a.loginId}</td>
+              <td data-label={nameLabel}>{a.name}</td>
+              <td data-label="상태"><ControlStatus tone={a.status === 'active' ? 'success' : 'neutral'}>{a.status === 'active' ? '사용 중' : '사용 중지'}</ControlStatus></td>
+              <td data-label="마지막 로그인">{a.lastLoginAt ? timeText(a.lastLoginAt) : '아직 없음'}</td>
+              <td><AccountActions account={a} base={base} onDone={onDone} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
