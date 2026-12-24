@@ -44,7 +44,7 @@ export function contentStudioPath(path: string) {
 }
 
 export type UniverseMenuGroup = {
-  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin';
+  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar';
   label: string;
   path: string;
   planet: 'earth' | 'jupiter' | 'neptune' | 'saturn' | 'mars' | 'uranus' | 'venus' | 'mercury' | 'pluto';
@@ -55,7 +55,7 @@ export type UniverseMenuGroup = {
 };
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
-export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '업무', '설정'] as const;
+export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '업무', '설정', '하우투카'] as const;
 
 /**
  * 2026-12-17 메뉴 간소화 전의 대메뉴 이름. 메뉴 노출 설정은 대메뉴 이름으로 저장돼 있어서,
@@ -170,8 +170,6 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'approval', brandIcons: ['naver', 'google'] },
       // 백링크 자동화(2026-12-18): 우리 소유 채널에 광고주 링크가 든 AI 글을 나눠 올립니다. 회사 직원 전용(서버도 막습니다).
       { key: 'backlinks', label: '백링크 자동화', path: '/backlinks', icon: 'link' },
-      // 렌트카 디비(2026-12-23): 견적 사이트 하우투카(rentcar/)의 상담 신청함. 회사 직원 전용(서버도 막습니다).
-      { key: 'rentcar-leads', label: '렌트카 디비', path: '/rentcar-leads', icon: 'alerts-logs' },
       // 광고 제작·영상 대본·문서 작성·블로그·제작물 보관함은 모두 콘텐츠 제작소(별도 서비스) 안에 있습니다.
       { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: CONTENT_STUDIO_URL, icon: 'palette', external: true },
     ],
@@ -310,6 +308,15 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'admin-executions', label: '작업 실행 기록', path: '/admin/executions' },
         { key: 'admin-changelog', label: '업데이트 기록', path: '/admin/changelog' },
       ] },
+    ],
+  },
+  {
+    // 하우투카(2026-12-24): 견적 사이트(rentcar/)의 상담 신청함과 상담 업체 계정. 회사 직원 전용(서버도 막습니다).
+    // 상담 업체는 이 메뉴가 아니라 로그인하면 나오는 업체 화면(RentcarPartnerPortal)을 씁니다.
+    key: 'howtocar', label: '하우투카', path: '/howtocar/leads', planet: 'pluto', staffOnly: true,
+    items: [
+      { key: 'rentcar-leads', label: '상담 DB', path: '/howtocar/leads', icon: 'activity' },
+      { key: 'howtocar-partners', label: '상담 업체', path: '/howtocar/partners', icon: 'advertisers' },
     ],
   },
 ];

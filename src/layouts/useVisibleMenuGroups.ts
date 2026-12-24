@@ -137,8 +137,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
       items: group.items
         .filter(item => !item.advertiserOnly || Boolean(user?.isAdvertiserAccount))
         .filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key))
-        // 백링크 자동화·렌트카 디비는 회사 직원(전체 광고주 담당) 전용입니다.
-        .filter(item => !['backlinks', 'rentcar-leads'].includes(item.key) || isAdmin || staff)
+        // 백링크 자동화는 회사 직원(전체 광고주 담당) 전용입니다.
+        .filter(item => item.key !== 'backlinks' || isAdmin || staff)
         // 업무 > 정산(지급액·수수료율·영업수당)은 대표(최고관리자)와 '정산 담당' 역할만 봅니다. 서버도 같은 기준으로 막아요.
         .filter(item => item.key !== 'commission-settlement' || canSettle)
         // 직원에게는 /admin 화면(시스템·권한 묶음·구독 상품 등)을 메뉴와 탭에서 뺍니다.

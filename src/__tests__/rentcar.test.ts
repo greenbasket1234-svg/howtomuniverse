@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { checkByRule, normalizeCheck, normalizePick, parseBudget, recommendByRule } from '../../rentcar/ai.mjs';
 import { BRANDS, CARS, FULL, brandOf, fitOptions, isKnownModel, modelLabel, quote, trimsOf, won } from '../../rentcar/public/catalog.js';
-import { planLeadUpdate } from '../../lib/rentcarLeads.mjs';
+import { CONSULT_STATUS as SERVER_CONSULT_STATUS, planConsultUpdate, planLeadUpdate, planPartnerAccount, rentcarPartnerCanCall, rentcarPartnerLeadView } from '../../lib/rentcarLeads.mjs';
+import { CONSULT_STATUS } from '../features/howtocar/shared';
 import { universeMenuGroups } from '../data/universeMenu';
 
 const base = { car: 'sorento', eng: 1, trim: 1, seat: 0, awd: 0, col: 0, opt: [] as string[] };
@@ -108,6 +109,32 @@ describe('렌트카 디비 배정', () => {
     expect(planLeadUpdate(lead, { status: 'x' }).error).toBeTruthy();
   });
   it('플러스 서비스 메뉴에 있다', () => {
-    expect(universeMenuGroups.find(g => g.key === 'plus')?.items.map(i => i.key)).toContain('rentcar-leads');
+    const last = universeMenuGroups[universeMenuGroups.length - 1];
+    expect(last).toMatchObject({ key: 'howtocar', label: '하우투카', staffOnly: true });
+    expect(last.items.map(i => i.path)).toEqual(['/howtocar/leads', '/howtocar/partners']);
+  });
+});
+
+describe('하우투카 상담 업체 계정', () => {
+  it('업체용 API만 부를 수 있다', () => {
+    expect(rentcarPartnerCanCall('/api/rentcar-partner/leads')).toBe(true);
+    for (const p of ['/api/rentcar/leads', '/api/rentcar/accounts', '/api/advertisers', '/api/rentcar-partners', '/api/users']) expect(rentcarPartnerCanCall(p), p).toBe(false);
+  });
+  it('고객이 제공에 동의하지 않은 정보와 내부 정보는 보내지 않는다', () => {
+    const view = rentcarPartnerLeadView({ id: 1, name: '가', phone: '010', source: { utm_source: 'x' }, memo: '내부', status: 'valid', ip: '1.1.1.1', user_agent: 'ua', consent_partners: [{ id: '2', name: '다른 업체' }], handled_by: '직원', marketing_agreed: true, duplicate: true, consult_memo: '통화함' });
+    expect(view).toMatchObject({ id: '1', name: '가', consultStatus: 'waiting', consultMemo: '통화함' });
+    for (const key of ['source', 'memo', 'status', 'ip', 'partners', 'handledBy', 'marketingAgreed', 'duplicate', 'entry']) expect(view).not.toHaveProperty(key);
+  });
+  it('상담 상태 목록이 서버와 화면에서 같다', () => {
+    expect(Object.keys(CONSULT_STATUS)).toEqual(SERVER_CONSULT_STATUS);
+    expect(planConsultUpdate({ consultStatus: 'prospect' })).toEqual({ value: { status: 'prospect', memo: null } });
+    expect(planConsultUpdate({ consultMemo: '' })).toEqual({ value: { status: null, memo: '' } });
+    expect(planConsultUpdate({ consultStatus: 'x' }).error).toBeTruthy();
+    expect(planConsultUpdate({}).error).toBeTruthy();
+  });
+  it('아이디 발급 값을 검사한다', () => {
+    const ok = { partnerId: '1', loginId: ' Partner01 ', name: '담당', password: '12345678' };
+    expect(planPartnerAccount(ok).value).toMatchObject({ loginId: 'partner01' });
+    for (const bad of [{ partnerId: '' }, { loginId: 'ab' }, { loginId: '한글아이디' }, { name: ' ' }, { password: '1234567' }]) expect(planPartnerAccount({ ...ok, ...bad }).error).toBeTruthy();
   });
 });

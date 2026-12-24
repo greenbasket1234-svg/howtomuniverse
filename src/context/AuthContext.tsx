@@ -26,6 +26,8 @@ export type AuthUser = {
   isAdvertiserAccount?: boolean;
   tier?: number | null;
   tierLabel?: string | null;
+  /** 하우투카 상담 업체 계정이면 업체 번호. 유니버스 메뉴 대신 업체용 상담 화면만 봅니다. */
+  rentcarPartnerId?: string | null;
 };
 
 type AuthState = {
