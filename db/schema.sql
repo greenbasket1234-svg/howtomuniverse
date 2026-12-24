@@ -1664,6 +1664,26 @@ CREATE TABLE IF NOT EXISTS asset_shares (
   UNIQUE (tenant_id, advertiser_id, asset_id)
 );
 CREATE INDEX IF NOT EXISTS idx_asset_shares_advertiser ON asset_shares(tenant_id, advertiser_id, created_at DESC);
+-- 12-23 보고서 > 데일리 보고: 광고주별 카톡 보고 문구 설정과 보낸 문구. lib/dailyReport.mjs와 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS daily_report_settings (
+  advertiser_id UUID PRIMARY KEY REFERENCES advertisers(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS daily_report_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  report_date DATE NOT NULL,
+  data_from DATE NOT NULL,
+  data_to DATE NOT NULL,
+  message TEXT NOT NULL,
+  completed_by TEXT,
+  completed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (advertiser_id, report_date)
+);
 -- 12-24 Claude 연결(조회 전용). 토큰은 해시만 저장합니다. lib/claudeConnector.mjs와 같은 내용입니다.
 CREATE TABLE IF NOT EXISTS claude_connections (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

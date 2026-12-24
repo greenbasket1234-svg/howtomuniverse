@@ -73,3 +73,16 @@ a.ctrl-work-integration-row:hover{border-color:#c7d2fe;background:#fafaff}
 
 /* 승인 요청: 수정 요청 메모 칸은 줄 아래 한 줄 전체 */
 .ctrl-list-row.ctrl-approval-row{flex-wrap:wrap}.ctrl-approval-revision{flex-basis:100%}.ctrl-approval-revision input{flex:1 1 220px}
+.report-checks-sheet.kakao{color:#3c1e1e;background:#fef3a0}
+/* 보고서 > 데일리 보고 */
+.daily-kakao-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:18px;align-items:start}.daily-kakao-main{display:flex;flex-direction:column;gap:18px;min-width:0}
+.daily-kakao-list{padding:16px;display:flex;flex-direction:column;gap:12px;position:sticky;top:18px}.daily-kakao-list>input,.daily-kakao-main input[type=date]{border:1px solid #dbe3ee;border-radius:9px;background:#fff;padding:8px 10px;font:inherit;font-size:14px;color:#0f172a}
+.daily-kakao-progress{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.daily-kakao-progress span{font-size:13px;color:#64748b}.daily-kakao-progress strong{font-size:20px;font-variant-numeric:tabular-nums}.daily-kakao-progress a{margin-left:auto;font-size:13px}
+.daily-kakao-list ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;max-height:calc(100vh - 330px);overflow:auto}.daily-kakao-list li button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;border:0;border-radius:8px;background:transparent;padding:9px 10px;text-align:left;cursor:pointer;color:#334155}.daily-kakao-list li button:hover{background:#f8fafc}.daily-kakao-list li button.active{background:#f3f2ff;color:#4338ca;font-weight:700}.daily-kakao-list li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.daily-kakao-list em{font-style:normal;font-size:12px;font-weight:600;color:#64748b;white-space:nowrap;display:inline-flex;align-items:center;gap:3px}.daily-kakao-list em.done{color:#047857}
+.daily-kakao-toggle{display:flex;align-items:center;gap:7px;font-size:13px;color:#475569}
+.daily-kakao-field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700;color:#475569;margin-bottom:14px}.daily-kakao-field small,.daily-kakao-options b small{font-weight:400;color:#64748b}.daily-kakao-field textarea{border:1px solid #dbe3ee;border-radius:9px;padding:10px 12px;font:inherit;font-weight:400;font-size:14px;line-height:1.6;color:#0f172a;resize:vertical}.daily-kakao-field .daily-kakao-text{background:#fffdf0;border-color:#efe3a1}
+.daily-kakao-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.daily-kakao-done{display:inline-flex;align-items:center;gap:6px;color:#047857;font-size:14px;font-weight:700}
+.daily-kakao-warnings{margin:0 0 14px;padding:11px 14px 11px 30px;border-radius:9px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.6}.daily-kakao-hint{margin:0 0 14px;font-size:13px;color:#92400e}
+.daily-kakao-options{display:flex;flex-direction:column;gap:16px}.daily-kakao-options b{display:block;margin-bottom:8px;font-size:13px;color:#475569}.daily-kakao-options .daily-kakao-field{margin:0}
+@media (max-width:900px){.daily-kakao-layout{grid-template-columns:minmax(0,1fr)}.daily-kakao-list{position:static}.daily-kakao-list ul{max-height:220px}}

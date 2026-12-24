@@ -1,8 +1,8 @@
 import { apiFetch } from '../hooks/useApi';
 
 /** 업무 > 보고 체크: 날짜 × 광고주 일일 보고 체크표 */
-export type ReportCheckSource = 'manual' | 'sheet';
-export const REPORT_CHECK_SOURCE_LABEL: Record<ReportCheckSource, string> = { manual: '직접 체크', sheet: '시트 보고' };
+export type ReportCheckSource = 'manual' | 'sheet' | 'kakao';
+export const REPORT_CHECK_SOURCE_LABEL: Record<ReportCheckSource, string> = { manual: '직접 체크', sheet: '시트 보고', kakao: '카톡 보고' };
 
 export type ReportCheckDate = { date: string; weekday: number; weekdayLabel: string; weekend: boolean };
 export type ReportCheckColumn = { id: string; name: string; included: boolean };
