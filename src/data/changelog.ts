@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-25-howtocar-call-memo',
+    date: '2026-12-25',
+    time: '00:00',
+    type: '추가',
+    area: '하우투카',
+    title: '첫 통화 전에 보는 상담 준비 메모',
+    details: [
+      '상담 DB와 업체 화면의 "상담 준비"를 누르면 고객 상황, 예산에 맞는 차와 조건, 연료비, 첫 통화 질문을 한 장으로 봐요.',
+      '하우투카 화면과 같은 가격표와 계산식으로 만들고, 고객 정보를 외부 AI로 보내지 않아요.',
+      '고객이 고른 연락 방법과 시간, 월 예산, 선납금 계획도 여기에서 볼 수 있어요.',
+    ],
+  },
+  {
     id: '2026-12-24-howtocar-referral',
     date: '2026-12-24',
     time: '16:40',

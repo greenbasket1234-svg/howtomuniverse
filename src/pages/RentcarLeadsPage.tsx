@@ -4,7 +4,7 @@ import { PageHeader } from '../components/PageHeader';
 import { useAuth } from '../context/AuthContext';
 import { ControlEmpty, ControlPanel } from '../control/ControlUi';
 import { apiFetch } from '../hooks/useApi';
-import { CarCell, ConditionCell, ConsultSelect, ConsultSummary, CustomerCell, errMsg, json, leadSummary, matchesQuery, timeText, type ConsultStatus, type LeadBase } from '../features/howtocar/shared';
+import { CarCell, ConditionCell, ConsultSelect, ConsultSummary, CustomerCell, MemoButton, errMsg, json, leadSummary, matchesQuery, timeText, type ConsultStatus, type LeadBase } from '../features/howtocar/shared';
 import { showToast } from '../utils/saveToast';
 
 /**
@@ -125,7 +125,7 @@ export function RentcarLeadsPage() {
                     <td data-label="유효 확인"><select className="hc-field" aria-label={`${l.name} 유효 확인`} value={l.status} onChange={e => void update(l, { status: e.target.value as LeadStatus })}>
                       {(Object.keys(STATUS) as LeadStatus[]).map(k => <option key={k} value={k}>{STATUS[k]}</option>)}
                     </select></td>
-                    <td><div className="hc-actions">{!l.erased && <button type="button" className="btn secondary" onClick={() => void copy(l)}>복사</button>}<button type="button" className="btn secondary" onClick={() => void remove(l)}>삭제</button></div></td>
+                    <td><div className="hc-actions">{!l.erased && <><MemoButton lead={l} /><button type="button" className="btn secondary" onClick={() => void copy(l)}>복사</button></>}<button type="button" className="btn secondary" onClick={() => void remove(l)}>삭제</button></div></td>
                   </tr>
                 ))}
               </tbody>

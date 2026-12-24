@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { ControlEmpty, ControlPanel } from '../control/ControlUi';
-import { AccountForm, AccountTable, CarCell, ConditionCell, ConsultSelect, ConsultSummary, CustomerCell, errMsg, json, leadSummary, matchesQuery, saveWithToast, timeText, type Account, type ConsultStatus, type LeadBase } from '../features/howtocar/shared';
+import { AccountForm, AccountTable, CarCell, ConditionCell, ConsultSelect, ConsultSummary, CustomerCell, MemoButton, errMsg, json, leadSummary, matchesQuery, saveWithToast, timeText, type Account, type ConsultStatus, type LeadBase } from '../features/howtocar/shared';
 import { apiFetch } from '../hooks/useApi';
 import { showToast } from '../utils/saveToast';
 
@@ -135,7 +135,7 @@ export function RentcarPartnerPortal() {
                       <td data-label="상담 메모"><textarea key={l.consultMemo || ''} className="hc-field" aria-label={`${l.name} 상담 메모`} defaultValue={l.consultMemo || ''} maxLength={2000} disabled={l.erased} placeholder="상담 내용을 적어 주세요"
                         onBlur={e => { if (e.target.value !== (l.consultMemo || '')) void update(l, { consultMemo: e.target.value }); }} /></td>
                       <td data-label="상태"><ConsultSelect lead={l} onChange={consultStatus => void update(l, { consultStatus })} /></td>
-                      <td>{!l.erased && <button type="button" className="btn secondary" onClick={() => void copy(l)}>복사</button>}</td>
+                      <td>{!l.erased && <div className="hc-actions"><MemoButton lead={l} /><button type="button" className="btn secondary" onClick={() => void copy(l)}>복사</button></div>}</td>
                     </tr>
                   ))}
                 </tbody>
