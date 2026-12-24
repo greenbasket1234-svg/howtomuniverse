@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-24-howtocar-sales',
+    date: '2026-12-24',
+    time: '15:00',
+    type: '추가',
+    area: '하우투카',
+    title: '배정 바꾸기와 영업사원 나눠주기',
+    details: [
+      '관리자는 상담 DB에서 고객이 신청할 때 동의하지 않은 업체에도 배정할 수 있어요. 고객에게 따로 동의를 받았는지 확인하고, 확인한 사람과 시각이 기록돼요.',
+      '업체 관리자는 영업사원 아이디를 직접 만들고, 배정받은 상담을 영업사원에게 나눠줘요. 영업사원은 나눠받은 상담만 봐요.',
+      '하우투카 신청 동의서와 개인정보처리방침에 하우투엠이 고객과 렌트카 업체를 연결하는 에이전시라는 내용을 넣었어요.',
+    ],
+  },
+  {
     id: '2026-12-24-howtocar-no-advertiser-filter',
     date: '2026-12-24',
     time: '14:10',

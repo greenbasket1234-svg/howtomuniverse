@@ -755,6 +755,8 @@ ALTER TABLE app_users ADD COLUMN IF NOT EXISTS session_revoked_at TIMESTAMPTZ;
 -- 하우투카 상담 업체 계정(하우투카 > 상담 업체). 값이 있으면 이 업체(rentcar_partners.id)에 배정된 상담만 봅니다.
 -- 회사 직원으로 오인되지 않게 is_advertiser_account=true, advertiser_ids='{}'(빈 범위)로 같이 저장합니다.
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS rentcar_partner_id BIGINT;
+-- 업체 계정 구분. NULL은 업체 관리자, 'sales'는 영업사원(업체 관리자가 나눠준 상담만 봅니다).
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS rentcar_partner_role TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_app_users_invite_token ON app_users(invite_token_hash) WHERE invite_token_hash IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS app_roles (
