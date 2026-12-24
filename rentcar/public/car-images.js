@@ -1,7 +1,14 @@
 // 차량 이미지. 원본은 사용자가 준 1600x900 투명 PNG를 800px WebP로 줄인 뒤, GitHub 스냅샷 푸시가 텍스트만 지원해
 // public/cars/<이름>.webp.b64 (base64 텍스트)로 저장합니다. 서버가 /cars/<이름>.webp 로 디코딩해 보냅니다.
+// 위키미디어 공용 사진(K9, 베뉴, 캐스퍼, 아르카나, 티볼리, 렉스턴, 폴스타2, RS Q8, 리릭)은 출처를 credits.html에 표시해야 합니다. 바꾸면 거기도 고쳐 주세요.
 // 새 차종을 catalog에 넣으면 여기에도 파일명을 적어 주세요. 없으면 common.js의 그림으로 대신 나옵니다.
 export const CAR_IMAGES = {
+ "k9": "/cars/kia_k9.webp",
+ "venue": "/cars/hyundai_venue.webp",
+ "casper": "/cars/hyundai_casper.webp",
+ "arkana": "/cars/renault_arkana.webp",
+ "tivoli": "/cars/kgm_tivoli.webp",
+ "rexton": "/cars/kgm_rexton.webp",
  "sorento": "/cars/kia_sorento.webp",
  "carnival": "/cars/kia_carnival.webp",
  "sportage": "/cars/kia_sportage.webp",
@@ -96,6 +103,9 @@ export const CAR_IMAGES = {
  "polestar4": "/cars/polestar_polestar-4.webp"
 };
 export const MODEL_IMAGES = {
+ "폴스타|폴스타2": "/cars/polestar_polestar-2.webp",
+ "아우디|RS Q8": "/cars/audi_rs-q8.webp",
+ "캐딜락|리릭": "/cars/cadillac_lyriq.webp",
  "기아|니로": "/cars/kia_niro.webp",
  "기아|타스만": "/cars/kia_tasman.webp",
  "기아|EV4": "/cars/kia_ev4.webp",
