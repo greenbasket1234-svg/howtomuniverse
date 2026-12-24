@@ -19,15 +19,57 @@ let cond = { ...ESTIMATE.defaults, ...(store.get('cond') || {}) };
 if (!estimate(1000, cond)) cond = { ...ESTIMATE.defaults };
 let busy = false;
 
-/** 첫 화면 대표 차량. 금액은 추천 결과와 같은 식으로 계산합니다. */
+/* 첫 화면 대표 차량. 사진이 깨끗하고 색과 차급이 다른 차로 골라 차례로 보여줍니다. */
+const SHOW = ['sonata', 'kona', 'carnival', 'g70', 'ev3', 'niro'];
+const SHOW_MS = 5000;
+const show = { at: 0, timer: 0, swap: 0, stopped: matchMedia('(prefers-reduced-motion: reduce)').matches, held: false, seen: true };
+
+/** 금액은 추천 결과와 같은 식으로 계산합니다. */
 function drawShow() {
-  const selection = { car: 'sonata', eng: 0, trim: 0, seat: 0, awd: 0, col: 0, opt: [] };
+  const id = SHOW[show.at];
+  const selection = { car: id, eng: 0, trim: 0, seat: 0, awd: 0, col: 0, opt: [] };
   const q = quote(selection); if (!q) return;
   const base = ESTIMATE.defaults;
   $('show').href = `/cars?sel=${encodeURIComponent(JSON.stringify(selection))}`;
-  $('show').innerHTML = `${stageCar('sonata', 'sedan', '#6b7280', q.car)}
+  $('show').innerHTML = `${stageCar(id, CARS[id].shape, '#6b7280', q.car)}
     <span class="show-tag"><span><b>${q.car}</b><small>${condLabel(base)}</small></span><span><small>예상 월</small><strong>${manwon(estimate(q.sum, base).monthly)}</strong></span></span>`;
+  $('show').classList.remove('out');
   $('show').hidden = false;
+  $('turn').querySelectorAll('[data-show]').forEach((b, i) => b.setAttribute('aria-current', i === show.at));
+}
+
+/** 다음 사진을 먼저 받아 둔 뒤 바꿔서 빈 무대가 보이지 않게 합니다. */
+function turnShow(to) {
+  clearTimeout(show.timer); const mine = ++show.swap; const id = SHOW[to];
+  const box = document.createElement('div'); box.innerHTML = carImg(id, CARS[id].shape, '#6b7280', '');
+  const img = box.querySelector('img'); if (img) img.loading = 'eager';
+  (img ? img.decode().catch(() => {}) : Promise.resolve()).then(() => {
+    if (mine !== show.swap) return;
+    $('show').classList.add('out');
+    setTimeout(() => { if (mine !== show.swap) return; show.at = to; drawShow(); waitShow(); }, 260);
+  });
+}
+
+function waitShow() {
+  clearTimeout(show.timer);
+  if (show.stopped || show.held || !show.seen || document.hidden) return;
+  show.timer = setTimeout(() => turnShow((show.at + 1) % SHOW.length), SHOW_MS);
+}
+
+function startShow() {
+  $('turn').innerHTML = `${SHOW.map((id, i) => `<button type="button" data-show="${i}" aria-label="${CARS[id].name} 보기"></button>`).join('')}<button type="button" class="hold" id="hold"></button>`;
+  const label = () => { $('hold').textContent = show.stopped ? '자동 넘기기' : '멈추기'; };
+  label(); drawShow(); waitShow();
+  $('turn').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'hold') { show.stopped = !show.stopped; label(); waitShow(); } else turnShow(Number(b.dataset.show));
+  });
+  // 보고 있거나 누르려는 순간에는 넘기지 않습니다.
+  for (const [on, held] of [['pointerenter', true], ['pointerleave', false], ['focusin', true], ['focusout', false]]) {
+    $('show').addEventListener(on, e => { if (e.pointerType === 'touch') return; show.held = held; waitShow(); });
+  }
+  document.addEventListener('visibilitychange', waitShow);
+  new IntersectionObserver(([x]) => { show.seen = x.isIntersecting; waitShow(); }).observe($('show'));
 }
 
 const sayNeeds = () => s.needs.join(' / ');
@@ -126,5 +168,5 @@ $('cards').addEventListener('click', e => {
   });
 });
 draw();
-drawShow();
+startShow();
 document.querySelector('.way-ai').addEventListener('click', e => { e.preventDefault(); $('ask').scrollIntoView({ block: 'center' }); $('need').focus({ preventScroll: true }); });

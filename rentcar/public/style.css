@@ -257,3 +257,11 @@ footer{padding-bottom:48px}
 @media(min-width:1000px){.fuelmain .bar4 #opts{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:18px 48px}}
 @media(max-width:820px){.rank li{grid-template-columns:92px minmax(0,1fr);padding:14px 16px;gap:4px 14px}.rank .pic{grid-row:1/3}.sumup{grid-column:2;text-align:left}.stack,.parts{grid-column:1/-1}.rank .link{grid-column:1/-1;justify-self:start}.fuelhead .cars{flex-wrap:wrap;overflow:visible;margin-inline:0;padding-inline:0}}
 .nb{white-space:nowrap}
+
+/* 첫 화면 대표 차량 넘기기 */
+.show{transition:opacity .24s;padding-bottom:4px}.show.out{opacity:0}
+.turn{display:flex;align-items:center;justify-content:center;margin-bottom:18px}
+.turn button{border:0;background:none;color:#c9ced8;min-width:32px;height:44px;padding:0;display:grid;place-items:center;cursor:pointer}
+.turn [data-show]::before{content:"";width:8px;height:8px;border-radius:99px;background:#ffffff66;transition:width .3s,background .3s}
+.turn [aria-current=true]::before{width:24px;background:var(--glow)}
+.turn .hold{font-size:14px;padding-inline:12px;margin-left:4px}
