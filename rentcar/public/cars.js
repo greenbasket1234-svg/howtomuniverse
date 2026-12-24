@@ -52,7 +52,7 @@ function drawBrands() {
   const norm = x => x.toLowerCase().replace(/\s/g, ''); const q = norm($('q').value);
   $('brands').innerHTML = Object.entries(BRANDS).map(([brand, list]) => {
     const found = list.filter(x => !q || norm(x).includes(q) || norm(brand).includes(q));
-    return found.length ? `<div class="brand"><h3>${brand}</h3><div>${found.map(x => `<button data-model="${x}" class="${FULL[x] ? 'full' : ''}">${carImg(FULL[x] || `${brand}|${x}`, 'suv', '#6b7280', x)}<span>${x}</span></button>`).join('')}</div></div>` : '';
+    return found.length ? `<div class="brand"><h3>${brand}</h3><div>${found.map(x => `<button data-model="${x}" class="${FULL[x] ? 'full' : ''}">${carImg(FULL[x] || `${brand}|${x}`, 'suv', '#6b7280', x)}<span>${x}</span>${FULL[x] ? '<em>가격 보기</em>' : '<em class="ask-only">상담</em>'}</button>`).join('')}</div></div>` : '';
   }).join('') || '<p>찾는 차종이 없어요. 다른 이름으로 찾아 보세요.</p>';
 }
 

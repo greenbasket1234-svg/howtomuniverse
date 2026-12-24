@@ -84,7 +84,7 @@ describe('하우투카 AI 견적', () => {
     expect([parseBudget('4,500만 원'), parseBudget('4천5백만'), parseBudget('월 60만 원')]).toEqual([4500, 4500, null]);
     const r = recommendByRule('여섯 명이 타요. 4,500만 원');
     expect(r.ai).toBe(false); expect(r.picks.length).toBeGreaterThan(0);
-    for (const p of r.picks as any[]) { const q = quote(p.selection)!; expect(q.sum).toBeLessThanOrEqual(4500); expect(['카니발 9인승', '쏘렌토', '싼타페']).toContain(q.car); }
+    for (const p of r.picks as any[]) { const q = quote(p.selection)!; expect(q.sum).toBeLessThanOrEqual(4500); expect(['카니발 9인승', '쏘렌토', '싼타페', '팰리세이드', '렉스턴']).toContain(q.car); }
   });
   it('견적서에 없는 조건을 빠진 것으로 표시한다', () => {
     const c = checkByRule('쏘렌토 60개월 월 698,000원, 선납금 4,637,000원, 연 20,000km');

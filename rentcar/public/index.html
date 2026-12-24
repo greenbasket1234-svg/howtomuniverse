@@ -6,25 +6,26 @@
 </head><body>
 {{>nav}}<header class="hero"><div class="w">
 <nav class="top" aria-label="메뉴"><a class="logo" href="/" aria-label="하우투카 HOWTO car 홈">하우투카 <span class="logo-en">HOWTO car</span></a><a href="/">AI 견적</a><a href="/check">견적서 점검</a><a href="/cars">직접 고르기</a></nav>
-<p class="kicker">HOWTO car · 장기렌트 AI 견적</p>
+<div class="stage"><div class="stage-copy"><p class="kicker">장기렌트 AI 견적</p>
 <h1>차, 어떻게 고르고<br>렌트해요?</h1>
-<p class="lead">가족, 용도, 월 예산을 편하게 적어 보세요. 말로 물어보면 예산에 맞는 차와 예상 월 납입금을 골라 드리고, 계약 기간 총비용까지 한 번에 비교해 드려요.</p>
-<ul class="trust"><li>예산 넘는 견적은 넘는다고 표시</li><li>총비용으로 비교</li><li>견적 확인은 무료</li></ul>
+<p class="lead">가족, 용도, 월 예산을 편하게 적어 보세요. 예산에 맞는 차와 예상 월 납입금을 골라 드리고, 계약 기간 총비용까지 비교해 드려요.</p></div>
+<a class="show" id="show" href="/cars" hidden></a></div>
 <form id="ask" class="ask"><label for="need" class="hp">필요한 차</label><textarea id="need" maxlength="600" placeholder="예: 가족 4명, 월 50만 원 이하 SUV, 캠핑 자주 가요"></textarea><div class="row"><small id="st" role="status">적은 내용은 AI가 읽도록 미국 Anthropic에 전송돼요. 이름이나 연락처는 적지 마세요.</small><button class="go" id="ask-go">AI 견적 받기</button></div></form>
 <div class="chips" id="chips"></div>
+<ul class="trust"><li>예산 넘는 견적은 넘는다고 표시</li><li>총비용으로 비교</li><li>견적 확인은 무료</li></ul>
 </div></header>
 <main>
 <section class="w res" id="res"><p class="said" id="said"></p><p class="say" id="say" aria-live="polite"></p>
 <div id="guard"></div>
-<div class="condbox"><h3>조건을 바꾸면 바로 다시 계산해요</h3><div id="cond"></div></div>
+<div class="condbox bar4"><h3>조건을 바꾸면 바로 다시 계산해요</h3><div id="cond"></div></div>
 <div class="cards" id="cards"></div>
 <div id="compare" class="compare"></div>
 <form class="more" id="more"><input id="m" maxlength="300" aria-label="조건 더 말하기" placeholder="예: 전기차로 바꿔 주세요"><button class="go" id="more-go">다시 추천</button></form>
-<p class="fine">예상 월 납입금은 차량 가격, 기간, 선납금·보증금, 약정 거리로 계산한 비교용 추정치예요. 실제 견적은 업체 심사, 잔존가치, 보험 조건에 따라 달라지고 상담에서 확정돼요. 차량 가격은 제조사나 판매사가 공개한 가격이며 친환경차 세제혜택과 전기차 보조금은 빼지 않았어요. 차량 그림은 실제 모습과 달라요.</p>
+<p class="fine">예상 월 납입금은 차량 가격, 기간, 선납금·보증금, 약정 거리로 계산한 비교용 추정치예요. 실제 견적은 업체 심사, 잔존가치, 보험 조건에 따라 달라지고 상담에서 확정돼요. 차량 가격은 제조사나 판매사가 공개한 가격이며 친환경차 세제혜택과 전기차 보조금은 빼지 않았어요. 차량 사진은 참고용이라 고른 트림이나 색상과 다를 수 있어요.</p>
 <div class="checkcta"><div><h3>이미 받은 견적서가 있나요?</h3><p>월 납입금만 봐서는 알기 어려운 빠진 조건을 찾아 드려요.</p></div><a class="go" href="/check">견적서 점검하기</a></div>
 </section>
-<section class="info"><div class="w">
-<h2>견적서에서 빠지기 쉬운 조건 5가지</h2>
+<section class="info"><div class="w info-grid">
+<div class="info-head"><h2>견적서에서 빠지기 쉬운<br>조건 5가지</h2><p>계약 전에 이것만 물어봐도 나중에 내는 돈이 달라져요.</p><a class="go dark" href="/check">내 견적서 점검하기</a></div>
 <ol class="checklist">
 <li><b>만기 인수 가격</b><span>끝나고 차를 사려면 얼마인지</span></li>
 <li><b>선납금과 보증금</b><span>돌려받는 돈인지 아닌지</span></li>
@@ -32,7 +33,6 @@
 <li><b>사고 때 자기부담금</b><span>건당 제가 내는 돈</span></li>
 <li><b>중도 해지 위약금</b><span>일찍 반납하면 얼마인지</span></li>
 </ol>
-<a class="go dark" href="/check">내 견적서 점검하기</a>
 </div></section>
 </main>
 {{>foot}}</body></html>

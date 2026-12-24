@@ -19,6 +19,17 @@ let cond = { ...ESTIMATE.defaults, ...(store.get('cond') || {}) };
 if (!estimate(1000, cond)) cond = { ...ESTIMATE.defaults };
 let busy = false;
 
+/** 첫 화면 대표 차량. 금액은 추천 결과와 같은 식으로 계산합니다. */
+function drawShow() {
+  const selection = { car: 'grandeur', eng: 0, trim: 0, seat: 0, awd: 0, col: 0, opt: [] };
+  const q = quote(selection); if (!q) return;
+  const base = ESTIMATE.defaults;
+  $('show').href = `/cars?sel=${encodeURIComponent(JSON.stringify(selection))}`;
+  $('show').innerHTML = `${carImg('grandeur', 'sedan', '#6b7280', q.car).replace('loading="lazy"', 'fetchpriority="high"')}
+    <span class="show-tag"><span><b>${q.car}</b><small>${condLabel(base)}</small></span><span><small>예상 월</small><strong>${manwon(estimate(q.sum, base).monthly)}</strong></span></span>`;
+  $('show').hidden = false;
+}
+
 const sayNeeds = () => s.needs.join(' / ');
 
 /** 예산 가드레일: 말한 예산과 추정치를 대조해 솔직하게 알려줍니다. */
@@ -57,8 +68,8 @@ function draw() {
   $('cards').innerHTML = rows.map(({ p, q, est }, i) => {
     const c = CARS[p.selection.car];
     const over = monthlyBudget && est.monthly > monthlyBudget;
-    return `<article class="card">${carImg(p.selection.car, c.shape, PAINT[i % PAINT.length], q.car)}
-      <div><h3>${q.car}</h3><p class="trim">${q.engine} ${q.trim}</p></div><p>${esc(p.why)}</p>
+    return `<article class="card"><div class="pic">${carImg(p.selection.car, c.shape, PAINT[i % PAINT.length], q.car)}</div>
+      <div><h3>${q.car}</h3><p class="trim">${q.engine} ${q.trim}</p></div><p class="why">${esc(p.why)}</p>
       <div class="est">
         <div class="est-main"><small>예상 월 납입금${over ? ` <b class="over">예산 초과</b>` : ''}</small><div class="big">${manwon(est.monthly)}</div></div>
         <div class="bar" role="img" aria-label="계약 기간 총 납입액 ${won(Math.round(est.total))}"><i style="width:${Math.max(8, est.total / maxTotal * 100)}%"></i></div>
@@ -68,14 +79,14 @@ function draw() {
           ${est.deposit ? `<div><dt>보증금 ${cond.depositPct}% (만기 반환)</dt><dd>${won(Math.round(est.deposit))}</dd></div>` : ''}
           <div><dt>차량 가격</dt><dd>${won(q.sum)}</dd></div>
         </dl>
-        <small class="est-note">${condLabel(cond)} 조건 추정치예요. 총 납입액은 선납금과 월 납입금 합계를 더했고 보증금은 뺐어요.</small>
+        <small class="est-note">${condLabel(cond)} 추정치</small>
       </div>
       <details><summary>가격 구성 보기</summary><dl>${q.lines.map(l => `<div><dt>${l[0]}</dt><dd>${l[1] ? won(l[1]) : '포함'}</dd></div>`).join('')}</dl></details>
       <button class="go" data-pick="${i}">이 차로 상담 신청</button><a class="link" href="/cars?sel=${encodeURIComponent(JSON.stringify(p.selection))}">옵션 바꾸기</a></article>`;
   }).join('');
   $('compare').innerHTML = rows.length > 1 ? `<h3>총비용으로 비교하면</h3><div class="cmp">${[...rows].sort((a, b) => a.est.total - b.est.total).map(({ q, est }) =>
     `<div class="cmp-row"><span>${q.car}</span><div class="bar"><i style="width:${Math.max(8, est.total / maxTotal * 100)}%"></i></div><b>${won(Math.round(est.total))}</b><small>월 ${manwon(est.monthly)}</small></div>`).join('')}</div>
-    <p class="fine">월 납입금만 보면 선납금·기간 차이로 실제 총액이 달라져요. 같은 조건(${condLabel(cond)})으로 맞춘 총 납입액이에요.</p>` : '';
+    <p class="fine">월 납입금만 보면 선납금·기간 차이로 실제 총액이 달라져요. 같은 조건(${condLabel(cond)})으로 맞췄고, 총 납입액은 선납금과 월 납입금 합계예요. 보증금은 뺐어요.</p>` : '';
 }
 
 async function run(text, fresh) {
@@ -113,3 +124,4 @@ $('cards').addEventListener('click', e => {
   });
 });
 draw();
+drawShow();
