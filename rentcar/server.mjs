@@ -38,7 +38,16 @@ const HEADERS = {
 const SITE_URL = 'https://car.howtom.co.kr';
 /** 검색에 알릴 화면. 파트너·관리 화면은 넣지 않습니다. */
 const SITEMAP_PATHS = ['/', '/check', '/cars', '/fuel'];
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
+
+/** 링크를 공유했을 때 나오는 미리보기. 그림은 public/og/<이름>.jpg (1200x630)이고, 여기 없는 화면은 첫 화면 것을 씁니다. 그림을 바꾸면 OG_VERSION을 올려 주세요. */
+const OG_VERSION = 1;
+const OG = {
+  index: ['home', '차, 어떻게 고르고 렌트해요? | 하우투카', '가족, 용도, 월 예산을 적으면 예산에 맞는 차와 예상 월 납입금을 골라 드려요.'],
+  check: ['check', '받은 렌트 견적서, 빠진 조건 찾기 | 하우투카', '견적서를 넣으면 AI가 빠진 조건과 업체에 물어볼 질문을 정리해 드려요.'],
+  cars: ['cars', '차종과 옵션, 고르는 대로 계산 | 하우투카', '차와 옵션을 고르면 차량 가격과 예상 월 납입금이 바로 나와요.'],
+  fuel: ['fuel', '연료비까지 더하면 어떤 차가 유리할까? | 하우투카', '1년에 타는 거리로 가솔린, 하이브리드, 전기차의 월 렌트료와 연료비를 비교해요.'],
+};
 
 let poolPromise = null;
 function getPool() {
@@ -489,6 +498,10 @@ async function serveStatic(req, res, pathname, setCookie = null) {
     let html = buf.toString('utf8');
     for (const [tag, name] of [...html.matchAll(/\{\{>([a-z]+)\}\}/g)]) html = html.replace(tag, await readFile(path.join(dir, 'partials', `${name}.html`), 'utf8'));
     const page = path.basename(file, '.html');
+    const ogPage = Object.hasOwn(OG, page) ? page : 'index';
+    const [ogImage, ogTitle, ogDesc] = OG[ogPage];
+    html = html.replaceAll('{{OG_TITLE}}', ogTitle).replaceAll('{{OG_DESC}}', ogDesc)
+      .replaceAll('{{OG_IMAGE}}', `${SITE_URL}/og/${ogImage}.jpg?v=${OG_VERSION}`).replaceAll('{{OG_URL}}', `${SITE_URL}/${ogPage === 'index' ? '' : ogPage}`);
     html = html.replaceAll('{{CANONICAL}}', `${SITE_URL}/${page === 'index' ? '' : page}`);
     buf = Buffer.from(html.replaceAll('{{SITE}}', SITE_NAME.replace(/[<>&"]/g, '')));
   }
