@@ -14,6 +14,7 @@ import {
   digitsPhone, generatePartnerToken, generateRefCode, isSelfReferral, isValidPhone, isValidRefCode,
   parseCommission, parseCompanyCommission, payoutAmount, refCodeFromCookie, refCookieHeader,
 } from './referral.mjs';
+import { decodeResult, resultText } from './public/result.js';
 import { CHOICES, CONSENT_VERSION, estimate, isKnownModel, modelLabel, quote } from './public/catalog.js';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -468,7 +469,25 @@ async function serveCarImage(req, res, pathname) {
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
 
-async function serveStatic(req, res, pathname, setCookie = null) {
+/** 결과 공유 그림(/share/<주소>.jpg). 그리지 못하면 첫 화면 미리보기 그림으로 보냅니다. */
+const cardCache = new Map();
+async function serveCard(req, res, code) {
+  const result = decodeResult(code);
+  if (!result) { res.writeHead(404, HEADERS); return res.end('Not found'); }
+  let buf = cardCache.get(code);
+  if (!buf) {
+    try {
+      if (rateLimited('card', clientIp(req), 60)) throw new Error('too_many');
+      const { drawCard } = await import('./card.mjs'); buf = await drawCard(result);
+    } catch (e) { console.error('[rentcar] 공유 그림 실패:', e.message); res.writeHead(302, { ...HEADERS, Location: `/og/home.jpg?v=${OG_VERSION}`, 'Cache-Control': 'no-store' }); return res.end(); }
+    if (cardCache.size >= 200) cardCache.delete(cardCache.keys().next().value);
+    cardCache.set(code, buf);
+  }
+  res.writeHead(200, { ...HEADERS, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400', 'X-Robots-Tag': 'noindex' });
+  res.end(req.method === 'HEAD' ? undefined : buf);
+}
+
+async function serveStatic(req, res, pathname, setCookie = null, shareCode = null) {
   const cookie = setCookie ? { 'Set-Cookie': setCookie } : {};
   if (pathname.startsWith('/cars/') && pathname.endsWith('.webp')) return serveCarImage(req, res, pathname);
   if (pathname === '/og.png') {
@@ -500,6 +519,11 @@ async function serveStatic(req, res, pathname, setCookie = null) {
     const page = path.basename(file, '.html');
     const ogPage = Object.hasOwn(OG, page) ? page : 'index';
     const [ogImage, ogTitle, ogDesc] = OG[ogPage];
+    const shared = page === 'index' && shareCode ? decodeResult(shareCode) : null;
+    if (shared) {
+      const t = resultText(shared);
+      html = html.replaceAll('{{OG_TITLE}}', t.title).replaceAll('{{OG_DESC}}', t.desc).replaceAll('{{OG_IMAGE}}', `${SITE_URL}/share/${shareCode}.jpg`).replaceAll('{{OG_URL}}', `${SITE_URL}/?r=${shareCode}`);
+    }
     html = html.replaceAll('{{OG_TITLE}}', ogTitle).replaceAll('{{OG_DESC}}', ogDesc)
       .replaceAll('{{OG_IMAGE}}', `${SITE_URL}/og/${ogImage}.jpg?v=${OG_VERSION}`).replaceAll('{{OG_URL}}', `${SITE_URL}/${ogPage === 'index' ? '' : ogPage}`);
     html = html.replaceAll('{{CANONICAL}}', `${SITE_URL}/${page === 'index' ? '' : page}`);
@@ -520,9 +544,10 @@ http.createServer(async (req, res) => {
     if (pathname.startsWith('/api/admin/referral/')) return await handleAdminReferral(req, res, pathname);
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, {});
     if (pathname === '/api/site') return sendJson(res, 200, { ...await siteState(), ai: aiReady() });
+    if (pathname.startsWith('/share/') && pathname.endsWith('.jpg')) return await serveCard(req, res, pathname.slice(7, -4));
     // 추천 링크로 들어온 첫 화면에서만 클릭을 세고 쿠키를 심습니다.
     const setCookie = req.method === 'GET' && url.searchParams.has('ref') ? await referralClickCookie(url) : null;
-    return await serveStatic(req, res, decodeURIComponent(pathname), setCookie);
+    return await serveStatic(req, res, decodeURIComponent(pathname), setCookie, url.searchParams.get('r'));
   } catch (e) {
     console.error('[rentcar]', e.code || e.message);
     if (!res.headersSent) sendJson(res, 500, { error: '문제가 생겼어요. 잠시 후 다시 시도해 주세요.' });

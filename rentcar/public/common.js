@@ -2,7 +2,8 @@
 import { CARS, CHOICES, CONSENT_VERSION, won } from './catalog.js';
 import { CAR_IMAGES, MODEL_IMAGES } from './car-images.js';
 import { FUEL_NAME, fuelCost } from './fuel-data.js';
-export { won };
+import { condLabel, kmText, manwon } from './result.js';
+export { condLabel, kmText, manwon, won };
 
 export const $ = id => document.getElementById(id);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -61,14 +62,23 @@ export function carImg(key, shape, paint, name) {
 
 /* ── 상담 신청서 ── */
 let lead = { car: {}, entry: 'quote' }; let sending = false;
-/** summary: 신청서 위에 보여줄 말, car: { selection } 또는 { model }, prefill: 상담 조건 기본값 */
-export function openForm({ summary, car, entry = 'quote', need, check, prefill = {}, estimate = null }) {
+/** summary: 신청서 위에 보여줄 말, car: { selection } 또는 { model }, prefill: 상담 조건 기본값
+ *  talk: 채팅에서 온 신청이면 true. 채팅으로 이미 아는 칸은 접어 두고 '고치기'를 누르면 펼칩니다. */
+export function openForm({ summary, car, entry = 'quote', need, check, prefill = {}, estimate = null, talk = false }) {
   lead = { car, entry, need, check, estimate };
   $('dsum').textContent = summary;
   for (const [id, value] of Object.entries(prefill)) if (CHOICES[id].includes(value)) $(id).value = value;
+  const known = talk ? Object.keys(CHOICES).filter(id => CHOICES[id].includes(prefill[id])) : [];
+  for (const id of Object.keys(CHOICES)) $(id).closest('.f').hidden = known.includes(id);
+  $('filled').hidden = !known.length; $('filled-need').hidden = !need; $('filled-need').textContent = need ? `AI에게 한 말: ${need}` : '';
+  $('filled-list').innerHTML = known.map(id => `<li>${esc(id === 'km' ? `연 ${prefill[id]}` : prefill[id])}</li>`).join('');
   $('form').hidden = false; $('done').hidden = true; $('err').textContent = ''; $('dlg').showModal();
 }
 $('dlg').addEventListener('click', e => { if (e.target.closest('[data-close]')) $('dlg').close(); });
+$('refill').addEventListener('click', () => {
+  const first = document.querySelector('#form .g .f[hidden] select');
+  document.querySelectorAll('#form .f[hidden]').forEach(f => { f.hidden = false; }); $('filled').hidden = true; first?.focus();
+});
 $('ph').addEventListener('input', e => {
   let d = e.target.value.replace(/\D/g, ''); if (d.startsWith('82')) d = '0' + d.slice(2); d = d.slice(0, 11);
   e.target.value = d.length > 7 ? `${d.slice(0, 3)}-${d.slice(3, -4)}-${d.slice(-4)}` : d.length > 3 ? `${d.slice(0, 3)}-${d.slice(3)}` : d;
@@ -110,11 +120,6 @@ export const ready = fetch('/api/site').then(r => r.json()).then(s => { site = {
 });
 
 /* ── 월 납입금 추정 조건 ── */
-/** 만원 단위 금액을 소수 한 자리까지. 65.5875 → '65.6만 원' */
-export const manwon = n => `${(Math.round(n * 10) / 10).toLocaleString('ko-KR', { minimumFractionDigits: Number.isInteger(Math.round(n * 10) / 10) ? 0 : 1 })}만 원`;
-/** 23000 → '2만 3천 km' */
-export const kmText = n => `${[n >= 10000 && `${Math.floor(n / 10000)}만`, n % 10000 && `${(n % 10000) / 1000}천`].filter(Boolean).join(' ')} km`;
-export const condLabel = c => `${c.months}개월 · 선납금 ${c.prepayPct}%${c.depositPct ? ` · 보증금 ${c.depositPct}%` : ''} · 연 ${kmText(c.km)}`;
 
 const COND_GROUPS = [
   ['months', '계약 기간', [[36, '36개월'], [48, '48개월'], [60, '60개월']]],
@@ -161,3 +166,19 @@ export function rankRows(rows) {
       <button class="link" data-row="${i}">이 차로 상담 신청</button></li>`;
   }).join('');
 }
+
+/* ── 결과 공유 ── */
+/** 보내는 사람이 추천 링크로 들어왔으면 그 추천 코드도 이어 붙입니다. */
+export function openShare(code, text) {
+  const link = `${location.origin}/?${new URLSearchParams({ r: code, utm_source: 'result_share', ...(/^[a-z0-9][a-z0-9_-]{2,29}$/.test(refCode || '') ? { ref: refCode } : {}) })}`;
+  const img = `/share/${code}.jpg`;
+  $('sh-img').src = img; $('sh-img').alt = `${text.title}. ${text.desc}`; $('sh-save').href = img;
+  $('sh-link').value = link; $('sh-send').hidden = !navigator.share;
+  $('sh-send').onclick = async () => { track('share_result', { way: 'send' }); try { await navigator.share({ title: text.title, text: text.title, url: link }); } catch { /* 보내기를 취소함 */ } };
+  $('sh-copy').onclick = async () => {
+    track('share_result', { way: 'copy' });
+    try { await navigator.clipboard.writeText(link); $('sh-st').textContent = '링크를 복사했어요. 카톡 대화창에 붙여 넣으면 이 그림이 같이 나와요.'; } catch { $('sh-link').select(); $('sh-st').textContent = '위 링크를 길게 눌러 복사해 주세요.'; }
+  };
+  $('sh-st').textContent = ''; $('sh').showModal();
+}
+$('sh').addEventListener('click', e => { if (e.target === $('sh') || e.target.closest('[data-close]')) $('sh').close(); });

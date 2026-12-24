@@ -1,6 +1,7 @@
 <footer><div class="w"><p><b>하우투카 HOWTO car</b>는 (주)하우투엠이 운영하는 장기렌트 상담 신청 서비스예요. (주)하우투엠은 고객과 렌트카 업체를 연결하는 에이전시예요. 렌트 계약은 상담한 렌트카 업체와 직접 맺어요.</p><p>대표 이상근 · 사업자등록번호 113-86-45573 · 경기도 성남시 수정구 위례광장로 322 아이플렉스 502호</p><p>031-755-8905 · p.team@howtom.co.kr · <a href="/privacy">개인정보처리방침</a></p></div></footer>
 
 <dialog id="dlg" aria-labelledby="dt"><form id="form" novalidate><div class="row"><h2 id="dt" style="margin:0">상담 신청</h2><button type="button" class="x" data-close>닫기</button></div><p id="dsum" style="margin:10px 0 18px"></p><p class="hint" id="shut" hidden>준비 중인 사이트라 아직 신청을 받지 않아요. 화면만 미리 볼 수 있어요.</p>
+<div class="filled" id="filled" hidden><div class="row"><b>채팅 결과로 채웠어요</b><button type="button" class="link" id="refill">고치기</button></div><ul id="filled-list"></ul><p id="filled-need"></p></div>
 <div class="g"><div class="f"><label for="nm">이름</label><input id="nm" maxlength="20" autocomplete="name"></div><div class="f"><label for="ph">휴대폰 번호</label><input id="ph" inputmode="tel" maxlength="13" placeholder="010-0000-0000" autocomplete="tel-national"></div>
 <div class="f"><label for="who">명의</label><select id="who"></select></div><div class="f"><label for="term">계약 기간</label><select id="term"></select></div>
 <div class="f"><label for="km">연간 주행거리</label><select id="km"></select></div><div class="f"><label for="timing">필요한 시기</label><select id="timing"></select></div>
@@ -12,5 +13,11 @@
 <div class="agree"><label><input type="checkbox" id="a3">혜택·이벤트 문자 받기 (선택)</label></div>
 <p class="err" id="err" role="alert"></p><button class="go" id="send">상담 신청하기</button></form>
 <div id="done" style="padding:28px 24px" hidden><h2>상담을 신청했어요</h2><p><span id="caller">렌트카 업체 한 곳</span>에서 적어 주신 번호로 연락드릴 거예요.</p><p id="done-next"></p><button class="go" data-close>확인</button></div></dialog>
+<dialog id="sh" aria-labelledby="sh-t"><div class="sh"><div class="row"><h2 id="sh-t">결과 공유하기</h2><button type="button" class="x" data-close>닫기</button></div>
+<img id="sh-img" width="1200" height="630" alt="">
+<button type="button" class="go" id="sh-send">카톡 등으로 보내기</button>
+<label class="hp" for="sh-link">공유할 링크</label><input id="sh-link" readonly>
+<div class="sh-two"><button type="button" class="go plain" id="sh-copy">링크 복사</button><a class="go plain" id="sh-save" download="하우투카-결과.jpg">그림 저장</a></div>
+<p id="sh-st" role="status"></p><p class="fine">차와 조건만 들어가요. AI에게 적은 말은 보내지 않아요.</p></div></dialog>
 <div id="toast" role="status" hidden></div>
 <noscript><p class="w">이 사이트를 쓰려면 브라우저의 자바스크립트를 켜 주세요.</p></noscript>

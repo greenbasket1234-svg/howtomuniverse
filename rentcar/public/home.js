@@ -1,6 +1,7 @@
-import { CARS, ESTIMATE, budgetFitOptions, estimate, parseBudget, parseMonthlyBudget, quote } from './catalog.js';
-import { FUEL_NAME, compareCars, crossover } from './fuel-data.js';
-import { $, carImg, condControls, condLabel, esc, fuelLines, kmText, leadKm, manwon, openForm, post, rankRows, stageCar, store, track, won } from './common.js';
+import { CARS, ESTIMATE, budgetFitOptions, estimate, parseBudget, parseMonthlyBudget, prefillFromTalk, quote } from './catalog.js';
+import { compareCars } from './fuel-data.js';
+import { decodeResult, encodeResult, iga, resultText, verdict } from './result.js';
+import { $, carImg, condControls, condLabel, esc, fuelLines, kmText, leadKm, manwon, openForm, openShare, post, rankRows, stageCar, store, track, won } from './common.js';
 
 const EXAMPLES = ['쏘렌토, 연 2만 km면 가솔린이 나아요, 하이브리드가 나아요?', '아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '가족 4명, 월 50만 원 이하 SUV', '선납금이랑 보증금은 뭐가 달라요?'];
 const PAINT = ['#111827', '#65a30d', '#6b7280'];
@@ -18,6 +19,9 @@ let s = store.get('ai') || EXAMPLE;
 if (!s.picks?.every(p => quote(p.selection))) s = EXAMPLE;
 let cond = { ...ESTIMATE.defaults, ...(store.get('cond') || {}) };
 if (!estimate(1000, cond)) cond = { ...ESTIMATE.defaults };
+// 공유받은 결과(?r=)로 들어오면 그 차와 조건을 그대로 보여줍니다. 보낸 사람이 적은 말은 주소에 없습니다.
+const shared = decodeResult(new URLSearchParams(location.search).get('r'));
+if (shared) { s = { needs: [], mode: shared.mode, go: '', picks: shared.picks, reply: '공유받은 결과예요. 조건을 바꿔 보거나, 궁금한 걸 이어서 물어보세요.' }; cond = shared.cond; }
 let busy = false;
 
 /* 첫 화면 대표 차량. 사진이 깨끗하고 색과 차급이 다른 차로 골라 차례로 보여줍니다. 매주 월요일 0시(한국 시간)에 다음 묶음으로 넘어갑니다. */
@@ -112,29 +116,20 @@ const GO = { check: '받은 견적서 점검하기', cars: '옵션까지 직접 
 /** 마지막 질문을 크게, 앞서 물은 말은 작게 보여줍니다. */
 function showAsked(needs) {
   $('asked').textContent = needs.length > 1 ? `앞에서 물은 말: ${needs.slice(0, -1).join(' / ')}` : '';
-  $('said').textContent = needs.at(-1);
+  $('said').hidden = !needs.length; $('said').textContent = needs.at(-1) || '';
 }
 
-/** 받침이 있으면 '이', 없으면 '가'. 숫자와 영문자는 읽는 소리로 봅니다. */
-const iga = word => { const c = word.at(-1); const code = c.charCodeAt(0) - 0xAC00; return word + ((code >= 0 && code < 11172 ? code % 28 : /[013678LMNR]/i.test(c)) ? '이' : '가'); };
 let versus = [];
 /** 비교 답. 문장 속 숫자와 결론은 모두 계산 결과로 만듭니다. */
 function versusHtml() {
-  const list = s.picks.map(p => p.selection); versus = compareCars(list, cond);
-  const [a, b] = versus; const oneCar = versus.every(r => r.selection.car === a.selection.car);
-  const twin = r => versus.some(x => x !== r && x.selection.car === r.selection.car && x.type === r.type);
-  const label = r => (twin(r) ? `${r.q.car} ${r.q.engine} ${r.q.trim}` : oneCar ? FUEL_NAME[r.type] : `${r.q.car} ${FUEL_NAME[r.type]}`);
-  const of = r => versus.find(x => x.selection === r.selection); const gap = b.total - a.total;
-  const head = gap < 0.5 ? `연 ${kmText(cond.km)}면 <em>${label(a)}</em>, <em>${label(b)}</em>의 부담이 거의 같아요` : `연 ${kmText(cond.km)}면 <em>${iga(label(a))}</em> ${versus.length > 2 ? '2위보다 ' : ''}<span class="nb">월 ${manwon(gap)}</span> 덜 들어요`;
-  const turn = a.fuel && crossover(a.selection, b.selection, cond);
-  const line = !a.fuel ? '공인 연비를 확인하지 못한 차가 있어서 연료비는 빼고 월 납입금만 비교했어요.'
-    : turn ? `${versus.length > 2 ? `1위와 2위만 보면 ` : ''}연 ${kmText(turn.km)}보다 적게 탈 때는 ${iga(label(of(turn.less)))}, 그 이상 타면 ${iga(label(of(turn.more)))} 유리해요.`
-      : `${label(b)}보다 연 5천 km부터 6만 km까지 계속 유리해요.`;
-  const byKm = a.fuel ? `<div class="bykm" role="group" aria-label="거리별로 가장 유리한 차">${[10000, 20000, 30000, 40000].map(km => `<button type="button" data-cond="km" data-val="${km}" aria-pressed="${km === cond.km}"><span>연 ${kmText(km)}</span>${label(of(compareCars(list, { ...cond, km })[0]))}</button>`).join('')}</div>` : '';
+  const list = s.picks.map(p => p.selection); const v = verdict(list, cond); const { label } = v; versus = v.rows; const [a, b] = versus;
+  const head = v.tie ? `연 ${kmText(cond.km)}면 <em>${label(a)}</em>, <em>${label(b)}</em>의 부담이 거의 같아요` : `연 ${kmText(cond.km)}면 <em>${iga(label(a))}</em> ${versus.length > 2 ? '2위보다 ' : ''}<span class="nb">월 ${manwon(v.gap)}</span> 덜 들어요`;
+  const byKm = a.fuel ? `<div class="bykm" role="group" aria-label="거리별로 가장 유리한 차">${[10000, 20000, 30000, 40000].map(km => `<button type="button" data-cond="km" data-val="${km}" aria-pressed="${km === cond.km}"><span>연 ${kmText(km)}</span>${label(v.of(compareCars(list, { ...cond, km })[0]))}</button>`).join('')}</div>` : '';
   const ev = versus.some(r => r.type === 'ev') ? ' 전기차 보조금은 빼지 않았어요.' : '';
-  return `<div class="verdict"><h3>${head}</h3><p>${line}</p>${byKm}<small>숫자는 AI가 짐작하지 않고 가격표, 공인 연비, 전국 평균 유가로 계산했어요. ${condLabel(cond)} 조건의 비교용 추정치예요.${ev}</small></div><ol class="rank">${rankRows(versus)}</ol>`;
+  return `<div class="verdict"><h3>${head}</h3><p>${v.line}</p>${byKm}<small>숫자는 AI가 짐작하지 않고 가격표, 공인 연비, 전국 평균 유가로 계산했어요. ${condLabel(cond)} 조건의 비교용 추정치예요.${ev}</small></div><ol class="rank">${rankRows(versus)}</ol>`;
 }
 
+const bestName = selection => { const q = quote(selection); return `${q.car} ${q.engine} ${q.trim}`; };
 function draw() {
   showAsked(s.needs);
   $('say').textContent = s.reply;
@@ -142,6 +137,10 @@ function draw() {
   const compare = s.mode === 'compare';
   $('condbox').hidden = !s.picks.length; $('cards').hidden = $('compare').hidden = compare || !s.picks.length;
   $('versus').innerHTML = compare ? versusHtml() : GO[s.go] ? `<a class="go goto" href="/${s.go}">${GO[s.go]}</a>` : '';
+  // 다음에 할 일: 상담 신청과 공유. 예시 화면이나 다른 화면으로 안내한 답에는 띄우지 않습니다.
+  const best = compare ? versus[0].selection : s.picks[0]?.selection;
+  $('next').hidden = Boolean(s.example || s.go === 'check'); $('next-share').hidden = !best;
+  $('next-car').textContent = best ? `${bestName(best)} 기준으로 신청해요. 다른 차로 하려면 위에서 그 차의 상담 신청을 눌러 주세요.` : '차를 아직 못 정했어도 괜찮아요. 물어보신 내용을 상담사가 보고 연락드려요.';
   if (compare) { $('guard').innerHTML = $('cards').innerHTML = $('compare').innerHTML = ''; return; }
   const rows = s.picks.map(p => { const q = quote(p.selection); return { p, q, est: estimate(q.sum, cond) }; });
   $('guard').innerHTML = budgetNotice(rows);
@@ -151,7 +150,7 @@ function draw() {
     const c = CARS[p.selection.car];
     const over = monthlyBudget && est.monthly > monthlyBudget;
     return `<article class="card"><div class="pic">${carImg(p.selection.car, c.shape, PAINT[i % PAINT.length], q.car)}</div>
-      <div><h3>${q.car}</h3><p class="trim">${q.engine} ${q.trim}</p></div><p class="why">${esc(p.why)}</p>
+      <div><h3>${q.car}</h3><p class="trim">${q.engine} ${q.trim}</p></div>${p.why ? `<p class="why">${esc(p.why)}</p>` : ''}
       <div class="est">
         <div class="est-main"><small>예상 월 납입금${over ? ` <b class="over">예산 초과</b>` : ''}</small><div class="big">${manwon(est.monthly)}</div></div>
         <div class="bar" role="img" aria-label="계약 기간 총 납입액 ${won(Math.round(est.total))}"><i style="width:${Math.max(8, est.total / maxTotal * 100)}%"></i></div>
@@ -175,6 +174,7 @@ function draw() {
 async function run(text, fresh) {
   text = text.trim(); if (!text || busy) return;
   busy = true; $('ask-go').disabled = $('more-go').disabled = true;
+  if (shared) history.replaceState(null, '', '/');
   const before = s; const needs = fresh || s.example ? [text] : [...s.needs, text].slice(-6);
   showAsked(needs); $('say').textContent = '질문을 읽고 계산하고 있어요.';
   $('res').classList.add('wait'); $('res').scrollIntoView();
@@ -208,15 +208,25 @@ $('res').addEventListener('click', e => {
     document.querySelector(`${box} [data-cond="${c.dataset.cond}"][data-val="${c.dataset.val}"]`)?.focus({ preventScroll: true });
   } else if (row || pick) apply(row ? versus[row.dataset.row].selection : s.picks[pick.dataset.pick].selection);
 });
+const talked = () => !s.example && s.needs.length > 0;
+const talkPrefill = () => (talked() ? prefillFromTalk(s.needs) : {});
+const talkLead = () => (talked() ? { entry: 'ai', need: sayNeeds(), talk: true } : {});
+$('next-go').addEventListener('click', () => {
+  const best = s.mode === 'compare' ? versus[0]?.selection : s.picks[0]?.selection;
+  if (best) return apply(best);
+  openForm({ summary: '차종은 상담하면서 정해요.', car: { model: '차종 상담' }, prefill: talkPrefill(), ...talkLead() });
+});
+$('next-share').addEventListener('click', () => { const r = { mode: s.mode, picks: s.picks, cond }; openShare(encodeResult(r), resultText(r)); });
 function apply(selection) {
   const q = quote(selection); const est = estimate(q.sum, cond); const lk = leadKm(cond.km);
   openForm({
     summary: `${q.car} ${q.engine} ${q.trim}, 차량 가격 ${won(q.sum)}, ${condLabel(cond)} 조건 예상 월 ${manwon(est.monthly)} (총 ${won(Math.round(est.total))})`,
     car: { selection }, estimate: { ...cond, km: lk.km },
-    prefill: { term: `${cond.months}개월`, km: lk.text, prepayPlan: cond.prepayPct ? `선납금 ${cond.prepayPct}% 가능` : '선납금 없이' },
-    ...(s.example ? {} : { entry: 'ai', need: sayNeeds() }),
+    prefill: { term: `${cond.months}개월`, km: lk.text, prepayPlan: cond.prepayPct ? `선납금 ${cond.prepayPct}% 가능` : cond.depositPct ? '보증금으로 가능' : '선납금 없이', ...talkPrefill() },
+    ...talkLead(),
   });
 }
 draw();
+if (shared) $('res').scrollIntoView();
 startShow();
 document.querySelector('.menu-ai').addEventListener('click', e => { e.preventDefault(); $('ask').scrollIntoView({ block: 'center' }); $('need').focus({ preventScroll: true }); });

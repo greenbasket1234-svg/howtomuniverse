@@ -506,6 +506,19 @@ export function parseMonthlyBudget(text) {
   return m ? Number(m[1]) : null;
 }
 
+/** 채팅으로 한 말에서 상담 신청서에 채울 값을 찾습니다. 나중에 한 말이 우선이고, 말하지 않은 것은 넣지 않습니다. */
+export function prefillFromTalk(needs) {
+  const find = read => { for (const t of [...needs].reverse()) { const v = read(t); if (v) return v; } return null; };
+  const match = list => t => list.find(([, re]) => re.test(t))?.[0];
+  const budget = find(parseMonthlyBudget); const cap = budget && [30, 40, 50, 70, 100].find(n => budget <= n);
+  const out = {
+    who: find(match([['개인사업자', /개인\s*사업자|자영업/], ['법인', /법인/]])),
+    timing: find(match([['1개월 안', /이번\s*달|다음\s*달|급해|급하|당장|(1개월|한\s*달)\s*(안|내)/], ['3개월 안', /([23]개월|두\s*달|세\s*달)\s*(안|내|뒤|후)/], ['아직 알아보는 중', /알아보는\s*중|천천히/]])),
+    monthlyBudget: budget && (cap ? `월 ${cap}만 원 이하` : '월 100만 원 넘게'),
+  };
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v));
+}
+
 /** 예산을 넘을 때, 조건을 바꾸면 월 얼마가 되는지 보여줄 대안들입니다. */
 export function budgetFitOptions(price, cond, monthlyBudget) {
   const tries = [
