@@ -1,5 +1,5 @@
 import { CARS, ESTIMATE, budgetFitOptions, estimate, parseBudget, parseMonthlyBudget, quote } from './catalog.js';
-import { $, carImg, condControls, condLabel, esc, manwon, openForm, post, store, track, won } from './common.js';
+import { $, carImg, condControls, condLabel, esc, manwon, openForm, post, stageCar, store, track, won } from './common.js';
 
 const EXAMPLES = ['가족 4명, 월 50만 원 이하 SUV', '아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '출퇴근 왕복 80km, 기름값 아끼고 싶어요', '부모님까지 여섯 명이 같이 타요', '거래처 만날 때 탈 법인차'];
 const PAINT = ['#111827', '#65a30d', '#6b7280'];
@@ -25,7 +25,7 @@ function drawShow() {
   const q = quote(selection); if (!q) return;
   const base = ESTIMATE.defaults;
   $('show').href = `/cars?sel=${encodeURIComponent(JSON.stringify(selection))}`;
-  $('show').innerHTML = `${carImg('sonata', 'sedan', '#6b7280', q.car).replace('loading="lazy"', 'fetchpriority="high"')}
+  $('show').innerHTML = `${stageCar('sonata', 'sedan', '#6b7280', q.car)}
     <span class="show-tag"><span><b>${q.car}</b><small>${condLabel(base)}</small></span><span><small>예상 월</small><strong>${manwon(estimate(q.sum, base).monthly)}</strong></span></span>`;
   $('show').hidden = false;
 }

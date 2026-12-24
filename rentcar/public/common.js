@@ -123,3 +123,11 @@ const COND_GROUPS = [
 export const condControls = cond => COND_GROUPS.map(([key, label, opts]) =>
   `<div class="cond"><span>${label}</span><div class="seg" role="group" aria-label="${label}">${opts.map(([v, text]) =>
     `<button type="button" data-cond="${key}" data-val="${v}" aria-pressed="${cond[key] === v}">${text}</button>`).join('')}</div></div>`).join('');
+
+/** 상단 무대. 뒤에 큰 영문 차 이름, 바닥에 빛 고리를 깔고 빛이 차를 한 번 훑고 지나갑니다. */
+export function stageCar(key, shape, paint, name) {
+  const src = CAR_IMAGES[key] || MODEL_IMAGES[key];
+  const word = src ? src.split('_').slice(1).join(' ').replace('.webp', '').replaceAll('-', ' ') : '';
+  const shine = src ? `<i class="shine" style="--car:url('${src}?v=${IMG_VERSION}')"></i>` : '';
+  return `<div class="showroom" style="--n:${Math.max(word.length, 4)}"><i class="beam"></i><b class="word" aria-hidden="true">${esc(word)}</b><i class="ring"></i><div class="ride">${carImg(key, shape, paint, name).replace('loading="lazy"', 'fetchpriority="high"')}${shine}</div></div>`;
+}

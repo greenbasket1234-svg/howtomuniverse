@@ -1,5 +1,5 @@
 import { BRANDS, CARS, ESTIMATE, FULL, awdName, brandOf, colorsOf, estimate, fitOptions, fullName, hasAwd, modelLabel, optionsOf, quote, trimsOf } from './catalog.js';
-import { $, carImg, condControls, condLabel, manwon, openForm, store, toast, won } from './common.js';
+import { $, carImg, condControls, condLabel, manwon, openForm, stageCar, store, toast, won } from './common.js';
 
 const priced = Object.entries(CARS);
 const brands = Object.keys(BRANDS).filter(b => priced.some(([, c]) => brandOf(c) === b));
@@ -43,7 +43,7 @@ function draw() {
     <small class="est-note">${condLabel(cond)} 조건 추정치예요. 총 납입액은 보증금을 뺐어요.</small></div>`;
   const [y, m, d] = (c.date || '').split('-').map(Number);
   $('src').innerHTML = `<a href="${c.url}" rel="noopener" target="_blank" style="color:inherit">${c.src || '제조사 공식 가격표'}</a> ${c.date ? `${y}년 ${m}월${d ? ` ${d}일` : ''} 기준이에요.` : '2026년형 기준이에요.'} ${c.ev || /하이브리드|전기/.test(c.eng[s.eng][0]) ? '친환경차 세제혜택과 보조금은 빼지 않은 가격이고, ' : ''}${c.brand ? '선택 옵션은' : '순정 액세서리는'} 뺐어요. 실제 가격은 달라질 수 있어요.`;
-  $('art').innerHTML = carImg(s.car, c.shape, colors[s.col][2], fullName(c));
+  $('art').innerHTML = stageCar(s.car, c.shape, colors[s.col][2], fullName(c));
   if (focused) $(focused)?.focus({ preventScroll: true });
   const on = $(`p-${s.car}`); $('pick').scrollLeft = on.offsetLeft - $('pick').offsetLeft - 16;
 }
