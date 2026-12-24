@@ -45,3 +45,19 @@ ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS quote_check JSONB;   -- 점�
 
 CREATE INDEX IF NOT EXISTS rentcar_leads_created_idx ON rentcar_leads (created_at DESC);
 CREATE INDEX IF NOT EXISTS rentcar_leads_phone_idx ON rentcar_leads (phone, created_at DESC);
+
+-- 유니버스 렌트카 디비 시트에서 직원이 채우는 칸 (2026-12-24)
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS stage TEXT NOT NULL DEFAULT 'todo';  -- 상담 진행 단계
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS owner TEXT;                          -- 담당 직원 이름
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS next_contact DATE;
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS deal_car TEXT;                       -- 상담하면서 정한 차량(고객이 신청한 car는 그대로 둡니다)
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS deal_monthly INTEGER;                -- 안내한 월 납입금(원)
+
+-- 유니버스에서 바꾸는 사이트 설정(한 줄). leads_paused면 LEADS_OPEN=1이어도 신청을 받지 않습니다.
+CREATE TABLE IF NOT EXISTS rentcar_settings (
+  id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  leads_paused BOOLEAN NOT NULL DEFAULT false,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ
+);
+INSERT INTO rentcar_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;

@@ -3,6 +3,7 @@
 //  - HTML의 {{>이름}} 은 partials/이름.html 로 바꿔 보냅니다.
 //  - 신청은 유니버스와 같은 DB의 rentcar_leads 에 저장하고, 유니버스 > 플러스 서비스 > 렌트카 디비에서 봅니다.
 //  - 신청을 실제로 받으려면 LEADS_OPEN=1과 DATABASE_URL이 필요합니다.
+//  - 유니버스 > 렌트카 디비에서 신청 받기를 끄면 LEADS_OPEN=1이어도 받지 않습니다.
 //  - 켜진 제휴 업체가 없으면 하우투엠이 직접 상담하는 신청으로 받고, 제3자 제공 동의는 받지 않습니다.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -56,6 +57,9 @@ async function siteState() {
   if (!LEADS_OPEN) return { open: false, partners: [] };
   const db = await getPool();
   if (!db) return { open: false, partners: [] };
+  // 유니버스 > 렌트카 디비에서 신청 받기를 끌 수 있습니다.
+  const paused = (await db.query('SELECT leads_paused FROM rentcar_settings WHERE id = 1')).rows[0]?.leads_paused;
+  if (paused) return { open: false, partners: [] };
   const { rows } = await db.query('SELECT id::text AS id, name FROM rentcar_partners WHERE active ORDER BY id');
   return { open: true, partners: rows };
 }
@@ -145,7 +149,7 @@ async function handleLead(req, res) {
   if (d.website) return sendJson(res, 200, { ok: true }); // 봇만 채우는 숨은 칸
   try {
     const state = await siteState();
-    if (!state.open) return sendJson(res, 503, { error: '아직 상담 신청을 받지 않아요.' });
+    if (!state.open) return sendJson(res, 503, { error: '지금은 상담 신청을 받지 않아요.' });
     const { value: v, error } = parseLead(d, state.partners);
     if (error) return sendJson(res, 400, { error });
     // 고객이 본 업체 목록과 지금 목록이 다르면 동의를 다시 받습니다.

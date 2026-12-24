@@ -45,7 +45,8 @@ import {
   checkAuthorizeRequest, authorizeRedirect, sameResource, pkceMatches, connectorLoginPage, handleMcpMessage, runConnectorTool,
 } from './lib/claudeConnector.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
-import { planLeadUpdate, rentcarLeadView } from './lib/rentcarLeads.mjs';
+import { MANUAL_ENTRY, planLeadUpdate, planManualLead, rentcarLeadView } from './lib/rentcarLeads.mjs';
+import { CHOICES as RENTCAR_CHOICES } from './rentcar/public/catalog.js';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
@@ -14473,10 +14474,12 @@ function scheduleClickGuard() {
 /* ========================================================================
    렌트카 디비 (플러스 서비스 > 렌트카 디비, lib/rentcarLeads.mjs)
    -----------------------------------------------------------------------
-   견적 사이트(rentcar/server.mjs)가 같은 DB의 rentcar_leads 에 저장한 상담 신청을 보고 유효·무효와 업체를 정합니다.
+   견적 사이트(rentcar/server.mjs)가 같은 DB의 rentcar_leads 에 저장한 상담 신청을 시트처럼 고치고, 사이트의 신청 받기를 켜고 끕니다.
    고객 연락처가 있어 회사 직원 중 '설정 관리' 권한이 있는 사람만 봅니다(홈페이지 문의와 같은 기준).
    ======================================================================== */
 let rentcarTablesReady = false;
+/** 날짜 열은 시간대에 밀리지 않게 글자로 읽습니다. */
+const RENTCAR_LEAD_COLUMNS = "*, to_char(next_contact, 'YYYY-MM-DD') AS next_contact_text";
 async function handleRentcarApi(req, res, pathname) {
   const send = (status, payload) => { sendJson(res, status, payload); return true; };
   const requester = req.requester;
@@ -14491,30 +14494,64 @@ async function handleRentcarApi(req, res, pathname) {
   const by = cleanText(requester.name || requester.email || '', 100);
 
   if (pathname === '/api/rentcar/leads' && req.method === 'GET') {
-    const [leads, partners] = await Promise.all([
-      pgPool.query('SELECT * FROM rentcar_leads ORDER BY created_at DESC LIMIT 500'),
+    const [leads, partners, settings, staff] = await Promise.all([
+      pgPool.query(`SELECT ${RENTCAR_LEAD_COLUMNS} FROM rentcar_leads ORDER BY created_at DESC, id DESC LIMIT 1000`),
       pgPool.query('SELECT id::text AS id, name, active FROM rentcar_partners ORDER BY id'),
+      pgPool.query('SELECT leads_paused, updated_by, updated_at FROM rentcar_settings WHERE id = 1'),
+      loadHrStaff(requester.tenantId),
     ]);
-    return send(200, { leads: leads.rows.map(rentcarLeadView), partners: partners.rows });
+    const site = settings.rows[0] || {};
+    return send(200, {
+      leads: leads.rows.map(rentcarLeadView), partners: partners.rows, choices: RENTCAR_CHOICES,
+      staff: [...new Set(staff.filter(s => s.active && s.name).map(s => s.name))],
+      site: { paused: Boolean(site.leads_paused), updatedBy: site.updated_by || null, updatedAt: site.updated_at || null },
+    });
   }
-  const leadMatch = pathname.match(/^\/api\/rentcar\/leads\/(\d{1,18})$/);
-  if (leadMatch && req.method === 'PATCH') {
-    const body = await readJson(req);
+  // 시트에서 바꾼 칸을 한꺼번에 저장합니다. 저장할 수 없는 줄은 건너뛰고 이유를 돌려줍니다.
+  if (pathname === '/api/rentcar/leads' && req.method === 'PATCH') {
+    const updates = (await readJson(req))?.updates;
+    if (!Array.isArray(updates) || !updates.length || updates.length > 1000 || updates.some(u => !/^\d{1,18}$/.test(String(u?.id)) || !u.patch || typeof u.patch !== 'object')) return send(400, { error: '바꿀 내용을 확인해 주세요.' });
     const client = await pgPool.connect();
     try {
       await client.query('BEGIN');
-      const current = (await client.query('SELECT * FROM rentcar_leads WHERE id=$1 FOR UPDATE', [leadMatch[1]])).rows[0];
-      const plan = current ? planLeadUpdate(current, body || {}) : { error: '신청을 찾을 수 없어요.' };
-      if (plan.error) { await client.query('ROLLBACK'); return send(current ? 400 : 404, { error: plan.error }); }
-      const v = plan.value;
-      const r = await client.query(
-        `UPDATE rentcar_leads SET status=$2, partner_id=$3, assigned_at=CASE WHEN $4::boolean THEN CASE WHEN $3::bigint IS NULL THEN NULL ELSE now() END ELSE assigned_at END,
-           memo=$5, handled_by=$6, handled_at=now() WHERE id=$1 RETURNING *`,
-        [leadMatch[1], v.status, v.partnerId, v.assignedChanged, v.memo, by]);
+      const ids = [...new Set(updates.map(u => String(u.id)))];
+      const rows = new Map((await client.query('SELECT * FROM rentcar_leads WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE', [ids])).rows.map(r => [String(r.id), r]));
+      const saved = new Map(); const errors = [];
+      for (const u of updates) {
+        const id = String(u.id); const current = rows.get(id);
+        const plan = current ? planLeadUpdate(current, u.patch) : { error: '신청을 찾을 수 없어요. 다른 사람이 지웠을 수 있어요.' };
+        if (plan.error) { errors.push({ id, error: plan.error }); continue; }
+        const columns = Object.keys(plan.value); // planLeadUpdate가 정한 열 이름만 들어옵니다.
+        if (!columns.length) continue;
+        const sets = columns.map((c, i) => `${c}=$${i + 3}`);
+        if (columns.includes('partner_id')) sets.push(plan.value.partner_id === null ? 'assigned_at=NULL' : 'assigned_at=now()');
+        const r = await client.query(`UPDATE rentcar_leads SET ${sets.join(', ')}, handled_by=$2, handled_at=now() WHERE id=$1 RETURNING ${RENTCAR_LEAD_COLUMNS}`, [id, by, ...Object.values(plan.value)]);
+        rows.set(id, r.rows[0]); saved.set(id, rentcarLeadView(r.rows[0]));
+      }
       await client.query('COMMIT');
-      return send(200, rentcarLeadView(r.rows[0]));
+      return send(200, { leads: [...saved.values()], errors });
     } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
   }
+  // 전화 등으로 받은 신청을 직접 추가합니다. 업체 제공 동의가 없으므로 업체에 배정할 수 없습니다.
+  if (pathname === '/api/rentcar/leads' && req.method === 'POST') {
+    const plan = planManualLead(await readJson(req));
+    if (plan.error) return send(400, { error: plan.error });
+    const value = { ...plan.value, entry: MANUAL_ENTRY, consent_version: MANUAL_ENTRY, consent_partners: '[]', handled_by: by };
+    const columns = Object.keys(value);
+    const r = await pgPool.query(
+      `INSERT INTO rentcar_leads (${columns.join(', ')}, handled_at, duplicate) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}, now(),
+         EXISTS (SELECT 1 FROM rentcar_leads WHERE phone=$${columns.length + 1} AND created_at > now() - interval '30 days')) RETURNING ${RENTCAR_LEAD_COLUMNS}`,
+      [...Object.values(value), value.phone]);
+    return send(200, rentcarLeadView(r.rows[0]));
+  }
+  // 하우투카 사이트의 상담 신청 받기 켜기·끄기
+  if (pathname === '/api/rentcar/site' && req.method === 'PATCH') {
+    const paused = (await readJson(req))?.paused;
+    if (typeof paused !== 'boolean') return send(400, { error: '잘못된 요청이에요.' });
+    const r = await pgPool.query('UPDATE rentcar_settings SET leads_paused=$1, updated_by=$2, updated_at=now() WHERE id=1 RETURNING updated_at', [paused, by]);
+    return send(200, { paused, updatedBy: by, updatedAt: r.rows[0]?.updated_at || null });
+  }
+  const leadMatch = pathname.match(/^\/api\/rentcar\/leads\/(\d{1,18})$/);
   // 고객이 삭제를 요청하면 신청을 지웁니다.
   if (leadMatch && req.method === 'DELETE') {
     await pgPool.query('DELETE FROM rentcar_leads WHERE id=$1', [leadMatch[1]]);

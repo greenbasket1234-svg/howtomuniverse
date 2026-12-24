@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { checkByRule, normalizeCheck, normalizePick, parseBudget, recommendByRule } from '../../rentcar/ai.mjs';
 import { BRANDS, CARS, FULL, brandOf, fitOptions, isKnownModel, modelLabel, quote, trimsOf, won } from '../../rentcar/public/catalog.js';
-import { planLeadUpdate } from '../../lib/rentcarLeads.mjs';
+import { fromTsv, inverse, parseDay, parseMoney, planPaste, toCsv, toTsv, COLUMNS, type Lead } from '../pages/rentcarSheet';
+import { planLeadUpdate, planManualLead } from '../../lib/rentcarLeads.mjs';
 import { universeMenuGroups } from '../data/universeMenu';
 
 const base = { car: 'sorento', eng: 1, trim: 1, seat: 0, awd: 0, col: 0, opt: [] as string[] };
@@ -94,20 +95,67 @@ describe('하우투카 AI 견적', () => {
 describe('렌트카 디비 배정', () => {
   const lead = { status: 'new', partner_id: null, memo: null, erased_at: null, consent_partners: [{ id: '1', name: 'A' }] };
   it('고객이 동의한 업체에만 배정한다', () => {
-    expect(planLeadUpdate(lead, { partnerId: '1' }).value).toMatchObject({ partnerId: '1', assignedChanged: true });
+    expect(planLeadUpdate(lead, { partnerId: '1' }).value).toEqual({ partner_id: '1' });
     expect(planLeadUpdate(lead, { partnerId: '2' }).error).toBeTruthy();
   });
   it('업체 제공 동의가 없는 신청은 배정하지 않는다', () => {
     expect(planLeadUpdate({ ...lead, consent_partners: [] }, { partnerId: '1' }).error).toContain('직접 상담');
-    expect(planLeadUpdate({ ...lead, consent_partners: [] }, { status: 'valid' }).value).toMatchObject({ status: 'valid', partnerId: null });
+    expect(planLeadUpdate({ ...lead, consent_partners: [] }, { status: 'valid' }).value).toEqual({ status: 'valid' });
   });
   it('무효·보관 기간이 지난 디비는 배정하지 않는다', () => {
     expect(planLeadUpdate({ ...lead, status: 'invalid_number' }, { partnerId: '1' }).error).toBeTruthy();
     expect(planLeadUpdate({ ...lead, erased_at: new Date() }, { partnerId: '1' }).error).toBeTruthy();
-    expect(planLeadUpdate({ ...lead, partner_id: 1 }, { status: 'invalid_duplicate' }).value).toMatchObject({ partnerId: '1', assignedChanged: false });
+    expect(planLeadUpdate({ ...lead, partner_id: 1 }, { status: 'invalid_duplicate' }).value).toEqual({ status: 'invalid_duplicate' });
     expect(planLeadUpdate(lead, { status: 'x' }).error).toBeTruthy();
+  });
+  it('시트에서 고친 칸을 검사한다', () => {
+    expect(planLeadUpdate(lead, { stage: 'quoted', owner: ' 김 ', nextContact: '2026-12-26', dealMonthly: 650000, phone: '010-1234-5678', memo: '' }).value)
+      .toEqual({ stage: 'quoted', owner: '김', next_contact: '2026-12-26', deal_monthly: 650000, phone: '01012345678', memo: null });
+    for (const bad of [{ stage: 'x' }, { nextContact: '2026-02-30' }, { dealMonthly: 1.5 }, { phone: '12' }, { name: ' ' }, { term: '7개월' }, { created_at: 'x' }, { constructor: 1 }]) expect(planLeadUpdate(lead, bad).error, JSON.stringify(bad)).toBeTruthy();
+    expect(planLeadUpdate({ ...lead, erased_at: new Date() }, { name: '홍' }).error).toBeTruthy();
+    expect(planLeadUpdate({ ...lead, erased_at: new Date() }, { stage: 'won' }).value).toEqual({ stage: 'won' });
+  });
+  it('직접 추가하는 신청은 이름, 연락처, 차량이 있어야 한다', () => {
+    expect(planManualLead({ name: '홍', phone: '01012345678', car: 'BMW X3', memo: '전화' }).value).toMatchObject({ name: '홍', car: 'BMW X3', term: '', memo: '전화' });
+    expect(planManualLead({ name: '홍', phone: '01012345678' }).error).toBeTruthy();
+    expect(planManualLead({ phone: '01012345678', car: 'x' }).error).toBeTruthy();
+    expect(planManualLead({ name: '홍', phone: '01012345678', car: 'x', partnerId: '1' }).value).not.toHaveProperty('partner_id');
   });
   it('플러스 서비스 메뉴에 있다', () => {
     expect(universeMenuGroups.find(g => g.key === 'plus')?.items.map(i => i.key)).toContain('rentcar-leads');
+  });
+});
+
+describe('렌트카 디비 시트', () => {
+  const ctx = { staff: ['김하나', '이둘'], choices: { who: ['개인', '법인'], term: ['60개월'], km: ['2만 km'], timing: ['1개월 안'] }, today: '2026-12-24' };
+  const lead = (id: string, over: Partial<Lead> = {}) => ({ id, name: `고객${id}`, phone: '01012345678', customerType: '개인', term: '60개월', km: '2만 km', timing: '1개월 안', car: '쏘렌토', engine: null, trim: null, options: [], priceManwon: null, source: {}, entry: 'quote', need: null, check: null, partners: [], marketingAgreed: false, duplicate: false, status: 'new', stage: 'todo', owner: null, nextContact: null, dealCar: null, dealMonthly: null, partnerId: null, memo: null, handledBy: null, handledAt: null, createdAt: '2026-12-24T00:00:00Z', erased: false, ...over }) as Lead;
+  const col = (key: string) => COLUMNS.findIndex(c => c.key === key);
+  it('날짜와 금액을 사람이 적는 대로 읽는다', () => {
+    const day = (s: string) => parseDay(s, '2026-12-24');
+    expect([day('12/26'), day('1.3'), day('2027-01-05'), day('12월 20일'), day('오늘'), day('')]).toEqual(['2026-12-26', '2027-01-03', '2027-01-05', '2026-12-20', '2026-12-24', null]);
+    expect([day('2/30'), day('내일쯤')]).toEqual([undefined, undefined]);
+    expect([parseMoney('65만'), parseMoney('650,000원'), parseMoney('62.5만'), parseMoney(''), parseMoney('협의')]).toEqual([650000, 650000, 625000, null, undefined]);
+  });
+  it('엑셀에서 복사한 표를 칸에 맞춰 넣는다', () => {
+    const rows = [lead('1'), lead('2')]; const c1 = col('stage');
+    const r = planPaste(fromTsv('상담 중\t김하나\t12/26\t"두 줄\n메모"\n없는 단계\t이둘'), { r1: 0, r2: 0, c1, c2: c1 }, rows, COLUMNS, ctx);
+    expect(r.updates).toEqual([{ id: '1', patch: { stage: 'talking', owner: '김하나', nextContact: '2026-12-26', memo: '두 줄\n메모' } }, { id: '2', patch: { owner: '이둘' } }]);
+    expect(r.skipped).toBe(1);
+  });
+  it('한 칸을 복사하면 고른 범위를 채우고, 고칠 수 없는 칸은 건너뛴다', () => {
+    const rows = [lead('1'), lead('2'), lead('3', { erased: true })];
+    expect(planPaste([['부재']], { r1: 0, r2: 2, c1: col('stage'), c2: col('stage') }, rows, COLUMNS, ctx).updates).toHaveLength(3);
+    expect(planPaste([['x']], { r1: 0, r2: 2, c1: col('memo'), c2: col('memo') }, rows, COLUMNS, ctx)).toMatchObject({ skipped: 1 });
+    expect(planPaste([['x']], { r1: 0, r2: 0, c1: col('car'), c2: col('car') }, rows, COLUMNS, ctx)).toEqual({ updates: [], skipped: 1 });
+  });
+  it('되돌릴 값을 기억한다', () => {
+    const map = new Map([['1', lead('1', { memo: '전' })]]);
+    expect(inverse([{ id: '1', patch: { memo: '후', stage: 'won' } }], map)).toEqual([{ id: '1', patch: { memo: '전', stage: 'todo' } }]);
+  });
+  it('복사한 글이 엑셀 수식으로 실행되지 않고, 다시 붙여도 그대로다', () => {
+    expect(toCsv([['=1+1', 'a"b']])).toBe('\uFEFF"\'=1+1","a""b"');
+    const tsv = toTsv([['=SUM(A1)', '두\n줄']]);
+    expect(fromTsv(tsv)).toEqual([["'=SUM(A1)", '두\n줄']]);
+    expect(planPaste(fromTsv(toTsv([['-확인']])), { r1: 0, r2: 0, c1: col('memo'), c2: col('memo') }, [lead('1')], COLUMNS, ctx).updates[0].patch).toEqual({ memo: '-확인' });
   });
 });

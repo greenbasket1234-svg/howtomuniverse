@@ -1,0 +1,29 @@
+.rc-page input,.rc-page select{font:inherit;font-size:13px;color:var(--text-primary)}
+.rc-site{display:grid;gap:12px}.rc-site>div,.rc-site form{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}.rc-site>div>span:first-child{width:72px;color:var(--text-secondary);font-size:13px}
+.rc-partner{display:flex;gap:8px;align-items:center;min-height:38px;padding:0 12px;border:1px solid var(--border-strong);border-radius:8px;font-size:13px}
+.rc-site form input,.rc-find input,.rc-find select,.rc-bulk select,.rc-add input{min-height:38px;padding:0 10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--card-bg)}
+.rc-sheet{padding:16px;min-width:0}
+.rc-tools{display:flex;flex-wrap:wrap;gap:10px 16px;justify-content:space-between;margin-bottom:12px}.rc-tabs,.rc-find{display:flex;flex-wrap:wrap;gap:6px}
+.rc-tabs button{min-height:38px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--text-secondary);font:inherit;font-size:13px;font-weight:600;cursor:pointer}.rc-tabs button:hover{background:var(--neutral-bg)}
+.rc-tabs button[aria-pressed=true]{background:var(--accent-bg);color:var(--accent)}.rc-tabs b{font-variant-numeric:tabular-nums}
+.rc-find input{width:190px}
+.rc-bulk,.rc-add{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;margin-bottom:12px;border-radius:8px;background:var(--accent-bg);font-size:13px}
+.rc-add{align-items:flex-end;background:var(--neutral-bg)}.rc-add label{display:grid;gap:4px}.rc-add small{flex-basis:100%;color:var(--text-secondary);font-size:13px}
+.rc-danger{color:var(--danger)}
+.rc-grid{position:relative;overflow:auto;max-height:max(420px,calc(100vh - 230px));border:1px solid var(--border-strong);border-radius:8px;overscroll-behavior-x:contain}
+.rc-grid table{table-layout:fixed;border-collapse:separate!important;border-spacing:0;font-size:13px}
+.rc-grid th,.rc-grid td{position:relative;height:36px;padding:0;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--card-bg);text-align:left}
+.rc-grid th{position:sticky;top:0;z-index:3;height:38px;background:#eef1f6}.rc-grid th button{width:100%;height:100%;padding:0 8px;border:0;background:none;font:inherit;font-weight:700;color:var(--text-secondary);text-align:left;white-space:nowrap;cursor:pointer}
+.rc-grid td{cursor:cell;user-select:none}.rc-grid td>span{display:block;padding:0 8px;line-height:35px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-grid .rc-pick{position:sticky;left:0;z-index:2;cursor:default}.rc-grid .rc-name{position:sticky;left:40px;z-index:2;font-weight:600;border-right:2px solid var(--border-strong)}.rc-grid th.rc-pick,.rc-grid th.rc-name{z-index:4}
+.rc-pick label{display:grid;place-items:center;height:35px;cursor:pointer}.rc-pick input{width:16px;height:16px;margin:0}
+.rc-grid td.rc-fixed{background:#f7f8fa}.rc-grid td.rc-num{text-align:right;font-variant-numeric:tabular-nums}
+.rc-grid em{margin-left:5px;font-style:normal;font-size:12px;font-weight:600;color:var(--warning)}
+.rc-page .rc-grid .rc-off td{color:var(--text-muted)}
+.rc-grid td.rc-stage-todo{background:#fff6da}.rc-grid td.rc-stage-absent{background:#fdeee4}.rc-grid td.rc-stage-talking{background:#e6f0ff}.rc-grid td.rc-stage-quoted{background:#efeaff}.rc-grid td.rc-stage-won{background:#dff5e7;font-weight:700}
+.rc-page .rc-grid td.rc-due{color:var(--danger)!important;font-weight:700}
+.rc-grid td.rc-sel{box-shadow:inset 0 0 0 999px rgba(79,69,228,.1)}.rc-grid td.rc-active{outline:2px solid var(--accent);outline-offset:-2px}
+.rc-page .rc-editor{position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:0 7px;border:0;border-radius:0;outline:0;opacity:0;pointer-events:none;background:var(--card-bg)}
+.rc-page .rc-editor.on{opacity:1;pointer-events:auto;z-index:1;outline:2px solid var(--accent);outline-offset:-2px;user-select:text}
+.rc-help{margin:10px 0 0;color:var(--text-secondary);font-size:13px;line-height:1.6}.rc-help span{font-weight:700;margin-right:8px}
+@media(max-width:700px){.rc-sheet{padding:12px}.rc-find input{flex:1 1 160px}.rc-page input,.rc-page select{font-size:16px}.rc-grid td{height:42px}.rc-grid td>span{line-height:41px}.rc-pick label{height:41px}}
