@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useState, type FormEvent, type ReactNode } from 'react';
 import { ControlStatus } from '../../control/ControlUi';
 import { apiFetch } from '../../hooks/useApi';
 import { showToast } from '../../utils/saveToast';
@@ -13,6 +13,9 @@ export type LeadBase = {
   car: string; engine: string | null; trim: string | null; options: string[]; priceManwon: number | null;
   need: string | null; check: QuoteCheck | null; createdAt: string; erased: boolean;
   consultStatus: ConsultStatus; consultMemo: string | null; consultedAt: string | null;
+  contactChannel: string | null; contactTime: string | null; monthlyBudget: string | null; prepayPlan: string | null;
+  /** 고객이 신청할 때 화면에서 본 월 추정 조건과 금액(만원) */
+  estimateSeen: { months: number; prepayPct: number; depositPct: number; km: number; monthlyManwon: number } | null;
 };
 
 /** 상담 상태 이름과 색(구글 시트에서 쓰던 색에 맞춤). 값은 서버 lib/rentcarLeads.mjs의 CONSULT_STATUS와 같습니다. */
@@ -34,7 +37,7 @@ export const phoneText = (p: string) => p.replace(/^(\d{3})(\d{3,4})(\d{4})$/, '
 export const timeText = (iso: string) => new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 export const carText = (l: LeadBase) => [l.car, l.engine, l.trim].filter(Boolean).join(' ');
 export const priceText = (l: LeadBase) => (l.priceManwon ? `${l.priceManwon.toLocaleString('ko-KR')}만 원` : '');
-const checkText = (c: QuoteCheck) => [
+export const checkText = (c: QuoteCheck) => [
   c.car, c.monthly && `월 ${c.monthly.toLocaleString('ko-KR')}원`, c.months && `${c.months}개월`, c.prepay && `선납금 ${c.prepay.toLocaleString('ko-KR')}원`, c.deposit && `보증금 ${c.deposit.toLocaleString('ko-KR')}원`,
 ].filter(Boolean).join(', ');
 
@@ -83,6 +86,14 @@ export function ConsultSummary({ leads, value, onChange }: { leads: LeadBase[]; 
       </button>;
     })}
   </div>;
+}
+
+const ConsultMemoDialog = lazy(() => import('./ConsultMemoDialog'));
+/** 첫 통화 전에 보는 상담 준비 메모를 엽니다. */
+export function MemoButton({ lead }: { lead: LeadBase }) {
+  const [open, setOpen] = useState(false);
+  return <><button type="button" className="btn secondary" onClick={() => setOpen(true)}>상담 준비</button>
+    {open && <Suspense fallback={null}><ConsultMemoDialog lead={lead} onClose={() => setOpen(false)} /></Suspense>}</>;
 }
 
 export type Account = { id: string; loginId: string; name: string; status: string; lastLoginAt: string | null };

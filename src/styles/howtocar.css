@@ -26,13 +26,29 @@
 .hc-form label{display:grid;gap:4px;font-size:13px;color:var(--hx-text-2)}
 .hc-form .hc-field{width:100%}
 .hc-actions{display:flex;flex-wrap:wrap;gap:6px;min-width:56px}
+.hc-table .hc-actions .btn{white-space:nowrap;padding-left:5px!important;padding-right:5px!important}
 .hc-error{color:#b42318;font-size:13.5px;margin:0 0 10px}
 .hc-portal{min-height:100vh;background:var(--hx-bg);color:var(--hx-text)}
 .hc-portal-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 24px;background:#fff;border-bottom:1px solid var(--hx-line)}
 .hc-portal-bar strong{font-size:17px;margin-right:auto}
 .hc-portal-body{max-width:1500px;margin:0 auto;padding:20px 24px 48px;display:grid;gap:16px}
 .hc-portal-body>*{min-width:0}
+.hc-memo-dialog{width:min(680px,calc(100vw - 24px));max-height:calc(100dvh - 24px);margin:auto;padding:0;border:0;border-radius:14px;background:#fff;color:var(--hx-text);white-space:normal;overflow:auto;box-shadow:0 24px 60px rgba(15,23,42,.28)}
+.hc-memo-dialog::backdrop{background:rgba(15,23,42,.5)}
+.hc-memo-body{padding:22px 24px;font-size:14.5px;line-height:1.55;display:grid;gap:16px}
+.hc-memo-body header{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
+.hc-memo-body h2{font-size:20px;margin:0}
+.hc-memo-body h3{font-size:14px;margin:0 0 6px;color:var(--hx-accent-strong)}
+.hc-memo-body p,.hc-memo-body dl,.hc-memo-body dd{margin:0}
+.hc-memo-head{background:#eef3fd;border-radius:10px;padding:12px 14px;font-weight:600;font-size:15.5px}
+.hc-memo-body dl>div{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px;padding:6px 0;border-top:1px solid var(--hx-line)}
+.hc-memo-body dt{color:var(--hx-muted)}
+.hc-memo-body dd{overflow-wrap:anywhere;white-space:pre-line}
+.hc-memo-body ol{margin:0;padding-left:20px;display:grid;gap:6px;list-style:decimal}
+.hc-memo-body footer{display:flex;gap:8px;justify-content:flex-end;position:sticky;bottom:0;background:#fff;padding:10px 0;margin-bottom:-12px}
 @media(max-width:760px){
+  .hc-memo-body{padding:18px 16px}
+  .hc-memo-body dl>div{grid-template-columns:1fr;gap:0}
   .hc-summary{display:flex;overflow-x:auto}.hc-summary button{flex:0 0 84px}
   .hc-portal-bar,.hc-portal-body{padding-left:16px;padding-right:16px}
   .hc-filters input{max-width:none;flex-basis:100%}

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { checkByRule, normalizeCheck, normalizePick, parseBudget, recommendByRule } from '../../rentcar/ai.mjs';
 import { BRANDS, CARS, FULL, brandOf, fitOptions, isKnownModel, modelLabel, quote, trimsOf, won } from '../../rentcar/public/catalog.js';
 import { CONSULT_STATUS as SERVER_CONSULT_STATUS, planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarPartnerCanCall, rentcarPartnerLeadView } from '../../lib/rentcarLeads.mjs';
-import { CONSULT_STATUS } from '../features/howtocar/shared';
+import { CONSULT_STATUS, type LeadBase } from '../features/howtocar/shared';
+import { buildMemo, findCar, memoText } from '../features/howtocar/consultMemo';
 import { isValidRefCode, parseCommission, payoutAmount } from '../../rentcar/referral.mjs';
 import { universeMenuGroups } from '../data/universeMenu';
 import { shouldShowFilterBar } from '../data/sidebarMenuItems';
@@ -184,5 +185,32 @@ describe('하우투카 부업 파트너', () => {
   it('추천 링크 코드 형식을 검사한다', () => {
     expect(isValidRefCode('minsu')).toBe(true);
     for (const bad of ['ab', 'Minsu', '한글', '-abc', 'a b']) expect(isValidRefCode(bad), bad).toBe(false);
+  });
+});
+
+describe('하우투카 상담 준비 메모', () => {
+  const lead = (over: Partial<LeadBase> = {}): LeadBase => ({
+    id: '1', name: '김가람', phone: '01000000001', customerType: '개인', term: '60개월', km: '2만 km', timing: '1개월 안', car: '쏘렌토', engine: '2.5 가솔린 터보', trim: '노블레스', options: ['5인승'],
+    priceManwon: 4000, need: null, check: null, createdAt: '', erased: false, consultStatus: 'waiting', consultMemo: null, consultedAt: null,
+    contactChannel: '문자', contactTime: '오후 6시 이후', monthlyBudget: '월 50만 원 이하', prepayPlan: '선납금 없이', estimateSeen: null, ...over,
+  });
+  const text = (l: LeadBase) => memoText(l, buildMemo(l));
+  it('가격표의 모든 차를 저장된 이름으로 다시 찾는다', () => {
+    for (const [car, c] of Object.entries(CARS) as any[]) c.eng.forEach((e: any, eng: number) => e[1].forEach((p: number, trim: number) => {
+      if (!p) return;
+      const q = quote({ car, eng, trim, seat: 0, awd: 0, col: 0, opt: [] })!;
+      const l = lead({ car: q.car, engine: q.engine, trim: q.trim, options: q.extras, priceManwon: q.sum });
+      expect(findCar(l)?.selection, q.car).toMatchObject({ car, eng, trim });
+      expect(text(l)).not.toMatch(/undefined|NaN|null|Infinity/);
+    }));
+  });
+  it('예산을 넘으면 맞추는 방법과 연료비, 연락 방법을 보여준다', () => {
+    const t = text(lead());
+    expect(t).toContain('예산 월 50만 원보다'); expect(t).toContain('문자, 오후 6시 이후'); expect(t).toContain('하이브리드 손익');
+  });
+  it('예전 신청과 차종을 정하지 않은 신청도 만든다', () => {
+    const old = lead({ car: '차종 상담', engine: null, trim: null, options: [], priceManwon: null, contactChannel: null, contactTime: null, monthlyBudget: null, prepayPlan: null, term: '상담 후 결정', km: '3만 km 넘게', customerType: '법인' });
+    expect(buildMemo(old).questions[0]).toContain('몇 분이 타시고'); expect(buildMemo(old).questions).toHaveLength(6);
+    for (const name of Object.values(BRANDS).flat() as string[]) expect(text(lead({ car: modelLabel(name), engine: null, trim: null, options: [], priceManwon: null }))).not.toMatch(/undefined|NaN|null|Infinity/);
   });
 });
