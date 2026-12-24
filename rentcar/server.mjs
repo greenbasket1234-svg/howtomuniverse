@@ -1,7 +1,7 @@
 // 장기렌트 견적·상담 신청 사이트 서버 (homepage/ 와 같은 방식의 별도 서비스)
 //  - public/ 정적 파일, POST /api/recommend(AI 차 추천), /api/check(AI 견적서 점검), /api/lead(상담 신청)
 //  - HTML의 {{>이름}} 은 partials/이름.html 로 바꿔 보냅니다.
-//  - 신청은 유니버스와 같은 DB의 rentcar_leads 에 저장하고, 유니버스 > 플러스 서비스 > 렌트카 디비에서 봅니다.
+//  - 신청은 유니버스와 같은 DB의 rentcar_leads 에 저장하고, 유니버스 > 하우투카 > 상담 DB에서 봅니다.
 //  - 신청을 실제로 받으려면 LEADS_OPEN=1과 DATABASE_URL이 필요합니다.
 //  - 켜진 제휴 업체가 없으면 하우투엠이 직접 상담하는 신청으로 받고, 제3자 제공 동의는 받지 않습니다.
 import http from 'node:http';
@@ -175,6 +175,8 @@ async function eraseExpired() {
     const r = await db.query(
       `UPDATE rentcar_leads SET name='', phone='', ip=NULL, user_agent=NULL, memo=NULL, need=NULL, quote_check=NULL, source=source - 'gclid' - 'fbclid', erased_at=now()
         WHERE erased_at IS NULL AND created_at < now() - $1::interval`, [RETENTION]);
+    // 업체가 적은 상담 메모에도 개인정보가 있을 수 있어 같이 지웁니다. 상담 상태는 통계로 남깁니다.
+    await db.query('UPDATE rentcar_consults c SET memo=NULL FROM rentcar_leads l WHERE l.id=c.lead_id AND l.erased_at IS NOT NULL AND c.memo IS NOT NULL');
     if (r.rowCount) console.log(`[rentcar] 보관 기간이 지난 신청 ${r.rowCount}건의 개인정보를 지웠습니다.`);
   } catch (e) { console.error('[rentcar] 개인정보 정리 실패:', e.code || e.message); }
 }

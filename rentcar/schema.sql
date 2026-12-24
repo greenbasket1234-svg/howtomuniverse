@@ -43,5 +43,17 @@ ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS entry TEXT NOT NULL DEFAULT '
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS need TEXT;           -- 고객이 AI에게 적은 조건
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS quote_check JSONB;   -- 점검한 견적 {car,monthly,months,prepay,deposit,missing[]}
 
+-- 상담 결과. 업체마다 따로 남겨서, 배정을 바꿔도 앞 업체가 적은 메모가 다음 업체에 보이지 않습니다. partner_id 0은 하우투엠 직접 상담입니다.
+CREATE TABLE IF NOT EXISTS rentcar_consults (
+  lead_id BIGINT NOT NULL REFERENCES rentcar_leads(id) ON DELETE CASCADE,
+  partner_id BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'waiting',
+  memo TEXT,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (lead_id, partner_id)
+);
+
 CREATE INDEX IF NOT EXISTS rentcar_leads_created_idx ON rentcar_leads (created_at DESC);
 CREATE INDEX IF NOT EXISTS rentcar_leads_phone_idx ON rentcar_leads (phone, created_at DESC);
+CREATE INDEX IF NOT EXISTS rentcar_leads_partner_idx ON rentcar_leads (partner_id, assigned_at DESC);

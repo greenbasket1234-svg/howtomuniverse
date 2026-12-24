@@ -5,6 +5,7 @@ import { SignupPage } from '../pages/SignupPage';
 import { ForgotPasswordPage } from '../pages/ForgotPasswordPage';
 import { InviteAcceptPage } from '../pages/InviteAcceptPage';
 import { inviteTokenFromLocation } from '../control/teamApi';
+import { RentcarPartnerPortal } from '../pages/RentcarPartnerPortal';
 import { IdleLogoutWatcher } from '../components/IdleLogoutWatcher';
 
 type AuthScreen = 'login' | 'signup' | 'forgot-password';
@@ -45,6 +46,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (screen === 'forgot-password') return <ForgotPasswordPage onSwitchToLogin={() => setScreen('login')} />;
     return <LoginPage onSwitchToSignup={() => setScreen('signup')} onSwitchToForgotPassword={() => setScreen('forgot-password')} />;
   }
+
+  // 하우투카 상담 업체 계정은 유니버스 화면 대신 자기 상담만 봅니다(서버도 다른 API를 막습니다).
+  if (user.rentcarPartnerId) return <><RentcarPartnerPortal /><IdleLogoutWatcher /></>;
 
   return <>{children}<IdleLogoutWatcher /></>;
 }

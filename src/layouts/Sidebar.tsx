@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { KakaoSymbol } from '../components/KakaoSymbol';
 import {
-  CalendarDays, ChevronDown, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images,
+  CalendarDays, Car, ChevronDown, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images,
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
   Receipt, Settings, ShieldCheck, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
 } from 'lucide-react';
@@ -30,6 +30,7 @@ const GROUP_ICONS: Record<UniverseMenuGroup['key'], LucideIcon> = {
   work: ClipboardList,
   settings: Settings,
   admin: Settings,
+  howtocar: Car,
 };
 
 /** 하위 메뉴 아이콘: universeMenu의 icon 값 → 아이콘. (스튜디오 사이드바처럼 메뉴마다 아이콘을 붙입니다) */
@@ -220,8 +221,10 @@ export function Sidebar() {
   const [paidNotice, setPaidNotice] = useState<{ label: string; notice?: { title: string; body: string } } | null>(null);
 
   const rail = collapsed && !mobileOpen;
-  const operateGroups = groups.filter(group => !MANAGE_GROUP_KEYS.has(group.key));
+  const operateGroups = groups.filter(group => !MANAGE_GROUP_KEYS.has(group.key) && group.key !== 'howtocar');
   const manageGroups = groups.filter(group => MANAGE_GROUP_KEYS.has(group.key));
+  // 하우투카는 광고 운영과 별개인 서비스라 맨 아래에 따로 둡니다.
+  const serviceGroups = groups.filter(group => group.key === 'howtocar');
 
   const renderGroup = (group: UniverseMenuGroup) => {
     const Icon = GROUP_ICONS[group.key] ?? Megaphone;
@@ -333,6 +336,8 @@ export function Sidebar() {
           {operateGroups.map(renderGroup)}
           {manageGroups.length > 0 && (rail ? <div className="hx-divider" /> : <div className="hx-section-label">관리</div>)}
           {manageGroups.map(renderGroup)}
+          {serviceGroups.length > 0 && (rail ? <div className="hx-divider" /> : <div className="hx-section-label">서비스</div>)}
+          {serviceGroups.map(renderGroup)}
         </nav>
 
         <SidebarFooter collapsed={rail} />
