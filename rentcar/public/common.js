@@ -1,6 +1,7 @@
 // 모든 화면이 같이 쓰는 도구, 차량 그림, 상담 신청서
 import { CHOICES, CONSENT_VERSION, won } from './catalog.js';
 import { CAR_IMAGES, MODEL_IMAGES } from './car-images.js';
+import { fuelCost } from './fuel-data.js';
 export { won };
 
 export const $ = id => document.getElementById(id);
@@ -130,4 +131,10 @@ export function stageCar(key, shape, paint, name) {
   const word = src ? src.split('_').slice(1).join(' ').replace('.webp', '').replaceAll('-', ' ') : '';
   const shine = src ? `<i class="shine" style="--car:url('${src}?v=${IMG_VERSION}')"></i>` : '';
   return `<div class="showroom" style="--n:${Math.max(word.length, 4)}"><i class="beam"></i><b class="word" aria-hidden="true">${esc(word)}</b><i class="ring"></i><div class="ride">${carImg(key, shape, paint, name).replace('loading="lazy"', 'fetchpriority="high"')}${shine}</div></div>`;
+}
+
+/** 견적 표에 붙이는 월 연료비 줄. 공인 연비를 모르는 차는 아무것도 붙이지 않습니다. */
+export function fuelLines(selection, km, rent) {
+  const f = fuelCost(selection, km);
+  return f ? `<div><dt>월 ${f.type === 'ev' ? '충전비' : '연료비'} (연 ${km / 10000}만 km)</dt><dd>${manwon(f.monthly)}</dd></div><div class="sumline"><dt>월 납입금 + ${f.type === 'ev' ? '충전비' : '연료비'}</dt><dd>${manwon(rent + f.monthly)}</dd></div>` : '';
 }

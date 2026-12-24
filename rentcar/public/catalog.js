@@ -459,12 +459,20 @@ export const ESTIMATE = {
   defaults: { months: 60, prepayPct: 10, depositPct: 0, km: 20000 },
 };
 
+/** 표에 없는 주행거리는 양쪽 값 사이를 이어 구하고, 3만 km를 넘으면 2만~3만 km 기울기로 늘립니다. */
+function kmAdjust(km) {
+  const t = ESTIMATE.kmAdjust;
+  if (Object.hasOwn(t, km)) return t[km];
+  if (km < 10000) return t[10000];
+  return km < 20000 ? t[10000] * (20000 - km) / 10000 : t[30000] * (km - 20000) / 10000;
+}
+
 /** price: 차량 가격(만원). 반환 금액은 모두 만원 단위(소수 포함)입니다. */
 export function estimate(price, { months = 60, prepayPct = 10, depositPct = 0, km = 20000 } = {}) {
   if (!price || !ESTIMATE.residual[months]) return null;
   const prepay = price * prepayPct / 100;
   const deposit = price * depositPct / 100;
-  const residualRate = ESTIMATE.residual[months] + (ESTIMATE.kmAdjust[km] ?? 0);
+  const residualRate = ESTIMATE.residual[months] + kmAdjust(km);
   const residual = price * residualRate;
   const financed = price - prepay - deposit;
   const monthly = (financed - residual) / months

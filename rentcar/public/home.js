@@ -1,5 +1,5 @@
 import { CARS, ESTIMATE, budgetFitOptions, estimate, parseBudget, parseMonthlyBudget, quote } from './catalog.js';
-import { $, carImg, condControls, condLabel, esc, manwon, openForm, post, stageCar, store, track, won } from './common.js';
+import { $, carImg, condControls, condLabel, esc, fuelLines, manwon, openForm, post, stageCar, store, track, won } from './common.js';
 
 const EXAMPLES = ['가족 4명, 월 50만 원 이하 SUV', '아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '출퇴근 왕복 80km, 기름값 아끼고 싶어요', '부모님까지 여섯 명이 같이 타요', '거래처 만날 때 탈 법인차'];
 const PAINT = ['#111827', '#65a30d', '#6b7280'];
@@ -78,6 +78,7 @@ function draw() {
           <div><dt>선납금 ${cond.prepayPct}%</dt><dd>${est.prepay ? won(Math.round(est.prepay)) : '없음'}</dd></div>
           ${est.deposit ? `<div><dt>보증금 ${cond.depositPct}% (만기 반환)</dt><dd>${won(Math.round(est.deposit))}</dd></div>` : ''}
           <div><dt>차량 가격</dt><dd>${won(q.sum)}</dd></div>
+          ${fuelLines(p.selection, cond.km, est.monthly)}
         </dl>
         <small class="est-note">${condLabel(cond)} 추정치</small>
       </div>

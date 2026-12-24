@@ -37,7 +37,7 @@ const HEADERS = {
 };
 const SITE_URL = 'https://car.howtom.co.kr';
 /** 검색에 알릴 화면. 파트너·관리 화면은 넣지 않습니다. */
-const SITEMAP_PATHS = ['/', '/check', '/cars'];
+const SITEMAP_PATHS = ['/', '/check', '/cars', '/fuel'];
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
 let poolPromise = null;

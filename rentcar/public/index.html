@@ -5,7 +5,7 @@
 <script type="module" src="/home.js"></script>
 </head><body>
 {{>nav}}<header class="hero"><div class="w">
-<nav class="top" aria-label="메뉴"><a class="logo" href="/" aria-label="하우투카 HOWTO car 홈">하우투카 <span class="logo-en">HOWTO car</span></a><a href="/">AI 견적</a><a href="/check">견적서 점검</a><a href="/cars">직접 고르기</a></nav>
+<nav class="top" aria-label="메뉴"><a class="logo" href="/" aria-label="하우투카 HOWTO car 홈">하우투카 <span class="logo-en">HOWTO car</span></a><a href="/">AI 견적</a><a href="/check">견적서 점검</a><a href="/cars">직접 고르기</a><a href="/fuel">유종 비교</a></nav>
 <div class="stage"><div class="stage-copy"><p class="kicker">장기렌트 AI 견적</p>
 <h1>차, 어떻게 고르고<br>렌트해요?</h1>
 <p class="lead">가족, 용도, 월 예산을 편하게 적어 보세요. 예산에 맞는 차와 예상 월 납입금을 골라 드리고, 계약 기간 총비용까지 비교해 드려요.</p></div>
@@ -15,10 +15,11 @@
 <ul class="trust"><li>예산 넘는 견적은 넘는다고 표시</li><li>총비용으로 비교</li><li>견적 확인은 무료</li></ul>
 </div></header>
 <main>
-<nav class="w ways" aria-label="세 가지 방법">
+<nav class="w ways" aria-label="이용 방법">
 <a class="way way-ai" href="#ask"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.4-4.6A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 11.5h7M9 8.5h4.5"/></svg></i><span><small>AI 견적</small><b>말로 물어보고 추천받기</b><em>가족, 용도, 예산을 적으면 맞는 차를 골라 드려요.</em></span></a>
 <a class="way way-check" href="/check"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h4M13 3l5 5v2M13 3v5h5M8.5 12H11"/><circle cx="15.5" cy="16" r="3.5"/><path d="m18 18.5 2.5 2.5"/></svg></i><span><small>견적서 점검</small><b>받은 견적서 확인하기</b><em>빠진 조건과 업체에 물어볼 질문을 알려 드려요.</em></span></a>
 <a class="way way-pick" href="/cars"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></i><span><small>직접 고르기</small><b>차종과 옵션 고르기</b><em>고르는 대로 차량 가격과 예상 월 납입금이 나와요.</em></span></a>
+<a class="way way-fuel" href="/fuel"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M7 8h4M14 12h2a2 2 0 0 1 2 2v3a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg></i><span><small>유종 비교</small><b>연료비까지 더해 비교하기</b><em>1년에 타는 거리로 유리한 차를 찾아 드려요.</em></span></a>
 </nav>
 <section class="w res" id="res"><p class="said" id="said"></p><p class="say" id="say" aria-live="polite"></p>
 <div id="guard"></div>
