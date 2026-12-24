@@ -2,13 +2,14 @@
 //  - public/ 정적 파일, POST /api/recommend(AI 차 추천), /api/check(AI 견적서 점검), /api/lead(상담 신청)
 //  - HTML의 {{>이름}} 은 partials/이름.html 로 바꿔 보냅니다.
 //  - 신청은 유니버스와 같은 DB의 rentcar_leads 에 저장하고, 유니버스 > 플러스 서비스 > 렌트카 디비에서 봅니다.
-//  - 신청을 실제로 받으려면 LEADS_OPEN=1, DATABASE_URL, 켜진 제휴 업체 1곳 이상이 모두 필요합니다.
+//  - 신청을 실제로 받으려면 LEADS_OPEN=1과 DATABASE_URL이 필요합니다.
+//  - 켜진 제휴 업체가 없으면 하우투엠이 직접 상담하는 신청으로 받고, 제3자 제공 동의는 받지 않습니다.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aiReady, checkQuote, normalizeCheck, recommend } from './ai.mjs';
-import { CHOICES, CONSENT_VERSION, isKnownModel, quote } from './public/catalog.js';
+import { CHOICES, CONSENT_VERSION, isKnownModel, modelLabel, quote } from './public/catalog.js';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(dir, 'public');
@@ -56,7 +57,7 @@ async function siteState() {
   const db = await getPool();
   if (!db) return { open: false, partners: [] };
   const { rows } = await db.query('SELECT id::text AS id, name FROM rentcar_partners WHERE active ORDER BY id');
-  return { open: rows.length > 0, partners: rows };
+  return { open: true, partners: rows };
 }
 
 // 도배 방지: IP당 10분에 신청 5건, AI 15건
@@ -89,16 +90,16 @@ async function readBody(req, limit = 16 * 1024) {
 const ANY_CAR = '차종 상담';
 
 /** 신청 내용 검사. 가격은 브라우저가 보낸 값을 믿지 않고 다시 계산합니다. */
-function parseLead(d) {
+function parseLead(d, partners) {
   const name = clean(d.name, 20); const phone = String(d.phone ?? '').replace(/\D/g, '');
   if (!name) return { error: '이름을 적어 주세요.' };
   if (!/^01\d{8,9}$/.test(phone)) return { error: '휴대폰 번호를 확인해 주세요.' };
   for (const [key, list] of Object.entries(CHOICES)) if (!list.includes(d[key])) return { error: '상담 조건을 다시 골라 주세요.' };
-  if (d.agreeCollect !== true || d.agreeShare !== true) return { error: '필수 동의를 확인해 주세요.' };
+  if (d.agreeCollect !== true || (partners.length > 0 && d.agreeShare !== true)) return { error: '필수 동의를 확인해 주세요.' };
   let car;
   if (d.model !== undefined) {
     if (d.model !== ANY_CAR && !isKnownModel(d.model)) return { error: '차종을 다시 골라 주세요.' };
-    car = { car: d.model, engine: null, trim: null, extras: [], sum: null, date: null };
+    car = { car: modelLabel(d.model), engine: null, trim: null, extras: [], sum: null, date: null };
   } else {
     car = quote(d.selection);
     if (!car) return { error: '선택한 옵션을 다시 확인해 주세요.' };
@@ -145,7 +146,7 @@ async function handleLead(req, res) {
   try {
     const state = await siteState();
     if (!state.open) return sendJson(res, 503, { error: '아직 상담 신청을 받지 않아요.' });
-    const { value: v, error } = parseLead(d);
+    const { value: v, error } = parseLead(d, state.partners);
     if (error) return sendJson(res, 400, { error });
     // 고객이 본 업체 목록과 지금 목록이 다르면 동의를 다시 받습니다.
     const shown = Array.isArray(d.partnerIds) ? d.partnerIds.map(String).join() : '';

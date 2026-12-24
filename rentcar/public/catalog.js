@@ -4,7 +4,10 @@
 //  - seat: [좌석, 추가금]   - awd: 4WD 추가금, awdEng: 4WD를 고를 수 있는 엔진 번호(없으면 전부), noawd: 4WD를 못 고르는 트림 번호
 //  - colors: [색상, 트림별 추가금(0=선택 불가), 그림 색]
 //  - opt: [옵션, 트림별 가격(0=선택 불가), 먼저 필요한 옵션(그 트림에 있을 때만), 고를 수 있는 엔진 번호들(없으면 전부)]
+//  - 수입차(brand가 있는 차)는 imports.js에 있습니다.
 //  - partial: 가격표의 옵션을 아직 다 옮기지 않은 차종. 화면에 안내 문구가 나옵니다.   - shape: 그림 모양(common.js)
+import { IMPORTS, IMPORT_NAMES } from './imports.js';
+
 export const TRIMS = ['프레스티지', '노블레스', '시그니처', 'X-Line', '블랙 에디션'];
 const CL = '12.3인치 클러스터';
 const PEARL = '스노우 화이트 펄';
@@ -110,20 +113,29 @@ export const CARS = {
     opt: [['스타일', [89, 0, 0]], ['컴포트 I', [138, 0, 0]], ['컴포트 II', [0, 64, 64]], ['스마트 커넥트', [128, 74, 74]], ['드라이브 와이즈', [134, 134, 134]], ['모니터링', [138, 138, 138]],
       ['빌트인 캠 2 플러스', [59, 45, 45]], ['하만카돈 프리미엄 사운드', [0, 64, 64]], ['파노라마 선루프', [119, 109, 109]]],
   },
+  ...IMPORTS,
 };
 
-/** 전체 차종 목록. full이 있으면 옵션·가격까지 고르고, 없으면 차종만 고르고 상담을 신청합니다. */
-export const BRANDS = {
+/** 전체 차종 목록. FULL에 있으면 옵션·가격까지 고르고, 없으면 차종만 고르고 상담을 신청합니다. */
+const DOMESTIC = {
   '기아': ['쏘렌토', '카니발', '스포티지', '셀토스', '레이', '모닝', 'K5', 'K8', '니로', '타스만', 'EV3', 'EV4', 'EV5', 'EV6', 'EV9'],
   '현대': ['그랜저', '쏘나타', '아반떼', '싼타페', '투싼', '팰리세이드', '코나', '스타리아', '아이오닉5', '아이오닉6', '아이오닉9'],
   '제네시스': ['G70', 'G80', 'G90', 'GV60', 'GV70', 'GV80'],
-  '테슬라': ['모델3', '모델Y'],
-  'BMW': ['3시리즈', '5시리즈', 'X3', 'X5'],
-  '벤츠': ['C클래스', 'E클래스', 'GLC', 'GLE'],
   '르노·KGM': ['그랑콜레오스', '토레스', '액티언'],
 };
+const importBrands = {};
+for (const c of Object.values(IMPORTS)) (importBrands[c.brand] ??= []).push(c.name);
+for (const [brand, list] of Object.entries(IMPORT_NAMES)) (importBrands[brand] ??= []).push(...list);
+export const BRANDS = { ...DOMESTIC, ...importBrands };
+/** 차종이 속한 브랜드 */
+export const brandOf = car => car.brand || Object.keys(DOMESTIC).find(b => DOMESTIC[b].includes(car.name.split(' ')[0]));
+/** 상담 신청과 견적에 쓰는 이름. 수입차는 브랜드를 붙입니다. */
+const withBrand = (brand, name) => (Object.hasOwn(importBrands, brand) && !name.startsWith(brand) ? `${brand} ${name}` : name);
+export const fullName = car => withBrand(car.brand, car.name);
+/** 목록의 차종 이름을 신청함에 남길 이름으로 바꿉니다. 'A5' → '아우디 A5' */
+export const modelLabel = name => withBrand(Object.keys(BRANDS).find(b => BRANDS[b].includes(name)), name);
 /** 옵션과 가격까지 고를 수 있는 차종: 목록의 이름 → CARS 키 */
-export const FULL = Object.fromEntries(Object.entries(CARS).map(([k, c]) => [c.name.split(' ')[0], k]));
+export const FULL = Object.fromEntries(Object.entries(CARS).map(([k, c]) => [c.brand ? c.name : c.name.split(' ')[0], k]));
 
 export const CHOICES = {
   who: ['개인', '개인사업자', '법인'],
@@ -131,7 +143,15 @@ export const CHOICES = {
   km: ['2만 km', '1만 km', '3만 km', '3만 km 넘게'],
   timing: ['1개월 안', '3개월 안', '아직 알아보는 중'],
 };
-export const CONSENT_VERSION = '2026-12-23-draft2';
+export const CONSENT_VERSION = '2026-12-24-draft3';
+
+/** 만원 단위 금액을 읽기 쉽게 씁니다. 17120 → '1억 7,120만 원' */
+export const won = n => {
+  const rest = n % 10000; const parts = [];
+  if (n >= 10000) parts.push(`${Math.floor(n / 10000)}억`);
+  if (rest || n < 10000) parts.push(`${rest.toLocaleString('ko-KR')}만`);
+  return `${parts.join(' ')} 원`;
+};
 
 export const trimsOf = car => car.trims || TRIMS;
 export const colorsOf = (car, trim) => [['기본 색상', 0, '#5d6670'], ...car.colors.filter(c => c[1][trim]).map(c => [c[0], c[1][trim], c[2]])];
@@ -169,7 +189,7 @@ export function quote(sel) {
     lines.push([o.name, o.price]);
   }
   if (names.size) return null;
-  return { car: car.name, engine: eng[0], trim: trimName, lines, extras: lines.slice(1).map(l => l[0]), sum: lines.reduce((a, l) => a + l[1], 0), date: car.date };
+  return { car: fullName(car), engine: eng[0], trim: trimName, lines, extras: lines.slice(1).map(l => l[0]), sum: lines.reduce((a, l) => a + l[1], 0), date: car.date };
 }
 
 /** 어떤 차종 이름이든 전체 목록에 있는지 */

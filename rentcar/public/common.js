@@ -1,9 +1,9 @@
 // 모든 화면이 같이 쓰는 도구, 차량 그림, 상담 신청서
-import { CHOICES } from './catalog.js';
+import { CHOICES, won } from './catalog.js';
+export { won };
 
 export const $ = id => document.getElementById(id);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-export const won = n => `${n.toLocaleString('ko-KR')}만 원`;
 
 const KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'n_media', 'n_keyword', 'gclid', 'fbclid'];
 /** 화면을 옮겨도 처음 들어온 광고를 기억합니다(탭을 닫으면 지워짐). */
@@ -60,13 +60,13 @@ $('form').addEventListener('submit', async e => {
   if (!$('nm').value.trim()) return fail('이름을 적어 주세요.', 'nm');
   if (!/^01\d-\d{3,4}-\d{4}$/.test($('ph').value)) return fail('휴대폰 번호를 확인해 주세요.', 'ph');
   if (!$('a1').checked) return fail('개인정보 수집·이용에 동의해 주세요.', 'a1');
-  if (!$('a2').checked) return fail('제3자 제공에 동의해야 상담을 연결할 수 있어요.', 'a2');
+  if (site.partners.length && !$('a2').checked) return fail('제3자 제공에 동의해야 상담을 연결할 수 있어요.', 'a2');
   $('send').disabled = true; $('err').textContent = '';
   try {
     const body = {
       name: $('nm').value, phone: $('ph').value, ...Object.fromEntries(Object.keys(CHOICES).map(k => [k, $(k).value])),
       ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, website: $('website').value, source, partnerIds: site.partners.map(p => p.id),
-      agreeCollect: $('a1').checked, agreeShare: $('a2').checked, agreeMarketing: $('a3').checked,
+      agreeCollect: $('a1').checked, agreeShare: site.partners.length > 0 && $('a2').checked, agreeMarketing: $('a3').checked,
     };
     await post('/api/lead', body);
     $('form').reset(); $('form').hidden = true; $('done').hidden = false;
@@ -79,7 +79,11 @@ document.querySelectorAll('.top a:not(.logo)').forEach(a => { if (a.pathname ===
 
 export let site = { open: false, partners: [], ai: false };
 export const ready = fetch('/api/site').then(r => r.json()).then(s => { site = { ...site, ...s }; }).catch(() => { /* 신청을 받지 않는 상태로 둡니다 */ }).then(() => {
-  $('partners').textContent = site.partners.map(p => p.name).join(', ') || '제휴 렌트카 업체(준비 중)';
+  // 제휴 업체가 없으면 하우투엠이 직접 상담하므로 제3자 제공 동의를 받지 않습니다.
+  const solo = !site.partners.length;
+  $('partners').textContent = site.partners.map(p => p.name).join(', ');
+  $('share').hidden = solo; $('solo').hidden = !solo || !site.open;
+  $('caller').textContent = solo ? '(주)하우투엠' : '렌트카 업체 한 곳';
   $('closed').hidden = $('shut').hidden = Boolean(site.open);
   $('send').disabled = !site.open;
 });

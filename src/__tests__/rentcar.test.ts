@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkByRule, normalizeCheck, normalizePick, parseBudget, recommendByRule } from '../../rentcar/ai.mjs';
-import { BRANDS, CARS, FULL, fitOptions, quote, trimsOf } from '../../rentcar/public/catalog.js';
+import { BRANDS, CARS, FULL, brandOf, fitOptions, isKnownModel, modelLabel, quote, trimsOf, won } from '../../rentcar/public/catalog.js';
 import { planLeadUpdate } from '../../lib/rentcarLeads.mjs';
 import { universeMenuGroups } from '../data/universeMenu';
 
@@ -27,6 +27,38 @@ describe('하우투카 견적 계산', () => {
       for (const o of c.opt) if (o[2]) expect(c.opt.some((x: any) => x[0] === o[2]), `${c.name} ${o[0]}`).toBe(true);
     }
     for (const [model, key] of Object.entries(FULL)) { expect(CARS).toHaveProperty(key as string); expect(Object.values(BRANDS).flat()).toContain(model); }
+  });
+});
+
+describe('하우투카 수입차', () => {
+  it('세부 모델은 한 연료에만 있고 출처와 기준일이 있다', () => {
+    const imports = (Object.values(CARS) as any[]).filter(c => c.brand);
+    expect(new Set(imports.map(c => c.brand))).toEqual(new Set(['BMW', '벤츠', '포르쉐', '테슬라', '폴스타']));
+    for (const c of imports) {
+      expect(new Set(c.trims).size, c.name).toBe(c.trims.length);
+      c.trims.forEach((t: string, i: number) => expect(c.eng.filter((e: any) => e[1][i] > 3000), `${c.name} ${t}`).toHaveLength(1));
+      expect(c.url).toMatch(/^https:/); expect(c.date).toMatch(/^2026-\d\d/); expect(c.src).toBeTruthy(); expect(brandOf(c)).toBe(c.brand);
+    }
+  });
+  it('브랜드를 붙인 이름으로 견적과 신청을 남긴다', () => {
+    expect(quote({ ...base, car: 'bmw3', eng: 0, trim: 0 })).toMatchObject({ car: 'BMW 3시리즈', engine: '가솔린', trim: '320i', sum: 6080 });
+    expect(quote({ ...base, car: 'bmw3', eng: 1, trim: 0 })).toBeNull(); // 디젤에는 320i가 없다
+    expect(quote({ ...base, car: 'polestar4', eng: 0, trim: 0, opt: ['나파 업그레이드'] })).toBeNull(); // 플러스 팩 필요
+    expect(quote({ ...base, car: 'polestar4', eng: 0, trim: 0, opt: ['플러스 팩', '나파 업그레이드'] })?.sum).toBe(7690);
+    expect([modelLabel('A5'), modelLabel('폴스타2'), modelLabel('모닝')]).toEqual(['아우디 A5', '폴스타2', '모닝']);
+    expect(isKnownModel('A5')).toBe(true);
+    expect([won(4399), won(10000), won(17120)]).toEqual(['4,399만 원', '1억 원', '1억 7,120만 원']);
+    const all = Object.values(BRANDS).flat(); expect(new Set(all).size).toBe(all.length);
+  });
+  it('AI를 못 써도 말한 브랜드 안에서 고른다', () => {
+    for (const p of recommendByRule('포르쉐 타고 싶어요').picks as any[]) expect(quote(p.selection)!.car).toMatch(/^포르쉐/);
+    expect(recommendByRule('테슬라 6천만 원').picks).toHaveLength(2);
+    for (const p of recommendByRule('4,500만 원').picks as any[]) expect(CARS[p.selection.car].brand).toBeUndefined();
+    expect([parseBudget('1억'), parseBudget('1억 2천'), parseBudget('1억 500만 원')]).toEqual([10000, 12000, 10500]);
+  });
+  it('짧은 차종 이름을 금액이나 다른 단어로 착각하지 않는다', () => {
+    expect(checkByRule('포르쉐 911 60개월').model).toBe('911');
+    expect(checkByRule('60개월 월 납입금 911,000원 선납금 3008만 원 YES').model).toBe('');
   });
 });
 
@@ -64,6 +96,10 @@ describe('렌트카 디비 배정', () => {
   it('고객이 동의한 업체에만 배정한다', () => {
     expect(planLeadUpdate(lead, { partnerId: '1' }).value).toMatchObject({ partnerId: '1', assignedChanged: true });
     expect(planLeadUpdate(lead, { partnerId: '2' }).error).toBeTruthy();
+  });
+  it('업체 제공 동의가 없는 신청은 배정하지 않는다', () => {
+    expect(planLeadUpdate({ ...lead, consent_partners: [] }, { partnerId: '1' }).error).toContain('직접 상담');
+    expect(planLeadUpdate({ ...lead, consent_partners: [] }, { status: 'valid' }).value).toMatchObject({ status: 'valid', partnerId: null });
   });
   it('무효·보관 기간이 지난 디비는 배정하지 않는다', () => {
     expect(planLeadUpdate({ ...lead, status: 'invalid_number' }, { partnerId: '1' }).error).toBeTruthy();

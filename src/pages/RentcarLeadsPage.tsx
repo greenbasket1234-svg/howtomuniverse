@@ -110,7 +110,7 @@ export function RentcarLeadsPage() {
         {FILTERS.map(([key, label]) => <ControlKpi key={key} label={label} value={`${count(key)}건`} />)}
       </div>
 
-      <ControlPanel title="제휴 업체" description="켜 둔 업체 이름이 사이트의 정보 제공 동의 문구에 그대로 나와요. 사업자 이름을 정확히 적어 주세요.">
+      <ControlPanel title="제휴 업체" description="켜 둔 업체 이름이 사이트의 정보 제공 동의 문구에 그대로 나와요. 사업자 이름을 정확히 적어 주세요. 켜 둔 업체가 없으면 하우투엠이 직접 상담하는 신청으로 받고, 그 신청은 업체에 배정할 수 없어요.">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {partners.map(p => (
             <label key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 12px', border: '1px solid var(--border, #d0d5dd)', borderRadius: 8 }}>
@@ -149,8 +149,8 @@ export function RentcarLeadsPage() {
                       <select aria-label={`${l.name} 상태`} value={l.status} onChange={e => void update(l, { status: e.target.value as LeadStatus })} style={{ ...fieldStyle, marginTop: 6 }}>
                         {(Object.keys(STATUS) as LeadStatus[]).map(k => <option key={k} value={k}>{STATUS[k].label}</option>)}
                       </select></td>
-                    <td><select aria-label={`${l.name} 배정 업체`} value={l.partnerId || ''} disabled={l.erased} onChange={e => void update(l, { partnerId: e.target.value || null })} style={fieldStyle}>
-                      <option value="">배정 전</option>{l.partners.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    <td><select aria-label={`${l.name} 배정 업체`} value={l.partnerId || ''} disabled={l.erased || !l.partners.length} onChange={e => void update(l, { partnerId: e.target.value || null })} style={fieldStyle}>
+                      <option value="">{l.partners.length ? '배정 전' : '하우투엠 직접 상담'}</option>{l.partners.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                     </select></td>
                     <td><input key={l.memo || ''} aria-label={`${l.name} 메모`} defaultValue={l.memo || ''} maxLength={2000} placeholder="메모" style={fieldStyle}
                       onBlur={e => { if (e.target.value !== (l.memo || '')) void update(l, { memo: e.target.value }); }} />{l.handledBy && <small className="ctrl-cell-sub">{l.handledBy}</small>}</td>

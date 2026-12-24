@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-24-rentcar-imports-intake',
+    date: '2026-12-24',
+    time: '10:08',
+    type: '추가',
+    area: '플러스 서비스',
+    title: '하우투카에 수입차 등록, 제휴 업체 없이도 상담 신청 받기',
+    details: [
+      'BMW, 벤츠, 포르쉐, 테슬라, 폴스타의 세부 모델별 가격을 넣고 브랜드별로 고르게 했어요.',
+      '아우디, 볼보, 렉서스 등 다른 수입 브랜드는 차종만 고르고 상담을 신청해요.',
+      '켜 둔 제휴 업체가 없으면 하우투엠이 직접 상담하는 신청으로 받아요. 이 신청은 렌트카 디비에서 업체에 배정할 수 없어요.',
+    ],
+  },
+  {
     id: '2026-12-24-claude-connector',
     date: '2026-12-24',
     time: '08:36',

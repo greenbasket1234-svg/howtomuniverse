@@ -6,9 +6,10 @@
 <div class="f"><label for="km">연간 주행거리</label><select id="km"></select></div><div class="f"><label for="timing">필요한 시기</label><select id="timing"></select></div></div>
 <div class="hp" aria-hidden="true"><label for="website">비워 두세요</label><input id="website" tabindex="-1" autocomplete="off"></div>
 <div class="agree"><label><input type="checkbox" id="a1">개인정보 수집·이용 동의 (필수)</label><p>목적: 장기렌트 상담 접수와 중복·허위 신청 확인. 항목: 이름, 휴대폰 번호, 선택한 차량과 상담 조건, AI에게 적은 조건과 견적 점검 결과, 접속 IP·브라우저 정보. 보관: 3개월. 동의하지 않을 수 있지만, 그러면 상담을 신청할 수 없어요.</p></div>
-<div class="agree"><label><input type="checkbox" id="a2">개인정보 제3자 제공 동의 (필수)</label><p>받는 곳: <b id="partners"></b> 가운데 한 곳. 목적: 장기렌트 견적 상담. 항목: 이름, 휴대폰 번호, 선택한 차량과 상담 조건, AI에게 적은 조건과 견적 점검 결과. 보관: 3개월. (주)하우투엠은 정보를 제공하고 업체에서 대가를 받아요. 동의하지 않을 수 있지만, 그러면 상담을 연결할 수 없어요.</p></div>
+<p class="hint" id="solo" hidden>(주)하우투엠이 먼저 연락드려요. 렌트카 업체에 연결할 때는 업체 이름을 알려 드리고 정보 제공 동의를 따로 받아요.</p>
+<div class="agree" id="share"><label><input type="checkbox" id="a2">개인정보 제3자 제공 동의 (필수)</label><p>받는 곳: <b id="partners"></b> 가운데 한 곳. 목적: 장기렌트 견적 상담. 항목: 이름, 휴대폰 번호, 선택한 차량과 상담 조건, AI에게 적은 조건과 견적 점검 결과. 보관: 3개월. (주)하우투엠은 정보를 제공하고 업체에서 대가를 받아요. 동의하지 않을 수 있지만, 그러면 상담을 연결할 수 없어요.</p></div>
 <div class="agree"><label><input type="checkbox" id="a3">혜택·이벤트 문자 받기 (선택)</label></div>
 <p class="err" id="err" role="alert"></p><button class="go" id="send">상담 신청하기</button></form>
-<div id="done" style="padding:28px 24px" hidden><h2>상담을 신청했어요</h2><p>렌트카 업체 한 곳에서 적어 주신 번호로 연락드릴 거예요.</p><button class="go" data-close>확인</button></div></dialog>
+<div id="done" style="padding:28px 24px" hidden><h2>상담을 신청했어요</h2><p><span id="caller">렌트카 업체 한 곳</span>에서 적어 주신 번호로 연락드릴 거예요.</p><button class="go" data-close>확인</button></div></dialog>
 <div id="toast" role="status" hidden></div>
 <noscript><p class="w">이 사이트를 쓰려면 브라우저의 자바스크립트를 켜 주세요.</p></noscript>
