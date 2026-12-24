@@ -1,4 +1,5 @@
 import { apiFetch } from '../hooks/useApi';
+import type { DailyReportBreakdown } from './dailyReportTemplate';
 import type { DailyReportRange, DailyReportRow, DailyReportSettings, DailyReportStore, DailyReportWarning } from './dailyReportText';
 
 export type DailyReportData = {
@@ -20,6 +21,8 @@ const post = (body: unknown, method = 'POST') => ({ method, body: JSON.stringify
 export const dailyReportApi = {
   data: (advertiserId: string, from: string, to: string) =>
     apiFetch<DailyReportData>(`/daily-reports/data?advertiserId=${encodeURIComponent(advertiserId)}&from=${from}&to=${to}`),
+  breakdown: (advertiserId: string, from: string, to: string, level: string, cumulativeFrom: string) =>
+    apiFetch<DailyReportBreakdown>(`/daily-reports/breakdown?${new URLSearchParams({ advertiserId, from, to, level, cumulativeFrom })}`),
   saveSettings: (advertiserId: string, settings: DailyReportSettings) =>
     apiFetch<{ settings: DailyReportSettings }>('/daily-reports/settings', post({ advertiserId, settings }, 'PUT')),
   complete: (advertiserId: string, from: string, to: string, message: string) =>

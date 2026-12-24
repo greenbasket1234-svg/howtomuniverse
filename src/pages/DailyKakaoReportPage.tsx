@@ -13,6 +13,8 @@ import {
   buildDailyReportText, dailyReportWarningText, defaultDailyReportSettings, METRIC_LABEL, METRIC_ORDER, rangeText,
   type DailyReportMetric, type DailyReportSettings,
 } from '../utils/dailyReportText';
+import { buildDailyTemplateText, dailyItemGap, defaultDailyTemplate, suggestDailyItems, type DailyReportBreakdown } from '../utils/dailyReportTemplate';
+import { DailyReportTemplateEditor } from './DailyReportTemplateEditor';
 
 const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const kstToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
@@ -60,6 +62,8 @@ export function DailyKakaoReportPage() {
   const noticeTimer = useRef(0);
   const flash = (text: string) => { setNotice(text); window.clearTimeout(noticeTimer.current); noticeTimer.current = window.setTimeout(() => setNotice(''), 4000); };
 
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
   const select = useCallback((id: string) => setParams(id ? { advertiserId: id } : {}, { replace: true }), [setParams]);
   const loadChecks = useCallback(async () => {
     try { setChecks(await reportChecksApi.get('')); }
@@ -97,13 +101,32 @@ export function DailyKakaoReportPage() {
     return () => { stale = true; };
   }, [selectedId, from, to]);
 
+  // 직접 쓰는 서식은 누적 시작일부터의 성과와 이름별 성과가 더 필요해서 따로 읽습니다.
+  const breakdownKey = data && settings?.useTemplate ? [data.advertiser.id, data.range.from, data.range.to, settings.itemLevel, settings.cumulativeFrom].join('|') : '';
+  const [breakdownState, setBreakdownState] = useState<{ key: string; value: DailyReportBreakdown } | null>(null);
+  useEffect(() => {
+    if (!breakdownKey) return undefined;
+    const [id, a, b, level, cumulativeFrom] = breakdownKey.split('|');
+    let stale = false;
+    dailyReportApi.breakdown(id, a, b, level, cumulativeFrom)
+      .then(value => { if (!stale) setBreakdownState({ key: breakdownKey, value }); })
+      .catch(err => { if (!stale) setError(errorText(err, '항목별 성과를 불러오지 못했어요.')); });
+    return () => { stale = true; };
+  }, [breakdownKey]);
+  const breakdown = breakdownState && breakdownState.key === breakdownKey ? breakdownState.value : null;
+
   const draftKey = `${selectedId}|${from}|${to}`;
   const sent = data?.message && data.message.from === from && data.message.to === to ? data.message : null;
   const draft = drafts[draftKey] ?? (sent ? { comment: '', edited: sent.message } : EMPTY_DRAFT);
   const patchDraft = (patch: Partial<Draft>) => setDrafts(all => ({ ...all, [draftKey]: { ...draft, ...patch } }));
-  const autoText = useMemo(() => (data && settings
-    ? buildDailyReportText({ advertiserName: data.advertiser.name, range: data.range, rows: data.rows, store: data.store, settings, comment: draft.comment })
-    : ''), [data, settings, draft.comment]);
+  const autoText = useMemo(() => {
+    if (!data || !settings) return '';
+    const common = { advertiserName: data.advertiser.name, range: data.range, settings, comment: draft.comment };
+    if (settings.useTemplate) return breakdown ? buildDailyTemplateText({ ...common, breakdown }) : '';
+    return buildDailyReportText({ ...common, rows: data.rows, store: data.store });
+  }, [data, settings, breakdown, draft.comment]);
+  const gap = useMemo(() => (data && settings?.useTemplate && breakdown
+    ? dailyItemGap({ advertiserName: data.advertiser.name, range: data.range, settings, breakdown, comment: '' }) : null), [data, settings, breakdown]);
   const text = draft.edited ?? autoText;
 
   const baseSettings = useMemo(() => (data ? initialSettings(data) : null), [data]);
@@ -117,6 +140,18 @@ export function DailyKakaoReportPage() {
   const flipChannel = (channel: string) => settings && patchSettings({
     hiddenChannels: settings.hiddenChannels.includes(channel) ? settings.hiddenChannels.filter(c => c !== channel) : [...settings.hiddenChannels, channel],
   });
+
+  const switchTemplate = async (on: boolean) => {
+    if (!data || !settings) return;
+    if (!on || settings.template.trim()) { patchSettings({ useTemplate: on }); return; }
+    // 처음 켜면 예시 서식을 넣고, 광고세트 이름에서 항목을 만들어 둡니다.
+    const id = data.advertiser.id;
+    const mode = settings.metrics.includes('dbCount') ? 'db' : 'revenue';
+    let items = settings.items;
+    try { if (!items.length) items = suggestDailyItems((await dailyReportApi.breakdown(id, from, to, settings.itemLevel, settings.cumulativeFrom)).names); }
+    catch { /* 항목은 화면에서 직접 넣을 수 있습니다 */ }
+    if (selectedRef.current === id) patchSettings({ useTemplate: true, template: defaultDailyTemplate(mode), items });
+  };
 
   const check = doneMap.get(selectedId);
   const storeMissing = data?.store ? Array.from({ length: data.range.days }, (_, i) => addDays(from, i)).filter(d => !data.store?.[d]).length : 0;
@@ -193,8 +228,9 @@ export function DailyKakaoReportPage() {
           {!selectedId && checks && <ControlEmpty>왼쪽에서 광고주를 골라 주세요.</ControlEmpty>}
           {loading && <ControlEmpty>성과를 불러오는 중...</ControlEmpty>}
           {data && settings && <>
-            {(warnings.length > 0 || storeMissing > 0) && <ul className="daily-kakao-warnings">
+            {(warnings.length > 0 || storeMissing > 0 || gap) && <ul className="daily-kakao-warnings">
               {warnings.map(w => <li key={`${w.channel}-${w.kind}`}>{dailyReportWarningText(w)}</li>)}
+              {gap && <li>항목별 숫자를 더하면 전체와 달라요. 빠진 성과: {rangeText(from, to)} 광고비 {gap.current.spend.toLocaleString('ko-KR')}원·DB {gap.current.dbCount}건, 누적 광고비 {gap.cumulative.spend.toLocaleString('ko-KR')}원·DB {gap.cumulative.dbCount}건. 아래 항목 나누기를 확인해 주세요.</li>}
               {storeMissing > 0 && <li>자사몰 매출이 없는 날이 {storeMissing}일 있어 매출·ROAS에서 뺐어요. <Link to="/sheet-report">시트 데일리 보고</Link>에서 매출을 넣으면 반영돼요.</li>}
             </ul>}
             {draft.edited === null && <label className="daily-kakao-field">오늘 코멘트<textarea rows={2} value={draft.comment} onChange={e => patchDraft({ comment: e.target.value })} placeholder="예: 주말 소재 2종을 새로 올렸습니다. (비워 두면 문구에서 빠져요)"/></label>}
@@ -211,17 +247,24 @@ export function DailyKakaoReportPage() {
         </ControlPanel>
 
         {data && settings && <ControlPanel title="이 광고주의 보고 모양" description="바꾸면 위 문구에 바로 보여요. 저장하면 매일 이 모양으로 나오고, 다른 팀원에게도 똑같이 보여요."
-          actions={<button type="button" className="btn primary" disabled={busy || !settings.metrics.length || (!settingsDirty && Boolean(data.settings))} onClick={() => void saveSettings()}><Save size={15}/> 모양 저장</button>}>
+          actions={<button type="button" className="btn primary" disabled={busy || (settings.useTemplate ? !settings.template.trim() : !settings.metrics.length) || (!settingsDirty && Boolean(data.settings))} onClick={() => void saveSettings()}><Save size={15}/> 모양 저장</button>}>
           {draft.edited !== null && <p className="daily-kakao-hint">지금은 직접 고친 문구라 모양을 바꿔도 위 문구는 그대로예요. "자동 문구로 되돌리기"를 누르면 반영돼요.</p>}
           <div className="daily-kakao-options">
+            <div><div className="ctrl-chip-row">
+              <button type="button" aria-pressed={!settings.useTemplate} className={`ctrl-chip${settings.useTemplate ? '' : ' active'}`} onClick={() => void switchTemplate(false)}>기본 모양</button>
+              <button type="button" aria-pressed={settings.useTemplate} className={`ctrl-chip${settings.useTemplate ? ' active' : ''}`} onClick={() => void switchTemplate(true)}>직접 쓰는 서식</button>
+            </div></div>
+            {settings.useTemplate && <DailyReportTemplateEditor settings={settings} breakdown={breakdown} today={today} onChange={patchSettings}/>}
+            {!settings.useTemplate && <>
             <div><b>전체 성과에 넣을 지표</b><div className="ctrl-chip-row">{METRIC_ORDER.map(k => <button key={k} type="button" aria-pressed={settings.metrics.includes(k)} className={`ctrl-chip${settings.metrics.includes(k) ? ' active' : ''}`} onClick={() => flipMetric('metrics', k)}>{METRIC_LABEL[k]}</button>)}</div></div>
             <div><b>넣을 내용</b><div className="ctrl-chip-row">
               {([['showCompare', '이전 기간 대비'], ['showChannels', '매체별 성과'], ['showMonth', '이번 달 누적']] as const).map(([k, label]) => <button key={k} type="button" aria-pressed={settings[k]} className={`ctrl-chip${settings[k] ? ' active' : ''}`} onClick={() => patchSettings({ [k]: !settings[k] })}>{label}</button>)}
             </div></div>
             {settings.showChannels && <div><b>매체별로 넣을 지표</b><div className="ctrl-chip-row">{METRIC_ORDER.map(k => <button key={k} type="button" aria-pressed={settings.channelMetrics.includes(k)} className={`ctrl-chip${settings.channelMetrics.includes(k) ? ' active' : ''}`} onClick={() => flipMetric('channelMetrics', k)}>{METRIC_LABEL[k]}</button>)}</div></div>}
+            </>}
             {channels.length > 1 && <div><b>보고할 매체 <small>빼면 합계에서도 빠져요</small></b><div className="ctrl-chip-row">{channels.map(c => { const on = !settings.hiddenChannels.includes(c); return <button key={c} type="button" aria-pressed={on} className={`ctrl-chip${on ? ' active' : ''}`} onClick={() => flipChannel(c)}>{channelLabel(c)}</button>; })}</div></div>}
-            <label className="daily-kakao-field">첫인사 <small>{'{광고주}, {날짜}는 자동으로 바뀌어요'}</small><textarea rows={2} maxLength={500} value={settings.greeting} onChange={e => patchSettings({ greeting: e.target.value })}/></label>
-            <label className="daily-kakao-field">끝인사<textarea rows={2} maxLength={500} value={settings.closing} onChange={e => patchSettings({ closing: e.target.value })}/></label>
+            {!settings.useTemplate && <><label className="daily-kakao-field">첫인사 <small>{'{광고주}, {날짜}는 자동으로 바뀌어요'}</small><textarea rows={2} maxLength={500} value={settings.greeting} onChange={e => patchSettings({ greeting: e.target.value })}/></label>
+            <label className="daily-kakao-field">끝인사<textarea rows={2} maxLength={500} value={settings.closing} onChange={e => patchSettings({ closing: e.target.value })}/></label></>}
           </div>
         </ControlPanel>}
       </div>

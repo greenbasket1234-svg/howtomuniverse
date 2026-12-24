@@ -86,3 +86,7 @@ a.ctrl-work-integration-row:hover{border-color:#c7d2fe;background:#fafaff}
 .daily-kakao-warnings{margin:0 0 14px;padding:11px 14px 11px 30px;border-radius:9px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.6}.daily-kakao-hint{margin:0 0 14px;font-size:13px;color:#92400e}
 .daily-kakao-options{display:flex;flex-direction:column;gap:16px}.daily-kakao-options b{display:block;margin-bottom:8px;font-size:13px;color:#475569}.daily-kakao-options .daily-kakao-field{margin:0}
 @media (max-width:900px){.daily-kakao-layout{grid-template-columns:minmax(0,1fr)}.daily-kakao-list{position:static}.daily-kakao-list ul{max-height:220px}}
+.daily-kakao-short{max-width:260px}.daily-kakao-tokens{border:1px solid #e6edf5;border-radius:10px;padding:12px 14px}.daily-kakao-tokens summary{cursor:pointer;font-size:13px;font-weight:700;color:#475569}.daily-kakao-tokens>div{margin-top:14px}
+.daily-kakao-items{display:flex;flex-direction:column;gap:10px;align-items:flex-start}.daily-kakao-items>label{font-size:13px;color:#475569}.daily-kakao-items select,.daily-kakao-item input{border:1px solid #dbe3ee;border-radius:9px;background:#fff;padding:8px 10px;font:inherit;font-size:14px;color:#0f172a}.daily-kakao-items p{margin:0}
+.daily-kakao-item{display:grid;grid-template-columns:180px minmax(0,1fr) auto auto;gap:8px;align-items:center;width:100%;max-width:720px}
+@media (max-width:700px){.daily-kakao-item{grid-template-columns:minmax(0,1fr) auto auto}.daily-kakao-item input:nth-child(2){grid-row:2;grid-column:1/-1}}

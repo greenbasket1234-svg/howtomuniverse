@@ -58,7 +58,7 @@ import { sendNaverWorksText, requestAlertText, expenseAlertText, naverWorksConfi
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
-import { DAILY_REPORT_SCHEMA_SQL, dailyReportRange, dailyReportWarnings, normalizeDailyReportSettings, normalizeDailyReportText } from './lib/dailyReport.mjs';
+import { DAILY_REPORT_LEVELS, DAILY_REPORT_SCHEMA_SQL, dailyReportCumulativeFrom, dailyReportRange, dailyReportWarnings, normalizeDailyReportSettings, normalizeDailyReportText } from './lib/dailyReport.mjs';
 import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBonusMigration, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
@@ -9510,9 +9510,35 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           message: message.rows[0] || null,
         });
       }
+      // 직접 쓰는 서식용: 누적 기간의 날짜별 성과와, 캠페인·광고세트·소재 이름별 성과(보고 기간·누적)
+      if (req.method === 'GET' && pathname === '/api/daily-reports/breakdown') {
+        const range = dailyReportRange(String(qs.get('from') || ''), String(qs.get('to') || ''), today);
+        if (range.error) return sendJson(res, 400, { error: range.error });
+        const level = DAILY_REPORT_LEVELS.includes(qs.get('level')) ? qs.get('level') : 'adgroup';
+        const cumulativeFrom = dailyReportCumulativeFrom(String(qs.get('cumulativeFrom') || ''), range);
+        const table = level === 'campaign' ? 'campaign_daily_metrics' : 'creative_daily_metrics';
+        const nameColumn = { campaign: 'campaign_name', adgroup: 'adgroup_name', ad: 'ad_name' }[level];
+        const sums = (alias, where) => `json_build_object(${[['impressions', 'impressions'], ['clicks', 'clicks'], ['spend', 'spend'], ['dbCount', 'db_count'], ['purchases', 'purchases'], ['revenue', 'revenue']]
+          .map(([key, column]) => `'${key}', COALESCE(SUM(${column}) FILTER (WHERE ${where}), 0)::float8`).join(', ')}) AS ${alias}`;
+        const [daily, names, store] = await Promise.all([
+          pgQueryWithRetry(
+            `SELECT channel, to_char(date,'YYYY-MM-DD') AS date, impressions::float8 AS impressions, clicks::float8 AS clicks, spend::float8 AS spend,
+                    db_count::float8 AS "dbCount", purchases::float8 AS purchases, revenue::float8 AS revenue, unconfirmed_count::float8 AS unconfirmed
+               FROM daily_metrics WHERE tenant_id=$1 AND advertiser_id=$2 AND date BETWEEN $3::date AND $4::date ${AD_CHANNELS_EXCLUDE_CLAUSE} ORDER BY date, channel`,
+            [tenantId, advertiserId, cumulativeFrom, range.to]),
+          pgQueryWithRetry(
+            `SELECT channel, COALESCE(${nameColumn}, '') AS name, ${sums('"current"', 'date >= $5::date')}, ${sums('cumulative', 'true')}
+               FROM ${table} WHERE tenant_id=$1 AND advertiser_id=$2 AND date BETWEEN $3::date AND $4::date ${AD_CHANNELS_EXCLUDE_CLAUSE}
+              GROUP BY 1, 2 HAVING SUM(spend) > 0 OR SUM(db_count) > 0 OR SUM(clicks) > 0 ORDER BY SUM(spend) DESC LIMIT 500`,
+            [tenantId, advertiserId, cumulativeFrom, range.to, range.from]),
+          normalizeRevenueBasis(adv.kpi_revenue_basis) === 'store' ? storeRevenueFor(tenantId, advertiserId, cumulativeFrom, range.to) : null,
+        ]);
+        return sendJson(res, 200, { cumulativeFrom, level, rows: daily.rows, names: names.rows, store });
+      }
       if (req.method === 'PUT' && pathname === '/api/daily-reports/settings') {
         const settings = normalizeDailyReportSettings(body?.settings);
-        if (!settings.metrics.length) return sendJson(res, 400, { error: '보고할 지표를 하나 이상 골라 주세요.' });
+        if (!settings.useTemplate && !settings.metrics.length) return sendJson(res, 400, { error: '보고할 지표를 하나 이상 골라 주세요.' });
+        if (settings.useTemplate && !settings.template.trim()) return sendJson(res, 400, { error: '서식을 적어 주세요.' });
         await pgPool.query(
           `INSERT INTO daily_report_settings (advertiser_id, tenant_id, settings, updated_by) VALUES ($1,$2,$3,$4)
            ON CONFLICT (advertiser_id) DO UPDATE SET settings=EXCLUDED.settings, updated_by=EXCLUDED.updated_by, updated_at=now()`,

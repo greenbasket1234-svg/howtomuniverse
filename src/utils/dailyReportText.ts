@@ -12,7 +12,16 @@ export type DailyReportSettings = {
   showCompare: boolean;
   showChannels: boolean;
   showMonth: boolean;
+  /** 켜면 위 모양 대신 아래 서식(template)을 그대로 씁니다. dailyReportTemplate.ts */
+  useTemplate: boolean;
+  template: string;
+  /** 누적 시작일. 비우면 이번 달 1일 */
+  cumulativeFrom: string;
+  itemLevel: 'campaign' | 'adgroup' | 'ad';
+  /** 차종처럼 나눠 보고할 항목. keywords(쉼표로 여러 개)가 이름에 들어 있으면 그 항목입니다. */
+  items: DailyReportItem[];
 };
+export type DailyReportItem = { label: string; keywords: string };
 export type DailyReportRow = { channel: string; date: string; impressions: number; clicks: number; spend: number; dbCount: number; purchases: number; revenue: number; unconfirmed: number };
 export type DailyReportRange = { from: string; to: string; days: number; prevFrom: string; prevTo: string; monthFrom: string };
 export type DailyReportStore = Record<string, { value: number; source: string }> | null;
@@ -38,15 +47,20 @@ export function defaultDailyReportSettings(mode: 'revenue' | 'db'): DailyReportS
     showCompare: true,
     showChannels: true,
     showMonth: true,
+    useTemplate: false,
+    template: '',
+    cumulativeFrom: '',
+    itemLevel: 'adgroup',
+    items: [],
   };
 }
 
-type Values = Record<DailyReportMetric, number | null>;
+export type DailyReportValues = Record<DailyReportMetric, number | null>;
 
 const ratio = (a: number, b: number, scale = 1) => (b > 0 ? (a / b) * scale : null);
 
 /** from~to 합계. store가 있으면(자사몰 매출 기준 광고주) 매출·ROAS는 자사몰 매출이 입력된 날만으로 계산합니다. */
-export function sumDailyReport(rows: DailyReportRow[], from: string, to: string, store: DailyReportStore = null): Values {
+export function sumDailyReport(rows: DailyReportRow[], from: string, to: string, store: DailyReportStore = null): DailyReportValues {
   const t = { impressions: 0, clicks: 0, spend: 0, dbCount: 0, purchases: 0, revenue: 0 };
   let storeSpend = 0;
   for (const r of rows) {
