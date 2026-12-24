@@ -33,6 +33,8 @@ export async function post(url, body) {
   return data;
 }
 
+/** 사진 파일을 바꾸면 올립니다. 브라우저가 사진을 7일 동안 기억하기 때문입니다. */
+const IMG_VERSION = 3;
 let uid = 0;
 /** 차량을 단순한 옆모습으로 그립니다(실제 모습과 다릅니다). s: catalog의 shape, p: 차체 색 */
 export function art(s, p = '#5d6670') {const S={
@@ -48,7 +50,7 @@ export function art(s, p = '#5d6670') {const S={
 /** 실제 차량 이미지. 없으면 기존 그림(art)으로 대신합니다. key: CARS 키 또는 '브랜드|차종명' */
 export function carImg(key, shape, paint, name) {
   const src = CAR_IMAGES[key] || MODEL_IMAGES[key];
-  return src ? `<img class="carimg" src="${src}" alt="${esc(name)}" loading="lazy" width="800" height="450">` : art(shape, paint);
+  return src ? `<img class="carimg" src="${src}?v=${IMG_VERSION}" alt="${esc(name)}" loading="lazy" width="800" height="450">` : art(shape, paint);
 }
 
 /* ── 상담 신청서 ── */
