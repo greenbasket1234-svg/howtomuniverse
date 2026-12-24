@@ -39,7 +39,13 @@ import {
   KAKAO_LOGIN_CALLBACK_PATH, KAKAO_LOGIN_STATE_COOKIE, KAKAO_LOGIN_TICKET_COOKIE, KAKAO_LOGIN_PENDING_COOKIE, KAKAO_LOGIN_PENDING_SECONDS, KAKAO_LOGIN_STATE_SECONDS, KAKAO_LOGIN_TICKET_SECONDS,
   KAKAO_LOGIN_TABLE_SQL, buildKakaoLoginUrl, signKakaoLoginToken, verifyKakaoLoginToken, stateMatchesBrowser, readCookie, kakaoLoginCookie,
 } from './lib/kakaoLogin.mjs';
+import {
+  CONNECTOR_TABLE_SQL, CONNECTOR_MCP_PATH, CONNECTOR_SCOPE, CONNECTOR_CODE_SECONDS, CONNECTOR_ACCESS_SECONDS, CONNECTOR_REFRESH_SECONDS, CONNECTOR_MAX_SECONDS, CONNECTOR_REFRESH_GRACE_SECONDS,
+  CONNECTOR_REDIRECT_URIS, CONNECTOR_PAGE_HEADERS, MCP_VERSIONS, newConnectorToken, hashConnectorToken, ownerPasswordTag, tagMatches, connectorMetadata, connectorChallenge, registerConnectorClient,
+  checkAuthorizeRequest, authorizeRedirect, sameResource, pkceMatches, connectorLoginPage, handleMcpMessage, runConnectorTool,
+} from './lib/claudeConnector.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
+import { planLeadUpdate, rentcarLeadView } from './lib/rentcarLeads.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
@@ -4496,7 +4502,10 @@ function verifyUserPassword(password, stored) {
 
 async function resolveRequestUser(req) {
   const payload = verifyToken(bearerToken(req));
-  if (!payload) return null;
+  return payload ? resolveUserFromClaims(payload) : null;
+}
+/** 이미 확인된 로그인 정보({ sub, email, iat })로 지금의 계정 상태·역할·담당 광고주를 읽습니다. Claude 연결도 같은 기준을 씁니다. */
+async function resolveUserFromClaims(payload) {
   if (payload.sub === ADMIN_USER.id && payload.email === ADMIN_USER.email) {
     return { id: 'owner', email: ADMIN_USER.email, name: ADMIN_USER.name, isOwner: true, permissionKeys: ALL_INTERNAL_PERMISSIONS, advertiserIds: null, status: 'active', isAdvertiserAccount: false, tier: null };
   }
@@ -5113,6 +5122,229 @@ async function handleKakaoLogin(req, res, pathname) {
   return true;
 }
 
+/**
+ * 아이디·비밀번호가 맞는 계정을 찾습니다(화면 로그인과 Claude 연결이 같이 씁니다).
+ * @returns {Promise<{owner:true}|{row:object}|null>} row.status가 active인지는 부르는 쪽에서 확인합니다.
+ */
+async function findLoginAccount(email, password) {
+  // 1) 최초 관리자(owner) 계정 - 환경변수 로그인. 항상 그대로 유지합니다.
+  if (ADMIN_EMAIL && ADMIN_PASSWORD && timingSafeStringEqual(email, ADMIN_EMAIL) && timingSafeStringEqual(password, ADMIN_PASSWORD)) return { owner: true };
+  // 2) 실제 팀원 계정(app_users) - 비밀번호는 scrypt로 해시되어 있습니다.
+  if (!pgPool) return null;
+  const tenantId = await getCurrentTenantId();
+  const row = (await pgPool.query('SELECT id, email, name, password_hash, status FROM app_users WHERE tenant_id = $1 AND lower(email) = lower($2)', [tenantId, email])).rows[0];
+  return row && row.password_hash && verifyUserPassword(password, row.password_hash) ? { row } : null;
+}
+
+/* ── Claude 연결(조회 전용 MCP 커넥터) ──────────────────────────────────
+   직원이 Claude에서 유니버스 성과를 물어볼 수 있게 하는 연결입니다. 규칙과 도구 목록은 lib/claudeConnector.mjs에 있습니다.
+   - /.well-known/oauth-*, /oauth/register, /oauth/authorize, /oauth/token: Claude가 직원 로그인을 받아 가는 절차
+   - /mcp: 조회. 요청마다 계정 상태·담당 광고주를 다시 읽으므로 권한을 바꾸면 바로 반영됩니다.
+   사용 중지·비밀번호 변경·"로그아웃시키기"를 하면 그 사람의 Claude 연결도 함께 끊깁니다. */
+const CONNECTOR_ORIGIN = (process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr').replace(/\/+$/, '');
+const CONNECTOR_ALLOWED_ORIGINS = new Set([CONNECTOR_ORIGIN, ...CONNECTOR_REDIRECT_URIS.map(u => new URL(u).origin)]);
+const CONNECTOR_CALLS_PER_MINUTE = 40;
+/** DB 연결이 최대 5개라, 화면이 느려지지 않도록 Claude 조회는 동시에 2개까지만 실행합니다. */
+const CONNECTOR_CONCURRENCY = 2;
+let connectorTableReady = null;
+function ensureConnectorTables() {
+  connectorTableReady ??= pgPool.query(CONNECTOR_TABLE_SQL).catch(error => { connectorTableReady = null; throw error; });
+  return connectorTableReady;
+}
+
+function readConnectorBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(Object.assign(new Error('too large'), { status: 413 })); req.removeAllListeners('data'); req.resume(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+/** 연결을 만든 사람의 지금 계정. 더 이상 쓸 수 없는 계정이면 null. 광고주 계정은 받지 않습니다(회사 직원용). */
+async function connectorUser(conn) {
+  const iat = Math.floor(new Date(conn.created_at).getTime() / 1000);
+  if (conn.user_key === 'owner') {
+    if (!ADMIN_PASSWORD || !tagMatches(conn.owner_tag, ownerPasswordTag(ADMIN_PASSWORD, JWT_SECRET))) return null;
+    return resolveUserFromClaims({ sub: ADMIN_USER.id, email: ADMIN_USER.email, iat });
+  }
+  const user = await resolveUserFromClaims({ sub: conn.user_key, iat });
+  return user && !user.isAdvertiserAccount ? user : null;
+}
+
+/** 그 사람 권한으로 유니버스 GET API를 서버 안에서 부릅니다. 토큰을 만들지 않고, 출퇴근 기록에도 남지 않습니다. */
+async function callApiAsUser(user, url) {
+  const out = { status: 0, body: null };
+  const res = {
+    writeHead(status) { out.status = status; },
+    end(body) { out.body = body ? JSON.parse(body) : null; },
+    getHeader() { return undefined; },
+    setHeader() {},
+  };
+  await handleApi({ method: 'GET', url, headers: {}, internalBody: {}, internalRequester: user }, res, url.split('?')[0]);
+  return out;
+}
+
+let connectorRunning = 0;
+const connectorWaiting = [];
+async function withConnectorSlot(fn) {
+  if (connectorRunning >= CONNECTOR_CONCURRENCY) await new Promise(resolve => connectorWaiting.push(resolve));
+  else connectorRunning += 1;
+  try { return await fn(); } finally {
+    // 기다리는 요청이 있으면 자리를 그대로 넘겨줍니다.
+    const next = connectorWaiting.shift();
+    if (next) next(); else connectorRunning -= 1;
+  }
+}
+const connectorCalls = new Map();
+function connectorCallAllowed(connectionId) {
+  const now = Date.now();
+  for (const [k, v] of connectorCalls) if (v.resetAt < now) connectorCalls.delete(k);
+  const e = connectorCalls.get(connectionId) || { count: 0, resetAt: now + 60_000 };
+  e.count += 1;
+  connectorCalls.set(connectionId, e);
+  return e.count <= CONNECTOR_CALLS_PER_MINUTE;
+}
+
+async function saveConnectorToken(connectionId, kind, seconds, extra = {}) {
+  const token = newConnectorToken();
+  await pgPool.query(
+    `INSERT INTO claude_connection_tokens (token_hash, connection_id, kind, redirect_uri, code_challenge, expires_at)
+     SELECT $1, c.id, $3, $4, $5, LEAST(now() + $6 * interval '1 second', c.created_at + $7 * interval '1 second') FROM claude_connections c WHERE c.id = $2`,
+    [hashConnectorToken(token), connectionId, kind, extra.redirectUri || null, extra.codeChallenge || null, seconds, CONNECTOR_MAX_SECONDS]);
+  return token;
+}
+
+async function handleConnectorToken(req, res) {
+  const reply = (status, body) => { res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Pragma: 'no-cache' }); res.end(JSON.stringify(body)); };
+  const form = new URLSearchParams(await readConnectorBody(req, 32_000));
+  const grantType = form.get('grant_type');
+  if (grantType !== 'authorization_code' && grantType !== 'refresh_token') return reply(400, { error: 'unsupported_grant_type' });
+  if (form.get('resource') && !sameResource(form.get('resource'), CONNECTOR_ORIGIN)) return reply(400, { error: 'invalid_target' });
+  const isCode = grantType === 'authorization_code';
+  const hash = hashConnectorToken(form.get(isCode ? 'code' : 'refresh_token') || '');
+  const kind = isCode ? 'code' : 'refresh';
+  const row = (await pgPool.query(
+    `SELECT t.redirect_uri, t.code_challenge, t.used_at, t.used_at > now() - $3 * interval '1 second' AS recently_used,
+            c.id, c.user_key, c.owner_tag, c.client_id, c.created_at
+       FROM claude_connection_tokens t JOIN claude_connections c ON c.id = t.connection_id
+      WHERE t.token_hash = $1 AND t.kind = $2 AND t.expires_at > now()`, [hash, kind, CONNECTOR_REFRESH_GRACE_SECONDS])).rows[0];
+  if (!row || row.client_id !== form.get('client_id')) return reply(400, { error: 'invalid_grant' });
+  if (isCode && (row.redirect_uri !== form.get('redirect_uri') || !pkceMatches(form.get('code_verifier'), row.code_challenge))) return reply(400, { error: 'invalid_grant' });
+  const claimed = !row.used_at && (await pgPool.query('UPDATE claude_connection_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL RETURNING 1', [hash])).rows.length > 0;
+  // 이미 쓴 코드·갱신 토큰이 다시 오면 누군가 훔쳐 쓴 것일 수 있어 연결을 통째로 끊습니다.
+  // 갱신 응답이 유실돼 바로 다시 보낸 경우(1분 안, 또는 동시에 온 두 요청)만 새로 내줍니다.
+  if (!claimed && (isCode || (row.used_at && !row.recently_used))) {
+    await pgPool.query('DELETE FROM claude_connections WHERE id=$1', [row.id]);
+    return reply(400, { error: 'invalid_grant' });
+  }
+  if (!await connectorUser(row)) {
+    await pgPool.query('DELETE FROM claude_connections WHERE id=$1', [row.id]);
+    return reply(400, { error: 'invalid_grant' });
+  }
+  if (isCode) await pgPool.query('UPDATE claude_connections SET activated_at=now(), last_used_at=now() WHERE id=$1', [row.id]);
+  const accessToken = await saveConnectorToken(row.id, 'access', CONNECTOR_ACCESS_SECONDS);
+  const refreshToken = await saveConnectorToken(row.id, 'refresh', CONNECTOR_REFRESH_SECONDS);
+  return reply(200, { access_token: accessToken, token_type: 'Bearer', expires_in: CONNECTOR_ACCESS_SECONDS, refresh_token: refreshToken, scope: CONNECTOR_SCOPE });
+}
+
+async function handleConnectorAuthorize(req, res) {
+  const page = (status, options) => { res.writeHead(status, { ...SECURITY_HEADERS, ...CONNECTOR_PAGE_HEADERS }); res.end(connectorLoginPage(options)); };
+  const isPost = req.method === 'POST';
+  if (!isPost && req.method !== 'GET') return page(405, { error: '지원하지 않는 요청이에요.' });
+  const params = isPost ? new URLSearchParams(await readConnectorBody(req, 32_000)) : new URL(req.url, 'http://x').searchParams;
+  const { request, fatal, error } = checkAuthorizeRequest(params, CONNECTOR_ORIGIN, JWT_SECRET);
+  if (fatal) return page(400, { error: fatal });
+  const goBack = result => { res.writeHead(302, { ...SECURITY_HEADERS, 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', Location: authorizeRedirect(request, CONNECTOR_ORIGIN, result) }); res.end(); };
+  if (error) return goBack({ error });
+  if (!isPost) return page(200, { request });
+
+  const ip = getClientIp(req);
+  const email = cleanText(params.get('email'), 200);
+  const password = String(params.get('password') || '').slice(0, 500);
+  if (!checkLoginRateLimit(ip) || !checkLoginRateLimit(`claude:${email.toLowerCase()}`)) return page(429, { request, email, error: '로그인 시도가 너무 많아요. 1분 뒤에 다시 시도하세요.' });
+  const found = email && password ? await findLoginAccount(email, password) : null;
+  const fail = message => { addLog({ action: 'login_failed', email, ip, result: 'fail' }); return page(401, { request, email, error: message }); };
+  if (!found) return fail('아이디 또는 비밀번호가 올바르지 않아요.');
+  if (found.row && found.row.status !== 'active') return fail(inactiveAccountMessage(found.row.status));
+  const tenantId = await getCurrentTenantId();
+  const userKey = found.owner ? 'owner' : String(found.row.id);
+  const ownerTag = found.owner ? ownerPasswordTag(ADMIN_PASSWORD, JWT_SECRET) : null;
+  if (!await connectorUser({ user_key: userKey, owner_tag: ownerTag, created_at: new Date() })) return page(403, { request, email, error: '회사 직원 계정만 연결할 수 있어요. 관리자에게 문의하세요.' });
+  // 만료된 토큰과, 로그인만 하고 끝까지 연결하지 않은 기록을 이때 함께 치웁니다.
+  await pgPool.query('DELETE FROM claude_connection_tokens WHERE expires_at < now()');
+  await pgPool.query(`DELETE FROM claude_connections c WHERE c.created_at < now() - interval '1 hour' AND NOT EXISTS (SELECT 1 FROM claude_connection_tokens t WHERE t.connection_id = c.id)`);
+  const conn = (await pgPool.query('INSERT INTO claude_connections (tenant_id, user_key, user_id, owner_tag, client_id) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+    [tenantId, userKey, found.owner ? null : userKey, ownerTag, request.clientId])).rows[0];
+  const code = await saveConnectorToken(conn.id, 'code', CONNECTOR_CODE_SECONDS, { redirectUri: request.redirectUri, codeChallenge: request.codeChallenge });
+  addLog({ action: 'claude_connected', email, actorId: userKey, ip, result: 'success' });
+  return goBack({ code });
+}
+
+async function handleConnectorMcp(req, res) {
+  const deny = invalid => {
+    res.writeHead(401, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'WWW-Authenticate': connectorChallenge(CONNECTOR_ORIGIN, invalid) });
+    res.end(JSON.stringify({ error: invalid ? 'invalid_token' : 'unauthorized' }));
+  };
+  if (req.headers.origin && !CONNECTOR_ALLOWED_ORIGINS.has(req.headers.origin)) return sendJson(res, 403, { error: 'Origin not allowed' });
+  const token = bearerToken(req);
+  if (!token) return deny(false);
+  const conn = (await pgPool.query(
+    `SELECT c.id, c.user_key, c.owner_tag, c.created_at, c.last_used_at FROM claude_connection_tokens t JOIN claude_connections c ON c.id = t.connection_id
+      WHERE t.token_hash = $1 AND t.kind = 'access' AND t.expires_at > now()`, [hashConnectorToken(token)])).rows[0];
+  const user = conn ? await connectorUser(conn) : null;
+  if (!user) return deny(true);
+  // 서버가 먼저 보내는 알림이 없어 GET(SSE)·DELETE(세션 종료)는 쓰지 않습니다.
+  if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return sendJson(res, 405, { error: 'Method Not Allowed' }); }
+  const version = req.headers['mcp-protocol-version'];
+  if (version && !MCP_VERSIONS.includes(version)) return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `Bad Request: Unsupported protocol version (supported: ${MCP_VERSIONS.join(', ')})` } });
+  let message;
+  try { message = JSON.parse(await readConnectorBody(req, 256_000)); } catch (error) { return sendJson(res, error?.status || 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+  if (message?.method === 'tools/call') {
+    if (!connectorCallAllowed(conn.id)) return sendJson(res, 429, { jsonrpc: '2.0', id: message.id ?? null, error: { code: -32000, message: '조회가 너무 많아요. 1분 뒤에 다시 시도하세요.' } });
+    pgPool.query('UPDATE claude_connections SET last_used_at=now() WHERE id=$1', [conn.id]).catch(() => {});
+  }
+  const reply = await handleMcpMessage(message, {
+    runTool: (name, args) => withConnectorSlot(() => runConnectorTool(name, args, { today: kstToday(), callApi: url => callApiAsUser(user, url) })),
+    onError: (name, error) => console.error('[Claude 연결] 조회 실패:', name, error?.message || error),
+  });
+  if (!reply) { res.writeHead(202, SECURITY_HEADERS); return res.end(); }
+  return sendJson(res, 200, reply);
+}
+
+/** 이 라우터가 처리했으면 true */
+async function handleConnector(req, res, pathname) {
+  const wellKnown = pathname.startsWith('/.well-known/');
+  if (!wellKnown && pathname !== CONNECTOR_MCP_PATH && !pathname.startsWith('/oauth/')) return false;
+  try {
+    if (wellKnown) {
+      const metadata = req.method === 'GET' ? connectorMetadata(CONNECTOR_ORIGIN, pathname) : null;
+      // 없는 주소에 화면(index.html)을 돌려주면 Claude가 설정 파일로 잘못 읽습니다.
+      sendJson(res, metadata ? 200 : 404, metadata || { error: 'Not found' });
+      return true;
+    }
+    if (!pgPool || !JWT_SECRET) { sendJson(res, 503, { error: 'temporarily_unavailable' }); return true; }
+    await ensureConnectorTables();
+    if (pathname === CONNECTOR_MCP_PATH) await handleConnectorMcp(req, res);
+    else if (pathname === '/oauth/authorize') await handleConnectorAuthorize(req, res);
+    else if (pathname === '/oauth/token' && req.method === 'POST') await handleConnectorToken(req, res);
+    else if (pathname === '/oauth/register' && req.method === 'POST') {
+      let body = null;
+      try { body = JSON.parse(await readConnectorBody(req, 32_000)); } catch { /* 아래에서 오류로 답합니다 */ }
+      const { client, ...error } = registerConnectorClient(body, JWT_SECRET);
+      sendJson(res, client ? 201 : 400, client || error);
+    } else sendJson(res, 404, { error: 'Not found' });
+  } catch (error) {
+    console.error('[Claude 연결] 처리 실패:', pathname, error?.message || error);
+    if (!res.headersSent) sendJson(res, error?.status || 500, { error: 'server_error' }); else res.end();
+  }
+  return true;
+}
+
 async function handleAuth(req, res, pathname) {
   // 로그인 화면에서 카카오 바로 연결: 비밀번호 로그인과 똑같이 확인하고(횟수 제한 포함), 성공하면 카카오계정도 연결합니다.
   // 카카오 쿠키는 /api/auth/kakao 아래로만 보내지므로 주소를 따로 둡니다.
@@ -5143,30 +5375,25 @@ async function handleAuth(req, res, pathname) {
 
     const now = Math.floor(Date.now() / 1000);
 
-    // 1) 최초 관리자(owner) 계정 - 환경변수 로그인. 항상 그대로 유지합니다.
-    if (timingSafeStringEqual(email, ADMIN_EMAIL) && timingSafeStringEqual(password, ADMIN_PASSWORD)) {
+    const found = await findLoginAccount(email, password);
+    if (found?.owner) {
       const token = signToken(sessionClaims({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, now, SESSION_IDLE_SECONDS));
       addLog({ action: 'login_success', email, ip, result: 'success' });
       sendJson(res, 200, await withKakao({ token, user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) }, 'owner', ADMIN_USER.email));
       return true;
     }
 
-    // 2) 실제 팀원 계정(app_users) - 비밀번호는 scrypt로 해시되어 있습니다.
-    if (pgPool) {
-      const tenantId = await getCurrentTenantId();
-      const result = await pgPool.query('SELECT id, email, name, password_hash, status FROM app_users WHERE tenant_id = $1 AND lower(email) = lower($2)', [tenantId, email]);
-      const row = result.rows[0];
-      if (row && row.password_hash && verifyUserPassword(password, row.password_hash)) {
-        if (row.status !== 'active') {
-          addLog({ action: 'login_failed', email, ip, result: 'fail' });
-          sendJson(res, 401, { error: inactiveAccountMessage(row.status) });
-          return true;
-        }
-        const login = await issueMemberLogin(row, now);
-        addLog({ action: 'login_success', email, ip, result: 'success' });
-        sendJson(res, 200, await withKakao(login, row.id, row.email));
+    if (found?.row) {
+      const { row } = found;
+      if (row.status !== 'active') {
+        addLog({ action: 'login_failed', email, ip, result: 'fail' });
+        sendJson(res, 401, { error: inactiveAccountMessage(row.status) });
         return true;
       }
+      const login = await issueMemberLogin(row, now);
+      addLog({ action: 'login_success', email, ip, result: 'success' });
+      sendJson(res, 200, await withKakao(login, row.id, row.email));
+      return true;
     }
 
     addLog({ action: 'login_failed', email, ip, result: 'fail' });
@@ -5807,10 +6034,11 @@ async function handleApi(req, res, pathname) {
     // 데이터용 엔드포인트에서는 더 이상 샘플 응답을 만들지 않습니다.
     // Task 1: JWT 서명 확인만 하던 isAuthorizedRequest 대신, DB에서 사용자 상태·멤버십을
     // 함께 확인하는 resolveRequestUser를 사용합니다. 결과는 req.requester에 캐시합니다.
-    req.requester = await resolveRequestUser(req);
+    // internalRequester는 서버 안에서 만든 요청(callApiAsUser)에만 있습니다. 바깥에서 온 HTTP 요청으로는 넣을 수 없습니다.
+    req.requester = req.internalRequester || await resolveRequestUser(req);
     if (!req.requester) return sendJson(res, 401, { error: '로그인이 필요합니다.' });
     // 근태관리: 회사 직원이 유니버스를 쓰면 그날 처음 쓴 시각(사무실 IP면 출근)과 마지막으로 쓴 시각을 남깁니다(1분에 한 번).
-    if (pgPool && isCompanyStaff(req.requester)) touchAttendance(req, req.requester).catch(err => console.warn('[근태] 기록 실패:', err?.message || err));
+    if (pgPool && !req.internalRequester && isCompanyStaff(req.requester)) touchAttendance(req, req.requester).catch(err => console.warn('[근태] 기록 실패:', err?.message || err));
 
     // 데이터를 다루는 API(광고주·매체·키워드·소재 등)는 전부 Postgres(pgPool)를 직접 사용합니다.
     // DATABASE_URL이 설정되지 않은 환경(예: 로컬에서 npm run dev만 실행한 경우)에서는 pgPool이
@@ -8119,6 +8347,32 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     function metricMeta(db, filters) { return { from: filters.from || null, to: filters.to || null, connections: metricConnectionStatus(db, filters), generatedAt: new Date().toISOString() }; }
 
     // ── 광고주 포털 전용 대시보드 - 세션의 advertiserId로 강제 고정합니다 ──────
+    // 설정 > 내 정보 > Claude 연결: 내가 만든 연결만 보고 끊습니다.
+    if (pathname === '/api/claude-connections' || pathname.startsWith('/api/claude-connections/')) {
+      const requester = req.requester;
+      if (requester.isAdvertiserAccount) return sendJson(res, 403, { error: '회사 직원 계정만 쓸 수 있어요.' });
+      await ensureConnectorTables();
+      const tenantId = await getCurrentTenantId();
+      if (req.method === 'GET' && pathname === '/api/claude-connections') {
+        const rows = (await pgPool.query(
+          `SELECT c.id, c.owner_tag, c.user_key, c.created_at, c.last_used_at FROM claude_connections c
+            WHERE c.tenant_id=$1 AND c.user_key=$2 AND c.activated_at IS NOT NULL
+              AND EXISTS (SELECT 1 FROM claude_connection_tokens t WHERE t.connection_id=c.id AND t.expires_at > now())
+            ORDER BY c.created_at DESC`, [tenantId, userKeyOf(requester)])).rows;
+        const items = [];
+        for (const r of rows) if (await connectorUser(r)) items.push({ id: r.id, connectedAt: r.created_at, lastUsedAt: r.last_used_at });
+        return sendJson(res, 200, { url: `${CONNECTOR_ORIGIN}${CONNECTOR_MCP_PATH}`, items });
+      }
+      const one = pathname.match(/^\/api\/claude-connections\/([0-9a-f-]{36})$/i);
+      if (req.method === 'DELETE' && one) {
+        const gone = await pgPool.query('DELETE FROM claude_connections WHERE id=$1 AND tenant_id=$2 AND user_key=$3 RETURNING id', [one[1], tenantId, userKeyOf(requester)]);
+        if (!gone.rows.length) return sendJson(res, 404, { error: '연결을 찾을 수 없어요.' });
+        addLog({ action: 'claude_disconnected', email: requester.email, actorId: requester.id, ip: getClientIp(req), result: 'success' });
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: '없는 주소입니다.' });
+    }
+
     if (req.method === 'GET' && pathname === '/api/metrics/daily') {
       const tenantId = await getCurrentTenantId(); const filters = await parseMetricQuery(); if (!filters) return true; const db = (await pgReadDb(tenantId, { ...filters, tables: ['daily'] }));
       const rows = decorateRows(filterMetricRows(db.dailyMetrics, filters), db).sort((a,b) => String(a.date).localeCompare(String(b.date)));
@@ -11077,6 +11331,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
     // ── 플러스 서비스 > 백링크 자동화 (회사 직원 전용) ─────────────────────
     if (pathname.startsWith('/api/backlinks/') && await handleBacklinkApi(req, res, pathname)) return;
+    // ── 플러스 서비스 > 렌트카 디비 (회사 직원 전용) ───────────────────────
+    if (pathname.startsWith('/api/rentcar/') && await handleRentcarApi(req, res, pathname)) return;
     // ── 광고 운영 > 부정클릭차단 ────────────────────────────────────────
     // 광고주별 추적 스크립트 키·설정, 의심 클릭 현황, 차단 내역, 지금 확인, 직접 차단·해제.
     if (pathname === '/api/click-guard' || pathname.startsWith('/api/click-guard/')) {
@@ -14189,6 +14445,71 @@ function scheduleClickGuard() {
 }
 
 /* ========================================================================
+   렌트카 디비 (플러스 서비스 > 렌트카 디비, lib/rentcarLeads.mjs)
+   -----------------------------------------------------------------------
+   견적 사이트(rentcar/server.mjs)가 같은 DB의 rentcar_leads 에 저장한 상담 신청을 보고 유효·무효와 업체를 정합니다.
+   고객 연락처가 있어 회사 직원 중 '설정 관리' 권한이 있는 사람만 봅니다(홈페이지 문의와 같은 기준).
+   ======================================================================== */
+let rentcarTablesReady = false;
+async function handleRentcarApi(req, res, pathname) {
+  const send = (status, payload) => { sendJson(res, status, payload); return true; };
+  const requester = req.requester;
+  if (!requester) return send(401, { error: '인증이 필요합니다.' });
+  if (requester.isAdvertiserAccount || automationPlanScope(requester).gated) return send(403, { error: '렌트카 디비는 회사 직원만 볼 수 있어요.' });
+  if (denyUnlessPermitted(res, requester, 'settings.manage')) return true;
+  if (!pgPool) return send(400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+  if (!rentcarTablesReady) {
+    await pgPool.query(fs.readFileSync(path.join(baseDir, 'rentcar', 'schema.sql'), 'utf8'));
+    rentcarTablesReady = true;
+  }
+  const by = cleanText(requester.name || requester.email || '', 100);
+
+  if (pathname === '/api/rentcar/leads' && req.method === 'GET') {
+    const [leads, partners] = await Promise.all([
+      pgPool.query('SELECT * FROM rentcar_leads ORDER BY created_at DESC LIMIT 500'),
+      pgPool.query('SELECT id::text AS id, name, active FROM rentcar_partners ORDER BY id'),
+    ]);
+    return send(200, { leads: leads.rows.map(rentcarLeadView), partners: partners.rows });
+  }
+  const leadMatch = pathname.match(/^\/api\/rentcar\/leads\/(\d{1,18})$/);
+  if (leadMatch && req.method === 'PATCH') {
+    const body = await readJson(req);
+    const client = await pgPool.connect();
+    try {
+      await client.query('BEGIN');
+      const current = (await client.query('SELECT * FROM rentcar_leads WHERE id=$1 FOR UPDATE', [leadMatch[1]])).rows[0];
+      const plan = current ? planLeadUpdate(current, body || {}) : { error: '신청을 찾을 수 없어요.' };
+      if (plan.error) { await client.query('ROLLBACK'); return send(current ? 400 : 404, { error: plan.error }); }
+      const v = plan.value;
+      const r = await client.query(
+        `UPDATE rentcar_leads SET status=$2, partner_id=$3, assigned_at=CASE WHEN $4::boolean THEN CASE WHEN $3::bigint IS NULL THEN NULL ELSE now() END ELSE assigned_at END,
+           memo=$5, handled_by=$6, handled_at=now() WHERE id=$1 RETURNING *`,
+        [leadMatch[1], v.status, v.partnerId, v.assignedChanged, v.memo, by]);
+      await client.query('COMMIT');
+      return send(200, rentcarLeadView(r.rows[0]));
+    } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
+  }
+  // 고객이 삭제를 요청하면 신청을 지웁니다.
+  if (leadMatch && req.method === 'DELETE') {
+    await pgPool.query('DELETE FROM rentcar_leads WHERE id=$1', [leadMatch[1]]);
+    return send(200, { ok: true });
+  }
+  if (pathname === '/api/rentcar/partners' && req.method === 'POST') {
+    const name = cleanText((await readJson(req))?.name, 60);
+    if (!name) return send(400, { error: '업체 이름을 적어 주세요.' });
+    const r = await pgPool.query('INSERT INTO rentcar_partners (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id::text AS id, name, active', [name]);
+    return r.rows[0] ? send(200, r.rows[0]) : send(409, { error: '이미 등록한 업체예요.' });
+  }
+  const partnerMatch = pathname.match(/^\/api\/rentcar\/partners\/(\d{1,18})$/);
+  if (partnerMatch && req.method === 'PATCH') {
+    const active = (await readJson(req))?.active === true;
+    const r = await pgPool.query('UPDATE rentcar_partners SET active=$2 WHERE id=$1 RETURNING id::text AS id, name, active', [partnerMatch[1], active]);
+    return r.rows[0] ? send(200, r.rows[0]) : send(404, { error: '업체를 찾을 수 없어요.' });
+  }
+  return send(405, { error: '지원하지 않는 요청입니다.' });
+}
+
+/* ========================================================================
    소규모 백링크 자동화 (플러스 서비스 > 백링크 자동화, lib/backlinks.mjs)
    -----------------------------------------------------------------------
    회사 직원 전용. 채널(워드프레스 자동 발행 / 수동 채널) 등록 → 작업 신청(광고주 URL·키워드·이미지·채널)
@@ -15014,6 +15335,7 @@ http.createServer(async (req,res)=>{
     res.end('잘못된 요청 주소입니다.');
     return;
   }
+  if (await handleConnector(req, res, pathname)) return;
   if (pathname.startsWith('/api/')) return handleApi(req, res, pathname);
   let file = path.join(root, pathname === '/' ? 'index.html' : pathname);
   if (!file.startsWith(root)) { res.writeHead(403, SECURITY_HEADERS); return res.end('Forbidden'); }
