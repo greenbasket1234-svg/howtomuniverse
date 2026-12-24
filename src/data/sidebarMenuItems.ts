@@ -55,8 +55,8 @@ export const sidebarMenuItems: SidebarMenuItem[] = [
 ];
 
 /** 광고주 필터바를 숨길 경로 목록 */
-// 광고계정 장부는 유니버스 광고주와 따로 관리하므로 상단 광고주 선택을 따르지 않습니다.
-const FILTER_HIDDEN_PATHS = ['/home', '/settings', '/admin', '/content', '/assets', '/planned', '/login', '/advertisers/ledger', '/work'];
+// 광고계정 장부와 하우투카 상담은 유니버스 광고주와 따로 관리하므로 상단 광고주 선택을 따르지 않습니다.
+const FILTER_HIDDEN_PATHS = ['/home', '/settings', '/admin', '/content', '/assets', '/planned', '/login', '/advertisers/ledger', '/work', '/howtocar'];
 
 export function shouldShowFilterBar(pathname: string): boolean {
   return !FILTER_HIDDEN_PATHS.some(p => pathname.startsWith(p));
