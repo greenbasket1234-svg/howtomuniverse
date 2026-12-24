@@ -96,7 +96,7 @@ $('form').addEventListener('submit', async e => {
 
 
 for (const [id, list] of Object.entries(CHOICES)) $(id).innerHTML = list.map(x => `<option>${x}</option>`).join('');
-document.querySelectorAll('.top a:not(.logo)').forEach(a => { if (a.pathname === location.pathname) a.setAttribute('aria-current', 'page'); });
+document.querySelectorAll('.menu a').forEach(a => { if (a.pathname === location.pathname) a.setAttribute('aria-current', 'page'); });
 
 export let site = { open: false, partners: [], ai: false };
 export const ready = fetch('/api/site').then(r => r.json()).then(s => { site = { ...site, ...s }; }).catch(() => { /* 신청을 받지 않는 상태로 둡니다 */ }).then(() => {

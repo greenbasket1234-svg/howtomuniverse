@@ -188,16 +188,8 @@ footer{padding-bottom:48px}
 @media(max-width:520px){.hero .ask .go{width:100%}.brand>div{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.brand button,.brand button.full{padding:6px 8px 10px;font-size:14px;line-height:1.35;border-radius:12px}}
 
 /* 세 기능 구분: 글꼴·버튼·카드 모양은 같게 두고 아이콘, 작은 제목, 연한 배경만 색을 다르게 합니다. */
-.way-ai{--on:#b7f04a;--word:light-dark(#3f6d08,#b7f04a);--tint:light-dark(#f1f9df,#26331a)}
 .way-check{--on:#ffc24b;--word:light-dark(#8a5200,#ffc24b);--tint:light-dark(#fff6e3,#362b17)}
-.way-pick{--on:#8cc8ff;--word:light-dark(#1259a0,#8cc8ff);--tint:light-dark(#eaf4ff,#1a2d42)}
-.ways{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding-top:32px}
-.way{display:flex;gap:16px;align-items:flex-start;padding:20px;border-radius:18px;background:var(--tint);color:var(--ink);text-decoration:none;transition:transform .15s,box-shadow .15s}
-.way:hover{transform:translateY(-2px);box-shadow:0 8px 20px light-dark(#1118271f,#0008)}
-.way i{flex:none;display:grid;place-items:center;width:48px;height:48px;border-radius:14px;background:var(--on);color:#111827}.way svg{width:26px;height:26px}
-.way span{display:grid;gap:2px}.way small{font-size:14px;font-weight:700;color:var(--word)}.way b{font-size:19px;line-height:1.3;letter-spacing:-.01em}.way em{font-style:normal;font-size:15px;color:var(--soft)}
 .info.way-check{background:var(--tint)}.info.way-check .checklist li::before{background:var(--on)}
-@media(max-width:820px){.ways{grid-template-columns:minmax(0,1fr);gap:10px;padding-top:24px}.way{padding:16px}}
 /* ── 상단 무대: 검은 전시장에 화면마다 다른 색 조명. AI 견적 라임, 견적서 점검 주황, 직접 고르기 파랑 ── */
 .hero,.bluehead,.sun,.fuelhead{color:#fff;--glow:#b7f04a;--deep:#2f5a10;position:relative;isolation:isolate;overflow:clip;background:radial-gradient(70% 50% at 100% 0%,color-mix(in srgb,var(--deep) 62%,transparent),transparent 72%),linear-gradient(180deg,#08090c,#050608 60%,#0b0d11)}
 .bluehead{--glow:#ff8a4c;--deep:#7c2a0a;--lime:#ff8a4c}
@@ -234,8 +226,6 @@ footer{padding-bottom:48px}
 @media(max-width:820px){.stage{grid-template-columns:minmax(0,1fr);gap:0}.show{margin-inline:-8px;padding-block:18px 22px}.show .carimg{width:100%}.show-tag{margin-top:4px;width:calc(100% - 16px)}}
 
 /* 유종 비교 */
-.way-fuel{--on:#c39bff;--word:light-dark(#6a35b8,#c39bff);--tint:light-dark(#f4edff,#2b2140)}
-@media(min-width:821px){.ways{grid-template-columns:repeat(4,minmax(0,1fr))}.ways .way{flex-direction:column;gap:12px}}
 .fuelhead h1{font-size:clamp(32px,4.4vw,56px);line-height:1.14;letter-spacing:-.035em;margin:14px 0 22px}.fuelhead .w{padding-bottom:30px}
 .km{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:4px 12px;margin-bottom:20px}.km label{color:#d1d5db;font-size:17px}.km output{font-size:32px;font-weight:700;letter-spacing:-.03em;color:var(--glow);font-variant-numeric:tabular-nums}
 .km input{grid-column:1/-1;-webkit-appearance:none;appearance:none;width:100%;height:44px;background:linear-gradient(90deg,var(--glow) var(--at),#ffffff30 var(--at)) center/100% 8px no-repeat;margin:0;cursor:pointer}
@@ -265,3 +255,15 @@ footer{padding-bottom:48px}
 .turn [data-show]::before{content:"";width:8px;height:8px;border-radius:99px;background:#ffffff66;transition:width .3s,background .3s}
 .turn [aria-current=true]::before{width:24px;background:var(--glow)}
 .turn .hold{font-size:14px;padding-inline:12px;margin-left:4px}
+
+/* 메뉴: 처음 온 사람이 자기 상황을 보고 고릅니다. 색은 각 화면의 조명 색과 같습니다. */
+.menu-ai{--on:#b7f04a}.menu-check{--on:#ff8a4c}.menu-pick{--on:#5cb8ff}.menu-fuel{--on:#c39bff}
+.menu-q{display:none;margin:6px 0 10px;font-size:17px;font-weight:600;color:#e5e7eb}.hero .menu-q{display:block}
+.menu{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:18px}
+.menu a{display:flex;align-items:center;gap:12px;min-height:64px;padding:10px 14px;border-radius:16px;border:1px solid color-mix(in srgb,var(--on) 45%,transparent);background:color-mix(in srgb,var(--on) 9%,#0d0f14);color:#fff;text-decoration:none;transition:background .15s,transform .15s}
+.menu a:hover{background:color-mix(in srgb,var(--on) 20%,#0d0f14);transform:translateY(-2px)}
+.menu svg{flex:none;width:26px;height:26px;color:var(--on)}
+.menu span{display:grid;gap:1px;min-width:0}.menu b{font-size:17px;line-height:1.3;letter-spacing:-.03em}.menu small{font-size:14px;font-weight:600;color:var(--on)}
+.menu [aria-current]{background:var(--on);border-color:var(--on);color:#111827}.menu [aria-current] svg,.menu [aria-current] small{color:#111827}
+@media(max-width:820px){.menu{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.menu a{gap:9px;padding:9px 10px;min-height:60px}.menu svg{width:24px;height:24px}}
+@media(max-width:820px){.menu b{font-size:clamp(14px,4.1vw,17px)}}

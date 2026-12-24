@@ -177,4 +177,4 @@ $('cards').addEventListener('click', e => {
 });
 draw();
 startShow();
-document.querySelector('.way-ai').addEventListener('click', e => { e.preventDefault(); $('ask').scrollIntoView({ block: 'center' }); $('need').focus({ preventScroll: true }); });
+document.querySelector('.menu-ai').addEventListener('click', e => { e.preventDefault(); $('ask').scrollIntoView({ block: 'center' }); $('need').focus({ preventScroll: true }); });
