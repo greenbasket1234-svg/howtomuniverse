@@ -1,5 +1,5 @@
 import { CARS, ESTIMATE, budgetFitOptions, estimate, parseBudget, parseMonthlyBudget, quote } from './catalog.js';
-import { $, carImg, condControls, condLabel, esc, manwon, openForm, post, store, won } from './common.js';
+import { $, carImg, condControls, condLabel, esc, manwon, openForm, post, store, track, won } from './common.js';
 
 const EXAMPLES = ['가족 4명, 월 50만 원 이하 SUV', '아이 둘에 캠핑을 자주 가요. 4,500만 원 안쪽으로요', '출퇴근 왕복 80km, 기름값 아끼고 싶어요', '부모님까지 여섯 명이 같이 타요', '거래처 만날 때 탈 법인차'];
 const PAINT = ['#111827', '#65a30d', '#6b7280'];
@@ -97,6 +97,7 @@ async function run(text, fresh) {
   $('res').classList.add('wait'); $('res').scrollIntoView();
   try {
     const r = await post('/api/recommend', { needs, current: fresh || before.example ? [] : before.picks.map(p => p.selection) });
+    track('ai_quote');
     s = { needs, reply: r.ai ? r.reply : `지금은 AI가 답하지 못해요. ${r.reply}`, picks: r.picks };
     store.set('ai', s); draw();
   } catch (e) { s = before; draw(); $('say').textContent = e.message; } finally {

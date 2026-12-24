@@ -33,8 +33,11 @@ const HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' https://www.googletagmanager.com https://connect.facebook.net; connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://www.facebook.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://www.facebook.com https://www.google-analytics.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
+const SITE_URL = 'https://car.howtom.co.kr';
+/** 검색에 알릴 화면. 파트너·관리 화면은 넣지 않습니다. */
+const SITEMAP_PATHS = ['/', '/check', '/cars'];
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
 let poolPromise = null;
@@ -470,7 +473,12 @@ async function serveStatic(req, res, pathname, setCookie = null) {
   if (pathname === '/robots.txt') {
     // 정식으로 열기 전에는 검색에 나오지 않게 합니다.
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    return res.end(LEADS_OPEN ? 'User-agent: *\nAllow: /\n' : 'User-agent: *\nDisallow: /\n');
+    return res.end(LEADS_OPEN ? `User-agent: *\nAllow: /\nSitemap: ${SITE_URL}/sitemap.xml\n` : 'User-agent: *\nDisallow: /\n');
+  }
+  if (pathname === '/sitemap.xml') {
+    const urls = SITEMAP_PATHS.map((p) => `<url><loc>${SITE_URL}${p}</loc></url>`).join('');
+    res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/xml; charset=utf-8' });
+    return res.end(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`);
   }
   const file = path.normalize(path.join(PUBLIC_DIR, pathname === '/' ? 'index.html' : path.extname(pathname) ? pathname : `${pathname}.html`));
   const type = MIME[path.extname(file)];
@@ -480,6 +488,8 @@ async function serveStatic(req, res, pathname, setCookie = null) {
   if (type.startsWith('text/html')) {
     let html = buf.toString('utf8');
     for (const [tag, name] of [...html.matchAll(/\{\{>([a-z]+)\}\}/g)]) html = html.replace(tag, await readFile(path.join(dir, 'partials', `${name}.html`), 'utf8'));
+    const page = path.basename(file, '.html');
+    html = html.replaceAll('{{CANONICAL}}', `${SITE_URL}/${page === 'index' ? '' : page}`);
     buf = Buffer.from(html.replaceAll('{{SITE}}', SITE_NAME.replace(/[<>&"]/g, '')));
   }
   res.writeHead(200, { ...HEADERS, ...cookie, 'Content-Type': type, 'Cache-Control': pathname.startsWith('/cars/') ? 'public, max-age=604800' : 'no-cache', ...(LEADS_OPEN ? {} : { 'X-Robots-Tag': 'noindex' }) });

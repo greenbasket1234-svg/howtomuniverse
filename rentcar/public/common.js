@@ -21,6 +21,11 @@ const refFromCookie = document.cookie.split(';').map(s => s.trim()).find(s => s.
 const refCode = params.get('ref') || (refFromCookie && decodeURIComponent(refFromCookie));
 if (refCode) source.ref = refCode;
 
+// 광고 측정: GA4/Meta 픽셀이 켜져 있을 때만 이벤트를 보냅니다. 개인정보는 보내지 않습니다.
+export function track(event, params = {}) {
+  try { window.gtag?.('event', event, params); } catch {}
+  try { if (event === 'lead_submit') window.fbq?.('track', 'Lead'); else window.fbq?.('trackCustom', event, params); } catch {}
+}
 let toastTimer;
 export function toast(text) { $('toast').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3500); }
 
@@ -82,6 +87,7 @@ $('form').addEventListener('submit', async e => {
       agreeCollect: $('a1').checked, agreeShare: site.partners.length > 0 && $('a2').checked, agreeMarketing: $('a3').checked,
     };
     await post('/api/lead', body);
+    track('lead_submit', { entry: lead.entry || 'quote', car: lead.car?.car || '' });
     $('form').reset(); $('form').hidden = true; $('done').hidden = false;
     $('done-next').textContent = `${$('contactChannel').value === '문자' ? '문자로 먼저' : '전화로'} ${$('contactTime').value === '상관없어요' ? '업무 시간에' : $('contactTime').value + '에'} 연락드릴게요. 상담에서 실제 견적을 확정하고, 계약 의무는 없어요.`;
   } catch (err) { fail(err.message); } finally { sending = false; $('send').disabled = !site.open; $('send').textContent = '상담 신청하기'; }

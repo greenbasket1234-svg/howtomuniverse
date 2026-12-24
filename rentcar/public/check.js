@@ -1,5 +1,5 @@
 import { CHECK_ITEMS } from './catalog.js';
-import { $, esc, openForm, post, ready, site, won } from './common.js';
+import { $, esc, openForm, post, ready, track, site, won } from './common.js';
 
 const full = n => `${n.toLocaleString('ko-KR')}원`;
 const man = n => won(Math.round(n / 1e4));
@@ -46,7 +46,7 @@ $('in').addEventListener('submit', async e => {
   if (!text && !photo) { $('st').textContent = '견적 내용을 붙여 넣거나 사진을 올려 주세요.'; $('t').focus(); return; }
   $('in-go').disabled = true; $('in-go').textContent = '읽고 있어요'; $('res').classList.add('wait');
   try {
-    r = await post('/api/check', { text, image: photo }); draw();
+    r = await post('/api/check', { text, image: photo }); track('quote_check'); draw();
     $('st').textContent = r.ai ? '점검을 마쳤어요.' : '지금은 AI가 답하지 못해서 글에 적힌 단어만 찾아 점검했어요.';
     $('res').scrollIntoView();
   } catch (err) { $('st').textContent = err.message; } finally { $('in-go').disabled = false; $('in-go').textContent = 'AI로 점검하기'; $('res').classList.remove('wait'); }
