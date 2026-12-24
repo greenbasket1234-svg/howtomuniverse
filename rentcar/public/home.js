@@ -126,3 +126,4 @@ $('cards').addEventListener('click', e => {
 });
 draw();
 drawShow();
+document.querySelector('.way-ai').addEventListener('click', e => { e.preventDefault(); $('ask').scrollIntoView({ block: 'center' }); $('need').focus({ preventScroll: true }); });
