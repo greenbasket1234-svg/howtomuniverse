@@ -4,6 +4,7 @@ import { BRANDS, CARS, FULL, brandOf, fitOptions, isKnownModel, modelLabel, quot
 import { CONSULT_STATUS as SERVER_CONSULT_STATUS, planConsultUpdate, planLeadUpdate, planPartnerAccount, rentcarPartnerCanCall, rentcarPartnerLeadView } from '../../lib/rentcarLeads.mjs';
 import { CONSULT_STATUS } from '../features/howtocar/shared';
 import { universeMenuGroups } from '../data/universeMenu';
+import { shouldShowFilterBar } from '../data/sidebarMenuItems';
 
 const base = { car: 'sorento', eng: 1, trim: 1, seat: 0, awd: 0, col: 0, opt: [] as string[] };
 
@@ -136,5 +137,15 @@ describe('하우투카 상담 업체 계정', () => {
     const ok = { partnerId: '1', loginId: ' Partner01 ', name: '담당', password: '12345678' };
     expect(planPartnerAccount(ok).value).toMatchObject({ loginId: 'partner01' });
     for (const bad of [{ partnerId: '' }, { loginId: 'ab' }, { loginId: '한글아이디' }, { name: ' ' }, { password: '1234567' }]) expect(planPartnerAccount({ ...ok, ...bad }).error).toBeTruthy();
+  });
+});
+
+describe('하우투카 화면 상단', () => {
+  it('광고주 선택칸은 하우투카 메뉴에서만 숨긴다', () => {
+    const paths = universeMenuGroups.find(group => group.key === 'howtocar')!.items.map(item => item.path);
+    expect(paths.length).toBeGreaterThan(0);
+    for (const path of paths) expect(shouldShowFilterBar(path)).toBe(false);
+    expect(shouldShowFilterBar('/dashboard')).toBe(true);
+    expect(shouldShowFilterBar('/campaigns')).toBe(true);
   });
 });

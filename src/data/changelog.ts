@@ -24,6 +24,17 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-24-howtocar-no-advertiser-filter',
+    date: '2026-12-24',
+    time: '14:10',
+    type: '개선',
+    area: '하우투카',
+    title: '하우투카 화면에서 광고주 선택칸 제거',
+    details: [
+      '하우투카 메뉴의 상담 DB와 상담 업체 화면 위쪽에서 광고주 검색칸과 선택칸을 뺐어요. 다른 메뉴의 광고주 선택은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-24-howtocar-partner-accounts',
     date: '2026-12-24',
     time: '14:30',
