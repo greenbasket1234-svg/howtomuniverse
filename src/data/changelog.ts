@@ -26,7 +26,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     id: '2026-12-25-howtocar-owner-intake',
     date: '2026-12-25',
-    time: '20:00',
+    time: '19:42',
     type: '추가',
     area: '하우투카 > 상담 DB',
     title: '담당자, 다음 연락일, 월 납입금, 신청 받기 켜고 끄기',
