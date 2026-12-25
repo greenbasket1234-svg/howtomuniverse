@@ -96,3 +96,33 @@ export function matchCars(input = {}, cond = ESTIMATE.defaults, count = 3) {
     picks: chosen.map(({ key, v, all, over: o }) => ({ selection: v.selection, q: v.q, est: v.est, over: o, why: reasons(CARS[key], v, all, o ? null : range) })),
   };
 }
+
+/* ── 비슷한 차 비교(2차) ── */
+/** 차급: '중형 SUV, 짐칸이 넓음'의 앞부분만 씁니다. */
+export const classOf = car => String(car?.kind || '').split(',')[0].trim();
+const SIZE = ['경', '소형', '준중형', '중형', '준대형', '대형'];
+const sizeOf = car => { const k = classOf(car); return SIZE.findLastIndex(w => k.includes(w)); };
+const bodyOf = car => (car.ev ? 'ev' : /승합|RV|MPV/.test(car.kind) ? 'van' : /SUV/.test(car.kind) ? 'suv' : 'sedan');
+
+/**
+ * 고른 차와 비슷한 차를 count대 고릅니다. 같은 국산·수입, 같은 몸체(SUV·세단·승합, 전기차는 전기차끼리)에서
+ * 차급이 한 칸 안쪽인 차를 먼저 보고, 차량 가격이 가장 가까운 트림(기본 좌석, 2WD, 옵션 없음)으로 맞춥니다.
+ */
+export function similarCars(selection, count = 2) {
+  const base = CARS[selection?.car]; const q = quote(selection);
+  if (!base || !q) return [];
+  const imported = Boolean(base.brand); const body = bodyOf(base); const size = sizeOf(base);
+  const rows = [];
+  for (const [key, c] of Object.entries(CARS)) {
+    if (key === selection.car || Boolean(c.brand) !== imported || bodyOf(c) !== body) continue;
+    let best = null;
+    c.eng.forEach((e, eng) => trimsOf(c).forEach((_, trim) => {
+      if (!e[1][trim]) return;
+      const sel = { car: key, eng, trim, seat: 0, awd: 0, col: 0, opt: [] }; const p = quote(sel);
+      if (p && (!best || Math.abs(p.sum - q.sum) < Math.abs(best.q.sum - q.sum))) best = { selection: sel, q: p };
+    }));
+    if (best) rows.push({ ...best, gap: Math.abs(sizeOf(c) - size) });
+  }
+  // 차급이 가까운 차를 먼저, 그 안에서는 가격이 가까운 차를 먼저.
+  return rows.sort((a, b) => Math.min(a.gap, 2) - Math.min(b.gap, 2) || Math.abs(a.q.sum - q.sum) - Math.abs(b.q.sum - q.sum)).slice(0, count).map(({ selection: s }) => s);
+}

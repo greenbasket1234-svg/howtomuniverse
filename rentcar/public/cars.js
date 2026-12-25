@@ -1,5 +1,7 @@
 import { BRANDS, CARS, ESTIMATE, FULL, awdName, brandOf, colorsOf, estimate, fitOptions, fullName, hasAwd, modelLabel, optionsOf, quote, trimsOf } from './catalog.js';
 import { $, carImg, condControls, condLabel, fuelLines, manwon, openForm, stageCar, store, toast, won } from './common.js';
+import { fuelCost } from './fuel-data.js';
+import { classOf, similarCars } from './match.js';
 
 const priced = Object.entries(CARS);
 const brands = Object.keys(BRANDS).filter(b => priced.some(([, c]) => brandOf(c) === b));
@@ -44,8 +46,31 @@ function draw() {
   const [y, m, d] = (c.date || '').split('-').map(Number);
   $('src').innerHTML = `<a href="${c.url}" rel="noopener" target="_blank" style="color:inherit">${c.src || '제조사 공식 가격표'}</a> ${c.date ? `${y}년 ${m}월${d ? ` ${d}일` : ''} 기준이에요.` : '2026년형 기준이에요.'} ${c.ev || /하이브리드|전기/.test(c.eng[s.eng][0]) ? '친환경차 세제혜택과 보조금은 빼지 않은 가격이고, ' : ''}${c.brand ? '선택 옵션은' : '순정 액세서리는'} 뺐어요. 실제 가격은 달라질 수 있어요.`;
   $('art').innerHTML = stageCar(s.car, c.shape, colors[s.col][2], fullName(c));
+  drawVs();
   if (focused) $(focused)?.focus({ preventScroll: true });
   const on = $(`p-${s.car}`); $('pick').scrollLeft = on.offsetLeft - $('pick').offsetLeft - 16;
+}
+
+/** 고른 차와 비슷한 차 2대를 같은 조건으로 나란히 보여줍니다. 금액은 모두 추정치예요. */
+let vsCars = [];
+function drawVs() {
+  vsCars = [s, ...similarCars(s, 2)];
+  if (vsCars.length < 2) { $('vs').hidden = true; return; }
+  $('vs').hidden = false;
+  const rows = vsCars.map(sel => { const q = quote(sel); return { sel, q, est: estimate(q.sum, cond), fuel: fuelCost(sel, cond.km), c: CARS[sel.car] }; });
+  const known = rows.every(r => r.fuel);
+  const cheapest = Math.min(...rows.map(r => r.est.total + (known ? r.fuel.monthly * cond.months : 0)));
+  $('vs-sub').textContent = `${condLabel(cond)} 조건으로 맞췄어요. 위에서 조건을 바꾸면 같이 바뀌어요.`;
+  const line = (title, cell) => `<tr><th scope="row">${title}</th>${rows.map((r, i) => `<td${i === 0 ? ' class="me"' : ''}>${cell(r, i)}</td>`).join('')}</tr>`;
+  $('vs-t').innerHTML = `<thead><tr><td></td>${rows.map((r, i) => `<th scope="col"${i === 0 ? ' class="me"' : ''}>${i === 0 ? '<small>고른 차</small>' : ''}<b>${r.q.car}</b><span>${r.q.engine} ${r.q.trim}</span>${i ? `<button type="button" class="link" data-vs="${i}">이 차로 바꾸기</button>` : ''}</th>`).join('')}</tr></thead><tbody>
+    ${line('차량 가격', r => won(r.q.sum))}
+    ${line('예상 월 납입금', r => `<b>${manwon(r.est.monthly)}</b>`)}
+    ${line('차급', r => `${classOf(r.c)}<small>${r.c.seat[r.sel.seat][0]}</small>`)}
+    ${line('연비', r => (r.fuel ? `${r.fuel.eff} ${r.fuel.unit}<small>월 ${r.fuel.type === 'ev' ? '충전비' : '연료비'} ${manwon(r.fuel.monthly)}</small>` : '<small>상담에서 안내</small>'))}
+    ${line('초기 비용', r => (r.est.prepay || r.est.deposit ? `${won(Math.round(r.est.prepay + r.est.deposit))}<small>선납금 ${cond.prepayPct}%${r.est.deposit ? `, 보증금 ${cond.depositPct}%(만기 반환)` : ''}</small>` : '없음'))}
+    ${line('계약 기간', () => `${cond.months}개월`)}
+    ${line('총 이용 비용', r => { const all = r.est.total + (known ? r.fuel.monthly * cond.months : 0); return `<b>${won(Math.round(all))}</b>${Math.round(all) === Math.round(cheapest) ? ' <em class="ok">가장 적음</em>' : ''}<small>${known ? '납입액과 연료비 합계' : '납입액 합계, 연료비 빼고'}</small>`; })}
+  </tbody>`;
 }
 
 function drawBrands() {
@@ -106,6 +131,11 @@ $('steps').addEventListener('change', e => {
   draw();
 });
 $('cond').addEventListener('click', e => { const b = e.target.closest('[data-cond]'); if (!b) return; cond = { ...cond, [b.dataset.cond]: Number(b.dataset.val) }; store.set('cond', cond); draw(); });
+$('vs').addEventListener('click', e => { const b = e.target.closest('[data-vs]'); if (!b) return; s = { ...vsCars[Number(b.dataset.vs)] }; draw(); scrollTo({ top: 0, behavior: 'smooth' }); });
+$('vs-go').addEventListener('click', () => {
+  const q = quote(s); const est = estimate(q.sum, cond);
+  openForm({ summary: `${q.car} ${q.engine} ${q.trim}와 비슷한 차 ${vsCars.length - 1}대를 같이 비교해 상담받아요. ${condLabel(cond)} 조건 예상 월 ${manwon(est.monthly)}`, car: { selection: s }, estimate: cond, picks: vsCars, picked: 0, prefill: { term: `${cond.months}개월`, km: `${cond.km / 10000}만 km`, prepayPlan: cond.prepayPct ? `선납금 ${cond.prepayPct}% 가능` : '선납금 없이' } });
+});
 $('reset').addEventListener('click', () => { s = { ...s, opt: [], seat: 0, awd: 0, col: 0 }; draw(); });
 $('q').addEventListener('input', drawBrands);
 draw(); drawBrands();

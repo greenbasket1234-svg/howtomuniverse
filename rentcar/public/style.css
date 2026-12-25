@@ -376,3 +376,12 @@ header:not(.hero) .menu [aria-current] small{color:#111827;font-weight:700}
 .cmp-keys{list-style:none;margin:0;padding:0;display:grid;gap:6px}.cmp-keys li{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:12px}.cmp-keys span{color:var(--soft);text-align:right}
 /* AI 상담: 계약 조건을 하나씩 묻는 말(2차) */
 .reply:has(.say-ask:not([hidden])){flex-wrap:wrap}.reply .say-ask{flex-basis:100%;margin:8px 0 0 52px;padding:12px 16px;border-radius:4px 18px 18px;background:light-dark(#f1f3f5,#1f2937);color:var(--ink);font-size:17px;line-height:1.55;max-width:40em;font-weight:600}
+/* 비슷한 차 비교(2차) */
+.vs{padding-block:40px;border-top:1px solid var(--line)}.vs h2{margin:0 0 4px}
+.vs-scroll{overflow-x:auto;margin:16px 0 8px;-webkit-overflow-scrolling:touch}
+.vs-t{border-collapse:separate;border-spacing:0;min-width:560px;width:100%}
+.vs-t th,.vs-t td{padding:12px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-weight:400}
+.vs-t tbody th{position:sticky;left:0;background:var(--bg,Canvas);color:var(--soft);font-size:14px;white-space:nowrap;z-index:1}
+.vs-t thead th b{display:block;font-size:17px}.vs-t thead th span,.vs-t small{display:block;color:var(--soft);font-size:13px}
+.vs-t .me{background:light-dark(#f4fbe6,#1c2a12)}.vs-t .ok{font-style:normal;font-size:12px;font-weight:700;color:#3f7d0a}
+.vs-t thead .link{padding:0;margin-top:6px;font-size:13px}.vs .go{margin-top:8px}
