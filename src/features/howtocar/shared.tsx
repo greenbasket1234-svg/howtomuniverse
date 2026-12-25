@@ -20,6 +20,8 @@ export type LeadBase = {
   aiPicks: AiPick[] | null;
   /** 리스 / 장기렌트 / 아직 모름. 2026-12-25 전 신청에는 없습니다. */
   contractType?: string | null;
+  /** 함께 추천받은 차의 출처: AI 채팅(ai) 또는 첫 화면 조건 찾기(site) */
+  picksFrom?: 'ai' | 'site';
   /** 추천 링크로 들어온 신청의 소개한 분. 업체 화면에는 본인과 고객이 모두 동의했을 때만 옵니다. */
   referrer: Referrer | null;
 };
@@ -87,7 +89,7 @@ export function CustomerCell({ lead }: { lead: LeadBase }) {
 
 export function CarCell({ lead }: { lead: LeadBase }) {
   const picks = lead.aiPicks;
-  return <>{picks ? <><span className="hc-sub">AI가 추천한 차 {picks.length}대{undecided(lead) && ', 아직 못 정함'}</span>
+  return <>{picks ? <><span className="hc-sub">{lead.picksFrom === 'site' ? '첫 화면에서 추천받은 차' : 'AI가 추천한 차'} {picks.length}대{undecided(lead) && ', 아직 못 정함'}</span>
     <ul className="hc-picks">{picks.map(p => <li key={pickText(p)} className={p.chosen ? 'is-chosen' : undefined}>{p.chosen && <em>고른 차</em>}<b>{pickText(p)}</b><span className="hc-sub">{pickPrice(p)}</span></li>)}</ul></>
     : <><b>{carText(lead)}</b>{priceText(lead) && <span className="hc-sub">{priceText(lead)}</span>}
       <span className="hc-sub">{lead.options.join(', ') || (lead.engine ? '추가 옵션 없음' : '차종만 선택')}</span></>}

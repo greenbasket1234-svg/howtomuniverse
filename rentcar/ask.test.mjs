@@ -50,3 +50,12 @@ test('차가 아닌 선택값이 와도 멈추지 않는다', async () => {
   const r = await recommend(['3만 타면요?'], [null, { car: 'x' }], 'compare', false);
   assert.equal(r.ai, false);
 });
+
+test('대화에서 계약 조건을 찾고, 말하지 않은 건 비워 둡니다', async () => {
+  const { leadByRule, normalizeLead } = await import('./ai.mjs');
+  assert.deepEqual(leadByRule(['월 50만 원 리스로 알아보고 있어요', '다음 달에 타고 싶어요, 선납 20% 가능', '상담 받고 싶어요']),
+    { contractType: '리스', timing: '1개월 안', prepayPlan: '선납금 20% 가능', wantsConsult: true });
+  assert.deepEqual(leadByRule(['리스랑 렌트 뭐가 나아?']), { contractType: '아직 모름' });
+  assert.deepEqual(leadByRule(['쏘렌토 추천해 줘']), {});
+  assert.deepEqual(normalizeLead({ contractType: '할부', who: '법인', timing: '', wantsConsult: 'yes' }), { who: '법인' });
+});

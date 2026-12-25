@@ -1,15 +1,15 @@
 <!DOCTYPE html>
 <html lang="ko"><head>
 {{>head}}<title>받은 렌트 견적서 점검 | {{SITE}}</title>
-<meta name="description" content="다른 곳에서 받은 장기렌트·리스 견적서를 넣으면 AI가 빠진 조건과 물어볼 질문을 정리해 드려요.">
+<meta name="description" content="다른 곳에서 받은 장기렌트·리스 견적서를 사진, PDF, 글로 넣으면 AI가 조건을 읽고 빠진 조건과 물어볼 질문을 정리해 드려요.">
 <script type="module" src="/check.js"></script>
 </head><body>
 {{>nav}}<header class="bluehead"><div class="w">
 {{>menu}}<div class="two"><div><h1>받은 렌트 견적서, AI가 빠진 조건을 찾아 드려요</h1>
-<p class="lead">견적서 사진을 올리거나 문자로 받은 내용을 붙여 넣어 보세요. 월 납입금만 봐서는 알기 어려운 조건을 짚어 드려요.</p>
-<form id="in" class="ask"><label for="t" class="hp">견적 내용</label><textarea id="t" maxlength="5000" placeholder="예: 쏘렌토 하이브리드 노블레스, 60개월, 월 698,000원, 선납금 10%, 연 2만 km"></textarea><div class="row"><label class="file" for="pic" id="picl" hidden>사진 올리기</label><input type="file" class="hp" id="pic" accept="image/*"><button class="go sunny" id="in-go">AI로 점검하기</button></div><small id="st" role="status">넣은 내용은 AI가 읽도록 미국 Anthropic에 전송돼요. 이름, 연락처, 주민등록번호는 가려 주세요.</small></form></div>
+<p class="lead">견적서 사진이나 PDF를 올리거나 문자로 받은 내용을 붙여 넣어 보세요. 월 납입금만 봐서는 알기 어려운 조건을 짚어 드려요.</p>
+<form id="in" class="ask"><label for="t" class="hp">견적 내용</label><textarea id="t" maxlength="5000" placeholder="예: 쏘렌토 하이브리드 노블레스, 60개월, 월 698,000원, 선납금 10%, 연 2만 km"></textarea><div class="row"><label class="file" for="pic" id="picl" hidden>사진·PDF 올리기</label><input type="file" class="hp" id="pic" accept="image/*,application/pdf"><button class="go sunny" id="in-go">AI로 점검하기</button></div><small id="st" role="status">넣은 내용은 AI가 읽도록 미국 Anthropic에 전송돼요. 이름, 연락처, 주민등록번호는 가려 주세요. PDF는 4MB까지 올릴 수 있어요.</small></form></div>
 <div class="paper scan" role="img" aria-label="빠진 조건에 노란 표시를 한 예시 견적서"><h2>장기렌트 견적서</h2><div><span>차량</span><b>쏘렌토 1.6 터보 하이브리드 노블레스</b></div><div><span>계약 기간</span><b>60개월</b></div><div><span>월 납입금</span><b>698,000원</b></div><div><span>선납금</span><b>4,637,000원</b></div><div><span>약정 거리</span><b>연 20,000km</b></div><div><span>운전자 연령</span><b>만 26세 이상</b></div><div><span>만기 인수 가격</span><b><mark>안 적혀 있어요</mark></b></div><div><span>정비 포함</span><b><mark>안 적혀 있어요</mark></b></div><small>금액은 설명용 예시이고 실제 시세가 아니에요.</small></div></div>
 </div></header>
-<main class="w res" id="res"><h2 id="h"></h2><p id="sum" class="say" aria-live="polite"></p><div class="kp" id="kp"></div><div class="cols"><section id="items" aria-label="점검 결과"></section><aside class="q"><h3>업체에 이렇게 물어보세요</h3><ol id="qs"></ol><button class="go" id="cta">점검한 조건으로 새 견적 받아 보기</button><button class="link" id="copy">질문 복사</button></aside></div>
-<p class="fine">AI가 잘못 읽을 수 있으니 숫자는 견적서와 한 번 더 비교해 주세요. 견적이 싼지 비싼지는 판단하지 않아요. 넣은 사진과 글은 저장하지 않고, 상담을 신청하면 점검 결과만 함께 전해요.</p></main>
+<main class="w res" id="res"><h2 id="h"></h2><p id="sum" class="say" aria-live="polite"></p><div class="kp" id="kp"></div><div class="cols"><section id="items" aria-label="점검 결과"></section><aside class="q"><h3>업체에 이렇게 물어보세요</h3><ol id="qs"></ol><button class="go" id="cta">전문 상담사에게 이 견적 비교받기</button><button class="link" id="copy">질문 복사</button></aside></div>
+<p class="fine">AI가 잘못 읽을 수 있으니 숫자는 견적서와 한 번 더 비교해 주세요. 읽지 못한 칸은 짐작하지 않고 확인이 필요하다고 표시해요. 견적이 싼지 비싼지는 판단하지 않아요. 넣은 사진, PDF, 글은 저장하지 않고, 상담을 신청하면 점검 결과만 함께 전해요.</p></main>
 {{>foot}}</body></html>

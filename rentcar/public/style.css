@@ -370,3 +370,9 @@ header:not(.hero) .menu [aria-current] small{color:#111827;font-weight:700}
 .hero:has(#finder)>.w{display:flex;flex-direction:column}
 .hero:has(#finder) .top{order:0}.hero:has(#finder) .stage{order:1}.hero:has(#finder) .trust{order:2}
 .hero:has(#finder) .menu-q{order:3;margin-top:26px}.hero:has(#finder) .menu{order:4}
+/* 견적서 분석 결과 묶음(2차) */
+#items .grp{font-size:18px;margin:22px 0 4px}#items .grp:first-child{margin-top:0}#items .grp small{color:var(--soft);font-weight:600}
+#items .grp-note{margin:0 0 8px;color:var(--soft);font-size:14px}
+.cmp-keys{list-style:none;margin:0;padding:0;display:grid;gap:6px}.cmp-keys li{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:12px}.cmp-keys span{color:var(--soft);text-align:right}
+/* AI 상담: 계약 조건을 하나씩 묻는 말(2차) */
+.reply:has(.say-ask:not([hidden])){flex-wrap:wrap}.reply .say-ask{flex-basis:100%;margin:8px 0 0 52px;padding:12px 16px;border-radius:4px 18px 18px;background:light-dark(#f1f3f5,#1f2937);color:var(--ink);font-size:17px;line-height:1.55;max-width:40em;font-weight:600}

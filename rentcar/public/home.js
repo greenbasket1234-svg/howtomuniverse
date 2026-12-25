@@ -133,6 +133,8 @@ const bestName = selection => { const q = quote(selection); return `${q.car} ${q
 function draw() {
   showAsked(s.needs);
   $('say').textContent = s.reply;
+  // AI가 상담에 필요한 조건을 하나만 이어서 묻습니다. 답하지 않아도 계속 쓸 수 있어요.
+  $('say-ask').textContent = s.ask || ''; $('say-ask').hidden = !s.ask; $('m').placeholder = s.ask ? '답을 적거나 다른 걸 물어보세요' : '예: 3만 km 타면요?';
   $('cond').innerHTML = condControls(cond);
   const compare = s.mode === 'compare';
   $('condbox').hidden = !s.picks.length; $('cards').hidden = $('compare').hidden = compare || !s.picks.length;
@@ -179,7 +181,8 @@ async function run(text, fresh) {
   showAsked(needs); $('say').textContent = '질문을 읽고 계산하고 있어요.';
   $('res').classList.add('wait'); $('res').scrollIntoView();
   try {
-    const r = await post('/api/recommend', { needs, current: fresh || before.example ? [] : before.picks.map(p => p.selection), view: fresh || before.example ? 'pick' : before.mode });
+    const carry = !(fresh || before.example);
+    const r = await post('/api/recommend', { needs, current: carry ? before.picks.map(p => p.selection) : [], view: carry ? before.mode : 'pick', asked: carry ? before.asked || [] : [] });
     track('ai_quote', { mode: r.mode });
     // 비교를 시작할 때 선납금 이야기가 없으면, 월 부담이 바로 보이게 선납금과 보증금 없이 맞춥니다.
     // 비교가 끝나고 추천으로 돌아오면 비교 전에 고른 선납금과 보증금으로 되돌립니다.
@@ -189,8 +192,11 @@ async function run(text, fresh) {
     store.set('cond', cond);
     const reply = r.ai ? r.reply : `지금은 AI 대신 정해 둔 계산으로 답해요. ${r.reply}`;
     // 상담을 신청하면 상담사가 볼 수 있게 대화를 이 탭에만 남깁니다(신청하지 않으면 서버로 가지 않아요).
-    const log = [...(fresh || before.example ? [] : before.log || []), { q: text, a: reply }].slice(-8);
-    s = { needs, money, mode: r.mode, go: r.go, reply, picks: r.picks, log };
+    const log = [...(carry ? before.log || [] : []), { q: text, a: r.ask ? `${reply} ${r.ask}` : reply }].slice(-8);
+    // 대화에서 나온 계약 조건(유형, 시기, 선납금, 명의)은 쌓아 두었다가 신청서에 채웁니다.
+    const lead = { ...(carry ? before.lead || {} : {}), ...(r.lead || {}) };
+    const asked = [...(carry ? before.asked || [] : []), ...(r.ask ? [r.ask] : [])].slice(-4);
+    s = { needs, money, mode: r.mode, go: r.go, reply, ask: r.ask || '', picks: r.picks, log, lead, asked };
     store.set('ai', s); draw();
   } catch (e) { s = before; draw(); $('say').textContent = e.message; $(fresh ? 'need' : 'm').value = text; } finally {
     busy = false; $('ask-go').disabled = $('more-go').disabled = false; $('res').classList.remove('wait');
@@ -212,7 +218,7 @@ $('res').addEventListener('click', e => {
   } else if (row || pick) apply(Number(row ? row.dataset.row : pick.dataset.pick));
 });
 const talked = () => !s.example && s.needs.length > 0;
-const talkPrefill = () => (talked() ? prefillFromTalk(s.needs) : {});
+const talkPrefill = () => { if (!talked()) return {}; const { wantsConsult, ...lead } = s.lead || {}; return { ...prefillFromTalk(s.needs), ...lead }; };
 const talkLead = () => (talked() ? { entry: 'ai', need: sayNeeds(), talk: true, talkLog: s.log || null } : {});
 $('next-go').addEventListener('click', () => {
   if (s.picks.length) return apply(s.picks.length > 1 ? -1 : 0);

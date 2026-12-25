@@ -134,7 +134,9 @@ function parseLead(d, partners) {
   let check = null;
   if (entry === 'check' && d.check) {
     const c = normalizeCheck(d.check);
-    check = { car: c.car, monthly: c.monthly, months: c.months, prepay: c.prepay, deposit: c.deposit, missing: Object.keys(c.items).filter(k => c.items[k].state !== 'ok') };
+    // 빠진 항목 키(missing)와 함께, 상담사가 볼 수 있게 항목별 상태와 읽은 내용(items)도 남깁니다.
+    check = { car: c.car, monthly: c.monthly, months: c.months, prepay: c.prepay, deposit: c.deposit, missing: Object.keys(c.items).filter(k => c.items[k].state !== 'ok'),
+      unclear: Object.keys(c.items).filter(k => c.items[k].state === 'check'), items: c.items };
   }
   // 고객이 화면에서 본 추정 조건. 금액은 서버가 다시 계산해서 남깁니다.
   let seen = null;
@@ -162,18 +164,20 @@ async function readJson(req, limit) {
 
 async function handleAi(req, res, kind) {
   if (rateLimited('ai', clientIp(req), 15)) return sendJson(res, 429, { error: '잠시 후 다시 시도해 주세요.' });
-  // 사진은 브라우저에서 줄여서 보내므로 5MB면 충분합니다.
-  const d = await readJson(req, kind === 'check' ? 5 * 1024 * 1024 : undefined);
-  if (!d) return sendJson(res, 400, { error: '내용이 너무 길거나 사진이 커요. 줄여서 다시 시도해 주세요.' });
+  // 사진은 브라우저에서 줄여서 보내고, PDF는 4MB까지 받습니다(base64로 늘어나 약 5.5MB).
+  const d = await readJson(req, kind === 'check' ? 6 * 1024 * 1024 : undefined);
+  if (!d) return sendJson(res, 400, { error: '내용이 너무 길거나 파일이 커요. 4MB 이하로 줄여서 다시 시도해 주세요.' });
   if (kind === 'recommend') {
     const needs = (Array.isArray(d.needs) ? d.needs : []).map(n => clean(n, 600)).filter(Boolean).slice(-6);
     if (!needs.length) return sendJson(res, 400, { error: '필요한 차를 한 줄만 적어 주세요.' });
-    return sendJson(res, 200, await recommend(needs, (Array.isArray(d.current) ? d.current : []).slice(0, 4), d.view, aiReady() && aiAllowed()));
+    return sendJson(res, 200, await recommend(needs, (Array.isArray(d.current) ? d.current : []).slice(0, 4), d.view, aiReady() && aiAllowed(), (Array.isArray(d.asked) ? d.asked : []).slice(-4).map(a => clean(a, 200)).filter(Boolean)));
   }
   const text = String(d.text ?? '').trim().slice(0, 5000);
   const image = ['image/jpeg', 'image/png', 'image/webp'].includes(d.image?.type) && /^[A-Za-z0-9+/]+=*$/.test(d.image.data || '') ? { type: d.image.type, data: d.image.data } : null;
-  if (!text && !image) return sendJson(res, 400, { error: '견적 내용을 붙여 넣거나 사진을 올려 주세요.' });
-  const r = await checkQuote(text, image, aiReady() && aiAllowed());
+  // PDF는 base64로 받고, 앞부분이 PDF 표시(%PDF → JVBERi)인지 확인합니다. 파일은 저장하지 않아요.
+  const pdf = typeof d.pdf === 'string' && d.pdf.startsWith('JVBERi') && /^[A-Za-z0-9+/]+=*$/.test(d.pdf) ? d.pdf : null;
+  if (!text && !image && !pdf) return sendJson(res, 400, { error: '견적 내용을 붙여 넣거나 사진·PDF를 올려 주세요.' });
+  const r = await checkQuote(text, image, aiReady() && aiAllowed(), pdf);
   if (r.error) return sendJson(res, 503, r);
   return r.isQuote ? sendJson(res, 200, r) : sendJson(res, 422, { error: '견적서로 보이지 않아요. 월 납입금과 계약 기간이 나온 내용을 넣어 주세요.' });
 }

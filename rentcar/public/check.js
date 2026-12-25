@@ -1,4 +1,4 @@
-import { CHECK_ITEMS } from './catalog.js';
+import { CHECK_ITEMS, COMPARE_KEYS } from './catalog.js';
 import { $, esc, openForm, post, ready, track, site, won } from './common.js';
 
 const full = n => `${n.toLocaleString('ko-KR')}원`;
@@ -6,9 +6,9 @@ const man = n => won(Math.round(n / 1e4));
 const ok = found => ({ state: 'ok', found }); const none = { state: 'missing', found: '' };
 let r = {
   example: true, car: '쏘렌토 1.6 터보 하이브리드 노블레스', model: '쏘렌토', monthly: 698000, months: 60, prepay: 4637000, deposit: null, summary: '',
-  items: { months: ok('60개월'), km: ok('연 20,000km'), prepay: ok('선납금 4,637,000원'), residual: none, service: none, ins: ok('만 26세 이상'), deduct: none, cancel: none, over: none },
+  items: { months: ok('60개월'), km: ok('연 20,000km'), prepay: ok('선납금 4,637,000원'), residual: none, service: none, ins: ok('만 26세 이상'), deduct: none, cancel: none, over: none, extra: none },
 };
-let photo = null;
+let photo = null; let pdf = null;
 const missing = () => CHECK_ITEMS.filter(([k]) => r.items[k].state !== 'ok');
 
 function draw() {
@@ -21,11 +21,21 @@ function draw() {
     ['계약 기간', r.months ? `${r.months}개월` : '못 찾았어요', ''],
     ['계약 기간에 내는 돈', all ? man(all) : '계산할 수 없어요', all ? (r.prepay ? '월 납입금 합계와 선납금을 더했어요. 보증금은 뺐어요.' : '월 납입금 합계예요. 선납금이 있으면 더해야 해요.') : '월 납입금과 기간이 필요해요.'],
   ].map(k => `<div>${k[0]}<b>${esc(k[1])}</b><small>${esc(k[2])}</small></div>`).join('');
-  const label = { missing: '안 적힘', check: '확인 필요', ok: '적혀 있음' }; const order = ['missing', 'check', 'ok'];
-  $('items').innerHTML = [...CHECK_ITEMS].sort((a, b) => order.indexOf(r.items[a[0]].state) - order.indexOf(r.items[b[0]].state)).map(([k, title, , why]) => {
-    const { state, found } = r.items[k];
+  // 결과를 네 묶음으로: 확인된 조건, 빠진 조건, 확인이 필요한 조건(애매하거나 읽지 못함), 다른 견적과 비교할 때 볼 것
+  const label = { missing: '안 적힘', check: '확인 필요', ok: '적혀 있음' };
+  const row = ([k, title, , why]) => {
+    const { state, found } = r.items[k] || none;
     return `<div class="it"><span class="tag ${state}">${label[state]}</span><div><h3>${title}</h3>${found ? `<p>${esc(found)}</p>` : ''}${state === 'ok' ? '' : `<p>${why}</p>`}</div></div>`;
-  }).join('');
+  };
+  const group = (title, list, note = '') => (list.length ? `<h3 class="grp">${title} <small>${list.length}</small></h3>${note ? `<p class="grp-note">${note}</p>` : ''}${list.map(row).join('')}` : '');
+  const by = st => CHECK_ITEMS.filter(([k]) => (r.items[k] || none).state === st);
+  const cmp = CHECK_ITEMS.filter(([k]) => COMPARE_KEYS.includes(k));
+  $('items').innerHTML = [
+    group('빠진 조건', by('missing'), '견적서에 없는 조건이에요. 업체에 꼭 물어보세요.'),
+    group('확인이 필요한 조건', by('check'), '적혀 있지만 뜻이 애매하거나, 흐려서 읽지 못한 칸이에요. 짐작해서 채우지 않았어요.'),
+    group('확인된 조건', by('ok')),
+    `<h3 class="grp">다른 견적과 비교할 때 볼 것</h3><p class="grp-note">이 조건이 같아야 월 납입금을 그대로 비교할 수 있어요.</p><ul class="cmp-keys">${cmp.map(([k, title]) => { const it = r.items[k] || none; return `<li><b>${title}</b><span>${it.state === 'ok' ? esc(it.found) : it.state === 'check' ? '확인 필요' : '안 적힘'}</span></li>`; }).join('')}</ul>`,
+  ].join('');
   $('qs').innerHTML = (miss.length ? miss : CHECK_ITEMS.slice(3, 6)).map(i => `<li>${i[2]}</li>`).join('');
 }
 
@@ -39,14 +49,25 @@ async function shrink(file) {
 
 $('pic').addEventListener('change', async e => {
   const file = e.target.files[0]; if (!file) return;
-  try { photo = await shrink(file); $('picl').textContent = '사진 바꾸기'; $('st').textContent = '사진을 골랐어요. 점검하기를 누르면 AI가 읽도록 미국 Anthropic에 전송돼요.'; } catch { photo = null; $('picl').textContent = '사진 올리기'; $('st').textContent = '이 사진은 열 수 없어요. JPG나 PNG로 올려 주세요.'; }
+  photo = null; pdf = null;
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    if (file.size > 4 * 1024 * 1024) { $('picl').textContent = '사진·PDF 올리기'; $('st').textContent = 'PDF가 4MB보다 커요. 견적이 있는 쪽만 저장하거나 사진으로 올려 주세요.'; return; }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer()); let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      pdf = btoa(bin);
+      $('picl').textContent = 'PDF 바꾸기'; $('st').textContent = `${file.name}을 골랐어요. 점검하기를 누르면 AI가 읽도록 미국 Anthropic에 전송돼요.`;
+    } catch { pdf = null; $('picl').textContent = '사진·PDF 올리기'; $('st').textContent = '이 PDF는 열 수 없어요. 사진으로 올려 주세요.'; }
+    return;
+  }
+  try { photo = await shrink(file); $('picl').textContent = '사진 바꾸기'; $('st').textContent = '사진을 골랐어요. 점검하기를 누르면 AI가 읽도록 미국 Anthropic에 전송돼요.'; } catch { photo = null; $('picl').textContent = '사진·PDF 올리기'; $('st').textContent = '이 사진은 열 수 없어요. JPG, PNG 사진이나 PDF로 올려 주세요.'; }
 });
 $('in').addEventListener('submit', async e => {
   e.preventDefault(); const text = $('t').value.trim();
-  if (!text && !photo) { $('st').textContent = '견적 내용을 붙여 넣거나 사진을 올려 주세요.'; $('t').focus(); return; }
+  if (!text && !photo && !pdf) { $('st').textContent = '견적 내용을 붙여 넣거나 사진·PDF를 올려 주세요.'; $('t').focus(); return; }
   $('in-go').disabled = true; $('in-go').textContent = '읽고 있어요'; $('res').classList.add('wait');
   try {
-    r = await post('/api/check', { text, image: photo }); track('quote_check'); draw();
+    r = await post('/api/check', { text, image: photo, pdf }); track('quote_check', { file: pdf ? 'pdf' : photo ? 'image' : 'text' }); draw();
     $('st').textContent = r.ai ? '점검을 마쳤어요.' : '지금은 AI가 답하지 못해서 글에 적힌 단어만 찾아 점검했어요.';
     $('res').scrollIntoView();
   } catch (err) { $('st').textContent = err.message; } finally { $('in-go').disabled = false; $('in-go').textContent = 'AI로 점검하기'; $('res').classList.remove('wait'); }
