@@ -57,6 +57,7 @@ import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from 
 import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAllotmentInput, leavePersonKey, visibleLeaves, normalizeLeaveHideInput, visibleHrLogs, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
 import { SETTLEMENT_MEDIA, mediaKeyOf, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { sendNaverWorksText, requestAlertText, expenseAlertText, naverWorksConfig } from './lib/naverWorksBot.mjs';
+import { rentcarAlert, rentcarAlertMode, rentcarAlertText } from './lib/rentcarAlert.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
@@ -15589,6 +15590,38 @@ function scheduleGoogleBudgetCheck() {
   console.log(`[구글 잔여예산] 확인 시작 - 매시 ${GOOGLE_BUDGET_MINUTES.join('·')}분에 읽어옵니다.`);
 }
 
+/**
+ * 하우투카 새 상담 알림(2026-12-25). 1분마다 아직 알리지 않은 신청을 찾아 알림 시각부터 적고 보냅니다.
+ * 먼저 적기 때문에 서버가 두 대여도 한 번만 가고, 보내다 실패해도 같은 신청을 다시 보내지 않아요.
+ * 서버가 오래 꺼져 있다 켜져도 옛 신청이 한꺼번에 오지 않게 최근 15분 신청만 봅니다.
+ */
+async function sendRentcarAlerts() {
+  const mode = rentcarAlertMode();
+  if (!mode.works && !mode.push) return;
+  await ensureRentcarTables();
+  const r = await pgPool.query(
+    `UPDATE rentcar_leads l SET notified_at = now()
+      WHERE l.id IN (SELECT id FROM rentcar_leads WHERE notified_at IS NULL AND erased_at IS NULL AND created_at > now() - interval '15 minutes' ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED)
+      RETURNING l.id, l.name, l.car, l.trim, l.entry, l.duplicate,
+        (SELECT t.media FROM rentcar_lead_touches t WHERE t.lead_id = l.id AND t.touch = 'last') AS media`);
+  if (!r.rows.length) return;
+  const tenantId = mode.push ? await getCurrentTenantId() : null;
+  const keys = tenantId ? await userKeysWithPermission(tenantId, 'settings.manage') : [];
+  for (const lead of r.rows) {
+    const alert = rentcarAlert(lead, process.env.APP_PUBLIC_URL);
+    if (mode.works) await sendNaverWorksText(rentcarAlertText(alert), { channel: 'rentcar' }).catch(err => console.warn('[하우투카 알림] 네이버웍스 실패:', err?.message || err));
+    if (tenantId) await notifyUsers(tenantId, keys, alert);
+  }
+  console.log(`[하우투카 알림] 새 상담 ${r.rows.length}건 알림`);
+}
+function scheduleRentcarAlerts() {
+  let running = false;
+  setInterval(async () => {
+    if (running) return; running = true;
+    try { await sendRentcarAlerts(); } catch (err) { console.warn('[하우투카 알림] 확인 실패:', err?.message || err); } finally { running = false; }
+  }, 60_000).unref?.();
+}
+
 /** 매일 09:00, 18:00(한국 시간)에 자동 동기화를 실행합니다.
  * (2026-12-08) 하루 5회(7·9·14·17·19시)에서 2회로 줄였습니다. DB(Neon) 사용량과 전송량을 줄이기 위해서입니다. */
 const AUTO_SYNC_HOURS_KST = [9, 18];
@@ -15646,6 +15679,7 @@ if (pgPool) scheduleGoogleBudgetCheck();
 if (pgPool) scheduleMetaLeadSheetSync();
 if (pgPool) scheduleClickGuard();
 if (pgPool) scheduleBacklinkWorker();
+if (pgPool) scheduleRentcarAlerts();
 
 http.createServer(async (req,res)=>{
   let pathname;

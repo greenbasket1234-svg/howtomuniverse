@@ -158,3 +158,4 @@ CREATE TABLE IF NOT EXISTS rentcar_lead_touches (
   PRIMARY KEY (lead_id, touch)
 );
 CREATE INDEX IF NOT EXISTS rentcar_lead_touches_media_idx ON rentcar_lead_touches (touch, media, utm_campaign);
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ; -- 새 상담 알림을 보낸 시각(유니버스가 보냄)
