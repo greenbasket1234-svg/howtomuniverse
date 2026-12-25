@@ -385,3 +385,4 @@ header:not(.hero) .menu [aria-current] small{color:#111827;font-weight:700}
 .vs-t thead th b{display:block;font-size:17px}.vs-t thead th span,.vs-t small{display:block;color:var(--soft);font-size:13px}
 .vs-t .me{background:light-dark(#f4fbe6,#1c2a12)}.vs-t .ok{font-style:normal;font-size:12px;font-weight:700;color:#3f7d0a}
 .vs-t thead .link{padding:0;margin-top:6px;font-size:13px}.vs .go{margin-top:8px}
+footer .social{margin:0 0 12px}footer .social a{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--ink);font-weight:600}
