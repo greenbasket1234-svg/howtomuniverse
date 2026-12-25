@@ -19,7 +19,7 @@ let shown = null;
 function drawMatch(f) {
   const r = matchCars(f, cond); shown = { f, r };
   const parts = [f.budget !== '상관없어요' && f.budget, f.body !== '상관없어요' && f.body, f.origin !== '상관없어요' && f.origin, f.contract !== '아직 모름' && f.contract].filter(Boolean);
-  $('match-sub').textContent = `${parts.length ? parts.join(' · ') : '모든 조건'}으로 골랐어요. ${condLabel(cond)} 기준 예상 금액이에요.`;
+  $('match-sub').textContent = `${parts.length ? `${parts.join(' · ')} 조건` : '모든 차'}에서 골랐어요. ${condLabel(cond)} 기준 예상 금액이에요.`;
   $('match-guard').innerHTML = r.over
     ? `<div class="guard warn"><b>${esc(f.budget)} 안에 드는 차가 없어요.</b><p>예산에 가장 가까운 차를 보여 드려요. 선납금을 늘리거나 차 종류를 바꾸면 낮아질 수 있어요. 상담에서 예산에 맞는 방법을 같이 찾아 드려요.</p></div>` : '';
   $('match-cards').innerHTML = r.picks.length ? r.picks.map((p, i) => {
