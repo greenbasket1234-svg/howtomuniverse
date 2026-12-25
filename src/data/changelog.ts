@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-25-howtocar-owner-intake',
+    date: '2026-12-25',
+    time: '20:00',
+    type: '추가',
+    area: '하우투카 > 상담 DB',
+    title: '담당자, 다음 연락일, 월 납입금, 신청 받기 켜고 끄기',
+    details: [
+      '신청마다 담당 직원, 다음 연락일, 안내한 월 납입금을 적어요. 이 세 칸은 상담 업체에 보이지 않아요.',
+      '담당자별로 골라 보고, "오늘 연락"을 누르면 다음 연락일이 오늘이거나 지난 신청만 보여요.',
+      '하우투카 사이트의 상담 신청 받기를 이 화면에서 켜고 꺼요. 꺼도 사이트 화면은 그대로 보여요.',
+    ],
+  },
+  {
     id: '2026-12-25-howtocar-referrer-intro',
     date: '2026-12-25',
     time: '10:30',

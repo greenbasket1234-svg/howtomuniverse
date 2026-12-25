@@ -5,6 +5,7 @@ import { CONSULT_STATUS as SERVER_CONSULT_STATUS, planConsultUpdate, planLeadUpd
 import { CONSULT_STATUS, leadSummary, matchesQuery, type LeadBase } from '../features/howtocar/shared';
 import { buildMemo, findCar, memoText } from '../features/howtocar/consultMemo';
 import { isValidRefCode, parseCommission, payoutAmount } from '../../rentcar/referral.mjs';
+import { parseMonthly } from '../pages/RentcarLeadsPage';
 import { universeMenuGroups } from '../data/universeMenu';
 import { shouldShowFilterBar } from '../data/sidebarMenuItems';
 
@@ -112,6 +113,15 @@ describe('렌트카 디비 배정', () => {
     expect(planLeadUpdate(none, { partnerId: '1', consentConfirmed: true }, { isAdmin: true }).value).toMatchObject({ partnerId: '1', newConsent: true });
     expect(planLeadUpdate({ ...none, extra_consents: [{ id: '1', name: '가' }] }, { partnerId: '1' }).value).toMatchObject({ partnerId: '1', newConsent: false });
     expect(planLeadUpdate({ ...none, status: 'invalid_number' }, { partnerId: '1', consentConfirmed: true }, { isAdmin: true }).error).toBeTruthy();
+  });
+  it('담당자, 다음 연락일, 월 납입금은 보낸 칸만 바꾸고 업체에는 보내지 않는다', () => {
+    expect(planLeadUpdate(lead, { status: 'valid' }).value?.extra).toEqual({});
+    expect(planLeadUpdate(lead, { owner: ' 김 ', nextContact: '2026-12-26', dealMonthly: 650000 }).value?.extra).toEqual({ owner: '김', next_contact: '2026-12-26', deal_monthly: 650000 });
+    expect(planLeadUpdate(lead, { owner: '', nextContact: null, dealMonthly: null }).value?.extra).toEqual({ owner: null, next_contact: null, deal_monthly: null });
+    for (const bad of [{ nextContact: '2026-02-30' }, { dealMonthly: 1.5 }, { dealMonthly: '65만' }]) expect(planLeadUpdate(lead, bad).error).toBeTruthy();
+    const view = rentcarPartnerLeadView({ id: 1, owner: '김', next_contact_text: '2026-12-26', deal_monthly: 1 });
+    for (const key of ['owner', 'nextContact', 'dealMonthly']) expect(view).not.toHaveProperty(key);
+    expect(['65만', '650,000원', '62.5만', '', '협의'].map(parseMonthly)).toEqual([650000, 650000, 625000, null, undefined]);
   });
   it('무효·보관 기간이 지난 디비는 배정하지 않는다', () => {
     expect(planLeadUpdate({ ...lead, status: 'invalid_number' }, { partnerId: '1' }).error).toBeTruthy();

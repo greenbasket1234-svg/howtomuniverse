@@ -31,6 +31,8 @@
 .hc-form .hc-field{width:100%}
 .hc-actions{display:flex;flex-wrap:wrap;gap:6px;min-width:56px}
 .hc-table .hc-actions .btn{white-space:nowrap;padding-left:5px!important;padding-right:5px!important}
+.hc-stack{display:grid;gap:6px;min-width:150px}
+.hc-field.is-due{color:#b42318;border-color:#b42318;font-weight:600}
 .hc-error{color:#b42318;font-size:13.5px;margin:0 0 10px}
 .hc-portal{min-height:100vh;background:var(--hx-bg);color:var(--hx-text)}
 .hc-portal-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 24px;background:#fff;border-bottom:1px solid var(--hx-line)}

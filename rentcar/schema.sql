@@ -59,6 +59,20 @@ CREATE TABLE IF NOT EXISTS rentcar_consults (
 -- 업체가 상담을 나눠준 영업사원(app_users.id). 업체마다 따로 남아서 배정이 바뀌면 다음 업체에는 보이지 않습니다.
 ALTER TABLE rentcar_consults ADD COLUMN IF NOT EXISTS sales_user_id UUID;
 
+-- 하우투카 > 상담 DB에서 직원이 채우는 칸. 업체에는 보내지 않습니다.
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS owner TEXT;            -- 하우투엠 담당 직원 이름
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS next_contact DATE;
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS deal_monthly INTEGER;  -- 안내한 월 납입금(원)
+
+-- 유니버스에서 바꾸는 사이트 설정(한 줄). leads_paused면 LEADS_OPEN=1이어도 신청을 받지 않습니다.
+CREATE TABLE IF NOT EXISTS rentcar_settings (
+  id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  leads_paused BOOLEAN NOT NULL DEFAULT false,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ
+);
+INSERT INTO rentcar_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
 CREATE INDEX IF NOT EXISTS rentcar_leads_created_idx ON rentcar_leads (created_at DESC);
 CREATE INDEX IF NOT EXISTS rentcar_leads_phone_idx ON rentcar_leads (phone, created_at DESC);
 CREATE INDEX IF NOT EXISTS rentcar_leads_partner_idx ON rentcar_leads (partner_id, assigned_at DESC);

@@ -18,14 +18,27 @@ type Lead = LeadBase & {
   source: Record<string, string>; entry: 'quote' | 'ai' | 'check';
   partners: Array<{ id: string; name: string }>; duplicate: boolean; status: LeadStatus;
   partnerId: string | null; memo: string | null; handledBy: string | null; salesName: string | null;
+  owner: string | null; nextContact: string | null; dealMonthly: number | null;
 };
-type LeadPatch = Partial<{ status: LeadStatus; partnerId: string | null; memo: string; consultStatus: ConsultStatus; consentConfirmed: true }>;
+type LeadPatch = Partial<{ status: LeadStatus; partnerId: string | null; memo: string; consultStatus: ConsultStatus; consentConfirmed: true; owner: string | null; nextContact: string | null; dealMonthly: number | null }>;
 
 const STATUS: Record<LeadStatus, string> = {
   new: '확인 전', valid: '유효', invalid_number: '무효 (결번·허위)', invalid_duplicate: '무효 (중복)', invalid_other: '무효 (기타)',
 };
 const ENTRY: Record<Lead['entry'], string> = { quote: '직접 고르기', ai: 'AI 견적', check: '견적서 점검' };
 const channelText = (s: Record<string, string>) => s.utm_source || (s.n_media ? '네이버' : s.gclid ? '구글' : s.fbclid ? '메타' : '직접 방문');
+
+const kstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+/** 다음 연락일이 오늘이거나 지난 신청 (무효는 뺍니다) */
+const isDue = (l: Lead, today: string) => Boolean(l.nextContact) && l.nextContact! <= today && !l.status.startsWith('invalid');
+/** 적은 월 납입금을 원 단위로. '65만', '650,000원'. 비우면 null, 읽을 수 없으면 undefined */
+export function parseMonthly(input: string): number | null | undefined {
+  const text = input.replace(/[,\s원]/g, '');
+  if (!text) return null;
+  const m = text.match(/^(\d+(?:\.\d+)?)(만)?$/);
+  const won = m ? Math.round(Number(m[1]) * (m[2] ? 10_000 : 1)) : 0;
+  return won > 0 ? won : undefined;
+}
 
 export function RentcarLeadsPage() {
   const { isAdmin } = useAuth();
@@ -37,11 +50,16 @@ export function RentcarLeadsPage() {
   const [channel, setChannel] = useState('');
   const [validity, setValidity] = useState('');
   const [query, setQuery] = useState('');
+  const [staff, setStaff] = useState<string[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [owner, setOwner] = useState('');
+  const [dueOnly, setDueOnly] = useState(false);
+  const today = kstToday();
 
   const refresh = async () => {
     try {
-      const r = await apiFetch<{ leads: Lead[]; partners: Partner[] }>('/rentcar/leads');
-      setLeads(r.leads); setPartners(r.partners); setError('');
+      const r = await apiFetch<{ leads: Lead[]; partners: Partner[]; staff: string[]; paused: boolean }>('/rentcar/leads');
+      setLeads(r.leads); setPartners(r.partners); setStaff(r.staff); setPaused(r.paused); setError('');
     } catch (e) { setError(errMsg(e)); setLeads([]); }
   };
   useEffect(() => { void refresh(); }, []);
@@ -51,7 +69,8 @@ export function RentcarLeadsPage() {
     (!partner || (partner === 'none' ? !l.partnerId : l.partnerId === partner))
     && (!channel || channelText(l.source) === channel)
     && (!validity || (validity === 'invalid' ? l.status.startsWith('invalid') : l.status === validity))
-    && matchesQuery(l, query, l.memo || '')), [leads, partner, channel, validity, query]);
+    && (!owner || (owner === 'none' ? !l.owner : l.owner === owner)) && (!dueOnly || isDue(l, today))
+    && matchesQuery(l, query, l.memo || '')), [leads, partner, channel, validity, query, owner, dueOnly, today]);
   const visible = consult ? filtered.filter(l => l.consultStatus === consult) : filtered;
 
   const update = async (lead: Lead, patch: LeadPatch) => {
@@ -68,6 +87,19 @@ export function RentcarLeadsPage() {
     if (!extra) return void update(lead, { partnerId: partnerId || null });
     if (window.confirm(`${lead.name} 고객은 ${extra.name}에 정보를 넘기는 데 아직 동의하지 않았어요.\n\n전화나 문자로 업체 이름을 알리고 동의를 받았으면 확인을 눌러 주세요. 확인한 사람과 시각이 기록돼요.`)) void update(lead, { partnerId, consentConfirmed: true });
   };
+  const toggleIntake = async () => {
+    if (!paused && !window.confirm('하우투카에서 상담 신청을 받지 않을까요? 사이트 화면은 그대로 보이고 신청만 막혀요.')) return;
+    try {
+      const r = await apiFetch<{ paused: boolean }>('/rentcar/site', json('PATCH', { paused: !paused }));
+      setPaused(r.paused); showToast(r.paused ? '신청 받기를 껐어요.' : '신청 받기를 켰어요.');
+    } catch (e) { showToast(errMsg(e), 'error'); }
+  };
+  const saveMonthly = (lead: Lead, field: HTMLInputElement) => {
+    const dealMonthly = parseMonthly(field.value);
+    if (dealMonthly === undefined) { showToast('월 납입금은 65만이나 650,000처럼 적어 주세요.', 'error'); field.value = lead.dealMonthly?.toLocaleString('ko-KR') || ''; return; }
+    if (dealMonthly !== lead.dealMonthly) void update(lead, { dealMonthly });
+  };
+  const owners = (l?: Lead) => [...new Set([...staff, ...(l ? [l.owner] : (leads || []).map(x => x.owner))])].filter((name): name is string => Boolean(name));
   const remove = async (lead: Lead) => {
     if (!window.confirm(`${lead.name || '이'} 신청을 삭제할까요? 삭제하면 되돌릴 수 없어요.`)) return;
     try {
@@ -83,7 +115,10 @@ export function RentcarLeadsPage() {
   return (
     <div className="ctrl-page">
       <PageHeader title="상담 DB" description="하우투카에서 들어온 장기렌트 상담 신청이에요. 업체에 배정하면 그 업체 계정에서만 보여요."
-        action={<button type="button" className="btn secondary" onClick={() => void refresh()}>새로고침</button>} />
+        action={<div className="hc-actions">
+          {leads !== null && !error && <button type="button" className="btn secondary" onClick={() => void toggleIntake()}>{paused ? '신청 받기 켜기' : '신청 받기 끄기'}</button>}
+          <button type="button" className="btn secondary" onClick={() => void refresh()}>새로고침</button></div>} />
+      {paused && <p className="hc-error" role="status">지금 하우투카에서 상담 신청을 받지 않고 있어요.</p>}
       <ConsultSummary leads={filtered} value={consult} onChange={setConsult} />
       <ControlPanel title="상담 신청" description="최근 500건까지 보여줘요. 내부 메모는 업체에 보이지 않아요. 이름과 연락처는 신청한 지 1년이 지나면 자동으로 지워져요. 12월 24일에 1년으로 바꾸기 전 신청은 3개월이에요.">
         <div className="hc-filters">
@@ -97,6 +132,10 @@ export function RentcarLeadsPage() {
           <select className="hc-field" aria-label="유효 확인으로 거르기" value={validity} onChange={e => setValidity(e.target.value)}>
             <option value="">유효·무효 모두</option><option value="new">확인 전</option><option value="valid">유효</option><option value="invalid">무효</option>
           </select>
+          <select className="hc-field" aria-label="담당자로 거르기" value={owner} onChange={e => setOwner(e.target.value)}>
+            <option value="">모든 담당자</option><option value="none">담당자 없음</option>{owners().map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+          <button type="button" className={`btn ${dueOnly ? 'primary' : 'secondary'}`} aria-pressed={dueOnly} onClick={() => setDueOnly(v => !v)}>오늘 연락 {(leads || []).filter(l => isDue(l, today)).length}</button>
           <span role="status">{visible.length}건</span>
         </div>
         {error && <ControlEmpty>{error}</ControlEmpty>}
@@ -105,7 +144,7 @@ export function RentcarLeadsPage() {
         {visible.length > 0 && (
           <div className="hc-wrap" data-no-universal-filter data-no-mobile-cards>
             <table className="hc-table">
-              <thead><tr><th>번호·날짜</th><th>배정</th><th>플랫폼</th><th>차종·조건</th><th>고객</th><th>상담 상태</th><th>상담 메모</th><th>유효 확인</th><th>관리</th></tr></thead>
+              <thead><tr><th>번호·날짜</th><th>배정</th><th>플랫폼</th><th>차종·조건</th><th>고객</th><th>상담 상태</th><th>상담 메모</th><th>담당·다음 연락</th><th>유효 확인</th><th>관리</th></tr></thead>
               <tbody>
                 {visible.map(l => (
                   <tr key={l.id}>
@@ -122,6 +161,14 @@ export function RentcarLeadsPage() {
                     <td data-label="상담 메모" className="hc-memo">{l.consultMemo && <>{l.consultMemo}<br /></>}
                       <input key={l.memo || ''} className="hc-field" aria-label={`${l.name} 내부 메모`} defaultValue={l.memo || ''} maxLength={2000} placeholder="내부 메모"
                         onBlur={e => { if (e.target.value !== (l.memo || '')) void update(l, { memo: e.target.value }); }} />{l.handledBy && <span className="hc-sub">{l.handledBy}</span>}</td>
+                    <td data-label="담당·다음 연락"><div className="hc-stack">
+                      <select className="hc-field" aria-label={`${l.name} 담당자`} value={l.owner || ''} onChange={e => void update(l, { owner: e.target.value || null })}>
+                        <option value="">담당자 없음</option>{owners(l).map(name => <option key={name} value={name}>{name}</option>)}
+                      </select>
+                      <input key={`d${l.nextContact}`} type="date" className={`hc-field${isDue(l, today) ? ' is-due' : ''}`} aria-label={`${l.name} 다음 연락일`} title="다음 연락일" defaultValue={l.nextContact || ''}
+                        onBlur={e => { const day = e.target.value || null; if (day !== l.nextContact) void update(l, { nextContact: day }); }} />
+                      <input key={`m${l.dealMonthly}`} className="hc-field" aria-label={`${l.name} 월 납입금(원)`} placeholder="월 납입금 (예: 65만)" defaultValue={l.dealMonthly?.toLocaleString('ko-KR') || ''} onBlur={e => saveMonthly(l, e.target)} />
+                    </div></td>
                     <td data-label="유효 확인"><select className="hc-field" aria-label={`${l.name} 유효 확인`} value={l.status} onChange={e => void update(l, { status: e.target.value as LeadStatus })}>
                       {(Object.keys(STATUS) as LeadStatus[]).map(k => <option key={k} value={k}>{STATUS[k]}</option>)}
                     </select></td>

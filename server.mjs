@@ -14494,7 +14494,8 @@ async function ensureRentcarTables() {
   await pgPool.query('ALTER TABLE app_users ADD COLUMN IF NOT EXISTS rentcar_partner_id BIGINT, ADD COLUMN IF NOT EXISTS rentcar_partner_role TEXT');
   rentcarTablesReady = true;
 }
-const RENTCAR_LEAD_SELECT = `SELECT l.*, c.status AS consult_status, c.memo AS consult_memo, c.updated_at AS consulted_at, c.sales_user_id, s.name AS sales_name, rp.name AS ref_partner_name, rp.gender AS ref_gender, rp.age_group AS ref_age_group, rp.intro_agreed_at AS ref_intro_agreed_at
+/** next_contact는 시간대에 밀리지 않게 글자로도 읽습니다. */
+const RENTCAR_LEAD_SELECT = `SELECT l.*, to_char(l.next_contact, 'YYYY-MM-DD') AS next_contact_text, c.status AS consult_status, c.memo AS consult_memo, c.updated_at AS consulted_at, c.sales_user_id, s.name AS sales_name, rp.name AS ref_partner_name, rp.gender AS ref_gender, rp.age_group AS ref_age_group, rp.intro_agreed_at AS ref_intro_agreed_at
   FROM rentcar_leads l LEFT JOIN rentcar_consults c ON c.lead_id = l.id AND c.partner_id = COALESCE(l.partner_id, 0) LEFT JOIN app_users s ON s.id = c.sales_user_id
   LEFT JOIN referral_partners rp ON rp.id = l.ref_partner_id`;
 
@@ -14618,11 +14619,24 @@ async function handleRentcarApi(req, res, pathname) {
   const isAdmin = requester.isOwner || requester.permissionKeys.includes('admin.system.manage');
 
   if (pathname === '/api/rentcar/leads' && req.method === 'GET') {
-    const [leads, partners] = await Promise.all([
+    const [leads, partners, settings, staff] = await Promise.all([
       pgPool.query(`${RENTCAR_LEAD_SELECT} ORDER BY l.created_at DESC LIMIT 500`),
       pgPool.query('SELECT id::text AS id, name, active FROM rentcar_partners ORDER BY id'),
+      pgPool.query('SELECT leads_paused FROM rentcar_settings WHERE id = 1'),
+      loadHrStaff(requester.tenantId),
     ]);
-    return send(200, { leads: leads.rows.map(rentcarLeadView), partners: partners.rows });
+    return send(200, {
+      leads: leads.rows.map(rentcarLeadView), partners: partners.rows, paused: Boolean(settings.rows[0]?.leads_paused),
+      staff: [...new Set(staff.filter(s => s.active && s.name).map(s => s.name))],
+    });
+  }
+  // 하우투카 사이트의 상담 신청 받기 켜기·끄기
+  if (pathname === '/api/rentcar/site' && req.method === 'PATCH') {
+    const paused = (await readJson(req))?.paused;
+    if (typeof paused !== 'boolean') return send(400, { error: '잘못된 요청이에요.' });
+    await pgPool.query('UPDATE rentcar_settings SET leads_paused=$1, updated_by=$2, updated_at=now() WHERE id=1', [paused, by]);
+    await addLog({ action: paused ? 'rentcar_intake_paused' : 'rentcar_intake_resumed', actorId: requester.id, actorName: actorNameOf(requester) });
+    return send(200, { paused });
   }
   const leadMatch = pathname.match(/^\/api\/rentcar\/leads\/(\d{1,18})$/);
   if (leadMatch && req.method === 'PATCH') {
@@ -14644,8 +14658,8 @@ async function handleRentcarApi(req, res, pathname) {
       }
       await client.query(
         `UPDATE rentcar_leads SET status=$2, partner_id=$3, assigned_at=CASE WHEN $4::boolean THEN CASE WHEN $3::bigint IS NULL THEN NULL ELSE now() END ELSE assigned_at END,
-           memo=$5, handled_by=$6, handled_at=now() WHERE id=$1`,
-        [leadMatch[1], v.status, v.partnerId, v.assignedChanged, v.memo, by]);
+           memo=$5, handled_by=$6, handled_at=now()${Object.keys(v.extra).map((column, i) => `, ${column}=$${i + 7}`).join('')} WHERE id=$1`,
+        [leadMatch[1], v.status, v.partnerId, v.assignedChanged, v.memo, by, ...Object.values(v.extra)]);
       if (consult) await client.query(
         `INSERT INTO rentcar_consults (lead_id, partner_id, status, updated_by) VALUES ($1, COALESCE($2::bigint, 0), $3, $4)
          ON CONFLICT (lead_id, partner_id) DO UPDATE SET status=$3, updated_by=$4, updated_at=now()`, [leadMatch[1], v.partnerId, consult.value.status, by]);

@@ -76,6 +76,8 @@ async function siteState() {
   if (!LEADS_OPEN) return { open: false, partners: [] };
   const db = await getPool();
   if (!db) return { open: false, partners: [] };
+  // 유니버스 > 하우투카 > 상담 DB에서 신청 받기를 끌 수 있습니다.
+  if ((await db.query('SELECT leads_paused FROM rentcar_settings WHERE id = 1')).rows[0]?.leads_paused) return { open: false, partners: [] };
   const { rows } = await db.query('SELECT id::text AS id, name FROM rentcar_partners WHERE active ORDER BY id');
   return { open: true, partners: rows };
 }
@@ -175,7 +177,7 @@ async function handleLead(req, res) {
   if (d.website) return sendJson(res, 200, { ok: true }); // 봇만 채우는 숨은 칸
   try {
     const state = await siteState();
-    if (!state.open) return sendJson(res, 503, { error: '아직 상담 신청을 받지 않아요.' });
+    if (!state.open) return sendJson(res, 503, { error: '지금은 상담 신청을 받지 않아요.' });
     const { value: v, error } = parseLead(d, state.partners);
     if (error) return sendJson(res, 400, { error });
     // 화면을 열어 둔 사이 동의 문구가 바뀌었으면 새 문구로 다시 동의받습니다.
