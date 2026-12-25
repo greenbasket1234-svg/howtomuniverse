@@ -509,6 +509,15 @@ async function serveCard(req, res, code) {
 async function serveStatic(req, res, pathname, setCookie = null, shareCode = null) {
   const cookie = setCookie ? { 'Set-Cookie': setCookie } : {};
   if (pathname.startsWith('/cars/') && pathname.endsWith('.webp')) return serveCarImage(req, res, pathname);
+  if (pathname === '/apple-touch-icon.png') {
+    // 홈 화면 아이콘(iOS). 이미지도 텍스트로 보관해 base64(.png.b64)로 저장합니다.
+    try {
+      const b64 = await readFile(path.join(PUBLIC_DIR, 'apple-touch-icon.png.b64'), 'utf8');
+      const buf = Buffer.from(b64.replace(/\s/g, ''), 'base64');
+      res.writeHead(200, { ...HEADERS, 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=604800' });
+      return res.end(req.method === 'HEAD' ? undefined : buf);
+    } catch { res.writeHead(404, HEADERS); return res.end('Not found'); }
+  }
   if (pathname === '/og.png') {
     try {
       const b64 = await readFile(path.join(PUBLIC_DIR, 'og.png.b64'), 'utf8');
