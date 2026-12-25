@@ -192,9 +192,6 @@ footer{padding-bottom:48px}
 .info.way-check{background:var(--tint)}.info.way-check .checklist li::before{background:var(--on)}
 /* ── 상단 무대: 검은 전시장에 화면마다 다른 색 조명. AI 견적 라임, 견적서 점검 주황, 직접 고르기 파랑 ── */
 .hero,.bluehead,.sun,.fuelhead{color:#fff;--glow:#b7f04a;--deep:#2f5a10;position:relative;isolation:isolate;overflow:clip;background:radial-gradient(70% 50% at 100% 0%,color-mix(in srgb,var(--deep) 62%,transparent),transparent 72%),linear-gradient(180deg,#08090c,#050608 60%,#0b0d11)}
-.bluehead{--glow:#ff8a4c;--deep:#7c2a0a;--lime:#ff8a4c}
-.fuelhead{--glow:#c39bff;--deep:#43208a;--lime:#c39bff}
-.sun{--glow:#5cb8ff;--deep:#0b3f86;--lime:#5cb8ff}
 .hero h1{font-weight:700;letter-spacing:-.035em}.bluehead h1,.sun h1{letter-spacing:-.03em}
 .stage{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:8px}
 .showroom{position:relative;isolation:isolate;padding-top:3%}
@@ -315,3 +312,19 @@ footer{padding-bottom:48px}
 .intro-demo{display:grid;gap:12px;margin:16px 0 8px}.intro-demo p{margin:0}.intro-demo small{display:block;color:var(--soft);font-size:14px;margin-bottom:4px}
 .intro-say span{display:block;width:fit-content;max-width:34em;padding:12px 18px;border-radius:4px 20px 20px;background:var(--lime);color:#111827;font-weight:500}
 #intro .link{min-height:44px;margin-top:6px}
+
+/* 상단 다듬기 (2026-12-25): 새 로고, 화면마다 다르던 색을 라임 하나로, 홈이 아닌 화면의 메뉴는 한 줄 탭 */
+.top a.logo{gap:10px;font-size:21px}
+.logo-mark{width:42px;height:27px;flex:none;color:#b7f04a}
+.menu a{--on:#b7f04a;border-color:#ffffff1f;background:#ffffff0d}
+.menu a:hover{background:#ffffff17}
+.menu svg{color:#e5e7eb}.menu small{color:#9aa3b2}
+.menu [aria-current]{background:#ffffff1a;border:1.5px solid var(--on);color:#fff}
+.menu [aria-current] svg,.menu [aria-current] small{color:var(--on)}
+header:not(.hero) .menu{display:flex;gap:0;max-width:560px;padding:4px;border-radius:14px;border:1px solid #ffffff1f;background:#ffffff0f;margin-bottom:22px}
+header:not(.hero) .menu a{flex:1;justify-content:center;min-height:40px;padding:6px 4px;border:0;border-radius:10px;background:none;transform:none}
+header:not(.hero) .menu svg,header:not(.hero) .menu b{display:none}
+header:not(.hero) .menu small{font-size:15px;font-weight:500;color:#c9ced8;white-space:nowrap;letter-spacing:-.03em}
+header:not(.hero) .menu [aria-current]{background:#fff}
+header:not(.hero) .menu [aria-current] small{color:#111827;font-weight:700}
+@media(max-width:380px){header:not(.hero) .menu small{font-size:13.5px}}
