@@ -16,6 +16,29 @@
 - `server.mjs`: 정적 파일과 API. `partials/`는 여러 화면이 같이 쓰는 HTML입니다.
 - `schema.sql`: DB 테이블(Universe 서버도 같은 파일을 읽습니다).
 
+## 첫 화면 조건 찾기 (2026-12-25)
+
+- `public/match.js`: 월 예산·차 종류·국산/수입으로 차 3대를 고릅니다. AI 없이 `catalog.js` 가격과 같은 추정식(60개월, 선납금 10%, 연 2만 km)을 씁니다. 예산 안의 차가 모자라면 예산을 가장 조금 넘는 차를 "예산 초과"로 표시합니다.
+- 인기 차종 순서(`POPULAR`)는 편집 목록입니다. 상담 신청이 쌓이면 신청 많은 순서로 바꿔 주세요.
+- 리스를 골라도 금액은 장기렌트 기준 추정치이고, 화면에 그렇게 적혀 있습니다. 실제 금융사 견적 데이터가 생기기 전까지 확정 금액은 보여주지 않습니다.
+- 상담 신청서 필수 칸은 이름, 휴대폰, 연락 방법, 개인정보 동의입니다. 나머지 조건은 '조건 더 알려주기'에 접혀 있고, 앞 단계에서 고른 값으로 채워집니다. 고르지 않은 칸은 '상담에서 정할게요'로 저장됩니다.
+- 신청할 때 AI 대화(최근 8번)를 `ai_talk`에 같이 저장합니다. 신청하지 않은 대화는 서버에 남지 않습니다.
+
+## 광고 링크
+
+브라우저가 광고 값을 30일 동안 최초 유입·최종 유입으로 기억했다가, 신청할 때 `rentcar_lead_touches`에 따로 저장합니다. 광고 랜딩 URL 뒤에 아래 값을 붙여 주세요.
+
+| 매체 | 붙일 값 |
+|---|---|
+| 네이버 검색광고 | 자동 추적(n_media, n_keyword, n_ad_group, n_ad 등)을 켜면 됩니다 |
+| 메타 | `utm_source=meta&utm_medium=paid&utm_campaign={{campaign.name}}&campaign_id={{campaign.id}}&adgroup_id={{adset.id}}&ad_id={{ad.id}}` |
+| 구글 | 자동 태그(gclid) + 최종 URL 접미사 `utm_source=google&utm_campaign={campaignid}&campaign_id={campaignid}&adgroup_id={adgroupid}&ad_id={creative}` |
+| 틱톡 | `utm_source=tiktok&utm_campaign=__CAMPAIGN_NAME__&campaign_id=__CAMPAIGN_ID__&adgroup_id=__AID__&ad_id=__CID__` |
+| 카카오 | `utm_source=kakao&utm_medium=paid&utm_campaign=캠페인이름&campaign_id=...&ad_id=...` (매크로가 없으면 소재마다 직접) |
+| 당근 | `utm_source=daangn&utm_medium=paid&utm_campaign=캠페인이름&ad_id=...` |
+
+매크로 이름은 매체가 바꿀 수 있으니 처음 걸 때 광고 관리자에서 한 번 확인해 주세요. 광고 값 없이 다른 사이트에서 넘어오면 검색(네이버·구글·다음) 또는 다른 사이트로, 아무것도 없으면 직접 방문으로 남습니다.
+
 ## Railway 설정
 
 1. Universe 프로젝트에서 같은 저장소로 서비스를 하나 더 만듭니다. Root Directory `/rentcar`, Watch Paths `/rentcar/**`.

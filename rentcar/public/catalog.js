@@ -373,16 +373,21 @@ export const modelLabel = name => withBrand(Object.keys(BRANDS).find(b => BRANDS
 export const FULL = Object.fromEntries(Object.entries(CARS).map(([k, c]) => [c.brand ? c.name : c.name.split(' ')[0], k]));
 
 export const CHOICES = {
-  who: ['개인', '개인사업자', '법인'],
-  term: ['60개월', '48개월', '36개월', '상담 후 결정'],
-  km: ['2만 km', '1만 km', '3만 km', '3만 km 넘게'],
-  timing: ['1개월 안', '3개월 안', '아직 알아보는 중'],
+  // 첫 값은 '정하지 않음'입니다. 고객이 고르지 않은 칸을 고른 것처럼 남기지 않으려고요.
+  contractType: ['아직 모름', '장기렌트', '리스'],
+  who: ['상담에서 정할게요', '개인', '개인사업자', '법인'],
+  term: ['상담 후 결정', '60개월', '48개월', '36개월'],
+  km: ['상담에서 정할게요', '2만 km', '1만 km', '3만 km', '3만 km 넘게'],
+  timing: ['상담에서 정할게요', '1개월 안', '3개월 안', '아직 알아보는 중'],
   contactChannel: ['전화', '문자', '상관없어요'],
   contactTime: ['상관없어요', '오전 9~12시', '오후 12~6시', '오후 6시 이후'],
   monthlyBudget: ['상담에서 정할게요', '월 30만 원 이하', '월 40만 원 이하', '월 50만 원 이하', '월 70만 원 이하', '월 100만 원 이하', '월 100만 원 넘게'],
   prepayPlan: ['상담에서 정할게요', '선납금 없이', '선납금 10% 가능', '선납금 20% 가능', '선납금 30% 가능', '보증금으로 가능'],
 };
-export const CONSENT_VERSION = '2026-12-25-referrer';
+/** 신청서에서 꼭 보이는 칸. 나머지는 '조건 더 알려주기'에 접어 둡니다. */
+export const FORM_MAIN = ['contactChannel'];
+// 마케팅 수신 동의 문구를 바꾼 날짜. 문구를 바꾸면 올립니다(유니버스의 소개한 분 제공 판단은 '-referrer' 이후 버전을 모두 포함해야 합니다).
+export const CONSENT_VERSION = '2026-12-25-referrer-marketing';
 
 /** 만원 단위 금액을 읽기 쉽게 씁니다. 17120 → '1억 7,120만 원' */
 export const won = n => {

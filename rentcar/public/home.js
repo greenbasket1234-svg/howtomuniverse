@@ -187,7 +187,10 @@ async function run(text, fresh) {
     const money = r.mode === 'compare' ? (wasCompare ? before.money : { prepayPct: cond.prepayPct, depositPct: cond.depositPct }) : null;
     cond = { ...cond, ...(r.mode === 'compare' && !wasCompare ? { prepayPct: 0, depositPct: 0 } : r.mode !== 'compare' && wasCompare ? before.money : {}), ...r.cond };
     store.set('cond', cond);
-    s = { needs, money, mode: r.mode, go: r.go, reply: r.ai ? r.reply : `지금은 AI 대신 정해 둔 계산으로 답해요. ${r.reply}`, picks: r.picks };
+    const reply = r.ai ? r.reply : `지금은 AI 대신 정해 둔 계산으로 답해요. ${r.reply}`;
+    // 상담을 신청하면 상담사가 볼 수 있게 대화를 이 탭에만 남깁니다(신청하지 않으면 서버로 가지 않아요).
+    const log = [...(fresh || before.example ? [] : before.log || []), { q: text, a: reply }].slice(-8);
+    s = { needs, money, mode: r.mode, go: r.go, reply, picks: r.picks, log };
     store.set('ai', s); draw();
   } catch (e) { s = before; draw(); $('say').textContent = e.message; $(fresh ? 'need' : 'm').value = text; } finally {
     busy = false; $('ask-go').disabled = $('more-go').disabled = false; $('res').classList.remove('wait');
@@ -210,7 +213,7 @@ $('res').addEventListener('click', e => {
 });
 const talked = () => !s.example && s.needs.length > 0;
 const talkPrefill = () => (talked() ? prefillFromTalk(s.needs) : {});
-const talkLead = () => (talked() ? { entry: 'ai', need: sayNeeds(), talk: true } : {});
+const talkLead = () => (talked() ? { entry: 'ai', need: sayNeeds(), talk: true, talkLog: s.log || null } : {});
 $('next-go').addEventListener('click', () => {
   if (s.picks.length) return apply(s.picks.length > 1 ? -1 : 0);
   openForm({ summary: '차종은 상담하면서 정해요.', car: { model: '차종 상담' }, prefill: talkPrefill(), ...talkLead() });

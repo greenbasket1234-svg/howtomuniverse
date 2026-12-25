@@ -137,3 +137,24 @@ CREATE TABLE IF NOT EXISTS referral_clicks (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS referral_clicks_partner_idx ON referral_clicks (partner_id, created_at DESC);
+
+-- 1차 전환 개선(2026-12-25): 리스/장기렌트 선택, 첫 화면에서 고른 조건, 신청할 때의 AI 대화
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS contract_type TEXT;      -- 아직 모름 / 장기렌트 / 리스
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS finder JSONB;            -- 첫 화면 선택 {budget, body, origin, contract}
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS ai_talk JSONB;           -- 신청할 때 보낸 AI 대화 [{q, a}] (신청하지 않은 대화는 저장하지 않음)
+
+-- 광고 유입. 상담 신청과 따로 저장해서 매체·캠페인별로 나눠 볼 수 있게 합니다. 개인정보는 없습니다.
+--  touch 'first': 30일 안 처음 들어온 광고 / 'last': 신청 직전 마지막으로 들어온 광고
+CREATE TABLE IF NOT EXISTS rentcar_lead_touches (
+  lead_id BIGINT NOT NULL REFERENCES rentcar_leads(id) ON DELETE CASCADE,
+  touch TEXT NOT NULL CHECK (touch IN ('first', 'last')),
+  media TEXT NOT NULL,            -- naver / meta / google / tiktok / kakao / daangn / search(자연 검색) / referral(다른 사이트) / direct
+  utm_source TEXT, utm_medium TEXT, utm_campaign TEXT, utm_content TEXT, utm_term TEXT,
+  campaign_id TEXT, adgroup_id TEXT, ad_id TEXT, keyword TEXT,
+  click_id TEXT,                  -- gclid / fbclid / ttclid 등 매체 클릭 ID
+  params JSONB NOT NULL DEFAULT '{}'::jsonb,
+  referrer TEXT, landing TEXT,
+  touched_at TIMESTAMPTZ,
+  PRIMARY KEY (lead_id, touch)
+);
+CREATE INDEX IF NOT EXISTS rentcar_lead_touches_media_idx ON rentcar_lead_touches (touch, media, utm_campaign);

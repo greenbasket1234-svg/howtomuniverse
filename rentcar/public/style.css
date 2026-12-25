@@ -328,3 +328,45 @@ header:not(.hero) .menu small{font-size:15px;font-weight:500;color:#c9ced8;white
 header:not(.hero) .menu [aria-current]{background:#fff}
 header:not(.hero) .menu [aria-current] small{color:#111827;font-weight:700}
 @media(max-width:380px){header:not(.hero) .menu small{font-size:13.5px}}
+/* ── 1차 전환 개선(2026-12-25): 첫 화면 조건 찾기, 예산별·인기 차종, 리스 비교, 이용 방법, 질문, 하단 상담 버튼 ── */
+.finder{margin-top:22px;background:#fff;color:#111827;border-radius:20px;padding:18px;box-shadow:0 0 0 1px color-mix(in srgb,var(--glow,#b7f04a) 45%,transparent),0 0 44px color-mix(in srgb,var(--glow,#b7f04a) 22%,transparent);max-width:620px;position:relative;z-index:1}
+.finder-g{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.ff{display:grid;gap:4px}.ff label{font-size:14px;font-weight:700;color:#374151}
+.ff select{min-height:50px;border:1px solid #d1d5db;border-radius:12px;padding:0 12px;background:#f9fafb;color:#111827;font-weight:600;width:100%}
+.finder .go{margin-top:14px;font-size:18px}
+.match{padding-block:40px 8px}.match h2{font-size:clamp(24px,3vw,32px);margin:0 0 4px}.match-sub{color:var(--soft);margin:0 0 18px}
+.whys{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:15px}.whys li::before{content:"✓ ";color:#65a30d;font-weight:800}
+.whys li:first-child{font-weight:600}.whys li:first-child::before{content:""}
+.sec{padding-block:48px 8px}.sec-head{margin-bottom:18px}.sec-head h2{font-size:clamp(24px,3vw,32px);letter-spacing:-.02em;margin:0 0 6px}.sec-head p{margin:0;color:var(--soft);max-width:44em}
+.tabs{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:16px;scrollbar-width:none}
+.tabs button{flex:none;border:1.5px solid var(--line);background:var(--bg);border-radius:99px;min-height:44px;padding:0 18px;font-weight:700}
+.tabs [aria-pressed=true]{background:#111827;color:#fff;border-color:#111827}
+.mini-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:14px}
+.mini{display:grid;gap:2px;padding:0 16px 16px;border:1px solid var(--line);border-radius:16px;background:light-dark(#fff,#1f2937);color:inherit;text-decoration:none;overflow:hidden}
+.mini:hover{border-color:var(--ink)}.mini .pic{margin:0 -16px 6px;background:var(--plane)}.mini .pic img,.mini .pic svg{display:block;width:100%;height:auto}
+.mini b{font-size:18px}.mini small{color:var(--soft);font-size:14px}.mini span{margin-top:6px;font-size:15px}.mini strong{font-size:20px}
+.ai-sec{background:var(--plane);margin-top:48px;padding-block:44px 24px}.ai-sec .chat{max-width:820px}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.duo-c{display:grid;gap:6px;padding:22px;border-radius:18px;border:1px solid var(--line);color:inherit;text-decoration:none}.duo-c:hover{border-color:var(--ink)}
+.duo-c b{font-size:19px}.duo-c span{color:var(--soft)}.duo-c em{font-style:normal;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.sec-band{background:var(--plane);margin-top:48px;padding-block:44px}
+.vs-wrap{overflow-x:auto}.vs{width:100%;min-width:520px;border-collapse:collapse;background:var(--bg);border-radius:14px;overflow:hidden}
+.vs th,.vs td{padding:14px 16px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:15px}.vs thead th{background:#111827;color:#fff;font-size:16px}.vs tbody th{white-space:nowrap;width:7em}
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;counter-reset:st}
+.steps li{counter-increment:st;display:grid;gap:4px;padding:20px;border-radius:16px;background:var(--plane)}
+.steps li::before{content:counter(st);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--lime);color:#111827;font-weight:800;margin-bottom:6px}
+.steps b{font-size:18px}.steps span{color:var(--soft);font-size:15px}
+.faq{display:grid;gap:8px;max-width:860px}.faq details{border:1px solid var(--line);border-radius:14px;padding:0 18px}
+.faq summary{min-height:56px;display:flex;align-items:center;font-weight:700;cursor:pointer}.faq p{margin:0 0 16px;color:var(--soft)}.faq a{color:inherit}
+.final{padding-block:48px 64px}.final-in{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center;justify-content:space-between;background:#111827;color:#fff;border-radius:22px;padding:28px}
+.final h2{margin:0 0 4px}.final p{margin:0;color:#d1d5db}.final .go{width:auto;margin:0;padding-inline:28px}
+.stick{position:fixed;inset:auto 0 0;z-index:6;display:none;align-items:center;gap:12px;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -6px 20px #0002}
+.stick span{flex:1;display:grid}.stick b{font-size:16px}.stick small{color:var(--soft);font-size:13px}.stick .go{width:auto;margin:0;padding-inline:22px;min-height:48px}
+.more-cond{border:1px solid var(--line);border-radius:12px;padding:0 14px;margin-bottom:12px}.more-cond summary{min-height:48px;display:flex;align-items:center;gap:6px;font-weight:700;cursor:pointer}.more-cond summary small{color:var(--soft);font-weight:500}
+.more-cond .hint{margin:0 0 10px}
+@media(max-width:820px){.stick:not([hidden]){display:flex}body:has(.stick:not([hidden])) footer{padding-bottom:84px}.steps{grid-template-columns:1fr 1fr}.duo{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.finder{padding:14px;border-radius:16px}.finder-g{gap:8px}.ff select{min-height:48px;font-size:15px}.steps{grid-template-columns:minmax(0,1fr)}.final-in{padding:22px}.final .go{width:100%}.mini-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.mini{padding:0 12px 12px}.mini .pic{margin:0 -12px 4px}.mini b{font-size:16px}.mini strong{font-size:17px}}
+/* 첫 화면에서는 조건 찾기를 먼저 보이고, 상황별 메뉴는 그 아래로 내립니다(다른 화면은 그대로). */
+.hero:has(#finder)>.w{display:flex;flex-direction:column}
+.hero:has(#finder) .top{order:0}.hero:has(#finder) .stage{order:1}.hero:has(#finder) .trust{order:2}
+.hero:has(#finder) .menu-q{order:3;margin-top:26px}.hero:has(#finder) .menu{order:4}

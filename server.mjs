@@ -14495,7 +14495,9 @@ async function ensureRentcarTables() {
   rentcarTablesReady = true;
 }
 /** next_contact는 시간대에 밀리지 않게 글자로도 읽습니다. */
-const RENTCAR_LEAD_SELECT = `SELECT l.*, to_char(l.next_contact, 'YYYY-MM-DD') AS next_contact_text, c.status AS consult_status, c.memo AS consult_memo, c.updated_at AS consulted_at, c.sales_user_id, s.name AS sales_name, rp.name AS ref_partner_name, rp.gender AS ref_gender, rp.age_group AS ref_age_group, rp.intro_agreed_at AS ref_intro_agreed_at
+const RENTCAR_LEAD_SELECT = `SELECT l.*, to_char(l.next_contact, 'YYYY-MM-DD') AS next_contact_text, c.status AS consult_status, c.memo AS consult_memo, c.updated_at AS consulted_at, c.sales_user_id, s.name AS sales_name, rp.name AS ref_partner_name, rp.gender AS ref_gender, rp.age_group AS ref_age_group, rp.intro_agreed_at AS ref_intro_agreed_at,
+  (SELECT to_jsonb(t) - 'lead_id' - 'params' - 'touch' FROM rentcar_lead_touches t WHERE t.lead_id = l.id AND t.touch = 'first') AS touch_first,
+  (SELECT to_jsonb(t) - 'lead_id' - 'params' - 'touch' FROM rentcar_lead_touches t WHERE t.lead_id = l.id AND t.touch = 'last') AS touch_last
   FROM rentcar_leads l LEFT JOIN rentcar_consults c ON c.lead_id = l.id AND c.partner_id = COALESCE(l.partner_id, 0) LEFT JOIN app_users s ON s.id = c.sales_user_id
   LEFT JOIN referral_partners rp ON rp.id = l.ref_partner_id`;
 

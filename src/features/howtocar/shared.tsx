@@ -18,6 +18,8 @@ export type LeadBase = {
   estimateSeen: { months: number; prepayPct: number; depositPct: number; km: number; monthlyManwon: number } | null;
   /** AI가 함께 추천한 차 전부(두 대 이상일 때만). 고객이 고른 차는 chosen, 못 골랐으면 모두 false. 2026-12-25 전 신청에는 없습니다. */
   aiPicks: AiPick[] | null;
+  /** 리스 / 장기렌트 / 아직 모름. 2026-12-25 전 신청에는 없습니다. */
+  contractType?: string | null;
   /** 추천 링크로 들어온 신청의 소개한 분. 업체 화면에는 본인과 고객이 모두 동의했을 때만 옵니다. */
   referrer: Referrer | null;
 };
@@ -61,6 +63,10 @@ export const referrerText = (r: Referrer) => {
   return `${r.name}님${about ? ` (${about})` : ''}`;
 };
 
+/** 고객이 정하지 않은 칸('상담에서 정할게요' 등)은 빼고 조건을 한 줄로 씁니다. */
+const UNSET = new Set(['상담에서 정할게요', '상담 후 결정', '아직 모름']);
+export const conditionParts = (l: LeadBase) => [l.contractType, l.customerType, l.term, l.km && `연 ${l.km}`, l.timing].filter((v): v is string => Boolean(v) && !UNSET.has(String(v)) && v !== '연 상담에서 정할게요');
+
 /** 이름·연락처·차종·메모 검색 */
 export function matchesQuery(l: LeadBase, query: string, extra = ''): boolean {
   const q = query.trim().toLowerCase(); const digits = q.replace(/\D/g, '');
@@ -71,7 +77,7 @@ export function matchesQuery(l: LeadBase, query: string, extra = ''): boolean {
 export function leadSummary(l: LeadBase): string {
   const car = l.aiPicks ? [`추천받은 차 ${l.aiPicks.length}대${undecided(l) ? ' (아직 못 정함)' : ''}:\n${picksText(l.aiPicks)}`]
     : [`차량: ${carText(l)}`, l.options.length ? `옵션: ${l.options.join(', ')}` : '', priceText(l) ? `차량 가격: ${priceText(l)}` : ''];
-  return [`이름: ${l.name}`, `연락처: ${phoneText(l.phone)}`, l.referrer ? `소개한 분: ${referrerText(l.referrer)}` : '', ...car, `조건: ${l.customerType}, ${l.term}, 연 ${l.km}, ${l.timing}`,
+  return [`이름: ${l.name}`, `연락처: ${phoneText(l.phone)}`, l.referrer ? `소개한 분: ${referrerText(l.referrer)}` : '', ...car, conditionParts(l).length ? `조건: ${conditionParts(l).join(', ')}` : '',
     l.need ? `고객이 적은 조건: ${l.need}` : '', l.check && checkText(l.check) ? `지금 받은 견적: ${checkText(l.check)}` : ''].filter(Boolean).join('\n');
 }
 
@@ -90,7 +96,8 @@ export function CarCell({ lead }: { lead: LeadBase }) {
 }
 
 export function ConditionCell({ lead }: { lead: LeadBase }) {
-  return <>{lead.customerType}, {lead.term}<span className="hc-sub">연 {lead.km}, {lead.timing}</span></>;
+  const parts = conditionParts(lead);
+  return parts.length ? <>{parts.slice(0, 2).join(', ')}{parts.length > 2 && <span className="hc-sub">{parts.slice(2).join(', ')}</span>}</> : <span className="hc-sub">조건은 상담에서 정하기로 함</span>;
 }
 
 /** 상담 상태를 색으로 보여 주고 바로 바꾸는 고르기 상자 */

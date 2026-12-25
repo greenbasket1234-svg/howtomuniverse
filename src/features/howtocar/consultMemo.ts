@@ -71,9 +71,9 @@ export function buildMemo(lead: LeadBase): Memo {
     ...row('첫인사', from && (from.agreed
       ? `"안녕하세요, 하우투카에서 상담을 맡은 카매니저예요. ${from.name}님 소개로 연락드렸어요. 소개받고 오신 만큼 더 꼼꼼히 봐 드릴게요."\n고객에게는 이름만 말하고, 직접 아는 사이가 아니면 친구나 지인이라고 하지 말아 주세요.`
       : '소개한 분이 이름 안내에 동의하기 전이에요. 고객에게 이름을 말하지 말아 주세요.')),
-    ...row('신청자', `${lead.customerType}, 필요한 시기 ${lead.timing}`),
+    ...row('신청자', [!UNDECIDED.test(lead.customerType) && lead.customerType, !UNDECIDED.test(lead.timing) && `필요한 시기 ${lead.timing}`, lead.contractType && lead.contractType !== '아직 모름' && `${lead.contractType} 희망`].filter(Boolean).join(', ') || '명의·시기 미정'),
     ...row('연락 방법', contact || (lead.contactChannel ? '상관없음' : '')),
-    ...row('원하는 조건', `${lead.term}, 연 ${lead.km}`),
+    ...row('원하는 조건', [!UNDECIDED.test(lead.term) && lead.term, !UNDECIDED.test(lead.km) && `연 ${lead.km}`].filter(Boolean).join(', ') || '기간·거리 미정'),
     ...row('예산', [budgetText || '월 예산 미정', lead.prepayPlan && !UNDECIDED.test(lead.prepayPlan) ? lead.prepayPlan : '초기 비용 미정'].join(', ')),
     ...row('고객이 한 말', lead.need),
     ...row('받은 견적', lead.check && (checkText(lead.check) || '금액을 찾지 못함')),

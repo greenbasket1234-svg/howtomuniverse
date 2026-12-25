@@ -1,16 +1,20 @@
 <footer><div class="w"><p><b>하우투카 HOWTO car</b>는 (주)하우투엠이 운영하는 장기렌트 상담 신청 서비스예요. (주)하우투엠은 고객과 렌트카 업체를 연결하는 에이전시예요. 렌트 계약은 상담한 렌트카 업체와 직접 맺어요.</p><p>대표 이상근 · 사업자등록번호 113-86-45573 · 경기도 성남시 수정구 위례광장로 322 아이플렉스 502호</p><p>031-755-8905 · p.team@howtom.co.kr · <a href="/privacy">개인정보처리방침</a> · <a href="/credits">사진 출처</a></p></div></footer>
 
 <dialog id="dlg" aria-labelledby="dt"><form id="form" novalidate><div class="row"><h2 id="dt" style="margin:0">상담 신청</h2><button type="button" class="x" data-close>닫기</button></div><p id="dsum" style="margin:10px 0 18px"></p><fieldset class="picks" id="picks" hidden></fieldset><p class="hint" id="shut" hidden>지금은 상담 신청을 받지 않아요. 나중에 다시 들러 주세요.</p>
-<div class="filled" id="filled" hidden><div class="row"><b>채팅 결과로 채웠어요</b><button type="button" class="link" id="refill">고치기</button></div><ul id="filled-list"></ul><p id="filled-need"></p></div>
+<div class="filled" id="filled" hidden><div class="row"><b id="filled-title">고르신 조건으로 채웠어요</b><button type="button" class="link" id="refill">고치기</button></div><ul id="filled-list"></ul><p id="filled-need"></p></div>
 <div class="g"><div class="f"><label for="nm">이름</label><input id="nm" maxlength="20" autocomplete="name"></div><div class="f"><label for="ph">휴대폰 번호</label><input id="ph" inputmode="tel" maxlength="13" placeholder="010-0000-0000" autocomplete="tel-national"></div>
-<div class="f"><label for="who">명의</label><select id="who"></select></div><div class="f"><label for="term">계약 기간</label><select id="term"></select></div>
-<div class="f"><label for="km">연간 주행거리</label><select id="km"></select></div><div class="f"><label for="timing">필요한 시기</label><select id="timing"></select></div>
-<div class="f"><label for="monthlyBudget">월 납입금 예산</label><select id="monthlyBudget"></select></div><div class="f"><label for="prepayPlan">선납금</label><select id="prepayPlan"></select></div><div class="f"><label for="contactChannel">연락 방법</label><select id="contactChannel"></select></div><div class="f"><label for="contactTime">연락받기 좋은 시간</label><select id="contactTime"></select></div></div><p class="hint">신청하면 고르신 방법·시간에 맞춰 연락드려 실제 견적을 확정해요. 상담만 받고 계약하지 않아도 돼요. 위 견적 조건은 상담사가 그대로 보고 시작합니다.</p>
+<div class="f"><label for="contactChannel">연락 방법</label><select id="contactChannel"></select></div><div class="f"><label for="contactTime">연락받기 좋은 시간</label><select id="contactTime"></select></div></div>
+<details class="more-cond" id="more-cond"><summary>조건 더 알려주기 <small>(선택)</small></summary><p class="hint">몰라도 괜찮아요. 상담에서 같이 정해요.</p><div class="g">
+<div class="f"><label for="contractType">리스 / 장기렌트</label><select id="contractType"></select></div><div class="f"><label for="who">명의</label><select id="who"></select></div>
+<div class="f"><label for="monthlyBudget">월 납입금 예산</label><select id="monthlyBudget"></select></div><div class="f"><label for="prepayPlan">선납금</label><select id="prepayPlan"></select></div>
+<div class="f"><label for="term">계약 기간</label><select id="term"></select></div><div class="f"><label for="km">연간 주행거리</label><select id="km"></select></div>
+<div class="f"><label for="timing">필요한 시기</label><select id="timing"></select></div></div></details>
+<p class="hint">신청하면 고르신 방법·시간에 맞춰 연락드려 실제 견적을 확정해요. 상담만 받고 계약하지 않아도 돼요. 위 조건은 상담사가 그대로 보고 시작해요.</p>
 <div class="hp" aria-hidden="true"><label for="website">비워 두세요</label><input id="website" tabindex="-1" autocomplete="off"></div>
 <div class="agree"><label><input type="checkbox" id="a1">개인정보 수집·이용 동의 (필수)</label><p>목적: 장기렌트 상담 접수와 중복·허위 신청 확인. 항목: 이름, 휴대폰 번호, 선택하거나 추천받은 차량과 상담 조건, AI에게 적은 조건과 견적 점검 결과, 소개 링크로 들어왔다면 소개한 분, 접속 IP·브라우저 정보. 보관: 1년. 동의하지 않을 수 있지만, 그러면 상담을 신청할 수 없어요.</p></div>
 <p class="hint" id="solo" hidden>(주)하우투엠은 고객과 렌트카 업체를 연결하는 에이전시예요. 먼저 연락드리고, 렌트카 업체에 연결할 때는 업체 이름을 알려 드리고 정보 제공 동의를 따로 받아요.</p>
 <div class="agree" id="share"><label><input type="checkbox" id="a2">개인정보 제3자 제공 동의 (필수)</label><p>(주)하우투엠은 고객과 렌트카 업체를 연결하는 에이전시예요. 받는 곳: <b id="partners"></b>. 이 가운데 한 곳에 연결하고, 그 업체가 상담하기 어려우면 여기 적힌 다른 업체로 바꿀 수 있어요. 상담은 업체의 영업사원이 맡아요. 목적: 장기렌트 견적 상담. 항목: 이름, 휴대폰 번호, 선택하거나 추천받은 차량과 상담 조건, AI에게 적은 조건과 견적 점검 결과, 소개 링크로 들어왔다면 소개한 분. 보관: 1년. (주)하우투엠은 정보를 제공하고 업체에서 대가를 받아요. 동의하지 않을 수 있지만, 그러면 상담을 연결할 수 없어요.</p></div>
-<div class="agree"><label><input type="checkbox" id="a3">혜택·이벤트 문자 받기 (선택)</label></div>
+<div class="agree"><label><input type="checkbox" id="a3">마케팅 정보 수신 동의 (선택)</label><p>목적: 신차 할인, 프로모션, 이벤트 안내. 항목: 이름, 휴대폰 번호. 방법: 문자, 카카오 알림톡. 보관: 동의를 거두거나 신청한 날부터 1년이 지날 때까지. 동의하지 않아도 상담 신청에는 영향이 없고, 언제든 받은 문자의 수신거부로 거둘 수 있어요.</p></div>
 <p class="err" id="err" role="alert"></p><button class="go" id="send">상담 신청하기</button></form>
 <div id="done" style="padding:28px 24px" hidden><h2>상담을 신청했어요</h2><p><span id="caller">렌트카 업체 한 곳</span>에서 적어 주신 번호로 연락드릴 거예요.</p><p id="done-next"></p><button class="go" data-close>확인</button></div></dialog>
 <dialog id="sh" aria-labelledby="sh-t"><div class="sh"><div class="row"><h2 id="sh-t">결과 공유하기</h2><button type="button" class="x" data-close>닫기</button></div>

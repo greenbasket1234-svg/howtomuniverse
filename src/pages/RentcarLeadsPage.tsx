@@ -19,14 +19,23 @@ type Lead = LeadBase & {
   partners: Array<{ id: string; name: string }>; duplicate: boolean; status: LeadStatus;
   partnerId: string | null; memo: string | null; handledBy: string | null; salesName: string | null;
   owner: string | null; nextContact: string | null; dealMonthly: number | null;
+  finder?: { budget?: string; body?: string; origin?: string; contract?: string } | null;
+  aiTalk?: Array<{ q: string; a: string }> | null;
+  touches?: { first: Touch | null; last: Touch | null };
 };
+/** 광고 유입(최초·최종). 2026-12-25 전 신청에는 없고 source만 있습니다. */
+type Touch = { media: string; utm_campaign: string | null; campaign_id: string | null; adgroup_id: string | null; ad_id: string | null; keyword: string | null; landing: string | null; touched_at: string | null };
 type LeadPatch = Partial<{ status: LeadStatus; partnerId: string | null; memo: string; consultStatus: ConsultStatus; consentConfirmed: true; owner: string | null; nextContact: string | null; dealMonthly: number | null }>;
 
 const STATUS: Record<LeadStatus, string> = {
   new: '확인 전', valid: '유효', invalid_number: '무효 (결번·허위)', invalid_duplicate: '무효 (중복)', invalid_other: '무효 (기타)',
 };
 const ENTRY: Record<Lead['entry'], string> = { quote: '직접 고르기', ai: 'AI 견적', check: '견적서 점검' };
-const channelText = (s: Record<string, string>) => s.utm_source || (s.n_media ? '네이버' : s.gclid ? '구글' : s.fbclid ? '메타' : '직접 방문');
+const MEDIA: Record<string, string> = { naver: '네이버', meta: '메타', google: '구글', tiktok: '틱톡', kakao: '카카오', daangn: '당근', naver_organic: '네이버 검색', google_organic: '구글 검색', kakao_organic: '다음 검색', search: '검색', referral: '다른 사이트', direct: '직접 방문' };
+const mediaText = (m: string) => MEDIA[m] || m;
+const legacyChannel = (s: Record<string, string>) => s.utm_source || (s.n_media ? '네이버' : s.gclid ? '구글' : s.fbclid ? '메타' : '직접 방문');
+const channelOf = (l: { source: Record<string, string>; touches?: { last: Touch | null } }) => (l.touches?.last ? mediaText(l.touches.last.media) : legacyChannel(l.source));
+const idsText = (t: Touch) => [t.campaign_id && `캠페인 ${t.campaign_id}`, t.adgroup_id && `그룹 ${t.adgroup_id}`, t.ad_id && `소재 ${t.ad_id}`, t.keyword && `키워드 ${t.keyword}`].filter(Boolean).join(' · ');
 
 const kstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 /** 다음 연락일이 오늘이거나 지난 신청 (무효는 뺍니다) */
@@ -64,10 +73,10 @@ export function RentcarLeadsPage() {
   };
   useEffect(() => { void refresh(); }, []);
 
-  const channels = useMemo(() => [...new Set((leads || []).map(l => channelText(l.source)))].sort(), [leads]);
+  const channels = useMemo(() => [...new Set((leads || []).map(l => channelOf(l)))].sort(), [leads]);
   const filtered = useMemo(() => (leads || []).filter(l =>
     (!partner || (partner === 'none' ? !l.partnerId : l.partnerId === partner))
-    && (!channel || channelText(l.source) === channel)
+    && (!channel || channelOf(l) === channel)
     && (!validity || (validity === 'invalid' ? l.status.startsWith('invalid') : l.status === validity))
     && (!owner || (owner === 'none' ? !l.owner : l.owner === owner)) && (!dueOnly || isDue(l, today))
     && matchesQuery(l, query, l.memo || '')), [leads, partner, channel, validity, query, owner, dueOnly, today]);
@@ -154,8 +163,12 @@ export function RentcarLeadsPage() {
                       {extraPartners(l).map(p => <option key={p.id} value={p.id}>{p.name} (동의 확인 필요)</option>)}
                     </select>{l.salesName && <span className="hc-sub">영업사원 {l.salesName}</span>}
                       {!partners.length && <Link className="hc-sub" to="/howtocar/partners">상담 업체를 먼저 등록해 주세요</Link>}</td>
-                    <td data-label="플랫폼">{channelText(l.source)}{l.source.utm_campaign && <span className="hc-sub">{l.source.utm_campaign}</span>}<span className="hc-sub">{ENTRY[l.entry]}</span></td>
-                    <td data-label="차종·조건" style={{ minWidth: 180 }}><CarCell lead={l} /><ConditionCell lead={l} /></td>
+                    <td data-label="플랫폼">{channelOf(l)}{(l.touches?.last?.utm_campaign || l.source.utm_campaign) && <span className="hc-sub">{l.touches?.last?.utm_campaign || l.source.utm_campaign}</span>}
+                      {l.touches?.last && idsText(l.touches.last) && <span className="hc-sub">{idsText(l.touches.last)}</span>}
+                      {l.touches?.first && l.touches.last && (l.touches.first.media !== l.touches.last.media || l.touches.first.utm_campaign !== l.touches.last.utm_campaign) && <span className="hc-sub">처음 유입: {mediaText(l.touches.first.media)}{l.touches.first.utm_campaign ? ` · ${l.touches.first.utm_campaign}` : ''}</span>}
+                      <span className="hc-sub">{ENTRY[l.entry]}</span></td>
+                    <td data-label="차종·조건" style={{ minWidth: 180 }}><CarCell lead={l} /><ConditionCell lead={l} />
+                      {l.aiTalk?.length ? <details className="hc-sub"><summary>AI 대화 {l.aiTalk.length}번</summary>{l.aiTalk.map((t, i) => <p key={i}><b>고객:</b> {t.q}<br /><b>AI:</b> {t.a}</p>)}</details> : null}</td>
                     <td data-label="고객" className="hc-nowrap"><CustomerCell lead={l} />{l.duplicate && <span className="hc-sub">30일 안에 같은 번호로 신청함</span>}</td>
                     <td data-label="상담 상태"><ConsultSelect lead={l} onChange={consultStatus => void update(l, { consultStatus })} />{l.consultedAt && <span className="hc-sub">{timeText(l.consultedAt)}</span>}</td>
                     <td data-label="상담 메모" className="hc-memo">{l.consultMemo && <>{l.consultMemo}<br /></>}

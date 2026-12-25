@@ -1,5 +1,5 @@
 // 모든 화면이 같이 쓰는 도구, 차량 그림, 상담 신청서
-import { CARS, CHOICES, CONSENT_VERSION, won } from './catalog.js';
+import { CARS, CHOICES, CONSENT_VERSION, FORM_MAIN, won } from './catalog.js';
 import { CAR_IMAGES, MODEL_IMAGES } from './car-images.js';
 import { FUEL_NAME, fuelCost } from './fuel-data.js';
 import { condLabel, kmText, leadPicks, manwon } from './result.js';
@@ -8,16 +8,36 @@ export { condLabel, kmText, manwon, won };
 export const $ = id => document.getElementById(id);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
-const KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'n_media', 'n_keyword', 'gclid', 'fbclid'];
-/** 화면을 옮겨도 처음 들어온 광고를 기억합니다(탭을 닫으면 지워짐). */
+/** 화면을 옮겨도 고른 조건을 기억합니다(탭을 닫으면 지워짐). */
 export const store = {
   get(key) { try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; } },
   set(key, value) { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장을 막은 브라우저 */ } },
 };
+
+/* ── 광고 유입 ──
+   광고 링크의 값을 최초 유입(first)과 최종 유입(last)으로 30일 동안 이 브라우저에 기억했다가 상담 신청에 같이 보냅니다.
+   개인정보는 없고, 신청하지 않으면 서버로 가지 않습니다. 매체별로 넣을 값은 README의 '광고 링크' 참고. */
+const KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'utm_id', 'campaign_id', 'adgroup_id', 'ad_id',
+  'n_media', 'n_query', 'n_keyword', 'n_keyword_id', 'n_ad_group', 'n_ad', 'n_campaign_type', 'n_rank', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'ttclid'];
+const TOUCH_DAYS = 30;
+const longStore = {
+  get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장을 막은 브라우저 */ } },
+};
 const params = new URLSearchParams(location.search);
-const fromUrl = Object.fromEntries(KEYS.filter(k => params.get(k)).map(k => [k, params.get(k)]));
-if (Object.keys(fromUrl).length) store.set('source', fromUrl);
-const source = store.get('source') || {};
+const fromUrl = Object.fromEntries(KEYS.filter(k => params.get(k)).map(k => [k, params.get(k).slice(0, 200)]));
+const refHost = (() => { try { const h = new URL(document.referrer).hostname; return h && h !== location.hostname ? h : ''; } catch { return ''; } })();
+const fresh = t => t && Date.now() - Date.parse(t.at) < TOUCH_DAYS * 864e5;
+let touches = longStore.get('touch') || {};
+if (!fresh(touches.first)) touches = {};
+// 광고 값이 있거나 다른 사이트에서 넘어온 방문만 새 유입으로 셉니다. 사이트 안에서 화면을 옮긴 것은 유입이 아니에요.
+if (Object.keys(fromUrl).length || refHost) {
+  const touch = { params: fromUrl, referrer: refHost, landing: location.pathname.slice(0, 100), at: new Date().toISOString() };
+  touches = { first: touches.first || touch, last: touch };
+  longStore.set('touch', touches);
+}
+// 예전처럼 마지막 광고 값을 source로도 보냅니다(유니버스 상담 DB의 '유입' 칸).
+const source = { ...(touches.last?.params || {}) };
 // 부업 추천 링크(?ref=코드): URL에 있으면 그걸, 없으면 서버가 심은 30일 쿠키를 신청에 같이 보냅니다.
 const refFromCookie = document.cookie.split(';').map(s => s.trim()).find(s => s.startsWith('ref_code='))?.slice(9);
 const refCode = params.get('ref') || (refFromCookie && decodeURIComponent(refFromCookie));
@@ -65,18 +85,24 @@ let lead = { car: {}, entry: 'quote' }; let sending = false;
 /** summary: 신청서 위에 보여줄 말, car: { selection } 또는 { model }, prefill: 상담 조건 기본값
  *  picks: 함께 추천받은 차들(selection 배열), picked: 그중 고른 차의 순서(-1이면 아직 못 정함). 두 대 이상이면 신청서에 모두 보여주고 함께 보냅니다.
  *  talk: 채팅에서 온 신청이면 true. 채팅으로 이미 아는 칸은 접어 두고 '고치기'를 누르면 펼칩니다. */
-export function openForm({ summary, car, entry = 'quote', need, check, prefill = {}, estimate = null, talk = false, picks = [], picked = -1 }) {
+export function openForm({ summary, car, entry = 'quote', need, check, prefill = {}, estimate = null, talk = false, picks = [], picked = -1, finder = null, talkLog = null }) {
   const list = leadPicks(picks, picks[picked], estimate);
-  lead = { car, entry, need, check, estimate, ...(list && { picks, undecided: picked < 0 }) };
+  lead = { car, entry, need, check, estimate, finder: finder || store.get('finder'), talkLog, ...(list && { picks, undecided: picked < 0 }) };
   $('dsum').textContent = list ? `${condLabel(estimate)} 조건으로 상담을 신청해요. 차량 ${list.length}대를 모두 상담사에게 보내요.` : summary;
   $('picks').hidden = !list;
   $('picks').innerHTML = list ? `<legend>가장 마음에 드는 차는요?</legend>${[...list.map(p => [p.car, `${p.engine} ${p.trim}`, p.monthlyManwon && `월 ${manwon(p.monthlyManwon)}`]), ['아직 못 정했어요', `${list.length}대를 비교하며 상담할게요`]].map(([name, sub, price], i) =>
     `<label><input type="radio" name="picked" value="${i < list.length ? i : -1}"${i === (picked < 0 ? list.length : picked) ? ' checked' : ''}><span><b>${esc(name)}</b><small>${esc(sub)}</small></span>${price ? `<strong>${price}</strong>` : ''}</label>`).join('')}` : '';
-  for (const [id, value] of Object.entries(prefill)) if (CHOICES[id].includes(value)) $(id).value = value;
-  const known = talk ? Object.keys(CHOICES).filter(id => CHOICES[id].includes(prefill[id])) : [];
-  for (const id of Object.keys(CHOICES)) $(id).closest('.f').hidden = known.includes(id);
-  $('filled').hidden = !known.length; $('filled-need').hidden = !need; $('filled-need').textContent = need ? `AI에게 한 말: ${need}` : '';
-  $('filled-list').innerHTML = known.map(id => `<li>${esc(id === 'km' ? `연 ${prefill[id]}` : prefill[id])}</li>`).join('');
+  // 첫 화면에서 고른 조건(리스/렌트, 월 예산)은 다시 묻지 않고 채웁니다.
+  const f = lead.finder || {};
+  const fromFinder = { ...(CHOICES.contractType.includes(f.contract) && { contractType: f.contract }), ...(CHOICES.monthlyBudget.includes(f.budget) && { monthlyBudget: f.budget }) };
+  const values = { ...fromFinder, ...prefill };
+  for (const id of Object.keys(CHOICES)) $(id).value = CHOICES[id].includes(values[id]) ? values[id] : CHOICES[id][0];
+  // 이미 아는 조건은 목록으로 보여주고, 나머지 조건 칸은 '조건 더 알려주기'에 접어 둡니다. 고객은 이름·번호·연락 방법만 적으면 돼요.
+  const known = Object.keys(CHOICES).filter(id => !FORM_MAIN.includes(id) && CHOICES[id].includes(values[id]) && values[id] !== CHOICES[id][0]);
+  $('filled').hidden = !known.length && !need; $('filled-need').hidden = !need; $('filled-need').textContent = need ? `AI에게 한 말: ${need}` : '';
+  $('filled-title').textContent = talk ? '채팅 결과로 채웠어요' : '고르신 조건으로 채웠어요';
+  $('filled-list').innerHTML = known.map(id => `<li>${esc(id === 'km' ? `연 ${values[id]}` : values[id])}</li>`).join('');
+  $('more-cond').open = false;
   $('form').hidden = false; $('done').hidden = true; $('err').textContent = ''; $('dlg').showModal();
 }
 $('dlg').addEventListener('click', e => { if (e.target.closest('[data-close]')) $('dlg').close(); });
@@ -85,10 +111,7 @@ $('picks').addEventListener('change', e => {
   const i = Number(e.target.value);
   lead.undecided = i < 0; lead.car = { selection: lead.picks[Math.max(0, i)] };
 });
-$('refill').addEventListener('click', () => {
-  const first = document.querySelector('#form .g .f[hidden] select');
-  document.querySelectorAll('#form .f[hidden]').forEach(f => { f.hidden = false; }); $('filled').hidden = true; first?.focus();
-});
+$('refill').addEventListener('click', () => { $('more-cond').open = true; $('more-cond').querySelector('select')?.focus(); });
 $('ph').addEventListener('input', e => {
   let d = e.target.value.replace(/\D/g, ''); if (d.startsWith('82')) d = '0' + d.slice(2); d = d.slice(0, 11);
   e.target.value = d.length > 7 ? `${d.slice(0, 3)}-${d.slice(3, -4)}-${d.slice(-4)}` : d.length > 3 ? `${d.slice(0, 3)}-${d.slice(3)}` : d;
@@ -104,7 +127,7 @@ $('form').addEventListener('submit', async e => {
   try {
     const body = {
       name: $('nm').value, phone: $('ph').value, ...Object.fromEntries(Object.keys(CHOICES).map(k => [k, $(k).value])),
-      ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, estimate: lead.estimate, picks: lead.picks, undecided: lead.undecided, website: $('website').value, source, consentVersion: CONSENT_VERSION, partnerIds: site.partners.map(p => p.id),
+      ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, estimate: lead.estimate, picks: lead.picks, undecided: lead.undecided, website: $('website').value, source, touches, finder: lead.finder, talkLog: lead.talkLog, consentVersion: CONSENT_VERSION, partnerIds: site.partners.map(p => p.id),
       agreeCollect: $('a1').checked, agreeShare: site.partners.length > 0 && $('a2').checked, agreeMarketing: $('a3').checked,
     };
     await post('/api/lead', body);

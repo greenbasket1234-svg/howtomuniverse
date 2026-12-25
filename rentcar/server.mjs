@@ -15,6 +15,8 @@ import {
   parseCommission, parseCompanyCommission, parseIntro, payoutAmount, refCodeFromCookie, refCookieHeader,
 } from './referral.mjs';
 import { decodeResult, leadPicks, resultText } from './public/result.js';
+import { FINDER } from './public/match.js';
+import { leadTouches } from './touch.mjs';
 import { CHOICES, CONSENT_VERSION, estimate, isKnownModel, modelLabel, quote } from './public/catalog.js';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -28,7 +30,7 @@ const REFERRAL_ADMIN_TOKEN = process.env.REFERRAL_ADMIN_TOKEN || '';
 const AI_DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT) || 300;
 /** 이름·연락처 보관 기간. 동의 문구와 같아야 합니다. 3개월로 동의받은 예전 신청(consent_version에 -draft가 있는 것)은 3개월을 지킵니다. */
 const RETENTION_SQL = `CASE WHEN consent_version LIKE '%-draft%' THEN interval '3 months' ELSE interval '1 year' END`;
-const SOURCE_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'n_media', 'n_keyword', 'gclid', 'fbclid'];
+const SOURCE_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'utm_id', 'campaign_id', 'adgroup_id', 'ad_id', 'n_media', 'n_keyword', 'gclid', 'fbclid', 'ttclid'];
 
 const HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -144,7 +146,14 @@ function parseLead(d, partners) {
       monthlyManwon: Math.round(est.monthly * 10) / 10, totalManwon: Math.round(est.total) };
   }
   const picks = car.sum ? leadPicks(d.picks, d.undecided === true ? null : d.selection, seen) : null;
-  return { value: { name, phone, car, picks, source, entry, need: entry === 'ai' ? clean(d.need, 1000) || null : null, check, seen, marketing: d.agreeMarketing === true } };
+  // 첫 화면에서 고른 조건. 정해 둔 값만 남깁니다.
+  const finder = {};
+  for (const k of Object.keys(FINDER)) if (FINDER[k].includes(d.finder?.[k])) finder[k] = d.finder[k];
+  // AI 대화는 신청할 때 보낸 것만 남깁니다(최근 8번, 질문·답 각 600자).
+  const talk = entry === 'ai' && Array.isArray(d.talkLog)
+    ? d.talkLog.slice(-8).map(t => ({ q: clean(t?.q, 600), a: clean(t?.a, 600) })).filter(t => t.q) : [];
+  return { value: { name, phone, car, picks, source, entry, need: entry === 'ai' ? clean(d.need, 1000) || null : null, check, seen, marketing: d.agreeMarketing === true,
+    finder: Object.keys(finder).length ? finder : null, talk: talk.length ? talk : null, touches: leadTouches(d.touches) } };
 }
 
 async function readJson(req, limit) {
@@ -195,13 +204,25 @@ async function handleLead(req, res) {
       if (rows[0] && !isSelfReferral(v.phone, rows[0].phone)) refPartnerId = rows[0].id;
     }
     if (refPartnerId) v.source.ref = refCode;
-    await db.query(
+    const { rows: [saved] } = await db.query(
       `INSERT INTO rentcar_leads (name, phone, customer_type, term, km, timing, contact_channel, contact_time, car, engine, trim, options, price_manwon, price_date, source,
-         consent_version, consent_partners, marketing_agreed, ip, user_agent, entry, need, quote_check, monthly_budget, prepay_plan, estimate_seen, ref_partner_id, ai_picks, duplicate)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
-         EXISTS (SELECT 1 FROM rentcar_leads WHERE phone=$2 AND created_at > now() - interval '30 days'))`,
+         consent_version, consent_partners, marketing_agreed, ip, user_agent, entry, need, quote_check, monthly_budget, prepay_plan, estimate_seen, ref_partner_id, ai_picks,
+         contract_type, finder, ai_talk, duplicate)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,
+         EXISTS (SELECT 1 FROM rentcar_leads WHERE phone=$2 AND created_at > now() - interval '30 days'))
+       RETURNING id`,
       [v.name, v.phone, d.who, d.term, d.km, d.timing, d.contactChannel, d.contactTime, v.car.car, v.car.engine, v.car.trim, JSON.stringify(v.car.extras), v.car.sum, v.car.date,
-        JSON.stringify(v.source), CONSENT_VERSION, JSON.stringify(state.partners), v.marketing, ip, clean(req.headers['user-agent'], 300), v.entry, v.need, v.check && JSON.stringify(v.check), d.monthlyBudget, d.prepayPlan, v.seen && JSON.stringify(v.seen), refPartnerId, v.picks && JSON.stringify(v.picks)]);
+        JSON.stringify(v.source), CONSENT_VERSION, JSON.stringify(state.partners), v.marketing, ip, clean(req.headers['user-agent'], 300), v.entry, v.need, v.check && JSON.stringify(v.check), d.monthlyBudget, d.prepayPlan, v.seen && JSON.stringify(v.seen), refPartnerId, v.picks && JSON.stringify(v.picks),
+        d.contractType, v.finder && JSON.stringify(v.finder), v.talk && JSON.stringify(v.talk)]);
+    // 광고 유입은 따로 저장합니다. 실패해도 신청은 받은 것으로 둡니다.
+    try {
+      for (const [touch, t] of v.touches) {
+        await db.query(
+          `INSERT INTO rentcar_lead_touches (lead_id, touch, media, utm_source, utm_medium, utm_campaign, utm_content, utm_term, campaign_id, adgroup_id, ad_id, keyword, click_id, params, referrer, landing, touched_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT DO NOTHING`,
+          [saved.id, touch, t.media, t.utm_source, t.utm_medium, t.utm_campaign, t.utm_content, t.utm_term, t.campaign_id, t.adgroup_id, t.ad_id, t.keyword, t.click_id, JSON.stringify(t.params), t.referrer, t.landing, t.touched_at]);
+      }
+    } catch (e) { console.error('[rentcar] 유입 저장 실패:', e.code || e.message); }
     return sendJson(res, 200, { ok: true });
   } catch (e) {
     // 개인정보가 로그에 남지 않게 오류 이름만 적습니다.
@@ -463,8 +484,10 @@ async function eraseExpired() {
     const db = await getPool();
     if (!db) return;
     const r = await db.query(
-      `UPDATE rentcar_leads SET name='', phone='', ip=NULL, user_agent=NULL, memo=NULL, need=NULL, quote_check=NULL, source=source - 'gclid' - 'fbclid', erased_at=now()
+      `UPDATE rentcar_leads SET name='', phone='', ip=NULL, user_agent=NULL, memo=NULL, need=NULL, quote_check=NULL, ai_talk=NULL, source=source - 'gclid' - 'fbclid' - 'ttclid', erased_at=now()
         WHERE erased_at IS NULL AND created_at < now() - ${RETENTION_SQL}`);
+    // 광고 클릭 ID도 지웁니다. 매체·캠페인은 개인을 알아볼 수 없는 통계로 남깁니다.
+    await db.query(`UPDATE rentcar_lead_touches t SET click_id=NULL FROM rentcar_leads l WHERE l.id=t.lead_id AND l.erased_at IS NOT NULL AND t.click_id IS NOT NULL`);
     // 업체가 적은 상담 메모에도 개인정보가 있을 수 있어 같이 지웁니다. 상담 상태는 통계로 남깁니다.
     await db.query('UPDATE rentcar_consults c SET memo=NULL FROM rentcar_leads l WHERE l.id=c.lead_id AND l.erased_at IS NOT NULL AND c.memo IS NOT NULL');
     if (r.rowCount) console.log(`[rentcar] 보관 기간이 지난 신청 ${r.rowCount}건의 개인정보를 지웠습니다.`);
