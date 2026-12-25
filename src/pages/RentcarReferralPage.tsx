@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { PageHeader } from '../components/PageHeader';
 import { ControlEmpty, ControlPanel, ControlStatus } from '../control/ControlUi';
-import { errMsg, json, phoneText, saveWithToast, timeText } from '../features/howtocar/shared';
+import { errMsg, json, phoneText, saveWithToast, timeText, aboutPerson } from '../features/howtocar/shared';
 import { apiFetch } from '../hooks/useApi';
 import { showToast } from '../utils/saveToast';
 
@@ -11,6 +11,7 @@ type CommissionType = 'fixed' | 'rate';
 type Partner = {
   id: string; code: string; name: string; phone: string; token: string;
   commissionType: CommissionType; commissionValue: number; active: boolean; createdAt: string;
+  gender: string | null; ageGroup: string | null; introAgreed: boolean;
   clicks: number; leads: number; contracts: number; pendingAmount: number; paidAmount: number;
 };
 type RefLead = {
@@ -151,7 +152,7 @@ export function RentcarReferralPage() {
               <tbody>
                 {list.map(p => (
                   <tr key={p.id}>
-                    <td data-label="파트너"><b>{p.name}</b><span className="hc-sub">{phoneText(p.phone)} · 코드 {p.code}</span></td>
+                    <td data-label="파트너"><b>{p.name}</b><span className="hc-sub">{phoneText(p.phone)} · 코드 {p.code}</span><span className="hc-sub">{p.introAgreed ? `소개 인사 동의함 · ${aboutPerson(p.gender, p.ageGroup)}` : '소개 인사 동의 전 (본인이 전용 링크에서 입력)'}</span></td>
                     <td data-label="조건">{conditionText(p.commissionType, p.commissionValue)}</td>
                     <td data-label="클릭">{p.clicks}</td>
                     <td data-label="신청">{p.leads}</td>

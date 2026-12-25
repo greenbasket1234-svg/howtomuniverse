@@ -50,11 +50,51 @@ if (!token) {
         <span style="text-align:right"><b>${l.contracted ? '계약 확정' : '상담 진행 중'}</b></span>
       </div>`).join('')}</div>`
       : '<p class="hint">아직 상담 신청이 없어요.</p>';
+    showIntro(d);
     $('panel').hidden = false;
   }).catch(e => { $('hello').textContent = '현황을 불러오지 못했어요.'; $('err').textContent = e.message; });
 }
 
-const shareText = () => `차, 어떻게 고르고 렌트해요?\n가족·용도·월 예산만 적으면 AI가 예산에 맞는 장기렌트 견적을 골라줘요. 예산 넘는 견적은 넘는다고 표시해줘서 믿을 만해요.\n${$('my-link').value}`;
+/* ── 소개 인사: 성별·나이대와 동의 ── 값은 서버 referral.mjs의 GENDERS, AGE_GROUPS와 같습니다. */
+const INTRO = { gender: ['여성', '남성', '밝히지 않음'], age: ['20대 이하', '30대', '40대', '50대', '60대 이상'] };
+let me = ''; const intro = { gender: null, age: null }; let introSaved = false;
+function drawIntro() {
+  for (const key of ['gender', 'age']) $(key).innerHTML = INTRO[key].map(v => `<button type="button" data-intro="${key}" data-val="${v}" aria-pressed="${intro[key] === v}">${v}</button>`).join('');
+  const about = [intro.age, intro.gender !== '밝히지 않음' && intro.gender].filter(Boolean).join(' ');
+  $('intro-who').textContent = `소개한 분: ${me}님${about ? ` (${about})` : ''}`;
+  $('intro-say').textContent = `안녕하세요, 하우투카에서 상담을 맡은 카매니저예요. ${me}님 소개로 연락드렸어요. 소개받고 오신 만큼 더 꼼꼼히 봐 드릴게요. 어떤 차를 생각하고 계세요?`;
+  $('intro-clear').hidden = !introSaved; $('intro-save').textContent = introSaved ? '바꾼 내용 저장하기' : '저장하기';
+}
+function showIntro(d) {
+  me = d.name; intro.gender = d.intro.gender; intro.age = d.intro.ageGroup; introSaved = d.intro.agree;
+  $('intro-agree').checked = introSaved;
+  $('companies').textContent = d.companies.length ? `(지금은 ${d.companies.join(', ')})` : '';
+  drawIntro();
+}
+$('intro').addEventListener('click', e => {
+  const b = e.target.closest('[data-intro]'); if (!b) return;
+  const { intro: key, val } = b.dataset; intro[key] = val; drawIntro();
+  $(key).querySelector(`[data-val="${val}"]`).focus();
+});
+async function saveIntro(agree) {
+  $('intro-err').textContent = '';
+  const btn = $(agree ? 'intro-save' : 'intro-clear'); btn.disabled = true;
+  try {
+    const r = await fetch('/api/partner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, gender: intro.gender, ageGroup: intro.age, agree }) });
+    const v = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(v.error || '저장하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    intro.gender = v.gender; intro.age = v.ageGroup; introSaved = v.agree; $('intro-agree').checked = v.agree; drawIntro();
+    toast(agree ? '저장했어요. 카매니저가 내 소개라고 인사할게요.' : '동의를 거두고 성별과 나이대를 지웠어요.');
+  } catch (e) { $('intro-err').textContent = e.message; } finally { btn.disabled = false; }
+}
+$('intro-save').addEventListener('click', () => {
+  const miss = !intro.gender ? '성별을 골라 주세요.' : !intro.age ? '나이대를 골라 주세요.' : !$('intro-agree').checked ? '카매니저에게 알려 주려면 정보 제공 동의가 필요해요.' : '';
+  if (miss) { $('intro-err').textContent = miss; return; }
+  void saveIntro(true);
+});
+$('intro-clear').addEventListener('click', () => void saveIntro(false));
+
+const shareText = () => `차, 어떻게 고르고 렌트해요?\n가족·용도·월 예산만 적으면 AI가 예산에 맞는 장기렌트 견적을 골라줘요. 예산 넘는 견적은 넘는다고 표시해줘서 믿을 만해요.${introSaved ? '\n상담을 신청하면 카매니저가 제 소개인 걸 알고 친절하게 안내해 줘요.' : ''}\n${$('my-link').value}`;
 async function copyText(text, msg) {
   try { await navigator.clipboard.writeText(text); toast(msg); }
   catch { toast('복사하지 못했어요. 링크를 길게 눌러 복사해 주세요.'); }

@@ -1,7 +1,7 @@
 import { CARS, CHECK_ITEMS, FULL, awdName, budgetFitOptions, estimate, modelLabel, parseMonthlyBudget, quote, trimsOf, won } from '../../../rentcar/public/catalog.js';
 import { FUEL, FUEL_NAME, GROUPS, breakEven, compareFuel, fuelCost, typeOf } from '../../../rentcar/public/fuel-data.js';
 import { iga, kmText, manwon } from '../../../rentcar/public/result.js';
-import { checkText, phoneText, picksText, undecided, type LeadBase } from './shared';
+import { checkText, phoneText, picksText, referrerText, undecided, type LeadBase } from './shared';
 
 /**
  * 첫 통화 전에 보는 상담 준비 메모. 신청 내용과 하우투카 계산기(가격표, 월 추정, 연비)만으로 만듭니다.
@@ -65,7 +65,12 @@ export function buildMemo(lead: LeadBase): Memo {
 
   /* 고객 상황 */
   const contact = [lead.contactChannel, lead.contactTime].filter(v => v && !UNDECIDED.test(v)).join(', ');
+  const from = lead.referrer;
   const situation = [
+    ...row('소개한 분', from && referrerText(from)),
+    ...row('첫인사', from && (from.agreed
+      ? `"안녕하세요, 하우투카에서 상담을 맡은 카매니저예요. ${from.name}님 소개로 연락드렸어요. 소개받고 오신 만큼 더 꼼꼼히 봐 드릴게요."\n고객에게는 이름만 말하고, 직접 아는 사이가 아니면 친구나 지인이라고 하지 말아 주세요.`
+      : '소개한 분이 이름 안내에 동의하기 전이에요. 고객에게 이름을 말하지 말아 주세요.')),
     ...row('신청자', `${lead.customerType}, 필요한 시기 ${lead.timing}`),
     ...row('연락 방법', contact || (lead.contactChannel ? '상관없음' : '')),
     ...row('원하는 조건', `${lead.term}, 연 ${lead.km}`),

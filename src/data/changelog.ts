@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-25-howtocar-referrer-intro',
+    date: '2026-12-25',
+    time: '10:30',
+    type: '추가',
+    area: '하우투카',
+    title: '소개한 분을 알고 첫 통화하기',
+    details: [
+      '부업 파트너가 전용 링크 화면에서 성별과 나이대를 고르고 동의하면, 상담 DB와 업체 화면에 소개한 분이 보이고 "상담 준비"에 "OO님 소개로 연락드렸어요" 첫인사가 나와요.',
+      '업체에는 소개한 분과 고객이 모두 동의한 신청만 보여요. 고객 동의서에 "소개한 분"을 넣었고, 그 전에 들어온 신청은 업체에 보이지 않아요.',
+      '부업 파트너 목록에서 동의했는지 볼 수 있고, 파트너 화면에 하우투카 홈페이지 링크를 넣었어요.',
+    ],
+  },
+  {
     id: '2026-12-25-howtocar-ai-picks',
     date: '2026-12-25',
     time: '08:30',

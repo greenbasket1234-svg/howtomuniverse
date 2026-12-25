@@ -382,7 +382,7 @@ export const CHOICES = {
   monthlyBudget: ['상담에서 정할게요', '월 30만 원 이하', '월 40만 원 이하', '월 50만 원 이하', '월 70만 원 이하', '월 100만 원 이하', '월 100만 원 넘게'],
   prepayPlan: ['상담에서 정할게요', '선납금 없이', '선납금 10% 가능', '선납금 20% 가능', '선납금 30% 가능', '보증금으로 가능'],
 };
-export const CONSENT_VERSION = '2026-12-25-picks';
+export const CONSENT_VERSION = '2026-12-25-referrer';
 
 /** 만원 단위 금액을 읽기 쉽게 씁니다. 17120 → '1억 7,120만 원' */
 export const won = n => {

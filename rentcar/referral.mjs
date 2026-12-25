@@ -39,6 +39,19 @@ export function parseCompanyCommission(value) {
   return { value: n };
 }
 
+/** 소개 인사에 쓰는 값. 전용 화면(partner.html)의 버튼 값과 같아야 합니다. */
+export const GENDERS = ['여성', '남성', '밝히지 않음'];
+export const AGE_GROUPS = ['20대 이하', '30대', '40대', '50대', '60대 이상'];
+
+/** 소개 인사 저장 요청 검사. 동의를 거두면(agree=false) 성별과 나이대도 지웁니다. */
+export function parseIntro(d) {
+  if (d?.agree === false) return { value: { gender: null, ageGroup: null, agree: false } };
+  if (d?.agree !== true) return { error: '정보 제공 동의를 확인해 주세요.' };
+  if (!GENDERS.includes(d.gender)) return { error: '성별을 골라 주세요.' };
+  if (!AGE_GROUPS.includes(d.ageGroup)) return { error: '나이대를 골라 주세요.' };
+  return { value: { gender: d.gender, ageGroup: d.ageGroup, agree: true } };
+}
+
 /** 전화번호를 숫자만으로. +82로 시작하면 0으로 바꿉니다. */
 export const digitsPhone = v => {
   let d = String(v ?? '').replace(/\D/g, '');

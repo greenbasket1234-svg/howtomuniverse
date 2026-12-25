@@ -89,6 +89,12 @@ CREATE TABLE IF NOT EXISTS referral_partners (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 소개 인사: 파트너가 전용 화면에서 직접 고르고 동의합니다. 동의를 거두면 셋 다 NULL로 지웁니다.
+-- intro_agreed_at이 있어야 카매니저에게 이름·성별·나이대가 보입니다.
+ALTER TABLE referral_partners ADD COLUMN IF NOT EXISTS gender TEXT;
+ALTER TABLE referral_partners ADD COLUMN IF NOT EXISTS age_group TEXT;
+ALTER TABLE referral_partners ADD COLUMN IF NOT EXISTS intro_agreed_at TIMESTAMPTZ;
+
 -- 추천 링크로 들어온 신청 표시. 파트너가 지워져도 신청 기록은 남깁니다.
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS ref_partner_id BIGINT REFERENCES referral_partners(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS rentcar_leads_ref_idx ON rentcar_leads (ref_partner_id, created_at DESC);

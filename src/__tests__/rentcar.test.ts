@@ -192,7 +192,7 @@ describe('하우투카 상담 준비 메모', () => {
   const lead = (over: Partial<LeadBase> = {}): LeadBase => ({
     id: '1', name: '김가람', phone: '01000000001', customerType: '개인', term: '60개월', km: '2만 km', timing: '1개월 안', car: '쏘렌토', engine: '2.5 가솔린 터보', trim: '노블레스', options: ['5인승'],
     priceManwon: 4000, need: null, check: null, createdAt: '', erased: false, consultStatus: 'waiting', consultMemo: null, consultedAt: null,
-    contactChannel: '문자', contactTime: '오후 6시 이후', monthlyBudget: '월 50만 원 이하', prepayPlan: '선납금 없이', estimateSeen: null, aiPicks: null, ...over,
+    contactChannel: '문자', contactTime: '오후 6시 이후', monthlyBudget: '월 50만 원 이하', prepayPlan: '선납금 없이', estimateSeen: null, aiPicks: null, referrer: null, ...over,
   });
   const text = (l: LeadBase) => memoText(l, buildMemo(l));
   it('가격표의 모든 차를 저장된 이름으로 다시 찾는다', () => {
@@ -216,6 +216,15 @@ describe('하우투카 상담 준비 메모', () => {
     const none = lead({ aiPicks: picks.map(p => ({ ...p, chosen: false })) });
     expect(leadSummary(none)).toContain('아직 못 정함'); expect(text(none)).not.toContain('고른 차'); expect(buildMemo(none).questions[0]).toContain('쏘렌토, 싼타페, 카니발');
     expect(rentcarLeadView({ id: 1, ai_picks: picks }).aiPicks).toEqual(picks); expect(rentcarPartnerLeadView({ id: 1 }).aiPicks).toBeNull();
+  });
+  it('소개한 분은 본인과 고객이 모두 동의한 신청만 업체에 보여준다', () => {
+    const row = { id: 1, ref_partner_name: '박소개', ref_gender: '남성', ref_age_group: '40대', ref_intro_agreed_at: '2026-12-25', consent_version: '2026-12-25-referrer' };
+    const shown = { name: '박소개', gender: '남성', ageGroup: '40대', agreed: true };
+    expect(rentcarPartnerLeadView(row).referrer).toEqual(shown); expect(rentcarLeadView(row).referrer).toEqual(shown);
+    for (const over of [{ consent_version: '2026-12-25-picks' }, { ref_intro_agreed_at: null }, { erased_at: '2027-12-25' }, { ref_partner_name: null }]) expect(rentcarPartnerLeadView({ ...row, ...over }).referrer).toBeNull();
+    expect(rentcarLeadView({ ...row, ref_intro_agreed_at: null }).referrer).toEqual({ name: '박소개', gender: null, ageGroup: null, agreed: false });
+    const t = text(lead({ referrer: shown })); expect(t).toContain('박소개님 (40대 남성)'); expect(t).toContain('박소개님 소개로 연락드렸어요');
+    expect(text(lead({ referrer: { ...shown, gender: null, ageGroup: null, agreed: false } }))).not.toContain('소개로 연락드렸어요');
   });
   it('예전 신청과 차종을 정하지 않은 신청도 만든다', () => {
     const old = lead({ car: '차종 상담', engine: null, trim: null, options: [], priceManwon: null, contactChannel: null, contactTime: null, monthlyBudget: null, prepayPlan: null, term: '상담 후 결정', km: '3만 km 넘게', customerType: '법인' });

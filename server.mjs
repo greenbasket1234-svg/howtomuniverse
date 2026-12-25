@@ -14494,7 +14494,7 @@ async function ensureRentcarTables() {
   await pgPool.query('ALTER TABLE app_users ADD COLUMN IF NOT EXISTS rentcar_partner_id BIGINT, ADD COLUMN IF NOT EXISTS rentcar_partner_role TEXT');
   rentcarTablesReady = true;
 }
-const RENTCAR_LEAD_SELECT = `SELECT l.*, c.status AS consult_status, c.memo AS consult_memo, c.updated_at AS consulted_at, c.sales_user_id, s.name AS sales_name, rp.name AS ref_partner_name
+const RENTCAR_LEAD_SELECT = `SELECT l.*, c.status AS consult_status, c.memo AS consult_memo, c.updated_at AS consulted_at, c.sales_user_id, s.name AS sales_name, rp.name AS ref_partner_name, rp.gender AS ref_gender, rp.age_group AS ref_age_group, rp.intro_agreed_at AS ref_intro_agreed_at
   FROM rentcar_leads l LEFT JOIN rentcar_consults c ON c.lead_id = l.id AND c.partner_id = COALESCE(l.partner_id, 0) LEFT JOIN app_users s ON s.id = c.sales_user_id
   LEFT JOIN referral_partners rp ON rp.id = l.ref_partner_id`;
 
@@ -14682,6 +14682,7 @@ async function handleRentcarApi(req, res, pathname) {
   const referralPartnerView = p => ({
     id: String(p.id), code: p.code, name: p.name, phone: p.phone,
     commissionType: p.commission_type, commissionValue: Number(p.commission_value), active: p.active, createdAt: p.created_at,
+    gender: p.gender, ageGroup: p.age_group, introAgreed: Boolean(p.intro_agreed_at),
   });
   if (pathname === '/api/rentcar/referral/partners' && req.method === 'GET') {
     const r = await pgPool.query(

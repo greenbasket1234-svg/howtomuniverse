@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { aiReady, checkQuote, normalizeCheck, recommend } from './ai.mjs';
 import {
   digitsPhone, generatePartnerToken, generateRefCode, isSelfReferral, isValidPhone, isValidRefCode,
-  parseCommission, parseCompanyCommission, payoutAmount, refCodeFromCookie, refCookieHeader,
+  parseCommission, parseCompanyCommission, parseIntro, payoutAmount, refCodeFromCookie, refCookieHeader,
 } from './referral.mjs';
 import { decodeResult, leadPicks, resultText } from './public/result.js';
 import { CHOICES, CONSENT_VERSION, estimate, isKnownModel, modelLabel, quote } from './public/catalog.js';
@@ -266,6 +266,8 @@ async function handlePartner(req, res, url) {
     name: p.name, code: p.code, active: p.active,
     commissionType: p.commission_type, commissionValue: num(p.commission_value),
     link: `/?ref=${p.code}`,
+    intro: { gender: p.gender, ageGroup: p.age_group, agree: Boolean(p.intro_agreed_at) },
+    companies: (await siteState()).partners.map(c => c.name),
     clicks: clicks.rows[0].n, leads: leads.rows[0].n,
     contractCount: sums.rows[0].contracts,
     pendingAmount: num(sums.rows[0].pending),
@@ -277,6 +279,22 @@ async function handlePartner(req, res, url) {
       contractedAt: c.contracted_at, paidAt: c.paid_at,
     })),
   });
+}
+
+/** 파트너가 고른 성별·나이대와 소개 인사 동의를 저장합니다. 동의를 거두면 지웁니다. */
+async function handlePartnerIntro(req, res) {
+  if (rateLimited('partner-intro', clientIp(req), 20)) return sendJson(res, 429, { error: '잠시 후 다시 시도해 주세요.' });
+  const d = await readJson(req);
+  const token = clean(d?.token, 100);
+  if (!token) return sendJson(res, 400, { error: '토큰이 필요해요.' });
+  const { value: v, error } = parseIntro(d);
+  if (error) return sendJson(res, 400, { error });
+  const db = await getPool();
+  if (!db) return sendJson(res, 503, { error: '아직 준비 중이에요.' });
+  const r = await db.query(
+    'UPDATE referral_partners SET gender=$2, age_group=$3, intro_agreed_at=CASE WHEN $4::boolean THEN now() END WHERE token=$1',
+    [token, v.gender, v.ageGroup, v.agree]);
+  return r.rowCount ? sendJson(res, 200, v) : sendJson(res, 404, { error: '링크를 다시 확인해 주세요.' });
 }
 
 async function handleAdminReferral(req, res, pathname) {
@@ -541,7 +559,7 @@ http.createServer(async (req, res) => {
     if (pathname === '/health') return sendJson(res, 200, { ok: true });
     if (pathname === '/api/lead') return req.method === 'POST' ? await handleLead(req, res) : sendJson(res, 405, {});
     if (pathname === '/api/recommend' || pathname === '/api/check') return req.method === 'POST' ? await handleAi(req, res, pathname.slice(5)) : sendJson(res, 405, {});
-    if (pathname === '/api/partner') return req.method === 'GET' ? await handlePartner(req, res, url) : sendJson(res, 405, {});
+    if (pathname === '/api/partner') return req.method === 'GET' ? await handlePartner(req, res, url) : req.method === 'POST' ? await handlePartnerIntro(req, res) : sendJson(res, 405, {});
     if (pathname.startsWith('/api/admin/referral/')) return await handleAdminReferral(req, res, pathname);
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, {});
     if (pathname === '/api/site') return sendJson(res, 200, { ...await siteState(), ai: aiReady() });

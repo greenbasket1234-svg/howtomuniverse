@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   generatePartnerToken, generateRefCode, isSelfReferral, isValidPhone, isValidRefCode,
-  parseCommission, parseCompanyCommission, payoutAmount, refCodeFromCookie, refCookieHeader,
+  parseCommission, parseCompanyCommission, parseIntro, payoutAmount, refCodeFromCookie, refCookieHeader,
 } from './referral.mjs';
 
 test('지급액 계산: 정액은 회사 수수료와 상관없이 고정', () => {
@@ -38,6 +38,12 @@ test('회사 수수료 검사: 비우면 0, 범위를 넘으면 오류', () => {
   assert.ok(parseCompanyCommission(-5).error);
   assert.ok(parseCompanyCommission(100000001).error);
   assert.ok(parseCompanyCommission(1.5).error);
+});
+
+test('소개 인사: 동의하면 성별과 나이대가 필요하고, 거두면 지운다', () => {
+  assert.deepEqual(parseIntro({ agree: true, gender: '여성', ageGroup: '30대' }), { value: { gender: '여성', ageGroup: '30대', agree: true } });
+  assert.deepEqual(parseIntro({ agree: false, gender: '여성', ageGroup: '30대' }), { value: { gender: null, ageGroup: null, agree: false } });
+  for (const bad of [null, {}, { agree: 'yes' }, { agree: true, gender: '여성' }, { agree: true, gender: 'x', ageGroup: '30대' }]) assert.ok(parseIntro(bad).error);
 });
 
 test('추천 코드 형식: 소문자·숫자로 시작하는 3~30자', () => {

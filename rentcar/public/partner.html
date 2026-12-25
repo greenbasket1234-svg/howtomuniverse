@@ -5,7 +5,7 @@
 <script type="module" src="/partner.js"></script>
 </head><body>
 <header class="hero"><div class="w">
-<nav class="top" aria-label="메뉴"><a class="logo" href="/" aria-label="하우투카 HOWTO car 홈">하우투카 <span class="logo-en">HOWTO car</span></a></nav>
+<nav class="top" aria-label="메뉴"><a class="logo" href="/" aria-label="하우투카 HOWTO car 홈">하우투카 <span class="logo-en">HOWTO car</span></a><a class="home-link" href="/" target="_blank" rel="noopener">홈페이지 보기</a></nav>
 <p class="kicker">추천 파트너</p>
 <h1>내 추천 현황</h1>
 <p class="lead" id="hello">불러오는 중이에요…</p>
@@ -25,6 +25,21 @@
       <button class="go" id="share-link" type="button">공유하기</button>
       <button class="go" style="background:var(--ink);color:#fff" id="copy-text" type="button">소개 문구 복사</button>
     </div>
+  </section>
+  <section class="condbox" id="intro">
+    <h3>카매니저가 내 소개라고 먼저 인사해요</h3>
+    <p class="fine" style="margin:0 0 14px">성별과 나이대를 알려 주시면, 상담을 맡은 카매니저가 어떤 분의 소개인지 알고 전화해요. 처음 통화하는 고객도 덜 낯설어해요.</p>
+    <div class="cond"><span>성별</span><div class="seg" id="gender" role="group" aria-label="성별"></div></div>
+    <div class="cond"><span>나이대</span><div class="seg" id="age" role="group" aria-label="나이대"></div></div>
+    <div class="intro-demo">
+      <p class="intro-who"><small>카매니저가 통화 전에 보는 내용</small><b id="intro-who"></b></p>
+      <p class="intro-say"><small>카매니저의 첫인사 예시</small><span id="intro-say"></span></p>
+    </div>
+    <div class="agree"><label><input type="checkbox" id="intro-agree">카매니저에게 내 정보 제공 동의 (선택)</label>
+    <p>받는 곳: 내가 소개한 고객의 상담을 맡은 렌트카 업체<span id="companies"></span>. 목적: 소개받은 고객에게 하는 첫인사와 상담. 항목: 이름, 성별, 나이대. 보관: 동의를 거둘 때까지. 고객에게는 이름으로 소개한 분을 알려요. 동의하지 않아도 소개와 수수료는 그대로예요.</p></div>
+    <button class="go" id="intro-save" type="button">저장하기</button>
+    <button class="link" id="intro-clear" type="button" hidden>동의 거두고 지우기</button>
+    <p class="err" id="intro-err" role="alert"></p>
   </section>
   <section class="condbox">
     <h3 id="month-title">이번 달 실적</h3>
@@ -53,10 +68,12 @@
     <h3>자주 묻는 질문</h3>
     <p class="fine"><b>수수료는 언제 받나요?</b><br>계약이 확정되면 지급 예정액에 쌓이고, 정산일에 지급돼요. 지급액은 사업소득세 3.3%가 공제된 뒤 입금돼요.</p>
     <p class="fine"><b>링크를 눌렀는데 바로 신청하지 않으면요?</b><br>링크를 누른 뒤 30일 안에 상담을 신청하면 내 것으로 잡혀요.</p>
+    <p class="fine"><b>카매니저가 고객에게 저를 어떻게 말하나요?</b><br>위에서 동의하시면 "OO님 소개로 연락드렸어요"라고 인사하고 친절하게 상담을 이어가요. 직접 아는 사이가 아닌데 친구나 가족이라고 말하지는 않도록 안내해요.</p>
     <p class="fine"><b>내가 직접 신청해도 되나요?</b><br>본인 번호로 신청한 건은 수수료 대상이 아니에요.</p>
     <p class="fine" style="margin-bottom:0"><b>링크를 어디에 공유하면 좋나요?</b><br>차 바꿀 때가 된 지인, 사업자·법인 차량이 필요한 분에게 소개 문구와 함께 보내 보세요. "최저가 보장" 같은 표현은 피해 주세요.</p>
   </section>
 </div>
+<section class="checkcta"><div><h3>소개하기 전에 하우투카를 둘러보세요</h3><p>고객이 보게 될 화면이에요. AI 견적과 견적서 점검을 직접 써 보면 소개하기 쉬워요.</p></div><a class="go" href="/" target="_blank" rel="noopener">하우투카 홈페이지 가기</a></section>
 <p class="err" id="err" role="alert"></p>
 </main>
 <div id="toast" role="status" hidden></div>

@@ -18,7 +18,10 @@ export type LeadBase = {
   estimateSeen: { months: number; prepayPct: number; depositPct: number; km: number; monthlyManwon: number } | null;
   /** AI가 함께 추천한 차 전부(두 대 이상일 때만). 고객이 고른 차는 chosen, 못 골랐으면 모두 false. 2026-12-25 전 신청에는 없습니다. */
   aiPicks: AiPick[] | null;
+  /** 추천 링크로 들어온 신청의 소개한 분. 업체 화면에는 본인과 고객이 모두 동의했을 때만 옵니다. */
+  referrer: Referrer | null;
 };
+export type Referrer = { name: string; gender: string | null; ageGroup: string | null; agreed: boolean };
 export type AiPick = { car: string; engine: string; trim: string; priceManwon: number; monthlyManwon: number | null; chosen: boolean };
 
 /** 상담 상태 이름과 색(구글 시트에서 쓰던 색에 맞춤). 값은 서버 lib/rentcarLeads.mjs의 CONSULT_STATUS와 같습니다. */
@@ -51,22 +54,29 @@ export const picksText = (picks: AiPick[]) => picks.map(p => `${p.chosen ? '[고
 /** 추천받은 차가 여러 대인데 아직 고르지 않은 신청 */
 export const undecided = (l: LeadBase) => Boolean(l.aiPicks) && !l.aiPicks!.some(p => p.chosen);
 
+/** 예: 40대 남성. 밝히지 않은 성별은 뺍니다. */
+export const aboutPerson = (gender: string | null, ageGroup: string | null) => [ageGroup, gender !== '밝히지 않음' && gender].filter(Boolean).join(' ');
+export const referrerText = (r: Referrer) => {
+  const about = r.agreed ? aboutPerson(r.gender, r.ageGroup) : '이름 안내 동의 전';
+  return `${r.name}님${about ? ` (${about})` : ''}`;
+};
+
 /** 이름·연락처·차종·메모 검색 */
 export function matchesQuery(l: LeadBase, query: string, extra = ''): boolean {
   const q = query.trim().toLowerCase(); const digits = q.replace(/\D/g, '');
-  return !q || `${l.name} ${carText(l)} ${(l.aiPicks || []).map(pickText).join(' ')} ${l.consultMemo || ''} ${extra}`.toLowerCase().includes(q) || (digits.length > 2 && l.phone.includes(digits));
+  return !q || `${l.name} ${carText(l)} ${(l.aiPicks || []).map(pickText).join(' ')} ${l.consultMemo || ''} ${l.referrer?.name || ''} ${extra}`.toLowerCase().includes(q) || (digits.length > 2 && l.phone.includes(digits));
 }
 
 /** 카톡·문자로 보내기 좋은 상담 내용 */
 export function leadSummary(l: LeadBase): string {
   const car = l.aiPicks ? [`추천받은 차 ${l.aiPicks.length}대${undecided(l) ? ' (아직 못 정함)' : ''}:\n${picksText(l.aiPicks)}`]
     : [`차량: ${carText(l)}`, l.options.length ? `옵션: ${l.options.join(', ')}` : '', priceText(l) ? `차량 가격: ${priceText(l)}` : ''];
-  return [`이름: ${l.name}`, `연락처: ${phoneText(l.phone)}`, ...car, `조건: ${l.customerType}, ${l.term}, 연 ${l.km}, ${l.timing}`,
+  return [`이름: ${l.name}`, `연락처: ${phoneText(l.phone)}`, l.referrer ? `소개한 분: ${referrerText(l.referrer)}` : '', ...car, `조건: ${l.customerType}, ${l.term}, 연 ${l.km}, ${l.timing}`,
     l.need ? `고객이 적은 조건: ${l.need}` : '', l.check && checkText(l.check) ? `지금 받은 견적: ${checkText(l.check)}` : ''].filter(Boolean).join('\n');
 }
 
 export function CustomerCell({ lead }: { lead: LeadBase }) {
-  return lead.erased ? <span className="hc-sub">보관 기간이 지나 삭제됨</span> : <><b>{lead.name}</b><a className="hc-tel" href={`tel:${lead.phone}`}>{phoneText(lead.phone)}</a></>;
+  return lead.erased ? <span className="hc-sub">보관 기간이 지나 삭제됨</span> : <><b>{lead.name}</b><a className="hc-tel" href={`tel:${lead.phone}`}>{phoneText(lead.phone)}</a>{lead.referrer && <span className="hc-sub">소개: {referrerText(lead.referrer)}</span>}</>;
 }
 
 export function CarCell({ lead }: { lead: LeadBase }) {
