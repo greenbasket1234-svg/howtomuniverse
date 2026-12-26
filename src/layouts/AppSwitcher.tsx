@@ -39,7 +39,10 @@ export function AppSwitcher() {
 
   // 직원: 허브가 준비됐으면 권한 있는 서비스만. 광고주 계정과 허브 준비 전에는 예전 링크 하나(콘텐츠 제작소는 자기 로그인 화면).
   const services = hub?.ready && !user?.isAdvertiserAccount
-    ? hub.units.filter(u => u.code !== 'ad' && u.launchUrl).map(u => ({ key: u.code, label: u.name, href: u.launchUrl as string }))
+    ? hub.units
+      // 콘텐츠제작소 유니버스 로그인이 아직 준비되지 않았으면(서버 비밀값 전) 예전처럼 그 주소로 바로 갑니다.
+      .map(u => (u.code === 'studio' && !u.launchUrl && u.status === 'active' ? { ...u, launchUrl: CONTENT_STUDIO_URL } : u))
+      .filter(u => u.code !== 'ad' && u.launchUrl).map(u => ({ key: u.code, label: u.name, href: u.launchUrl as string }))
     : [{ key: 'studio', label: '콘텐츠 제작소', href: CONTENT_STUDIO_URL }];
 
   return (
