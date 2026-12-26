@@ -110,7 +110,7 @@ export type AdvertiserOnboardingInput = {
 
 /** 광고주 이메일 초대(광고주 > 광고주 목록). invitePath는 만든 순간에만 받을 수 있습니다. */
 export const advertiserInviteApi = {
-  invite: (input: { email: string; draftName?: string }) =>
+  invite: (input: { email: string; draftName?: string; sendEmail?: boolean }) =>
     apiFetch<InviteResult & { advertiserId: string }>('/advertisers/invite', { method: 'POST', body: JSON.stringify(input) }),
   reissue: (advertiserId: string, sendEmail = false) =>
     apiFetch<InviteResult & { advertiserId: string }>(`/advertisers/${encodeURIComponent(advertiserId)}/invite-link`, { method: 'POST', body: JSON.stringify({ sendEmail }) }),
@@ -144,3 +144,23 @@ export function inviteTokenFromLocation(loc: { pathname: string; hash: string })
 export function fullInviteUrl(invitePath: string, origin = typeof window !== 'undefined' ? window.location.origin : ''): string {
   return `${origin.replace(/\/+$/, '')}${invitePath}`;
 }
+
+// ── 메일 발송(설정 > 메일 발송). 서버 lib/mailer.mjs ──
+export type MailStatus = { configured: boolean; hasKey: boolean; from: string; replyTo: string; last30Days: { sent: number; failed: number; pending: number } };
+export type MailLogRow = {
+  id: string; kind: string; kindLabel: string; to: string; toName: string; advertiserId: string | null; advertiserName: string;
+  subject: string; status: string; statusLabel: string; attempts: number; lastError: string; createdAt: string; sentAt: string | null;
+  nextAttemptAt: string | null; createdByName: string; canResend: boolean;
+};
+export type MailSuppression = { email: string; reason: string; createdAt: string };
+export const mailApi = {
+  configured: () => apiFetch<{ configured: boolean }>('/mail/configured'),
+  status: () => apiFetch<MailStatus>('/mail/status'),
+  log: (status = '') => apiFetch<{ items: MailLogRow[] }>(`/mail/log${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  resend: (id: string) => apiFetch<{ status: string; error: string }>(`/mail/log/${encodeURIComponent(id)}/resend`, { method: 'POST' }),
+  test: () => apiFetch<{ ok: true; to: string }>('/mail/test', { method: 'POST' }),
+  suppressions: () => apiFetch<{ items: MailSuppression[] }>('/mail/suppressions'),
+  unsuppress: (email: string) => apiFetch<{ ok: true }>('/mail/suppressions', { method: 'DELETE', body: JSON.stringify({ email }) }),
+  setAdvertiserNotices: (advertiserId: string, enabled: boolean) =>
+    apiFetch<{ id: string; mailNoticesEnabled: boolean }>(`/advertisers/${encodeURIComponent(advertiserId)}/mail-notices`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
+};

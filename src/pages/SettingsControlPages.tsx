@@ -4,7 +4,7 @@ import { apiFetch } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_CAMPAIGN_TYPE_RULES, isUncustomizedCampaignTypeRules, missingDefaultCampaignTypeRules, resolveCampaignTypeRules } from '../ai/campaignTypeRules';
 import {
-  BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, HardDrive, KeyRound, MessageSquare, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
+  BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, HardDrive, KeyRound, Mail, MessageSquare, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { MediaLogo } from '../components/MediaLogo';
@@ -15,6 +15,7 @@ import { KakaoLoginPanel } from '../control/KakaoLoginPanel';
 import { ClaudeConnectionPanel } from '../control/ClaudeConnectionPanel';
 import { MyProfilePanel } from '../control/MyProfilePanel';
 import { TeamMembersPanel } from '../control/TeamMembersPanel';
+import { MailPanel } from '../control/MailPanel';
 import { ControlEmpty, ControlKpi, ControlPanel, ControlStatus, BackendBadge } from '../control/ControlUi';
 import {
   loadControlUiSettings,
@@ -29,6 +30,7 @@ const SETTINGS_SECTIONS = [
   ['account','내 정보','프로필, 역할, 담당 광고주와 계정 상태를 확인합니다.',UserRound],
   ['company','회사 정보','회사 기본 정보와 보고서·포털 공통 표시 정보를 관리합니다.',Building2],
   ['team','팀원 관리','팀원을 초대하고 역할·담당 광고주 범위를 정해요. 퇴사자는 사용 중지하면 바로 로그아웃돼요.',Users],
+  ['mail','메일 발송','광고주·팀원에게 가는 초대·알림 메일의 발송 설정, 발송 기록, 수신 거부를 봐요.',Mail],
   ['display','화면 설정','시작 화면, 화면 밀도와 날짜 표시 방식을 설정합니다.',Monitor],
   ['notifications','알림 설정','내부 알림 수신과 자동화 알림 기본 동작을 관리합니다.',Bell],
   ['integrations','매체 계정 연동','광고 매체·판매처·구글 시트·GA4가 지금 어디에 연결돼 있는지 보고 연결 화면으로 가요.',Database],
@@ -63,6 +65,7 @@ function renderSection(key:ControlSettingsKey){
   if(key==='account')return <AccountSettings/>;
   if(key==='company')return <CompanySettings/>;
   if(key==='team')return <TeamSettings/>;
+  if(key==='mail')return <MailPanel/>;
   if(key==='display')return <SimpleSettings kind="display"/>;
   if(key==='notifications')return <SimpleSettings kind="notifications"/>;
   if(key==='integrations')return <IntegrationSettings/>;

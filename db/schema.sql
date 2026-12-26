@@ -77,6 +77,8 @@ ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS autopost_pro_industry TEXT;
 -- invite_email은 초대한 이메일(입력을 마치면 비움). lib/advertiserInvites.mjs 참고.
 ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS onboarding_status TEXT NOT NULL DEFAULT 'active';
 ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS invite_email TEXT;
+-- 광고주별 메일 알림(확인 요청·공유 자료 메일) 켜기/끄기. lib/mailer.mjs 참고.
+ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS mail_notices_enabled BOOLEAN NOT NULL DEFAULT true;
 
 -- ============================================================
 -- ============================================================

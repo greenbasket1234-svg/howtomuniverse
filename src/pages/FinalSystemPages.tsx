@@ -12,7 +12,7 @@ import { loadAssets } from '../utils/assetStore';
 import { apiFetch } from '../hooks/useApi';
 import { linkView } from '../utils/linkStatus';
 import { MediaLogo } from '../components/MediaLogo';
-import { advertiserInviteApi, fullInviteUrl, type InviteResult } from '../control/teamApi';
+import { advertiserInviteApi, fullInviteUrl, mailApi, type InviteResult } from '../control/teamApi';
 import { ADVERTISER_INDUSTRIES } from '../data/industries';
 import { Copy, Mail, RefreshCw } from 'lucide-react';
 
@@ -207,6 +207,27 @@ function AdvertiserInviteLinkBox({result}:{result:InviteResult}){
  </div>;
 }
 
+/** 광고주 수정 화면의 '메일 알림' 스위치. 바로 저장돼요(저장 버튼과 따로). */
+function AdvertiserMailNoticeToggle({advertiser,onChanged}:{advertiser:Advertiser;onChanged:(enabled:boolean)=>void|Promise<void>}){
+ const enabled=advertiser.mailNoticesEnabled!==false;
+ const [busy,setBusy]=useState(false);
+ const [err,setErr]=useState('');
+ const toggle=async()=>{
+   setBusy(true);setErr('');
+   try{const r=await mailApi.setAdvertiserNotices(advertiser.id,!enabled);await onChanged(r.mailNoticesEnabled);}
+   catch(error){setErr(error instanceof Error?error.message:'바꾸지 못했어요.');}
+   setBusy(false);
+ };
+ return <div className="final-form-meta" style={{gridColumn:'1/-1'}}>
+   <div className="final-form-meta-head">
+     <span>메일 알림 (확인 요청·공유 자료)</span>
+     <button type="button" className={`btn ${enabled?'secondary':'primary'} sm`} onClick={toggle} disabled={busy}>{enabled?'끄기':'켜기'}</button>
+   </div>
+   <div className={`final-form-meta-current${enabled?'':' muted'}`}>{enabled?'켜짐: 확인 요청을 올리거나 자료를 공유하면 이 광고주의 포털 계정 이메일로 알려요.':'꺼짐: 이 광고주에게는 알림 메일을 보내지 않아요(앱 알림은 그대로).'} 바로 저장돼요.</div>
+   {err&&<div className="final-form-meta-error">{err}</div>}
+ </div>;
+}
+
 function inviteExpired(a:Advertiser){
  return Boolean(a.inviteExpiresAt&&new Date(a.inviteExpiresAt).getTime()<=Date.now());
 }
@@ -220,7 +241,11 @@ export function AdvertiserManagementPage(){
  const [inviteBusy,setInviteBusy]=useState(false);
  const [inviteError,setInviteError]=useState('');
  const [inviteResult,setInviteResult]=useState<InviteResult|null>(null);
- const openInvite=()=>{setInviteOpen(true);setInviteEmail('');setInviteDraftName('');setInviteError('');setInviteResult(null);};
+ // 메일 발송 설정(설정 > 메일 발송)이 있으면 초대 링크를 메일로도 보낼 수 있어요.
+ const [mailReady,setMailReady]=useState(false);
+ const [inviteByMail,setInviteByMail]=useState(true);
+ useEffect(()=>{mailApi.configured().then(r=>setMailReady(Boolean(r.configured))).catch(()=>setMailReady(false));},[]);
+ const openInvite=()=>{setInviteOpen(true);setInviteEmail('');setInviteDraftName('');setInviteError('');setInviteResult(null);setInviteByMail(true);};
  const closeInvite=()=>{setInviteOpen(false);setInviteResult(null);setInviteError('');};
  const sendInvite=async(e:React.FormEvent<HTMLFormElement>)=>{
    e.preventDefault();
@@ -228,16 +253,16 @@ export function AdvertiserManagementPage(){
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inviteEmail.trim())){setInviteError('광고주 이메일을 올바르게 입력하세요.');return;}
    setInviteBusy(true);
    try{
-     const r=await advertiserInviteApi.invite({email:inviteEmail.trim(),draftName:inviteDraftName.trim()||undefined});
+     const r=await advertiserInviteApi.invite({email:inviteEmail.trim(),draftName:inviteDraftName.trim()||undefined,sendEmail:mailReady&&inviteByMail});
      setInviteResult(r);
      await reloadAdvertisers();
    }catch(error){setInviteError(error instanceof Error?error.message:'초대하지 못했어요.');}
    setInviteBusy(false);
  };
  const reissueInvite=async(a:Advertiser)=>{
-   if(!confirm(`${a.inviteEmail||a.name} 초대 링크를 새로 만들까요? 이전 링크는 바로 못 쓰게 돼요.`))return;
+   if(!confirm(`${a.inviteEmail||a.name} 초대 링크를 새로 만들까요? 이전 링크는 바로 못 쓰게 돼요.${mailReady?'\n새 링크를 메일로도 보내요.':''}`))return;
    try{
-     const r=await advertiserInviteApi.reissue(a.id);
+     const r=await advertiserInviteApi.reissue(a.id,mailReady);
      setInviteError('');setInviteResult(r);setInviteOpen(true);
      await reloadAdvertisers();
    }catch(error){setToast(error instanceof Error?error.message:'링크를 다시 만들지 못했어요.');}
@@ -354,6 +379,9 @@ export function AdvertiserManagementPage(){
          <p className="muted" style={{margin:0}}>광고주 이메일만 넣으면 초대 링크가 만들어져요. 광고주가 링크에서 상호·사업자등록번호·담당자·연락처를 넣고 비밀번호를 정하면, 광고주 정보와 포털 계정이 함께 만들어져요.</p>
          <label>광고주 이메일<input type="email" value={inviteEmail} onChange={e=>setInviteEmail(e.target.value)} required autoFocus placeholder="advertiser@example.com"/></label>
          <label>가칭 (선택)<input value={inviteDraftName} onChange={e=>setInviteDraftName(e.target.value)} placeholder="목록에서 알아보기 쉬운 이름. 광고주가 상호를 넣으면 바뀌어요."/></label>
+         {mailReady
+           ? <label className="final-check-row" style={{display:'flex',flexDirection:'row',alignItems:'center',gap:8}}><input type="checkbox" checked={inviteByMail} onChange={e=>setInviteByMail(e.target.checked)} style={{width:'auto'}}/> 초대 링크를 이 주소로 메일로도 보내기</label>
+           : <p className="muted" style={{margin:0,fontSize:13}}>메일 발송 설정이 아직 없어서 링크를 복사해 전달해야 해요(설정 &gt; 메일 발송).</p>}
          {inviteError&&<div className="final-form-meta-error">{inviteError}</div>}
          <div className="modal-actions"><button type="button" className="btn secondary" onClick={closeInvite}>취소</button><button className="btn primary" type="submit" disabled={inviteBusy}><Mail size={15}/> {inviteBusy?'만드는 중...':'초대 링크 만들기'}</button></div>
        </form>}
@@ -396,6 +424,7 @@ export function AdvertiserManagementPage(){
          ? <div className="final-form-meta-current">현재 연결됨: {current.accountName||current.accountId} · {current.status}</div>
          : <div className="final-form-meta-current muted">아직 연결된 구글 광고계정이 없습니다.</div>;})()}
      </div>
+     {editing.id&&editing.onboardingStatus!=='invited'&&<AdvertiserMailNoticeToggle advertiser={editing} onChanged={async(enabled)=>{setEditing(prev=>prev?{...prev,mailNoticesEnabled:enabled}:prev);await reloadAdvertisers();}}/>}
      {saveError&&<div className="account-link-error" role="alert" style={{gridColumn:'1/-1'}}><span>{saveError} 광고주 정보도 저장하지 않았어요.</span></div>}
      <div className="modal-actions"><button type="button" className="btn secondary" onClick={()=>setEditing(null)}>취소</button><button className="btn primary" type="submit"><Save size={15}/> 저장</button></div>
    </form></Modal>}

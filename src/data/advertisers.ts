@@ -46,6 +46,8 @@ export type Advertiser = {
   onboardingStatus?: 'invited' | 'active';
   inviteEmail?: string;
   inviteExpiresAt?: string;
+  // 확인 요청·공유 자료 알림 메일을 광고주 포털 계정에 보낼지(기본 켜짐). 설정 > 메일 발송이 있어야 실제로 나가요.
+  mailNoticesEnabled?: boolean;
 };
 
 export const DEFAULT_ADVERTISERS: Advertiser[] = [];

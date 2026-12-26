@@ -31,7 +31,8 @@ import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KE
 import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate, KAKAO_MESSAGE_ROW_PREFIX, KAKAO_MESSAGE_REST_PREFIX, kakaoMessageCampaignId, splitMessageCost, assignMessagesToRows, KAKAO_MESSAGE_REPORTS_PATH, buildMessageReportRequests, parseMessageConversions, attachMessageConversions } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
 import { NAVER_KEYWORDS_COLLECTED_TODAY_SQL, TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
-import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
+import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, buildInviteEmail, buildAdvertiserInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
+import { MAIL_LOG_LIMIT, NOTICE_KINDS, mailConfig, mailStatusView, isValidMailEmail, normalizeMailEmail, ensureMailTables, enqueueMail, deliverMail, sendDirectMail, processDueMail, requeueMail, isSuppressed, suppressEmail, unsuppressEmail, unsubscribeUrl, verifyUnsubscribeToken, unsubscribePage, mailRowToJson, buildApprovalRequestEmail, buildAssetSharedEmail, buildTestEmail } from './lib/mailer.mjs';
 import { ONBOARDING_INVITED, ONBOARDING_ACTIVE, normalizeEmail, validateAdvertiserOnboarding, draftAdvertiserName } from './lib/advertiserInvites.mjs';
 import { planStaffApprovalScope, cleanRoleIds, advertiserIdForApproval, isReusableRejectedSignup, ROLE_REQUIRED_ERROR, ADVERTISER_REQUIRED_ERROR, PENDING_SIGNUP_FOR_ADVERTISER_MSG } from './lib/signupApproval.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
@@ -4454,6 +4455,65 @@ async function advertiserAccountKeys(tenantId, advertiserId) {
     [tenantId, advertiserId]);
   return r.rows.map(x => x.key);
 }
+// ── 메일 보내기(보내기 전용, lib/mailer.mjs) ──────────────────────────
+const APP_BASE_URL = (process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr').replace(/\/+$/, '');
+let mailTablesReady = null;
+function ensureMailTablesOnce() {
+  if (!mailTablesReady) mailTablesReady = ensureMailTables(pgPool).catch(error => { mailTablesReady = null; throw error; });
+  return mailTablesReady;
+}
+async function mailCompanyName(tenantId) {
+  return (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
+}
+/** 초대 메일을 보내고 발송 기록에 남깁니다(본문은 저장하지 않음). 기록 테이블을 못 쓰면 예전 방식으로 보냅니다. */
+async function sendInviteEmailLogged({ to, name, companyName, url, inviterName, kind = 'team' }, { tenantId, advertiserId = null, requester = null } = {}) {
+  if (!inviteMailConfigured()) return { sent: false, reason: 'not_configured' };
+  try { await ensureMailTablesOnce(); }
+  catch (error) {
+    console.warn('[메일] 발송 기록 테이블을 쓸 수 없어 기록 없이 보냅니다:', error?.message || error);
+    return sendInviteEmail({ to, name, companyName, url, inviterName, kind });
+  }
+  const content = kind === 'advertiser' ? buildAdvertiserInviteEmail({ companyName, url, inviterName }) : buildInviteEmail({ name, companyName, url, inviterName });
+  return sendDirectMail(pgPool, {
+    tenantId, kind: kind === 'advertiser' ? 'advertiser_invite' : 'team_invite', to, toName: name || null, advertiserId,
+    subject: content.subject, text: content.text, html: content.html,
+    createdBy: requester ? userKeyOf(requester) : null, createdByName: requester ? (actorNameOf(requester) || null) : null,
+  });
+}
+/**
+ * 광고주 포털 계정(활성)에게 알림 메일을 보냅니다. 광고주의 '메일 알림'이 꺼져 있거나, 수신 거부한 주소는 건너뛰어요.
+ * dedupeBase가 같으면(같은 요청·같은 자료) 같은 사람에게 두 번 가지 않아요. 실패해도 원래 요청 처리는 막지 않습니다.
+ */
+async function sendAdvertiserNotice({ tenantId, advertiserId, kind, dedupeBase, requester, build }) {
+  try {
+    if (!NOTICE_KINDS.has(kind) || !mailConfig().configured || !JWT_SECRET) return { queued: 0 };
+    await ensureMailTablesOnce();
+    const adv = await pgPool.query('SELECT name, mail_notices_enabled FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [String(advertiserId), tenantId]);
+    if (!adv.rows[0] || adv.rows[0].mail_notices_enabled === false) return { queued: 0 };
+    const people = await pgPool.query(
+      `SELECT DISTINCT lower(u.email) AS email, u.name FROM app_users u JOIN app_memberships m ON m.user_id = u.id AND m.tenant_id = u.tenant_id
+        WHERE u.tenant_id = $1 AND u.is_advertiser_account AND u.status = 'active' AND m.advertiser_ids IS NOT NULL AND $2 = ANY(m.advertiser_ids::text[])`,
+      [tenantId, String(advertiserId)]);
+    const companyName = await mailCompanyName(tenantId);
+    const ids = [];
+    for (const p of people.rows) {
+      if (!isValidMailEmail(p.email) || await isSuppressed(pgPool, tenantId, p.email)) continue;
+      const unsubUrl = unsubscribeUrl(APP_BASE_URL, tenantId, p.email, JWT_SECRET);
+      const content = build({ companyName, advertiserName: adv.rows[0].name, unsubUrl });
+      const q = await enqueueMail(pgPool, {
+        tenantId, kind, to: p.email, toName: p.name || null, advertiserId, subject: content.subject, text: content.text, html: content.html,
+        unsubUrl, dedupeKey: `${kind}:${dedupeBase}:${normalizeMailEmail(p.email)}`,
+        createdBy: requester ? userKeyOf(requester) : null, createdByName: requester ? (actorNameOf(requester) || null) : null,
+      });
+      if (q.id) ids.push(q.id);
+    }
+    for (const id of ids) await deliverMail(pgPool, id).catch(error => console.warn('[메일] 알림 발송 실패:', error?.message || error));
+    return { queued: ids.length };
+  } catch (error) {
+    console.warn('[메일] 알림 메일을 만들지 못했어요:', error?.message || error);
+    return { queued: 0, error: true };
+  }
+}
 /** 사람들에게 알림 보내기(구독한 브라우저마다). 실패해도 요청 처리는 막지 않아요. */
 async function notifyUsers(tenantId, userKeys, message, exceptKey = '') {
   try {
@@ -6412,7 +6472,7 @@ async function handleApi(req, res, pathname) {
     async function pgFetchAdvertisers(tenantId, whereId) {
       const res = await pgPool.query(
         `SELECT a.id, a.name, a.monthly_budget, a.brand_color, a.industry, a.website, a.phone, a.address, a.business_reg_no, a.autopost_pro_industry,
-                a.onboarding_status, a.invite_email,
+                a.onboarding_status, a.invite_email, (to_jsonb(a)->>'mail_notices_enabled') AS mail_notices_enabled,
                 (SELECT u.invite_expires_at FROM app_users u JOIN app_memberships mm ON mm.user_id = u.id
                   WHERE u.tenant_id = a.tenant_id AND u.is_advertiser_account = true AND u.status = 'invited' AND a.id = ANY(mm.advertiser_ids)
                   ORDER BY u.invited_at DESC NULLS LAST LIMIT 1) AS invite_expires_at,
@@ -6434,6 +6494,7 @@ async function handleApi(req, res, pathname) {
         industry: r.industry, website: r.website, phone: r.phone, address: r.address, business_reg_no: r.business_reg_no,
         autopost_pro_industry: r.autopost_pro_industry,
         onboarding_status: r.onboarding_status || ONBOARDING_ACTIVE, invite_email: r.invite_email || null, invite_expires_at: r.invite_expires_at || null,
+        mail_notices_enabled: r.mail_notices_enabled !== 'false',
         created_at: r.created_at, updated_at: r.updated_at, accounts: r.accounts || [],
       }));
     }
@@ -6535,8 +6596,10 @@ async function handleApi(req, res, pathname) {
       } finally {
         client.release();
       }
-      const mail = await sendInviteEmail({ to: email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
-      if (!mail.sent && mail.reason !== 'not_configured') console.warn('[광고주 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
+      // 메일 발송 설정이 있으면 기본으로 보내요. 화면에서 '메일로도 보내기'를 끄면 sendEmail:false가 와요.
+      const mail = body.sendEmail === false ? { sent: false, reason: 'not_requested' }
+        : await sendInviteEmailLogged({ to: email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' }, { tenantId, advertiserId, requester });
+      if (!mail.sent && !['not_configured', 'not_requested'].includes(mail.reason)) console.warn('[광고주 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
       await addLog({ action: 'advertiser_invited', advertiserId: String(advertiserId), email, targetUserId: userId, actorId: requester.id, actorName: actorNameOf(requester), emailSent: mail.sent });
       return sendJson(res, 201, { id: userId, advertiserId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
     }
@@ -6572,11 +6635,30 @@ async function handleApi(req, res, pathname) {
       const body = await readJson(req).catch(() => ({}));
       let emailSent = false;
       if (body.sendEmail) {
-        const mail = await sendInviteEmail({ to: target.email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
+        const mail = await sendInviteEmailLogged({ to: target.email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' }, { tenantId, advertiserId: adv.id, requester });
         emailSent = mail.sent;
       }
       await addLog({ action: 'advertiser_invite_reissued', advertiserId: String(adv.id), email: target.email, targetUserId: target.id, actorId: requester.id, actorName: actorNameOf(requester), emailSent });
       return sendJson(res, 200, { id: target.id, advertiserId: adv.id, email: target.email, invitePath: invitePath(token), expiresAt, emailSent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
+    }
+    // 광고주별 '메일 알림'(확인 요청·공유 자료 메일) 켜기/끄기
+    const mailNoticeMatch = pathname.match(/^\/api\/advertisers\/([^/]+)\/mail-notices$/);
+    if (mailNoticeMatch && req.method === 'PUT') {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (requester.isAdvertiserAccount || !isCompanyStaff(requester)) return sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다.' });
+      if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
+      const id = decodeURIComponent(mailNoticeMatch[1]);
+      if (!canAccessAdvertiser(requester, id)) return sendJson(res, 403, { error: '이 광고주를 수정할 권한이 없습니다.' });
+      const body = await readJson(req);
+      if (typeof body?.enabled !== 'boolean') return sendJson(res, 400, { error: 'enabled(true/false)가 필요합니다.' });
+      await ensureMailTablesOnce();
+      const tenantId = await getCurrentTenantId();
+      const r = await pgPool.query('UPDATE advertisers SET mail_notices_enabled = $3 WHERE id::text = $1 AND tenant_id = $2 RETURNING id, name', [id, tenantId, body.enabled]);
+      if (!r.rows[0]) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      await addLog({ action: 'advertiser_mail_notices', advertiserId: String(r.rows[0].id), advertiserName: r.rows[0].name, enabled: body.enabled, actorId: requester.id, actorName: actorNameOf(requester) });
+      return sendJson(res, 200, { id: r.rows[0].id, mailNoticesEnabled: body.enabled });
     }
     const advertiserMatch = pathname.match(/^\/api\/advertisers\/([^/]+)$/);
     if (advertiserMatch && (req.method === 'PUT' || req.method === 'PATCH')) {
@@ -8830,8 +8912,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           [tenantId, userId, roleIds, advertiserIds]);
         await logScopeChange({ targetUserId: userId, targetName: name, before: prevMembership ? (prevMembership.advertiser_ids ?? null) : [], after: advertiserIds ?? null, requester, via: 'invite' });
         const company = (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
-        const mail = await sendInviteEmail({ to: email, name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
-        if (!mail.sent && mail.reason !== 'not_configured') console.warn('[팀원 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
+        const mail = body.sendEmail === false ? { sent: false, reason: 'not_requested' }
+          : await sendInviteEmailLogged({ to: email, name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name }, { tenantId, requester });
+        if (!mail.sent && !['not_configured', 'not_requested'].includes(mail.reason)) console.warn('[팀원 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
         addLog({ action: prev ? 'invite_reissued' : 'invite_created', email, targetUserId: userId, actorId: requester.id, emailSent: mail.sent });
         return sendJson(res, prev ? 200 : 201, { id: userId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
       }
@@ -8851,7 +8934,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         let emailSent = false;
         if (body.sendEmail) {
           const company = (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
-          const mail = await sendInviteEmail({ to: t.email, name: t.name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
+          const mail = await sendInviteEmailLogged({ to: t.email, name: t.name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name }, { tenantId, requester });
           emailSent = mail.sent;
         }
         addLog({ action: 'invite_reissued', email: t.email, targetUserId: t.id, actorId: requester.id, emailSent });
@@ -9279,6 +9362,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         advertiserAccountKeys(tenantId, String(adv.rows[0].id)).then(keys => notifyUsers(tenantId, keys, {
           title: '확인 요청이 왔어요', body: `${APPROVAL_TARGET_LABEL[targetType] || '자료'} · ${title}`, url: '/advertisers/approvals',
         })).catch(() => {});
+        // 메일 발송 설정이 있으면 광고주 포털 계정에 메일로도 알려요(광고주별 메일 알림 스위치·수신 거부를 따름).
+        void sendAdvertiserNotice({
+          tenantId, advertiserId: String(adv.rows[0].id), kind: 'approval_request', dedupeBase: String(ins.rows[0].id), requester,
+          build: ({ companyName, advertiserName, unsubUrl }) => buildApprovalRequestEmail({ companyName, advertiserName, targetLabel: APPROVAL_TARGET_LABEL[targetType] || '자료', title, note, requesterName: actorName, url: `${APP_BASE_URL}/advertisers/approvals`, unsubUrl }),
+        });
         return sendJson(res, 201, approvalRowToJson(ins.rows[0]));
       }
       const approvalMatch = pathname.match(/^\/api\/advertiser-approvals\/([0-9a-fA-F-]{36})$/);
@@ -9469,6 +9557,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           ON CONFLICT (tenant_id, advertiser_id, asset_id) DO NOTHING RETURNING id`, [tenantId, adv.rows[0].id, assetId, cleanText(a.name || '', 300), userKeyOf(requester), actorName || null]);
         if (ins.rows[0]) {
           await addLog({ action: 'asset_shared', advertiserId: String(adv.rows[0].id), assetId, assetName: a.name || assetId, assetTypeLabel: ASSET_TYPE_LABEL[a.assetType] || '', actorId: requester.id, actorName });
+          void sendAdvertiserNotice({
+            tenantId, advertiserId: String(adv.rows[0].id), kind: 'asset_shared', dedupeBase: String(ins.rows[0].id), requester,
+            build: ({ companyName, advertiserName, unsubUrl }) => buildAssetSharedEmail({ companyName, advertiserName, assetName: a.name || '자료', assetTypeLabel: ASSET_TYPE_LABEL[a.assetType] || '', sharerName: actorName, url: `${APP_BASE_URL}/advertisers/shared-materials`, unsubUrl }),
+          });
         }
         const out = await pgPool.query(`${SHARE_SELECT} WHERE s.tenant_id = $1 AND s.advertiser_id = $2 AND s.asset_id = $3`, [tenantId, adv.rows[0].id, assetId]);
         return sendJson(res, ins.rows[0] ? 201 : 200, shareRowToJson(out.rows[0]));
@@ -10369,6 +10461,71 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
 
     // ---- 업무 > 정산(월 정산: 프로텔컴 파일 → 매출보고·수수료정산·영업수당·세금계산서 발행 목록) ----
+    // ── 메일 보내기: 설정 상태·발송 기록·다시 보내기·시험 메일·수신 거부 목록 (설정 > 메일 발송) ──
+    if (pathname.startsWith('/api/mail/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      // 받는 사람 주소가 보이는 화면이라 팀원 관리 권한이 있는 회사 직원만 봐요.
+      if (!isCompanyStaff(requester) || requester.isAdvertiserAccount) return sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다.' });
+      // 초대 화면이 '메일로도 보내기'를 보여줄지 정할 때 쓰는 값(설정이 있는지만). 직원이면 누구나 볼 수 있어요.
+      if (req.method === 'GET' && pathname === '/api/mail/configured') return sendJson(res, 200, { configured: mailConfig().configured });
+      if (denyUnlessPermitted(res, requester, 'admin.users.manage')) return true;
+      await ensureMailTablesOnce();
+      const tenantId = await getCurrentTenantId();
+      if (req.method === 'GET' && pathname === '/api/mail/status') {
+        const counts = await pgPool.query(
+          `SELECT status, count(*)::int AS n FROM mail_outbox WHERE tenant_id = $1 AND created_at > now() - interval '30 days' GROUP BY status`, [tenantId]);
+        const by = Object.fromEntries(counts.rows.map(r => [r.status, r.n]));
+        return sendJson(res, 200, { ...mailStatusView(), last30Days: { sent: by.sent || 0, failed: by.failed || 0, pending: (by.queued || 0) + (by.sending || 0) + (by.retry || 0) } });
+      }
+      if (req.method === 'GET' && pathname === '/api/mail/log') {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const status = cleanText(q.get('status') || '', 20);
+        const params = [tenantId, MAIL_LOG_LIMIT]; let extra = '';
+        if (status === 'failed') extra = " AND o.status = 'failed'";
+        else if (status === 'pending') extra = " AND o.status IN ('queued','sending','retry')";
+        else if (status === 'sent') extra = " AND o.status = 'sent'";
+        const r = await pgPool.query(
+          `SELECT o.id, o.kind, o.to_email, o.to_name, o.advertiser_id, o.subject, o.status, o.attempts, o.last_error, o.created_at, o.sent_at, o.next_attempt_at, o.created_by_name,
+                  (o.body_text IS NOT NULL OR o.body_html IS NOT NULL) AS has_body, a.name AS advertiser_name
+             FROM mail_outbox o LEFT JOIN advertisers a ON a.id = o.advertiser_id AND a.tenant_id = o.tenant_id
+            WHERE o.tenant_id = $1${extra} ORDER BY o.created_at DESC LIMIT $2`, params);
+        return sendJson(res, 200, { items: r.rows.map(mailRowToJson) });
+      }
+      const resendMatch = pathname.match(/^\/api\/mail\/log\/([0-9a-fA-F-]{36})\/resend$/);
+      if (req.method === 'POST' && resendMatch) {
+        if (!mailConfig().configured) return sendJson(res, 409, { error: '메일 발송 설정이 아직 없어요.' });
+        const ok = await requeueMail(pgPool, tenantId, resendMatch[1]);
+        if (!ok) return sendJson(res, 409, { error: '이 메일은 다시 보낼 수 없어요. 초대 메일은 링크를 다시 만들어 보내 주세요.' });
+        const r = await deliverMail(pgPool, resendMatch[1], { force: true });
+        await addLog({ action: 'mail_resent', mailId: resendMatch[1], result: r.status || 'skipped', actorId: requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, 200, { status: r.status || 'retry', error: r.error ? String(r.error).slice(0, 200) : '' });
+      }
+      if (req.method === 'POST' && pathname === '/api/mail/test') {
+        // 시험 메일은 누른 사람 본인 주소로만 보내요(광고주 주소로 시험하지 않게).
+        if (!mailConfig().configured) return sendJson(res, 409, { error: '메일 발송 설정이 아직 없어요. Railway에 RESEND_API_KEY와 MAIL_FROM을 넣어 주세요.' });
+        const to = normalizeMailEmail(requester.isOwner ? (ADMIN_EMAIL || requester.email) : requester.email);
+        if (!isValidMailEmail(to)) return sendJson(res, 400, { error: '내 계정의 이메일 주소를 찾지 못했어요.' });
+        const content = buildTestEmail({ companyName: await mailCompanyName(tenantId), requesterName: requester.name || '' });
+        const r = await sendDirectMail(pgPool, { tenantId, kind: 'test', to, toName: requester.name || null, ...content, createdBy: userKeyOf(requester), createdByName: actorNameOf(requester) || null });
+        await addLog({ action: 'mail_test_sent', email: to, result: r.sent ? 'success' : 'fail', actorId: requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, r.sent ? 200 : 502, r.sent ? { ok: true, to } : { error: `보내지 못했어요(${r.reason}). 발송 기록에서 자세한 이유를 볼 수 있어요.`, to });
+      }
+      if (req.method === 'GET' && pathname === '/api/mail/suppressions') {
+        const r = await pgPool.query('SELECT email, reason, created_at FROM mail_suppressions WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 500', [tenantId]);
+        return sendJson(res, 200, { items: r.rows.map(x => ({ email: x.email, reason: x.reason, createdAt: x.created_at })) });
+      }
+      if (req.method === 'DELETE' && pathname === '/api/mail/suppressions') {
+        const body = await readJson(req).catch(() => ({}));
+        const email = normalizeMailEmail(body?.email);
+        if (!isValidMailEmail(email)) return sendJson(res, 400, { error: '이메일 주소가 올바르지 않아요.' });
+        await unsuppressEmail(pgPool, tenantId, email);
+        await addLog({ action: 'mail_unsuppressed', email, actorId: requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: '없는 주소예요.' });
+    }
     // ── 웹 푸시 알림 구독 ──
     if (pathname.startsWith('/api/push/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
@@ -15924,6 +16081,40 @@ function scheduleDashboardSnapshot() {
 }
 if (pgPool) scheduleDashboardSnapshot();
 
+/** 메일 아래 '알림 메일 그만 받기' 링크. GET은 확인 화면(메일 검사기가 링크를 열어도 꺼지지 않게), POST(버튼·원클릭 수신 거부)가 실제로 끕니다. */
+async function handleMailUnsubscribe(req, res) {
+  const page = (status, opts) => { res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(unsubscribePage(opts)); };
+  try {
+    const token = new URL(req.url, 'http://x').searchParams.get('t') || '';
+    const target = verifyUnsubscribeToken(token, JWT_SECRET);
+    if (!pgPool || !target) return page(400, { state: 'invalid' });
+    const tenantId = await getCurrentTenantId();
+    if (String(tenantId) !== target.tenantId) return page(400, { state: 'invalid' });
+    if (req.method === 'GET') return page(200, { state: 'confirm', email: target.email, token });
+    if (req.method !== 'POST') return page(405, { state: 'invalid' });
+    await ensureMailTablesOnce();
+    await suppressEmail(pgPool, tenantId, target.email, 'unsubscribe');
+    await addLog({ action: 'mail_unsubscribed', email: target.email });
+    return page(200, { state: 'done', email: target.email });
+  } catch (error) {
+    console.error('[메일] 수신 거부 처리 실패:', error?.message || error);
+    return page(500, { state: 'invalid' });
+  }
+}
+// 메일 재시도: 1분마다 보낼 차례가 된 메일(실패 후 다시 보낼 예정)을 보냅니다. 여러 번 겹쳐 돌지 않게 막아요.
+let mailWorkerBusy = false;
+function scheduleMailWorker() {
+  setInterval(() => {
+    if (mailWorkerBusy || !mailConfig().configured) return;
+    mailWorkerBusy = true;
+    ensureMailTablesOnce().then(() => processDueMail(pgPool))
+      .then(r => { if (r.processed) console.log(`[메일] 다시 보내기 ${r.processed}건 처리`); })
+      .catch(error => console.warn('[메일] 재시도 작업 실패:', error?.message || error))
+      .finally(() => { mailWorkerBusy = false; });
+  }, 60_000).unref?.();
+}
+if (pgPool) scheduleMailWorker();
+
 http.createServer(async (req,res)=>{
   let pathname;
   try {
@@ -15938,6 +16129,7 @@ http.createServer(async (req,res)=>{
     return;
   }
   if (await handleConnector(req, res, pathname)) return;
+  if (pathname === '/mail/unsubscribe') return handleMailUnsubscribe(req, res);
   if (pathname.startsWith('/api/')) return handleApi(req, res, pathname);
   let file = path.join(root, pathname === '/' ? 'index.html' : pathname);
   if (!file.startsWith(root)) { res.writeHead(403, SECURITY_HEADERS); return res.end('Forbidden'); }
