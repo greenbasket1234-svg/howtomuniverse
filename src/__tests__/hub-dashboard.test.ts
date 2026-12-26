@@ -188,3 +188,17 @@ describe('직원별 업무 이름 맞추기', async () => {
     expect(rows[0].key).toBe('u1'); // 많이 처리한 순
   });
 });
+
+describe('통합 대시보드 매출·비용·이익 칸 정리', async () => {
+  const { sharedNoteParts } = await import('../control/DashboardPage');
+  const card = (key: string, value: number | null, note: string) => ({ key, label: key, unit: 'won', value, unitLabel: '원', compare: 0, state: 'partial' as const, source: '통합 원장', note, link: '/company/finance' });
+  it('모든 칸에 같은 출처·메모는 한 번만 묶음 위로, 칸마다 다른 부분만 칸에 남긴다', () => {
+    const base = '2026-12 원장 기준(달 전체) · 확정 전 초안 포함(매출 0원, 비용 44,000원)';
+    const cards = [card('rev', 0, base), card('cost', 44000, base), card('contribution', 0, base), card('net', -44000, `${base} · 공통비(사업에 배분하지 않은 비용) 44,000원 포함`)];
+    expect(sharedNoteParts(cards)).toEqual(['통합 원장', '2026-12 원장 기준(달 전체)', '확정 전 초안 포함(매출 0원, 비용 44,000원)']);
+  });
+  it('칸이 하나뿐이거나 메모가 다르면 묶지 않는다', () => {
+    expect(sharedNoteParts([card('a', 1, 'x')])).toEqual([]);
+    expect(sharedNoteParts([{ ...card('a', 1, 'x'), source: null }, { ...card('b', 2, 'y'), source: null }])).toEqual([]);
+  });
+});

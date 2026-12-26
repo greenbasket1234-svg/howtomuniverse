@@ -47,8 +47,8 @@ export function DashboardPage() {
     {!data && !error && <ControlEmpty>불러오는 중...</ControlEmpty>}
     {data && <>
       {data.sections.money && <ControlPanel title="매출·비용·이익" description="하우투엠과 안나앤컴퍼니는 따로 계산하고, 두 법인을 더한 합계는 만들지 않아요. 통합 원장 기준이고, 정산 담당이 확정하기 전 초안이 섞이면 '일부'로 표시해요.">
-        <div className="dash-entity-row" style={{ display: 'grid', gap: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
-          {data.sections.money.map(en => <div key={en.entity}><h4 style={{ margin: '0 0 8px' }}>{en.name}</h4><CardGrid cards={en.cards} trend={data.trend}/></div>)}
+        <div className="dash-entity-row">
+          {data.sections.money.map(en => <MoneyEntity key={en.entity} name={en.name} cards={en.cards} trend={data.trend}/>)}
         </div>
       </ControlPanel>}
       <ControlPanel title="고객" description="사업마다 따로 센 숫자예요. 같은 사람이 여러 사업에 있으면 각각 세요(중복 제거 전).">
@@ -81,10 +81,34 @@ function UnitLink({ link, children }: { link: string; children: ReactNode }) {
 }
 
 type Trend = DashboardData['trend'];
-function CardGrid({ cards, trend }: { cards: DashCard[]; trend?: Trend }) {
-  return <div className="settle-kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
-    {cards.map(c => <DashCardView key={c.key} c={c} series={trend?.series[c.key]} days={trend?.days}/>)}
+export function CardGrid({ cards, trend, hide }: { cards: DashCard[]; trend?: Trend; hide?: ReadonlySet<string> }) {
+  return <div className="dash-kpis">
+    {cards.map(c => <DashCardView key={c.key} c={c} series={trend?.series[c.key]} days={trend?.days} hide={hide}/>)}
   </div>;
+}
+
+/** 칸 아래 출처·메모를 ' · '로 나눈 조각들 */
+const noteParts = (c: DashCard) => [c.source, ...(c.note ? c.note.split(' · ') : [])].map(t => (t || '').trim()).filter(Boolean);
+
+/**
+ * 모든 칸에 똑같이 붙는 출처·메모 조각(예: '통합 원장', '2026-12 원장 기준(달 전체)', '확정 전 초안 포함(...)').
+ * 칸마다 되풀이하지 않고 묶음 위에 한 번만 보여 주려고 씁니다. 화면 표시만 바꾸고 숫자·메모 내용은 그대로예요.
+ */
+export function sharedNoteParts(cards: DashCard[]): string[] {
+  const withNotes = cards.filter(c => c.value !== null);
+  if (withNotes.length < 2) return [];
+  const [first, ...rest] = withNotes.map(noteParts);
+  return first.filter(part => rest.every(parts => parts.includes(part)));
+}
+
+/** 매출·비용·이익의 법인 하나(하우투엠 / 안나앤컴퍼니) */
+export function MoneyEntity({ name, cards, trend }: { name: string; cards: DashCard[]; trend?: Trend }) {
+  const shared = sharedNoteParts(cards);
+  return <section className="dash-entity">
+    <h4>{name}</h4>
+    {shared.length > 0 && <p className="dash-entity-note">{shared.join(' · ')}</p>}
+    <CardGrid cards={cards} trend={trend} hide={new Set(shared)}/>
+  </section>;
 }
 
 /** 최근 14일 하루 기록(매일 04:30). 기록이 이틀 이상 있을 때만 그려요. */
@@ -100,19 +124,23 @@ function Spark({ series, days }: { series: Array<number | null>; days: string[] 
   </svg>;
 }
 
-function DashCardView({ c, series, days }: { c: DashCard; series?: Array<number | null>; days?: string[] }) {
+function DashCardView({ c, series, days, hide }: { c: DashCard; series?: Array<number | null>; days?: string[]; hide?: ReadonlySet<string> }) {
   const muted = c.state !== 'ok' && c.state !== 'partial';
-  const body = <>
-    <span>{c.label}</span>
-    {c.value === null ? <b className="ctrl-muted">{STATE_TEXT[c.state] || '-'}</b> : <b style={muted ? { color: '#94a3b8' } : undefined}>{fmt(c.value)}{c.unitLabel ? ` ${c.unitLabel}` : ''}</b>}
-    {c.secondary && c.value !== null && <small className="ctrl-muted" style={{ display: 'block' }}>{c.secondary.label} {fmt(c.secondary.value)}{c.unitLabel ? ` ${c.unitLabel}` : ''}</small>}
-    {c.compare !== null && c.value !== null && <small className="ctrl-muted">앞 기간 {fmt(c.compare)}{c.unitLabel ? ` ${c.unitLabel}` : ''}</small>}
-    {(c.note || c.source) && <small className="ctrl-muted" style={{ display: 'block' }}>{[c.source, c.note].filter(Boolean).join(' · ')}</small>}
+  const unit = c.unitLabel ? ` ${c.unitLabel}` : '';
+  const note = noteParts(c).filter(part => !hide?.has(part)).join(' · ');
+  const body = <div className="dash-card" title={c.note}>
+    <span className="dash-card-label">{c.label}</span>
+    {c.value === null
+      ? <b className="dash-card-value is-empty">{STATE_TEXT[c.state] || '-'}</b>
+      : <b className={`dash-card-value${muted ? ' is-muted' : c.value < 0 ? ' is-negative' : ''}`}>{fmt(c.value)}<small>{unit}</small></b>}
+    {c.secondary && c.value !== null && <span className="dash-card-sub">{c.secondary.label} {fmt(c.secondary.value)}{unit}</span>}
+    {c.compare !== null && c.value !== null && <span className="dash-card-sub">앞 기간 {fmt(c.compare)}{unit}</span>}
+    {note && <span className="dash-card-note">{note}</span>}
     {series && days && <Spark series={series} days={days}/>}
-  </>;
-  if (!c.link) return <div title={c.note}>{body}</div>;
-  return isExternal(c.link) ? <a href={c.link} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none', color: 'inherit' }}><div>{body}</div></a>
-    : <Link to={c.link} style={{ textDecoration: 'none', color: 'inherit' }}><div>{body}</div></Link>;
+  </div>;
+  if (!c.link) return body;
+  return isExternal(c.link) ? <a className="dash-card-link" href={c.link} target="_blank" rel="noopener noreferrer">{body}</a>
+    : <Link className="dash-card-link" to={c.link}>{body}</Link>;
 }
 
 function PeoplePanel({ data }: { data: DashboardData }) {
