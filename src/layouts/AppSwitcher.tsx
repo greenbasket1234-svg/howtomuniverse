@@ -1,15 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { CONTENT_STUDIO_URL } from '../data/universeMenu';
+import { loadHubMe, type HubUnit } from '../control/hubApi';
+import { useAuth } from '../context/AuthContext';
 
 /**
- * 상단 바 왼쪽의 "HOWTOM ▾" 앱 전환 메뉴입니다.
- * 콘텐츠 제작소(Studio)에 있는 것과 같은 모양으로, 유니버스 ↔ 콘텐츠 제작소를 오갑니다.
- * 콘텐츠 제작소 주소는 사이드바 링크와 같은 CONTENT_STUDIO_URL(VITE_CONTENT_STUDIO_URL)을 씁니다.
+ * 상단 바 왼쪽의 "HOWTOM ▾" 앱(사업) 전환 메뉴입니다.
+ * - 허브(통합 로그인)가 준비되면: 내가 쓸 수 있는 사업 중 유니버스 로그인으로 넘어갈 수 있는 서비스(콘텐츠제작소,
+ *   그린바스켓 관리자)만 보여 주고, 누르면 다시 로그인하지 않고 들어갑니다(설정 > 회사·팀원·권한 > 조직·사업 권한).
+ * - 허브가 아직 준비되지 않았으면 예전처럼 콘텐츠 제작소 주소(CONTENT_STUDIO_URL)로 바로 갑니다.
  */
 export function AppSwitcher() {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const [hub, setHub] = useState<{ ready: boolean; units: HubUnit[] } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!user || user.isAdvertiserAccount) { setHub(null); return; }
+    let alive = true;
+    loadHubMe().then(r => { if (alive) setHub(r); }).catch(() => { if (alive) setHub(null); });
+    return () => { alive = false; };
+  }, [user]);
 
   useEffect(() => {
     if (!open) return;
@@ -24,6 +36,11 @@ export function AppSwitcher() {
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
+
+  // 직원: 허브가 준비됐으면 권한 있는 서비스만. 광고주 계정과 허브 준비 전에는 예전 링크 하나(콘텐츠 제작소는 자기 로그인 화면).
+  const services = hub?.ready && !user?.isAdvertiserAccount
+    ? hub.units.filter(u => u.code !== 'ad' && u.launchUrl).map(u => ({ key: u.code, label: u.name, href: u.launchUrl as string }))
+    : [{ key: 'studio', label: '콘텐츠 제작소', href: CONTENT_STUDIO_URL }];
 
   return (
     <div className="hx-app-switcher" ref={rootRef}>
@@ -41,9 +58,11 @@ export function AppSwitcher() {
           <span className="hx-app-switcher-item is-active" role="menuitemradio" aria-checked="true">
             <span className="hx-app-switcher-dot" aria-hidden="true" /> 유니버스
           </span>
-          <a className="hx-app-switcher-item" role="menuitemradio" aria-checked="false" href={CONTENT_STUDIO_URL}>
-            <span className="hx-app-switcher-dot" aria-hidden="true" /> 콘텐츠 제작소
-          </a>
+          {services.map(s => (
+            <a key={s.key} className="hx-app-switcher-item" role="menuitemradio" aria-checked="false" href={s.href}>
+              <span className="hx-app-switcher-dot" aria-hidden="true" /> {s.label}
+            </a>
+          ))}
         </div>
       )}
     </div>

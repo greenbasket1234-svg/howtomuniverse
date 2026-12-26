@@ -68,6 +68,10 @@ import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLe
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
 import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, normalizeAiModel, aiKeyFormatError, aiKeyHint, resolveAiAdvertiser, aiUsageFromResponse, aiKeyErrorMessage, normalizeUsageDays, summarizeAiCalls } from './lib/aiKeys.mjs';
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
+import { runHubMigrations } from './lib/hub/migrate.mjs';
+import { createHubApi } from './lib/hub/routes.mjs';
+import { auditFromLog } from './lib/hub/audit.mjs';
+import { serviceClientsFromEnv } from './lib/hub/sso.mjs';
 
 // 요청 처리 중 예상하지 못한 예외가 있어도 서버 프로세스 전체가 죽지 않도록 최상위
 // 안전장치를 둡니다. 개별 요청 핸들러에서 이미 잡히지 않은 예외만 여기서 잡습니다.
@@ -387,6 +391,36 @@ if (pgPool) {
   }
 }
 
+// ── 허브(통합 로그인·조직·사업 권한, 1단계) ─────────────────────────────
+// db/hub/ 의 번호 마이그레이션을 적용합니다(hub 스키마만, 기존 표는 그대로). 실패해도 서버는 뜨고,
+// 허브 기능만 '준비 안 됨'으로 남습니다(사업 권한 확인은 예전처럼 허용). 되돌리기: node scripts/hub-migrate.mjs down
+const hubApi = createHubApi({
+  get pool() { return pgPool; },
+  resolveUserFromClaims: (payload) => resolveUserFromClaims(payload),
+  ownerUser: { get configured() { return Boolean(ADMIN_EMAIL && ADMIN_PASSWORD); }, get email() { return ADMIN_USER.email; }, get name() { return ADMIN_USER.name; } },
+  sendJson: (res, status, body) => sendJson(res, status, body),
+  readJson: (req) => readJson(req),
+  getClientIp: (req) => getClientIp(req),
+  hasPermission: (user, key) => hasPermission(user, key),
+  addLog: (entry) => addLog(entry),
+  clients: serviceClientsFromEnv(process.env),
+});
+if (pgPool) {
+  try {
+    const result = await runHubMigrations(pgPool, { dir: path.join(baseDir, 'db', 'hub') });
+    if (result.problems.length) {
+      hubApi.markFailed(result.problems.join(' / '));
+      console.error('[hub] 마이그레이션을 멈췄습니다 -', result.problems.join(' / '));
+    } else {
+      await hubApi.markReady();
+      console.log(`[hub] 준비 완료${result.applied.length ? ` (새로 적용: ${result.applied.join(', ')})` : ''}`);
+    }
+  } catch (error) {
+    hubApi.markFailed(error);
+    console.error('[hub] 준비 실패(서버 시작은 계속합니다) -', error?.message || error);
+  }
+}
+
 // Meta 여러 광고계정(extra_account_ids)은 광고주 목록·동기화가 바로 읽는 칸이라, 위 schema.sql 적용이
 // 잠금 경합으로 통째로 건너뛰어져도 이 칸만은 따로 다시 시도합니다(1분 간격, 최대 10번).
 if (pgPool) {
@@ -489,6 +523,9 @@ async function addLog(entry) {
   if (!pgPool) return; // Postgres 미설정 환경(예: 로컬 개발)에서는 조용히 건너뜁니다.
   const tenantId = await getCurrentTenantId();
   await pgPool.query(`INSERT INTO activity_logs (tenant_id, action, data) VALUES ($1,$2,$3)`, [tenantId, entry.action || 'unknown', JSON.stringify(entry)]).catch(err => console.error('[addLog 실패]', err?.message || err));
+  // 로그인·계정·권한에 관한 기록은 수정할 수 없는 통합 감사 기록(hub.audit_events)에도 같이 남깁니다.
+  const auditEvent = hubApi.state.ready ? auditFromLog(entry) : null;
+  if (auditEvent) await hubApi.audit(auditEvent);
 }
 /** 기록에 남길 처리자 이름(나중에 계정이 지워져도 기록에서 읽을 수 있게 그때 이름을 함께 남깁니다). */
 function actorNameOf(requester) {
@@ -6048,6 +6085,8 @@ async function handleApi(req, res, pathname) {
       }
     }
 
+    // 허브: 콘텐츠제작소·자사몰 서버가 비밀값으로 부르는 주소(로그인 토큰 없음)
+    if (pathname.startsWith('/api/hub/') && await hubApi.handlePublic(req, res, pathname)) return;
     if (await handleAuth(req, res, pathname)) return;
 
 
@@ -6063,6 +6102,8 @@ async function handleApi(req, res, pathname) {
     if (req.requester.rentcarPartnerId && !rentcarPartnerCanCall(pathname)) return sendJson(res, 403, { error: '상담 업체 계정에서는 쓸 수 없는 기능이에요.' });
     // 근태관리: 회사 직원이 유니버스를 쓰면 그날 처음 쓴 시각(사무실 IP면 출근)과 마지막으로 쓴 시각을 남깁니다(1분에 한 번).
     if (pgPool && !req.internalRequester && isCompanyStaff(req.requester)) touchAttendance(req, req.requester).catch(err => console.warn('[근태] 기록 실패:', err?.message || err));
+    // 허브: 사업 전환 메뉴, 다른 서비스로 로그인 넘기기, 조직·사업 권한, 감사 기록
+    if (pathname.startsWith('/api/hub/') && await hubApi.handle(req, res, pathname)) return;
 
     // 데이터를 다루는 API(광고주·매체·키워드·소재 등)는 전부 Postgres(pgPool)를 직접 사용합니다.
     // DATABASE_URL이 설정되지 않은 환경(예: 로컬에서 npm run dev만 실행한 경우)에서는 pgPool이
@@ -8812,6 +8853,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           }
           const existing = await pgPool.query('SELECT role_ids, advertiser_ids FROM app_memberships WHERE user_id = $1', [targetId]);
           const roleIds = body.roleIds !== undefined ? body.roleIds : (existing.rows[0]?.role_ids || []);
+          const prevRoleIds = (existing.rows[0]?.role_ids || []).map(String).sort();
+          if (body.roleIds !== undefined && JSON.stringify(prevRoleIds) !== JSON.stringify((roleIds || []).map(String).sort())) {
+            addLog({ action: 'user_roles_changed', targetUserId: targetId, actorId: requester.id, actorName: actorNameOf(requester), before: prevRoleIds, after: (roleIds || []).map(String).sort() });
+          }
           const advertiserIds = body.advertiserIds !== undefined ? body.advertiserIds : (existing.rows[0]?.advertiser_ids ?? null);
           await pgPool.query(
             `INSERT INTO app_memberships (tenant_id, user_id, role_ids, advertiser_ids) VALUES ($1,$2,$3,$4)
@@ -11114,6 +11159,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           'INSERT INTO app_roles (tenant_id, name, description, scope, permission_keys) VALUES ($1,$2,$3,$4,$5) RETURNING *',
           [tenantId, name, cleanText(body.description || '사용자 정의 역할', 300), body.scope || 'internal', body.permissionKeys || []]
         );
+        addLog({ action: 'role_created', roleId: String(insert.rows[0].id), actorId: requester.id, actorName: actorNameOf(requester), after: { name, permission_keys: insert.rows[0].permission_keys } });
         return sendJson(res, 201, insert.rows[0]);
       }
 
@@ -11121,7 +11167,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (denyUnlessPermitted(res, requester, 'admin.roles.manage')) return true;
         // '관리자' 시스템 역할은 실수로 스스로 잠기는 것을 막기 위해 권한 목록 수정을 막습니다
         // (기존 프론트 시안의 안전장치를 서버에서도 동일하게 강제합니다).
-        const current = await pgPool.query('SELECT is_system, name FROM app_roles WHERE id = $1 AND tenant_id = $2', [detailMatch[1], tenantId]);
+        const current = await pgPool.query('SELECT is_system, name, description, permission_keys FROM app_roles WHERE id = $1 AND tenant_id = $2', [detailMatch[1], tenantId]);
         if (!current.rows.length) return sendJson(res, 404, { error: '역할을 찾을 수 없습니다.' });
         const body = await readJson(req);
         if (current.rows[0].is_system && current.rows[0].name === '관리자' && body.permissionKeys !== undefined) {
@@ -11134,12 +11180,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (body.permissionKeys !== undefined) set('permission_keys', body.permissionKeys);
         if (!sets.length) return sendJson(res, 400, { error: '변경할 값이 없습니다.' });
         const upd = await pgPool.query(`UPDATE app_roles SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 AND tenant_id = $2 RETURNING *`, params);
+        const prevRole = current.rows[0];
+        addLog({ action: 'role_updated', roleId: detailMatch[1], actorId: requester.id, actorName: actorNameOf(requester), before: { name: prevRole.name, description: prevRole.description, permission_keys: prevRole.permission_keys }, after: { name: upd.rows[0]?.name, description: upd.rows[0]?.description, permission_keys: upd.rows[0]?.permission_keys } });
         return sendJson(res, 200, upd.rows[0]);
       }
 
       if (req.method === 'DELETE' && detailMatch) {
         if (denyUnlessPermitted(res, requester, 'admin.roles.manage')) return true;
-        await pgPool.query('DELETE FROM app_roles WHERE id = $1 AND tenant_id = $2 AND is_system = false', [detailMatch[1], tenantId]);
+        const removed = await pgPool.query('DELETE FROM app_roles WHERE id = $1 AND tenant_id = $2 AND is_system = false RETURNING name, permission_keys', [detailMatch[1], tenantId]);
+        if (removed.rows.length) addLog({ action: 'role_deleted', roleId: detailMatch[1], actorId: requester.id, actorName: actorNameOf(requester), before: removed.rows[0] });
         return sendJson(res, 200, { ok: true });
       }
     }
@@ -11382,6 +11431,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     // ── 플러스 서비스 > 백링크 자동화 (회사 직원 전용) ─────────────────────
     if (pathname.startsWith('/api/backlinks/') && await handleBacklinkApi(req, res, pathname)) return;
     // ── HOWTO PLAY > 문의 확인 (회사 직원 전용) ──────────────────────────
+    // 사업 권한(설정 > 조직·사업 권한)이 없는 직원에게는 하우투카·HOWTO PLAY 화면을 열지 않습니다(허브 준비 전에는 예전처럼).
+    if (pathname.startsWith('/api/howtoplay/') && !(await hubApi.hasUnit(req.requester, 'play'))) return sendJson(res, 403, { error: 'HOWTO PLAY 사용 권한이 없어요. 관리자에게 요청해 주세요.' });
+    if (pathname.startsWith('/api/rentcar/') && !(await hubApi.hasUnit(req.requester, 'car'))) return sendJson(res, 403, { error: '하우투카 사용 권한이 없어요. 관리자에게 요청해 주세요.' });
     if (pathname.startsWith('/api/howtoplay/') && await handleHowtoPlayApi(req, res, pathname)) return;
     // ── 하우투카 > 상담 업체 계정이 보는 자기 상담 ─────────────────────────
     if (pathname.startsWith('/api/rentcar-partner/') && await handleRentcarPartnerApi(req, res, pathname)) return;

@@ -8,6 +8,7 @@ import { API_BASE } from '../config/runtime';
 import { KakaoSymbol } from '../components/KakaoSymbol';
 import { clearKakaoLoginResult, kakaoLoginMessage, readKakaoLoginResult } from '../utils/kakaoLogin';
 import { IDLE_LOGOUT_REASON, LOGOUT_REASON_KEY } from '../utils/sessionIdle';
+import { rememberSsoReturn, takeSsoReturn } from '../control/hubApi';
 
 /** "도입 문의하기" 버튼이 여는 메일 주소입니다. 빌드 시 VITE_INQUIRY_EMAIL로 바꿀 수 있습니다. */
 const INQUIRY_EMAIL = (import.meta.env?.VITE_INQUIRY_EMAIL || 'p.team@howtom.co.kr').trim();
@@ -19,7 +20,9 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
   const [returnTo] = useState(() => {
     if (typeof window === 'undefined') return '/home';
     const { pathname, search } = window.location;
-    if (pathname === '/' || pathname === '/login' || pathname.startsWith('/invite') || /kakao_login=/.test(search)) return '/home';
+    // 카카오 로그인에서 돌아왔으면, 다른 서비스(콘텐츠제작소 등)로 가던 중이었는지 확인해 그리로 돌아가요.
+    if (/kakao_login=/.test(search)) return takeSsoReturn() || '/home';
+    if (pathname === '/' || pathname === '/login' || pathname.startsWith('/invite')) return '/home';
     return pathname + search;
   });
   const [id, setId] = useState('');
@@ -51,14 +54,15 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
     if (result !== 'ok') { setError(kakaoLoginMessage(result)); return; }
     setKakaoBusy(true);
     finishKakaoLogin()
-      .then(() => navigate('/home', { replace: true }))
+      .then(() => navigate(returnTo, { replace: true }))
       .catch((err: unknown) => setError(err instanceof Error ? err.message : kakaoLoginMessage('failed')))
       .finally(() => setKakaoBusy(false));
-  }, [finishKakaoLogin, navigate]);
+  }, [finishKakaoLogin, navigate, returnTo]);
 
   const startKakao = async () => {
     setKakaoBusy(true);
     setError('');
+    rememberSsoReturn(returnTo);
     try {
       const res = await fetch(`${API_BASE}/auth/kakao/start`, { method: 'POST' });
       const data = await res.json().catch(() => ({})) as { url?: string; error?: string };

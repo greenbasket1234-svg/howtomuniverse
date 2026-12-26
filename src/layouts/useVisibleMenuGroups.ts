@@ -10,6 +10,7 @@ import { loadMenuVisibility } from '../control/controlStore';
 import { useAutomationPlan } from '../utils/automationPlan';
 import { CLICK_GUARD_PLAN_NOTICE, LEADS_PLAN_NOTICE } from '../features/paidPlan/PaidPlanNotice';
 import { adRequestsApi, LEDGER_REQUESTS_CHANGED } from '../control/adRequestsApi';
+import { loadHubMe } from '../control/hubApi';
 
 /** 광고주 계정(유료 플랜 확인 대상)에게만 보이는 '내 계정 > 구독·플랜' 메뉴. 구독 상품을 비교하고 신청합니다. */
 export const MY_PLAN_GROUP: UniverseMenuGroup = {
@@ -66,6 +67,22 @@ function usePendingHr(enabled: boolean) {
   return count;
 }
 
+/**
+ * 회사 직원: 설정 > 조직·사업 권한에서 받은 사업 코드 목록. 허브가 준비되지 않았거나 못 읽었으면 null(예전처럼 모두 보임).
+ */
+function useHubUnitCodes(enabled: boolean): Set<string> | null {
+  const [codes, setCodes] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (!enabled) { setCodes(null); return; }
+    let alive = true;
+    loadHubMe().then(r => { if (alive) setCodes(r.ready ? new Set(r.units.map(u => u.code)) : null); }).catch(() => { if (alive) setCodes(null); });
+    return () => { alive = false; };
+  }, [enabled]);
+  return codes;
+}
+/** 사업 권한이 있어야 보이는 대메뉴(key → 사업 코드). 서버(/api/rentcar, /api/howtoplay)도 같은 기준으로 막아요. */
+export const UNIT_MENU_GROUPS: Record<string, string> = { howtocar: 'car', howtoplay: 'play' };
+
 /** 어드민 전용 메뉴 항목 key 목록 — 비어드민 계정에서는 숨깁니다. */
 export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
 
@@ -88,6 +105,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   const hrManager = canManageHr(user);
   const pendingHr = usePendingHr(hrManager);
   const pendingLedgerRequests = usePendingLedgerRequests(Boolean(user && !user.isAdvertiserAccount && (isAdmin || staff)));
+  const hubUnits = useHubUnitCodes(Boolean(user && !user.isAdvertiserAccount && !user.isOwner));
   const pendingRequests = usePendingSubscriptionRequests(Boolean(user && !plan.gated && !user.isAdvertiserAccount && hasPermission('admin.plans.manage')));
 
   // 관리자 > 메뉴 노출 설정을 실제로 반영합니다. 라우트 자체는 지우지 않고 사이드바
@@ -129,6 +147,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
       : universeMenuGroups
         .filter(group => !group.adminOnly || isAdmin)
         .filter(group => !group.staffOnly || isAdmin || staff)
+        .filter(group => !hubUnits || !UNIT_MENU_GROUPS[group.key] || hubUnits.has(UNIT_MENU_GROUPS[group.key]))
         // 새 대메뉴 이름으로 저장한 적이 없으면 예전 이름(광고 운영·자동화 등)의 노출 설정을 이어받습니다.
         .filter(group => isMainMenuVisible(menuVisibility, group.label));
     const withPlan = plan.gated ? [...groups.filter(group => group.key !== MY_PLAN_GROUP.key), MY_PLAN_GROUP] : groups;
@@ -157,5 +176,5 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .map(item => (item.key === 'expense-requests' && pendingHr.expenses > 0 ? { ...item, badge: String(pendingHr.expenses) } : item))
         .map(item => (item.key === 'attendance' && pendingHr.leaves > 0 ? { ...item, badge: String(pendingHr.leaves) } : item)),
     }));
-  }, [isAdmin, staff, canSettle, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests, pendingApprovals]);
+  }, [isAdmin, staff, canSettle, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests, pendingApprovals, hubUnits]);
 }

@@ -78,6 +78,8 @@ import { PlatformSettingsHubPage, PlatformSettingsSectionPage } from './pages/Se
 import { AdminControlDashboardPage, AdminControlPage } from './pages/AdminControlPages';
 import { AdminOnlyGate, AdminSectionGate, StaffOnlyGate } from './gates/AdminOnlyGate';
 import { HomepageInquiriesPage } from './pages/HomepageInquiriesPage';
+import { SsoAuthorizePage } from './pages/SsoAuthorizePage';
+import { HubOrgPage } from './control/HubOrgPages';
 
 function LegacyKeywordRedirect(){const {brandId}=useParams();return <Navigate to={brandId?`/keywords/${brandId}/analysis`:'/keywords'} replace/>}
 function LegacyCreativeDetail(){const {creativeId}=useParams();return <Navigate to={`/creatives/library/${creativeId??''}`} replace/>}
@@ -93,6 +95,7 @@ export default function App(){
   }, []);
   return <AppErrorBoundary><AuthGate><Routes>
   <Route path="/" element={<Navigate to="/home" replace/>}/>
+  <Route path="sso/authorize" element={<SsoAuthorizePage/>}/>
   <Route element={<AppLayout/>}>
     <Route path="home" element={<UniverseHomePage/>}/>
     <Route path="insights" element={<InsightsHomePage/>}/><Route path="insights/performance" element={<IntegratedPerformanceAnalysisPage/>}/><Route path="insights/media" element={<MediaPerformancePage/>}/><Route path="insights/advertisers" element={<AdvertiserPerformancePage/>}/><Route path="insights/campaigns" element={<CampaignAnalysisPage/>}/><Route path="insights/creatives" element={<CreativeAnalysisPage/>}/><Route path="insights/competitors" element={<CompetitorAnalysisPage/>}/><Route path="insights/trends" element={<AdTrendsPage/>}/><Route path="insights/hook-cta" element={<HookCtaAnalysisPage/>}/><Route path="insights/ai-recommendations" element={<AIRecommendationsPage/>}/><Route path="insights/ai-recommendations/:recommendationId" element={<AIRecommendationDetailPage/>}/>
@@ -149,7 +152,7 @@ export default function App(){
     <Route path="brands-budget" element={<BrandsBudgetPage/>}/>
     <Route path="automation" element={<AutomationHubLayout/>}><Route index element={<Navigate to="overview" replace/>}/><Route path="overview" element={<AutomationOverviewPage/>}/><Route path="scheduled-jobs" element={<ScheduledJobsPage/>}/><Route path="data-collection" element={<DataAutoCollectionPage/>}/><Route path="report-generation" element={<ReportAutomationPage/>}/><Route path="ad-copy" element={<AdCopyAutomationPage/>}/><Route path="notifications" element={<NotificationAutomationPage/>}/><Route path="workflows" element={<WorkflowsPage/>}/><Route path="execution-logs" element={<ExecutionLogsPage/>}/><Route path="rules" element={<AutomationRulesPage/>}/><Route path="alerts" element={<Navigate to="/automation/execution-logs" replace/>}/></Route>
     <Route path="ad-accounts" element={<AdAccountsHubLayout/>}><Route index element={<Navigate to="connections" replace/>}/><Route path="connections" element={<AdAccountsPage/>}/><Route path="data-sync" element={<DataSyncPage/>}/></Route>
-    <Route path="settings" element={<PlatformSettingsHubPage/>}/><Route path="settings/control/:sectionKey" element={<PlatformSettingsSectionPage/>}/><Route path="settings/inquiries" element={<StaffOnlyGate><HomepageInquiriesPage/></StaffOnlyGate>}/><Route path="settings/control/metrics" element={<Navigate to="/settings/control/reports" replace/>}/><Route path="settings/advanced/metrics" element={<Navigate to="/reports" replace/>}/><Route path="settings/advanced/funnel-events" element={<Navigate to="/settings" replace/>}/><Route path="settings/advanced/formulas-thresholds" element={<Navigate to="/settings" replace/>}/><Route path="settings/advanced/report-integrations" element={<Navigate to="/settings/control/reports" replace/>}/><Route path="settings/advanced/:sectionKey" element={<SettingsDetailPage/>}/><Route path="settings/:sectionKey" element={<LegacySettingsRedirect/>}/>
+    <Route path="settings" element={<PlatformSettingsHubPage/>}/><Route path="settings/control/:sectionKey" element={<PlatformSettingsSectionPage/>}/><Route path="settings/inquiries" element={<StaffOnlyGate><HomepageInquiriesPage/></StaffOnlyGate>}/><Route path="settings/org" element={<HubOrgPage/>}/><Route path="settings/control/metrics" element={<Navigate to="/settings/control/reports" replace/>}/><Route path="settings/advanced/metrics" element={<Navigate to="/reports" replace/>}/><Route path="settings/advanced/funnel-events" element={<Navigate to="/settings" replace/>}/><Route path="settings/advanced/formulas-thresholds" element={<Navigate to="/settings" replace/>}/><Route path="settings/advanced/report-integrations" element={<Navigate to="/settings/control/reports" replace/>}/><Route path="settings/advanced/:sectionKey" element={<SettingsDetailPage/>}/><Route path="settings/:sectionKey" element={<LegacySettingsRedirect/>}/>
 
     <Route path="keyword-analysis" element={<LegacyKeywordRedirect/>}/><Route path="keyword-analysis/:brandId" element={<LegacyKeywordRedirect/>}/>
     <Route path="creative-library" element={<Navigate to="/creatives/library" replace/>}/><Route path="creative-library/:creativeId" element={<LegacyCreativeDetail/>}/>

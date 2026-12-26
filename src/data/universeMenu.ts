@@ -269,6 +269,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'settings-team', label: '회사·팀원·권한', path: '/settings/control/company', icon: 'advertisers', tabs: [
         { key: 'settings-company', label: '회사 정보', path: '/settings/control/company' },
         { key: 'settings-team', label: '팀원 관리', path: '/settings/control/team' },
+        // 1단계 통합 로그인·조직·권한(2026-12-26): 직원별 사업 권한, 부서, 법인·사업, 감사 기록
+        { key: 'settings-org', label: '조직·사업 권한', path: '/settings/org' },
         { key: 'admin-roles', label: '권한 묶음', path: '/admin/roles' },
         { key: 'admin-feature-permissions', label: '기능별 이용 권한', path: '/admin/feature-permissions' },
         { key: 'advertiser-permission', label: '광고주 기능 권한', path: '/advertisers/permissions' },
