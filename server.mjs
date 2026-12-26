@@ -45,6 +45,7 @@ import {
   checkAuthorizeRequest, authorizeRedirect, sameResource, pkceMatches, connectorLoginPage, handleMcpMessage, runConnectorTool,
 } from './lib/claudeConnector.mjs';
 import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
+import { buildMyProfile } from './lib/myProfile.mjs';
 import { planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarLeadView, rentcarPartnerCanCall, rentcarPartnerLeadView } from './lib/rentcarLeads.mjs';
 // 부업(추천 파트너) 순수 로직은 견적 사이트와 같은 파일을 씁니다.
 import { digitsPhone, generatePartnerToken, generateRefCode, isValidPhone, isValidRefCode, parseCommission, parseCompanyCommission, payoutAmount } from './rentcar/referral.mjs';
@@ -5414,6 +5415,19 @@ async function handleAuth(req, res, pathname) {
     if (!user) { sendJson(res, 401, { error: '인증이 만료되었거나 유효하지 않습니다.' }); return true; }
     if (user.isOwner) { sendJson(res, 200, { user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) }); return true; }
     sendJson(res, 200, { session: sessionInfo(SESSION_IDLE_SECONDS), user: { id: user.id, email: user.email, name: user.name, role: user.permissionKeys.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: user.permissionKeys, advertiserIds: user.advertiserIds, isOwner: false, isAdvertiserAccount: user.isAdvertiserAccount || false, tier: user.tier ?? null, tierLabel: user.tier != null ? PORTAL_TIER_LABEL[user.tier] : null, rentcarPartnerId: user.rentcarPartnerId ?? null } });
+    return true;
+  }
+
+  // 설정 > 내 정보: 지금 로그인한 본인의 이름·이메일·직책·역할·담당 범위.
+  if (req.method === 'GET' && pathname === '/api/auth/profile') {
+    const user = await resolveRequestUser(req);
+    if (!user) { sendJson(res, 401, { error: '인증이 만료되었거나 유효하지 않습니다.' }); return true; }
+    let row = null; let roleNames = [];
+    if (!user.isOwner) {
+      row = (await pgPool.query('SELECT u.title, u.last_login_at, m.role_ids FROM app_users u LEFT JOIN app_memberships m ON m.user_id = u.id WHERE u.id = $1', [user.id])).rows[0] || null;
+      if (row?.role_ids?.length) roleNames = (await pgPool.query('SELECT name FROM app_roles WHERE id = ANY($1::uuid[]) ORDER BY name', [row.role_ids])).rows.map(r => r.name);
+    }
+    sendJson(res, 200, { profile: buildMyProfile(user, { row, roleNames, ownerTitle: ADMIN_USER.title }) });
     return true;
   }
 

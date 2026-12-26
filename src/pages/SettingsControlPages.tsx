@@ -13,20 +13,16 @@ import { subscriptionApi } from '../utils/subscriptionApi';
 import { runSave, toastSaved, toastSaveError } from '../utils/saveToast';
 import { KakaoLoginPanel } from '../control/KakaoLoginPanel';
 import { ClaudeConnectionPanel } from '../control/ClaudeConnectionPanel';
+import { MyProfilePanel } from '../control/MyProfilePanel';
 import { TeamMembersPanel } from '../control/TeamMembersPanel';
-import { ControlEmpty, ControlKpi, ControlPanel, ControlStatus, BackendBadge, DemoBadge } from '../control/ControlUi';
+import { ControlEmpty, ControlKpi, ControlPanel, ControlStatus, BackendBadge } from '../control/ControlUi';
 import {
   loadControlUiSettings,
-  loadControlUsers,
-  loadMemberships,
   loadOrganization,
-  loadRoles,
   loadSecurityPolicy,
   saveControlUiSettings,
   saveOrganization,
   saveSecurityPolicy,
-  upsertControlUser,
-  upsertMembership,
 } from '../control/controlStore';
 
 const SETTINGS_SECTIONS = [
@@ -60,7 +56,7 @@ export function PlatformSettingsSectionPage(){
   const meta=SETTINGS_SECTIONS.find(x=>x[0]===sectionKey);
   if(!meta)return <Navigate to="/settings" replace/>;
   const [,title,desc,Icon]=meta;
-  return <div className="ctrl-page"><div className="ctrl-back-row"><Link to="/settings"><ChevronLeft size={15}/> 설정</Link></div><PageHeader title={title} description={desc}/><div className="ctrl-toolbar"><Icon size={18}/>{sectionKey==='account'&&<DemoBadge/>}{['subscription','security'].includes(sectionKey||'')&&<BackendBadge/>}</div>{renderSection(sectionKey!)}</div>
+  return <div className="ctrl-page"><div className="ctrl-back-row"><Link to="/settings"><ChevronLeft size={15}/> 설정</Link></div><PageHeader title={title} description={desc}/><div className="ctrl-toolbar"><Icon size={18}/>{['subscription','security'].includes(sectionKey||'')&&<BackendBadge/>}</div>{renderSection(sectionKey!)}</div>
 }
 
 function renderSection(key:ControlSettingsKey){
@@ -80,9 +76,7 @@ function renderSection(key:ControlSettingsKey){
 }
 
 function AccountSettings(){
-  const user=loadControlUsers()[0];const memberships=loadMemberships().filter(m=>m.userId===user?.userId);const roles=loadRoles();const [name,setName]=useState(user?.name||'');const [email,setEmail]=useState(user?.email||'');const [title,setTitle]=useState(user?.title||'');const roleNames=roles.filter(r=>memberships.some(m=>m.roleIds.includes(r.roleId))).map(r=>r.name);
-  const save=()=>{if(!user){toastSaveError(undefined,'저장할 사용자 정보가 없습니다.');return;}void runSave(()=>upsertControlUser({...user,name,email,title}),'내 정보가 저장되었습니다.');};
-  return <div className="ctrl-grid-2"><ControlPanel title="프로필" description="데모 모드에서는 브라우저 로컬 프로필만 변경합니다."><div className="ctrl-form-grid"><label>이름<input value={name} onChange={e=>setName(e.target.value)}/></label><label>이메일<input value={email} onChange={e=>setEmail(e.target.value)}/></label><label>직책<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>계정 상태<input value={user?.isDemo?'데모 사용자':'활성'} disabled/></label></div><button className="btn primary" onClick={save}><Save size={14}/> 저장</button></ControlPanel><ControlPanel title="내 권한" description="실제 로그인 계정과 권한은 서버 인증 구축 후 강제됩니다."><div className="ctrl-info-list"><div><span>역할</span><b>{roleNames.join(', ')||'미설정'}</b></div><div><span>담당 광고주</span><b>{memberships.some(m=>!m.advertiserIds?.length)?'전체':`${new Set(memberships.flatMap(m=>m.advertiserIds||[])).size}곳`}</b></div><div><span>최근 로그인</span><b>{user?.lastLoginAt?new Date(user.lastLoginAt).toLocaleString('ko-KR'):'데모 세션'}</b></div><div><span>비밀번호 변경</span><b>아래에서 변경</b></div></div></ControlPanel><PasswordChangePanel/><KakaoLoginPanel/><ClaudeConnectionPanel/></div>
+  return <div className="ctrl-grid-2"><MyProfilePanel/><PasswordChangePanel/><KakaoLoginPanel/><ClaudeConnectionPanel/></div>
 }
 
 // 설정 > 내 정보: 로그인한 계정이 현재 비밀번호를 확인한 뒤 직접 새 비밀번호로 바꿉니다.

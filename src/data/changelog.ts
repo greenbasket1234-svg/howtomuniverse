@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-26-my-info-real-account',
+    date: '2026-12-26',
+    time: '11:05',
+    type: '수정',
+    area: '설정 > 내 정보',
+    title: '내 정보에 로그인한 본인 계정이 나오게 수정',
+    details: [
+      '브라우저에 남아 있던 옛 테스트 프로필이 나오던 문제를 고쳤어요. 이제 로그인한 계정의 이름, 이메일, 직책, 역할, 담당 광고주가 나와요.',
+      '실제 계정에 반영되지 않던 저장 버튼과 데모 표시를 없앴어요.',
+    ],
+  },
+  {
     id: '2026-12-26-howtoplay-inquiries',
     date: '2026-12-26',
     time: '10:40',
