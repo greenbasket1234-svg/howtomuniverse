@@ -71,6 +71,7 @@ import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, e
 import { runHubMigrations } from './lib/hub/migrate.mjs';
 import { createHubApi } from './lib/hub/routes.mjs';
 import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
+import { createChatApi } from './lib/hub/chatRoutes.mjs';
 import { createDashboardApi } from './lib/hub/dashboard/routes.mjs';
 import { createUniverseAdapters } from './lib/hub/dashboard/adapters.mjs';
 import { createServiceAdapters } from './lib/hub/dashboard/serviceAdapters.mjs';
@@ -428,6 +429,16 @@ const financeApi = createFinanceApi({
     return { title: meta?.properties?.title || '', rows: await readSheetRows(spreadsheetId, sheetName) };
   },
 });
+// 사내 직원 채팅(hub.chat_*). Railway 변수 CHAT_ENABLED=1 일 때만 열립니다. 설계: "유니버스 사내 채팅 설계안"(2026-12-26 승인)
+const chatApi = createChatApi({
+  get pool() { return pgPool; },
+  isReady: () => hubApi.state.ready,
+  sendJson: (res, status, body) => sendJson(res, status, body),
+  readJson: (req) => readJson(req),
+  securityHeaders: SECURITY_HEADERS,
+  ownerProfile: () => ({ name: ADMIN_USER.name }),
+  notifyUsers: async (keys, message) => notifyUsers(await getCurrentTenantId(), keys, message),
+});
 // 2단계 통합 대시보드(회사 전체 > 통합 대시보드). 사업별 어댑터가 원본을 읽고, 권한대로 걸러 보냅니다.
 const dashboardAdapters = [
   ...createUniverseAdapters({ ownerName: () => ADMIN_USER.name }),
@@ -463,6 +474,7 @@ if (pgPool) {
       console.error('[hub] 마이그레이션을 멈췄습니다 -', result.problems.join(' / '));
     } else {
       await hubApi.markReady();
+      chatApi.start();
       console.log(`[hub] 준비 완료${result.applied.length ? ` (새로 적용: ${result.applied.join(', ')})` : ''}`);
     }
   } catch (error) {
@@ -6171,8 +6183,10 @@ async function handleApi(req, res, pathname) {
     // 하우투카 상담 업체 계정은 자기 상담 API 말고는 아무것도 부를 수 없습니다. 다른 기능의 권한 검사에 기대지 않고 여기서 한 번에 막습니다.
     if (req.requester.rentcarPartnerId && !rentcarPartnerCanCall(pathname)) return sendJson(res, 403, { error: '상담 업체 계정에서는 쓸 수 없는 기능이에요.' });
     // 근태관리: 회사 직원이 유니버스를 쓰면 그날 처음 쓴 시각(사무실 IP면 출근)과 마지막으로 쓴 시각을 남깁니다(1분에 한 번).
-    if (pgPool && !req.internalRequester && isCompanyStaff(req.requester)) touchAttendance(req, req.requester).catch(err => console.warn('[근태] 기록 실패:', err?.message || err));
+    if (pgPool && !req.internalRequester && isCompanyStaff(req.requester) && pathname !== '/api/chat/stream' && pathname !== '/api/chat/presence') touchAttendance(req, req.requester).catch(err => console.warn('[근태] 기록 실패:', err?.message || err));
     // 허브: 사업 전환 메뉴, 다른 서비스로 로그인 넘기기, 조직·사업 권한, 감사 기록
+    // 사내 직원 채팅: 광고주·업체 계정은 chatApi 안에서 막습니다.
+    if ((pathname === '/api/chat' || pathname.startsWith('/api/chat/')) && await chatApi.handle(req, res, pathname, req.requester)) return;
     if (pathname.startsWith('/api/hub/finance') && await financeApi.handle(req, res, pathname, req.requester)) return;
     if ((pathname === '/api/hub/dashboard' || pathname.startsWith('/api/hub/dashboard/')) && await dashboardApi.handle(req, res, pathname, req.requester)) return;
     if (pathname.startsWith('/api/hub/') && await hubApi.handle(req, res, pathname)) return;
