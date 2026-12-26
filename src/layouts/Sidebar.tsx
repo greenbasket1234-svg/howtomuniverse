@@ -3,7 +3,7 @@ import { KakaoSymbol } from '../components/KakaoSymbol';
 import {
   CalendarDays, Car, ChevronDown, CircleDot, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images,
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
-  Receipt, Settings, ShieldCheck, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
+  Receipt, Settings, ShieldCheck, ShoppingBasket, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -46,6 +46,7 @@ const ITEM_ICONS: Record<string, LucideIcon> = {
   'automation-rules': Sparkles,
   reports: FileText,
   palette: Palette,
+  shop: ShoppingBasket,
   folder: FolderOpen,
   link: Link2,
   history: History,

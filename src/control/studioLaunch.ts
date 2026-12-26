@@ -25,3 +25,18 @@ export function studioLaunchTarget(me: HubMe | null, isStaff: boolean, next: str
   if (!studio.launchUrl) return direct;
   return { kind: 'go', url: `${studio.launchUrl}?next=${encodeURIComponent(path)}` };
 }
+
+/**
+ * 유니버스에서 그린바스켓 관리자로 갈 때 어디로 보낼지 정합니다.
+ * - 광고주: 막습니다.
+ * - 그린바스켓 권한(gb)이 있고 연결 정보가 있으면: 관리자 /api/admin/sso/start 로 보내 유니버스 로그인을 넘겨받게 합니다.
+ * - 대표인데 허브가 준비 전이거나 연결 정보가 없으면: 예전처럼 관리자 주소로 바로 갑니다(관리자에서 따로 로그인).
+ * - 그 밖(권한 없음, 허브를 못 읽은 직원): 막습니다.
+ */
+export function gbLaunchTarget(me: HubMe | null, user: { isOwner: boolean; isAdvertiser: boolean }, fallbackUrl: string): StudioLaunch {
+  if (user.isAdvertiser) return { kind: 'denied' };
+  const gb = me?.ready ? me.units.find(u => u.code === 'gb') : undefined;
+  if (gb?.launchUrl) return { kind: 'go', url: gb.launchUrl };
+  if (user.isOwner) return { kind: 'go', url: fallbackUrl };
+  return { kind: 'denied' };
+}

@@ -21,6 +21,7 @@ export const SIDEBAR_EMOJI_ICONS: Record<string, SidebarEmojiIcon> = {
   'creative-fatigue': { symbol: '⚠️', label: '피로도' },
   'creative-reupload': { symbol: '♻️', label: '재등록' },
   palette: { symbol: '🎨', label: '제작' },
+  shop: { symbol: '🧺', label: '쇼핑몰' },
   'brands-budget': { symbol: '💰', label: '예산' },
   trend: { symbol: '📈', label: '추천' },
   campaigns: { symbol: '📣', label: '캠페인' },

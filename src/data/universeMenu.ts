@@ -47,6 +47,10 @@ export function contentStudioPath(path: string) {
  * 회사 직원은 유니버스 로그인(SSO)으로 바로 들어가고, 광고주 계정이나 허브 준비 전에는 예전처럼 제작소 주소로 갑니다.
  * next: 제작소 안에서 열 화면(예: /production/blog?project=1)
  */
+/** 유니버스에서 그린바스켓 관리자로 갈 때 거치는 주소(유니버스 로그인을 넘겨받음). */
+export const GB_LAUNCH_PATH = '/go/gb';
+/** 허브 연결 전에 쓰는 그린바스켓 관리자 주소(자체 로그인). */
+export const GB_ADMIN_URL = (import.meta.env?.VITE_GB_ADMIN_URL || 'https://greenbasket-shop-production.up.railway.app/admin').replace(/\/+$/, '');
 export function studioLink(next = '/') {
   const path = `/${String(next || '/').replace(/^\/+/, '')}`;
   return path === '/' ? '/go/studio' : `/go/studio?next=${encodeURIComponent(path)}`;
@@ -181,6 +185,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'backlinks', label: '백링크 자동화', path: '/backlinks', icon: 'link' },
       // 광고 제작·영상 대본·문서 작성·블로그·제작물 보관함은 모두 콘텐츠 제작소(별도 서비스) 안에 있습니다.
       { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: studioLink(), icon: 'palette', external: true },
+      // 그린바스켓 자사몰 관리자(별도 서비스, 안나앤컴퍼니). 설정 > 조직·사업 권한에서 '그린바스켓'을 받은 직원과 대표에게만 보입니다.
+      { key: 'greenbasket', label: '그린바스켓 관리자 ↗', path: GB_LAUNCH_PATH, icon: 'shop', external: true },
     ],
   },
   {

@@ -87,6 +87,19 @@ export const UNIT_MENU_GROUPS: Record<string, string> = { howtocar: 'car', howto
 export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
 
 /**
+ * 사업 권한이 있어야 보이는 메뉴 항목(key → 사업 코드). 대메뉴와 달리 허브를 못 읽으면 숨깁니다(대표는 항상 보임).
+ * 그린바스켓 관리자는 처음부터 대표만 들어갈 수 있었으므로, 권한 확인 전에는 보여 주지 않습니다.
+ */
+export const UNIT_MENU_ITEMS: Record<string, string> = { greenbasket: 'gb' };
+export function canSeeUnitItem(itemKey: string, opts: { isOwner: boolean; isAdvertiser: boolean; hubUnits: Set<string> | null }): boolean {
+  const unit = UNIT_MENU_ITEMS[itemKey];
+  if (!unit) return true;
+  if (opts.isAdvertiser) return false;
+  if (opts.isOwner) return true;
+  return Boolean(opts.hubUnits?.has(unit));
+}
+
+/**
  * 지금 로그인한 계정이 볼 수 있는 대메뉴 목록입니다. 사이드바와 상단 메뉴 검색이 같이 씁니다.
  * - 광고주 계정: 관리자와 같은 메뉴에서 관리자가 열어준 메뉴만(없으면 구독 등급별 기본 메뉴)
  * - 내부 계정: universeMenuGroups 중 관리자 전용·메뉴 노출 설정을 반영한 것
@@ -156,6 +169,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
       items: group.items
         .filter(item => !item.advertiserOnly || Boolean(user?.isAdvertiserAccount))
         .filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key))
+        .filter(item => canSeeUnitItem(item.key, { isOwner: Boolean(user?.isOwner), isAdvertiser: Boolean(user?.isAdvertiserAccount), hubUnits }))
         // 백링크 자동화는 회사 직원(전체 광고주 담당) 전용입니다.
         .filter(item => item.key !== 'backlinks' || isAdmin || staff)
         // 업무 > 정산(지급액·수수료율·영업수당)은 대표(최고관리자)와 '정산 담당' 역할만 봅니다. 서버도 같은 기준으로 막아요.
