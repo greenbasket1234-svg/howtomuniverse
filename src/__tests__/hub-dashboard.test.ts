@@ -232,3 +232,20 @@ describe('보고 체크는 보고서 탭으로(직원만)', async () => {
     expect(icon('commission-settlement')).not.toBe(icon('finance-ledger'));
   });
 });
+
+describe('통합 대시보드에는 상단 광고주 선택이 없다', async () => {
+  const { shouldShowFilterBar } = await import('../data/sidebarMenuItems');
+  it('통합 대시보드에서는 숨기고, 다른 화면은 그대로', () => {
+    expect(shouldShowFilterBar('/company/dashboard')).toBe(false);
+    expect(shouldShowFilterBar('/work/ledger')).toBe(false);
+    expect(shouldShowFilterBar('/company/finance')).toBe(true); // 원장·손익은 사용자 확인 후
+    expect(shouldShowFilterBar('/dashboard')).toBe(true);
+    expect(shouldShowFilterBar('/commission-settlement')).toBe(true);
+  });
+  it('대시보드 화면과 API는 광고주 선택을 읽지 않는다', async () => {
+    const fs = await import('node:fs');
+    for (const f of ['src/control/DashboardPage.tsx', 'src/control/dashboardApi.ts']) {
+      expect(fs.readFileSync(f, 'utf8')).not.toMatch(/useAdvertiserFilter|matchesAdvertiserFilter|data-advertiser-name/);
+    }
+  });
+});

@@ -24,6 +24,17 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-26-dashboard-no-advertiser-filter',
+    date: '2026-12-26',
+    time: '21:35',
+    type: '개선',
+    area: '회사 업무 > 통합 대시보드',
+    title: '통합 대시보드 위의 광고주 선택 칸을 뺌',
+    details: [
+      '통합 대시보드는 회사 전체 숫자라 상단 광고주 검색·선택 칸이 보이지 않아요. 숫자는 원래부터 광고주 선택과 상관없이 계산돼요.',
+    ],
+  },
+  {
     id: '2026-12-26-report-checks-to-reports',
     date: '2026-12-26',
     time: '21:50',

@@ -56,7 +56,8 @@ export const sidebarMenuItems: SidebarMenuItem[] = [
 
 /** 광고주 필터바를 숨길 경로 목록 */
 // 광고계정 장부와 하우투카 상담, HOWTO PLAY 문의는 유니버스 광고주와 따로 관리하므로 상단 광고주 선택을 따르지 않습니다.
-const FILTER_HIDDEN_PATHS = ['/home', '/settings', '/admin', '/content', '/assets', '/planned', '/login', '/advertisers/ledger', '/work', '/howtocar', '/howtoplay'];
+// 회사 업무 > 통합 대시보드는 회사 전체 숫자라 광고주 선택이 없습니다(2026-12-26, 화면도 광고주 선택을 읽지 않음).
+const FILTER_HIDDEN_PATHS = ['/home', '/settings', '/admin', '/content', '/assets', '/planned', '/login', '/advertisers/ledger', '/work', '/howtocar', '/howtoplay', '/company/dashboard'];
 
 export function shouldShowFilterBar(pathname: string): boolean {
   return !FILTER_HIDDEN_PATHS.some(p => pathname.startsWith(p));
