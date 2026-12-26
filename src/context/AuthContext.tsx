@@ -160,6 +160,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback((reason?: unknown) => {
     // 버튼의 onClick={logout}처럼 이벤트가 들어올 수 있어 문자열일 때만 사유로 씁니다.
     if (reason === 'idle') setLogoutReason('idle');
+    // 직접 누른 로그아웃이면 서버에도 알려, 이 로그인으로 들어간 콘텐츠제작소·그린바스켓 관리자도 끊습니다.
+    // 자동 로그아웃(idle)은 다른 서비스를 쓰는 중일 수 있어 알리지 않습니다. 실패해도 화면 로그아웃은 그대로 합니다.
+    const current = localStorage.getItem(TOKEN_KEY);
+    if (reason !== 'idle' && current) {
+      fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${current}` }, keepalive: true }).catch(() => {});
+    }
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     clearSessionActivity();

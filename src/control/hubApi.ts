@@ -26,7 +26,7 @@ export type AuditEvent = {
 };
 
 export const AUDIT_ACTION_LABEL: Record<string, string> = {
-  login_success: '로그인', login_failed: '로그인 실패', sessions_revoked: '로그아웃시키기', user_disabled: '계정 사용 중지', user_enabled: '계정 다시 사용',
+  login_success: '로그인', login_failed: '로그인 실패', logout: '로그아웃', sessions_revoked: '로그아웃시키기', user_disabled: '계정 사용 중지', user_enabled: '계정 다시 사용',
   user_deleted: '계정 삭제', user_scope_changed: '담당 광고주 변경', user_roles_changed: '권한 묶음 변경', password_changed: '비밀번호 변경',
   password_change_failed: '비밀번호 변경 실패', password_reset_requested: '비밀번호 재설정 요청', invite_created: '팀원 초대', invite_reissued: '초대 링크 다시 만들기',
   invite_accepted: '초대 수락', signup_requested: '가입 신청', signup_approved: '가입 승인', signup_rejected: '가입 거절', kakao_login_linked: '카카오 연결',

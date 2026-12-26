@@ -55,7 +55,7 @@ export function HubOrgPage() {
       <UnitsPanel org={org} run={run}/>
       <EntitiesPanel org={org} run={run}/>
     </>}
-    {canAudit && <AuditPanel/>}
+    {canAudit && <AuditPanel departments={org?.departments || []}/>}
   </div>;
 }
 
@@ -200,7 +200,16 @@ function EntityRow({ entity, editable, run }: { entity: LegalEntity; editable: b
   </tr>;
 }
 
-function AuditPanel() {
+/** 감사 기록의 '대상' 칸: 이름이 남아 있으면 이름, 예전 부서 기록은 지금 부서 이름으로, 대표 계정은 '대표'로 보여 줍니다. */
+export function auditTargetLabel(a: Pick<AuditEvent, 'target_type' | 'target_id' | 'meta'>, departments: Array<{ id: string; name: string }>): string {
+  const named = a.meta?.name || a.meta?.targetName;
+  if (named) return String(named);
+  if (a.target_type === 'department' && a.target_id) return departments.find(d => d.id === a.target_id)?.name || '(지운 부서)';
+  if (a.target_id === 'owner') return '대표(비상 계정)';
+  return a.target_id || '-';
+}
+
+function AuditPanel({ departments }: { departments: Array<{ id: string; name: string }> }) {
   const [items, setItems] = useState<AuditEvent[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [action, setAction] = useState('');
@@ -225,7 +234,7 @@ function AuditPanel() {
           <td>{kst(a.at)}</td>
           <td>{AUDIT_ACTION_LABEL[a.action] || a.action}</td>
           <td>{a.actor_name || (a.actor_key === 'owner' ? '대표(비상 계정)' : a.actor_key) || '-'}</td>
-          <td><small>{String(a.meta?.name || a.meta?.targetName || a.target_id || '-')}</small></td>
+          <td><small>{auditTargetLabel(a, departments)}</small></td>
           <td>{a.unit_code || '-'}</td>
           <td><small>{a.ip || '-'}</small></td>
         </tr>)}</tbody>

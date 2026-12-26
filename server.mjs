@@ -4544,7 +4544,12 @@ function verifyUserPassword(password, stored) {
 
 async function resolveRequestUser(req) {
   const payload = verifyToken(bearerToken(req));
-  return payload ? resolveUserFromClaims(payload) : null;
+  if (!payload) return null;
+  // 로그아웃한 로그인(sid)의 토큰은 남아 있어도 받지 않습니다.
+  if (typeof payload.sid === 'string' && await hubApi.sessionEnded(payload.sid)) return null;
+  const user = await resolveUserFromClaims(payload);
+  if (user && typeof payload.sid === 'string') user.sessionId = payload.sid;
+  return user;
 }
 /** 하우투카 업체 번호. 칸을 아직 추가하지 못한 DB에서도 로그인이 막히지 않게 행 전체(JSON)에서 꺼냅니다. */
 const RENTCAR_PARTNER_ID_SQL = `to_jsonb(u)->>'rentcar_partner_id'`;
@@ -5468,6 +5473,19 @@ async function handleAuth(req, res, pathname) {
     return true;
   }
 
+  // 로그아웃 버튼: 이 로그인(sid)을 끝냅니다. 이 로그인으로 넘겨받은 콘텐츠제작소·그린바스켓 관리자 로그인도 곧 끊깁니다.
+  // (자동 로그아웃은 부르지 않습니다. 다른 서비스를 쓰는 중일 수 있어서요.)
+  if (req.method === 'POST' && pathname === '/api/auth/logout') {
+    const payload = verifyToken(bearerToken(req));
+    if (payload && typeof payload.sid === 'string') {
+      const userKey = payload.sub === ADMIN_USER.id && payload.email === ADMIN_USER.email ? 'owner' : String(payload.sub || '');
+      const ended = await hubApi.endSession(payload.sid, userKey).catch(() => false);
+      if (ended) addLog({ action: 'logout', email: payload.email, targetUserId: userKey, ip: getClientIp(req), result: 'success' });
+    }
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
   // 화면을 실제로 쓰는 동안 브라우저가 1분에 한 번쯤 호출해 로그인을 연장합니다.
   // 자동 새로고침(폴링) 요청으로는 연장되지 않고, 사용자가 조작했을 때만 호출됩니다.
   if (req.method === 'POST' && pathname === '/api/auth/refresh') {
@@ -5481,6 +5499,7 @@ async function handleAuth(req, res, pathname) {
     const base = user.isOwner
       ? { sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }
       : { sub: payload.sub, email: payload.email };
+    if (typeof payload.sid === 'string') base.sid = payload.sid;
     const token = signToken(sessionClaims(base, now, SESSION_IDLE_SECONDS, payload.auth_time));
     sendJson(res, 200, { token, session: sessionInfo(SESSION_IDLE_SECONDS) });
     return true;
@@ -5514,7 +5533,7 @@ async function handleAuth(req, res, pathname) {
     // 끊은 시각과 같은 초에 만든 토큰도 거부되므로, 새 토큰은 그 다음 초로 발급합니다.
     const revokedSec = Math.floor(new Date(upd.rows[0].session_revoked_at).getTime() / 1000);
     const issuedAt = Math.max(Math.floor(Date.now() / 1000), revokedSec + 1);
-    const token = signToken(sessionClaims({ sub: row.id, email: row.email }, issuedAt, SESSION_IDLE_SECONDS, payload.auth_time ?? issuedAt));
+    const token = signToken(sessionClaims({ sub: row.id, email: row.email, ...(typeof payload.sid === 'string' ? { sid: payload.sid } : {}) }, issuedAt, SESSION_IDLE_SECONDS, payload.auth_time ?? issuedAt));
     addLog({ action: 'password_changed', email: user.email, ip, result: 'success' });
     sendJson(res, 200, { ok: true, token, session: sessionInfo(SESSION_IDLE_SECONDS) });
     return true;
