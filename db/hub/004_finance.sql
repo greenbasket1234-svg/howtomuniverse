@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS hub.finance_entries (
   total BIGINT NOT NULL,
   counterparty TEXT,
   memo TEXT,
-  source_system TEXT NOT NULL CHECK (source_system IN ('ad_settlement','expense_request','manual')),
+  source_system TEXT NOT NULL CHECK (source_system IN ('ad_settlement','expense_request','sales_sheet','manual')),
   source_ref TEXT,
   source_hash TEXT,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','confirmed','void')),
@@ -113,3 +113,22 @@ BEGIN
   RAISE EXCEPTION 'hub.finance_entries는 통째로 비울 수 없어요.';
 END $$;
 CREATE TRIGGER finance_entries_no_truncate BEFORE TRUNCATE ON hub.finance_entries FOR EACH STATEMENT EXECUTE FUNCTION hub.finance_entries_no_truncate();
+
+-- 매출 시트 연결(지금은 그린바스켓 스마트스토어 월매출 시트). 한 사업·한 달에 시트 하나.
+-- 읽을 때마다 이름표로 매출·원가·수수료를 찾아 원장 초안 줄로 맞춥니다(source_system 'sales_sheet').
+CREATE TABLE IF NOT EXISTS hub.finance_sheet_links (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  legal_entity_code TEXT NOT NULL REFERENCES hub.legal_entities(code) ON UPDATE CASCADE ON DELETE RESTRICT,
+  unit_code TEXT NOT NULL REFERENCES hub.business_units(code) ON UPDATE CASCADE ON DELETE RESTRICT,
+  period TEXT NOT NULL CHECK (period ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$'),
+  spreadsheet_id TEXT NOT NULL CHECK (spreadsheet_id ~ '^[A-Za-z0-9_-]{20,100}$'),
+  sheet_name TEXT NOT NULL DEFAULT '월매출내역',
+  title TEXT,
+  last_read_at TIMESTAMPTZ,
+  last_values JSONB,
+  last_error TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (unit_code, period)
+);

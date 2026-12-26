@@ -4,15 +4,15 @@ import { PageHeader } from '../components/PageHeader';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import {
   currentPeriod, ENTITY_LABEL, financeApi, shiftPeriod,
-  type FinanceEntry, type FinanceOverview, type FinanceRun, type ManualEntryInput, type PnlEntity,
+  type FinanceEntry, type FinanceOverview, type FinanceRun, type FinanceSheet, type ManualEntryInput, type PnlEntity,
 } from './financeApi';
 import { monthLabel, num, won } from './settlementApi';
 
 export type FinanceView = 'pnl' | 'entries' | 'periods';
 const errorText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 const rangeLabel = (from: string, to: string) => (from === to ? monthLabel(from) : `${monthLabel(from)} ~ ${monthLabel(to)}`);
-const STATE_TONE = { connected: 'success', manual: 'info', not_connected: 'neutral' } as const;
-const STATE_LABEL = { connected: '연결됨', manual: '직접 입력', not_connected: '연동 전' } as const;
+const STATE_TONE = { connected: 'success', manual: 'info', not_connected: 'neutral', error: 'danger' } as const;
+const STATE_LABEL = { connected: '연결됨', manual: '직접 입력', not_connected: '연동 전', error: '읽기 실패' } as const;
 
 /** 업무 > 원장·손익: 사업별 매출·비용·공헌이익(확정한 줄만). 하우투엠과 안나앤컴퍼니는 따로. */
 export function FinancePage({ view = 'pnl' }: { view?: FinanceView }) {
@@ -27,7 +27,7 @@ export function FinancePage({ view = 'pnl' }: { view?: FinanceView }) {
   useEffect(() => { void load(); }, [load]);
 
   return <div className="ctrl-page ad-ledger settlement" data-no-action-modal>
-    <PageHeader title="원장·손익" description="업무 > 정산을 마감한 달과 완료한 지출요청이 원장 초안으로 들어와요. 정산 담당이 확정한 줄만 손익에 들어가고, 하우투엠과 안나앤컴퍼니는 따로 계산해요. 공통비는 사업에 나누지 않아요."/>
+    <PageHeader title="원장·손익" description="업무 > 정산을 마감한 달, 완료한 지출요청, 그린바스켓 스마트스토어 매출 시트가 원장 초안으로 들어와요. 정산 담당이 확정한 줄만 손익에 들어가고, 하우투엠과 안나앤컴퍼니는 따로 계산해요. 공통비는 사업에 나누지 않아요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     <div className="settle-months">
       <span className="ctrl-muted">기간</span>
@@ -222,7 +222,7 @@ function PeriodsView({ data, onChanged }: { data: FinanceOverview; onChanged: ()
   const sync = () => void act(async () => {
     const r = await financeApi.sync(syncFrom);
     const added = r.months.reduce((s, m) => s + (m.inserted || 0) + (m.updated || 0), 0);
-    setNotice(`정산 ${r.months.length}개월(바뀐 줄 ${added}개), 완료한 지출요청 ${r.expenses.done}건을 맞췄어요.${r.errors.length ? ` 오류 ${r.errors.length}개: ${r.errors.slice(0, 3).join(' / ')}` : ''}`);
+    setNotice(`정산 ${r.months.length}개월(바뀐 줄 ${added}개), 완료한 지출요청 ${r.expenses.done}건${r.sheets ? `, 매출 시트 ${r.sheets.length}개` : ''}을 맞췄어요.${r.errors.length ? ` 오류 ${r.errors.length}개: ${r.errors.slice(0, 3).join(' / ')}` : ''}`);
   }, '');
   return <>
     <ControlPanel title="월 마감" description="법인별로 달을 마감하면 그 달 원장은 더 바뀌지 않아요. 마감 뒤 원본이 바뀌면 다음 열린 달에 조정 줄이 생겨요. 확정 전 줄이 남아 있으면 마감할 수 없어요.">
@@ -236,6 +236,7 @@ function PeriodsView({ data, onChanged }: { data: FinanceOverview; onChanged: ()
             : <button type="button" className="btn secondary mini" disabled={busy} onClick={() => { if (window.confirm(`${en.name} ${monthLabel(p.period)}을(를) 마감할까요?`)) void act(() => financeApi.closePeriod(en.code, p.period), '마감했어요.'); }}><Lock size={13}/> 마감</button>}</td>;
         })}</tr>)}</tbody></table></div>
     </ControlPanel>
+    <SheetsPanel onChanged={async () => { await onChanged(); await loadRuns(); }}/>
     <ControlPanel title="다시 가져오기(수동 실행)" description="고른 달부터 마감한 정산과 완료한 지출요청을 원장과 다시 맞춰요. 여러 번 눌러도 같은 줄이 두 번 생기지 않아요. 자동 기록이 실패했을 때나 처음 한 번 예전 자료를 넣을 때 써요.">
       <div className="settle-open" style={{ marginLeft: 0 }}>
         <input type="month" value={syncFrom} onChange={e => e.target.value && setSyncFrom(e.target.value)} aria-label="언제부터"/>
@@ -248,4 +249,48 @@ function PeriodsView({ data, onChanged }: { data: FinanceOverview; onChanged: ()
           : <tr><td colSpan={5}>아직 실행 기록이 없어요.</td></tr>}</tbody></table></div>
     </ControlPanel>
   </>;
+}
+
+/** 그린바스켓 스마트스토어 월매출 시트: 달마다 한 개 등록 → 읽으면 매출·원가·수수료가 안나앤컴퍼니 원장 초안으로 들어와요. */
+function SheetsPanel({ onChanged }: { onChanged: () => Promise<void> }) {
+  const [info, setInfo] = useState<{ configured: boolean; serviceAccountEmail: string; items: FinanceSheet[] } | null>(null);
+  const [period, setPeriod] = useState(shiftPeriod(currentPeriod(), -1));
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const load = useCallback(() => financeApi.sheets().then(setInfo).catch(e => setError(errorText(e, '시트 목록을 불러오지 못했어요.'))), []);
+  useEffect(() => { void load(); }, [load]);
+  const act = async (fn: () => Promise<{ read?: { ok: boolean; error?: string; inserted?: number; updated?: number; voided?: number } } | unknown>, done: string) => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const r = await fn() as { read?: { ok: boolean; error?: string; inserted?: number; updated?: number } };
+      if (r?.read && !r.read.ok) setError(`시트를 읽지 못했어요: ${r.read.error || ''}`);
+      else setNotice(r?.read ? `${done} 원장 줄 넣음 ${r.read.inserted ?? 0} · 고침 ${r.read.updated ?? 0}` : done);
+      await load(); await onChanged();
+    } catch (e) { setError(errorText(e, '처리하지 못했어요.')); await load(); } finally { setBusy(false); }
+  };
+  const submit = (ev: FormEvent) => { ev.preventDefault(); if (!url.trim()) return; void act(async () => { const r = await financeApi.addSheet(period, url.trim()); setUrl(''); return r; }, '등록하고 읽었어요.'); };
+  const val = (n: number | null | undefined) => (n === null || n === undefined ? '-' : won(n));
+  return <ControlPanel title="스마트스토어 매출 시트(그린바스켓)" description="달마다 '그린바스켓_매출' 시트를 등록하면 '월매출내역' 탭에서 월간 총 매출, 지출①(거래처 원가) 합계, 지출② 합계를 이름표로 찾아 안나앤컴퍼니 원장 초안으로 넣어요. 순매출이 맞지 않으면 넣지 않아요. 시트 금액은 부가세 포함 그대로예요.">
+    {info && (info.configured
+      ? <p className="ctrl-muted">시트 공유에 이 주소를 '뷰어'로 추가해 주세요: <b>{info.serviceAccountEmail}</b></p>
+      : <div className="ctrl-form-error">서버에 구글 서비스 계정이 설정되지 않아 시트를 읽을 수 없어요.</div>)}
+    {notice && <div className="ctrl-notice">{notice}</div>}
+    {error && <div className="ctrl-form-error">{error}</div>}
+    <form className="settle-open" style={{ marginLeft: 0, flexWrap: 'wrap' }} onSubmit={submit}>
+      <input type="month" value={period} onChange={e => e.target.value && setPeriod(e.target.value)} aria-label="몇 월 시트"/>
+      <input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="구글 시트 주소" aria-label="구글 시트 주소" style={{ minWidth: 260, flex: 1 }}/>
+      <button type="submit" className="btn primary" disabled={busy || !url.trim() || !info?.configured}><Plus size={15}/> 등록하고 읽기</button>
+    </form>
+    <div className="ctrl-table-wrap" data-no-universal-filter style={{ marginTop: 12 }}><table className="ctrl-table"><thead><tr><th>달</th><th>시트</th><th>매출</th><th>원가</th><th>수수료</th><th>순매출</th><th>마지막으로 읽음</th><th></th></tr></thead>
+      <tbody>{info?.items.length ? info.items.map(s => <tr key={s.id}>
+        <td>{monthLabel(s.period)}</td>
+        <td><a href={s.url} target="_blank" rel="noreferrer"><FileSpreadsheet size={13}/> {s.title || '시트 열기'}</a></td>
+        <td>{val(s.lastValues?.revenue)}</td><td>{val(s.lastValues?.cogs)}</td><td>{val(s.lastValues?.fees)}</td><td>{val(s.lastValues?.net)}</td>
+        <td>{s.lastError ? <span className="ctrl-form-error">{s.lastError}</span> : s.lastReadAt ? new Date(s.lastReadAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : '아직 안 읽음'}</td>
+        <td><button type="button" className="btn secondary mini" disabled={busy} onClick={() => void act(() => financeApi.readSheet(s.id), '다시 읽었어요.')}><RefreshCw size={13}/> 다시 읽기</button>{' '}
+          <button type="button" className="btn secondary mini" disabled={busy} onClick={() => { if (window.confirm(`${monthLabel(s.period)} 시트 연결을 지울까요? 이 시트에서 온 확정 전 원장 줄은 무효가 돼요.`)) void act(() => financeApi.removeSheet(s.id), '시트 연결을 지웠어요.'); }}>지우기</button></td>
+      </tr>) : <tr><td colSpan={8}>등록한 시트가 없어요.</td></tr>}</tbody></table></div>
+  </ControlPanel>;
 }

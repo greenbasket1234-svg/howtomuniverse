@@ -3,7 +3,7 @@ import { API_BASE } from '../config/runtime';
 
 /** 업무 > 원장·손익 (허브 2단계) */
 export type FinanceStatus = 'draft' | 'confirmed' | 'void';
-export type FinanceSource = 'ad_settlement' | 'expense_request' | 'manual';
+export type FinanceSource = 'ad_settlement' | 'expense_request' | 'sales_sheet' | 'manual';
 export type FinanceEntry = {
   id: string; legalEntityCode: string | null; unitCode: string | null; unitName?: string; period: string; occurredOn: string | null;
   direction: 'revenue' | 'cost'; account: string; supply: number; vat: number; total: number; counterparty: string; memo: string;
@@ -14,7 +14,7 @@ export type PnlBucket = { code: string | null; name: string; status?: string; re
   accounts: Array<{ account: string; label: string; direction: 'revenue' | 'cost'; amount: number }> };
 export type PnlEntity = { code: string; name: string; units: PnlBucket[]; common: PnlBucket; total: PnlBucket; contributionSum: number; net: number };
 export type FinanceUnit = { code: string; name: string; status: string; entity: string | null };
-export type FinanceSourceStatus = { key: string; unit: string | null; name: string; state: 'connected' | 'manual' | 'not_connected'; detail: string;
+export type FinanceSourceStatus = { key: string; unit: string | null; name: string; state: 'connected' | 'manual' | 'not_connected' | 'error'; detail: string;
   last: { at: string; error: string; result: Record<string, number>; trigger: string } | null };
 export type FinanceOverview = {
   from: string; to: string;
@@ -26,6 +26,9 @@ export type FinanceOverview = {
   accounts: Record<string, { label: string; direction: 'revenue' | 'cost' }>; sourceLabels: Record<string, string>; reviewLabels: Record<string, string>;
 };
 export type FinanceRun = { id: string; startedAt: string; finishedAt: string | null; trigger: 'auto' | 'manual'; source: string; scope: string; actorName: string; result: Record<string, number>; error: string };
+export type FinanceSheet = { id: string; unitCode: string; entity: string; period: string; spreadsheetId: string; sheetName: string; title: string; url: string;
+  lastReadAt: string | null; lastValues: { revenue: number | null; cogs: number | null; fees: number | null; net: number | null } | null; lastError: string };
+type SheetRead = { ok: boolean; error?: string; inserted?: number; updated?: number; voided?: number };
 export type ManualEntryInput = { legalEntityCode: string; unitCode: string; period: string; occurredOn?: string; account: string; supply: string; vat: string; counterparty?: string; memo?: string; adjustsEntryId?: string };
 
 const json = (body: unknown) => ({ body: JSON.stringify(body) });
@@ -41,9 +44,13 @@ export const financeApi = {
   confirm: (ids: string[]) => apiFetch<{ confirmed: number; skipped: Array<{ id: string; reason: string }> }>('/hub/finance/confirm', { method: 'POST', ...json({ ids }) }),
   closePeriod: (entity: string, period: string) => apiFetch<{ ok: true }>(`/hub/finance/periods/${entity}/${period}/close`, { method: 'POST', ...json({}) }),
   reopenPeriod: (entity: string, period: string) => apiFetch<{ ok: true }>(`/hub/finance/periods/${entity}/${period}/reopen`, { method: 'POST', ...json({}) }),
-  sync: (from: string) => apiFetch<{ months: Array<{ month: string; closed: boolean; ok: boolean; inserted?: number; updated?: number; voided?: number }>; expenses: { done: number; removed: number; errors: number }; errors: string[] }>(
+  sync: (from: string) => apiFetch<{ months: Array<{ month: string; closed: boolean; ok: boolean; inserted?: number; updated?: number; voided?: number }>; expenses: { done: number; removed: number; errors: number }; sheets?: Array<{ period: string; ok: boolean; error: string }>; errors: string[] }>(
     '/hub/finance/sync', { method: 'POST', ...json({ from }) }),
   runs: () => apiFetch<{ items: FinanceRun[] }>('/hub/finance/runs'),
+  sheets: () => apiFetch<{ configured: boolean; serviceAccountEmail: string; items: FinanceSheet[] }>('/hub/finance/sheets'),
+  addSheet: (period: string, url: string) => apiFetch<{ item: FinanceSheet; read: SheetRead }>('/hub/finance/sheets', { method: 'POST', ...json({ period, url }) }),
+  readSheet: (id: string) => apiFetch<{ item: FinanceSheet; read: SheetRead }>(`/hub/finance/sheets/${encodeURIComponent(id)}/read`, { method: 'POST', ...json({}) }),
+  removeSheet: (id: string) => apiFetch<{ ok: true }>(`/hub/finance/sheets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   async exportXlsx(entity: string, from: string, to: string) {
     let token: string | null = null;
     try { token = localStorage.getItem('acc_token'); } catch { token = null; }

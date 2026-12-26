@@ -74,6 +74,7 @@ import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
 import { createDashboardApi } from './lib/hub/dashboard/routes.mjs';
 import { createUniverseAdapters } from './lib/hub/dashboard/adapters.mjs';
 import { createServiceAdapters } from './lib/hub/dashboard/serviceAdapters.mjs';
+import { createMoneyAdapter } from './lib/hub/dashboard/moneyAdapter.mjs';
 import { writeAudit as writeHubAudit } from './lib/hub/audit.mjs';
 import { auditFromLog } from './lib/hub/audit.mjs';
 import { serviceClientsFromEnv } from './lib/hub/sso.mjs';
@@ -419,10 +420,19 @@ const financeApi = createFinanceApi({
   readJson: (req) => readJson(req),
   getTenantId: () => getCurrentTenantId(),
   securityHeaders: SECURITY_HEADERS,
+  // 스마트스토어 매출 시트: 기존 구글 서비스 계정으로 읽기만 해요.
+  serviceAccountEmail: () => googleServiceAccount()?.clientEmail || '',
+  readSheet: async (spreadsheetId, sheetName) => {
+    if (!googleServiceAccount()) throw new Error('서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.');
+    const meta = await sheetsApi('GET', `${encodeURIComponent(spreadsheetId)}?fields=properties.title`).catch(() => null);
+    return { title: meta?.properties?.title || '', rows: await readSheetRows(spreadsheetId, sheetName) };
+  },
 });
 // 2단계 통합 대시보드(회사 전체 > 통합 대시보드). 사업별 어댑터가 원본을 읽고, 권한대로 걸러 보냅니다.
 const dashboardAdapters = [
   ...createUniverseAdapters({ ownerName: () => ADMIN_USER.name }),
+  // 2-4: 매출·비용·이익(법인별) — 통합 원장에서. 정산 담당·대표에게만 보여요.
+  createMoneyAdapter(),
   // 2-3: 자사몰·제작소는 서명한 요약 API로만 받아요(그쪽 DB를 직접 읽지 않음).
   ...createServiceAdapters({
     env: process.env,
