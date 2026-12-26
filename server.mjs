@@ -57,6 +57,7 @@ import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from 
 import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAllotmentInput, leavePersonKey, visibleLeaves, normalizeLeaveHideInput, visibleHrLogs, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
 import { SETTLEMENT_MEDIA, mediaKeyOf, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
 import { sendNaverWorksText, requestAlertText, expenseAlertText, naverWorksConfig } from './lib/naverWorksBot.mjs';
+import { HOWTO_PLAY_KINDS, howtoPlayKind, howtoPlayView, planHowtoPlayUpdate } from './lib/howtoPlayInquiries.mjs';
 import { rentcarAlert, rentcarAlertMode, rentcarAlertText } from './lib/rentcarAlert.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
@@ -11366,6 +11367,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
     // ── 플러스 서비스 > 백링크 자동화 (회사 직원 전용) ─────────────────────
     if (pathname.startsWith('/api/backlinks/') && await handleBacklinkApi(req, res, pathname)) return;
+    // ── HOWTO PLAY > 문의 확인 (회사 직원 전용) ──────────────────────────
+    if (pathname.startsWith('/api/howtoplay/') && await handleHowtoPlayApi(req, res, pathname)) return;
     // ── 하우투카 > 상담 업체 계정이 보는 자기 상담 ─────────────────────────
     if (pathname.startsWith('/api/rentcar-partner/') && await handleRentcarPartnerApi(req, res, pathname)) return;
     // ── 하우투카 > 상담 DB·상담 업체 (회사 직원 전용) ──────────────────────
@@ -14831,6 +14834,65 @@ async function handleRentcarApi(req, res, pathname) {
   if (accountMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
     const account = (await pgPool.query('SELECT id, email FROM app_users WHERE id=$1 AND tenant_id=$2 AND rentcar_partner_id IS NOT NULL', [accountMatch[1], tenantId])).rows[0];
     return account ? send(...await changeRentcarAccount(req, tenantId, account, requester)) : send(404, { error: '계정을 찾을 수 없어요.' });
+  }
+  return send(405, { error: '지원하지 않는 요청입니다.' });
+}
+
+/* ========================================================================
+   HOWTO PLAY 문의 확인 (HOWTO PLAY 메뉴, lib/howtoPlayInquiries.mjs)
+   -----------------------------------------------------------------------
+   유소년 축구 사이트(별도 저장소 howto-play)의 DB를 HOWTO_PLAY_DATABASE_URL로 직접 읽습니다. 유니버스 DB에는 복사하지 않습니다.
+   보호자 연락처가 있어 하우투카 상담 DB와 같은 기준(회사 직원 중 '설정 관리' 권한)으로만 봅니다.
+   ======================================================================== */
+let howtoPlayPool = null;
+async function getHowtoPlayPool() {
+  const url = process.env.HOWTO_PLAY_DATABASE_URL || '';
+  if (!url || howtoPlayPool) return howtoPlayPool;
+  const pgModule = await import('pg');
+  howtoPlayPool = new (pgModule.default || pgModule).Pool({
+    connectionString: url, max: 2, connectionTimeoutMillis: 10_000,
+    // Railway 내부 주소와 로컬은 SSL 없이 연결합니다(howto-play lib/db.ts와 같은 기준).
+    ssl: /localhost|127\.0\.0\.1|\.railway\.internal/.test(url) ? false : { rejectUnauthorized: false },
+  });
+  howtoPlayPool.on('error', err => console.error('[HOWTO PLAY DB] 유휴 연결 오류:', err?.message || err));
+  return howtoPlayPool;
+}
+
+async function handleHowtoPlayApi(req, res, pathname) {
+  const send = (status, payload) => { sendJson(res, status, payload); return true; };
+  const requester = req.requester;
+  if (!requester) return send(401, { error: '인증이 필요합니다.' });
+  if (requester.isAdvertiserAccount || automationPlanScope(requester).gated) return send(403, { error: 'HOWTO PLAY 문의는 회사 직원만 볼 수 있어요.' });
+  if (denyUnlessPermitted(res, requester, 'settings.manage')) return true;
+  const pool = await getHowtoPlayPool();
+  if (!pool) return send(503, { error: 'HOWTO PLAY가 아직 연결되지 않았어요. 서버에 HOWTO_PLAY_DATABASE_URL을 설정해 주세요.' });
+  const match = pathname.match(/^\/api\/howtoplay\/inquiries\/([a-z]+)\/(\d{1,9})$/);
+  try {
+    if (pathname === '/api/howtoplay/inquiries' && req.method === 'GET') {
+      const kinds = await Promise.all(Object.entries(HOWTO_PLAY_KINDS).map(async ([key, kind]) => {
+        const [items, fresh] = await Promise.all([
+          pool.query(`${kind.select} ORDER BY t.created_at DESC, t.id DESC LIMIT 300`),
+          pool.query(`SELECT count(*)::int AS n FROM ${kind.table} WHERE status = 'new'`),
+        ]);
+        return { key, label: kind.label, statuses: kind.statuses, newCount: fresh.rows[0].n, items: items.rows.map(r => howtoPlayView(key, r)) };
+      }));
+      return send(200, { kinds });
+    }
+    if (match && req.method === 'PATCH') {
+      const plan = planHowtoPlayUpdate(match[1], await readJson(req));
+      if (plan.error) return send(400, { error: plan.error });
+      const kind = howtoPlayKind(match[1]);
+      const { status, setMemo, memo } = plan.value;
+      const updated = await pool.query(
+        `UPDATE ${kind.table} SET status = COALESCE($2, status), admin_note = CASE WHEN $3::boolean THEN $4 ELSE admin_note END${kind.touch} WHERE id = $1 RETURNING id`,
+        [match[2], status, setMemo, memo]);
+      if (!updated.rows.length) return send(404, { error: '문의를 찾을 수 없어요.' });
+      const row = (await pool.query(`${kind.select} WHERE t.id = $1`, [match[2]])).rows[0];
+      return row ? send(200, howtoPlayView(match[1], row)) : send(404, { error: '문의를 찾을 수 없어요.' });
+    }
+  } catch (error) {
+    console.error('[HOWTO PLAY 문의] DB 오류:', error?.message || error);
+    return send(502, { error: 'HOWTO PLAY 문의를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.' });
   }
   return send(405, { error: '지원하지 않는 요청입니다.' });
 }

@@ -44,7 +44,7 @@ export function contentStudioPath(path: string) {
 }
 
 export type UniverseMenuGroup = {
-  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar';
+  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar' | 'howtoplay';
   label: string;
   path: string;
   planet: 'earth' | 'jupiter' | 'neptune' | 'saturn' | 'mars' | 'uranus' | 'venus' | 'mercury' | 'pluto';
@@ -55,7 +55,7 @@ export type UniverseMenuGroup = {
 };
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
-export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '업무', '설정', '하우투카'] as const;
+export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '업무', '설정', '하우투카', 'HOWTO PLAY'] as const;
 
 /**
  * 2026-12-17 메뉴 간소화 전의 대메뉴 이름. 메뉴 노출 설정은 대메뉴 이름으로 저장돼 있어서,
@@ -318,6 +318,13 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'rentcar-leads', label: '상담 DB', path: '/howtocar/leads', icon: 'activity' },
       { key: 'howtocar-partners', label: '상담 업체', path: '/howtocar/partners', icon: 'advertisers' },
       { key: 'howtocar-referral', label: '부업 파트너', path: '/howtocar/referral', icon: 'link' },
+    ],
+  },
+  {
+    // HOWTO PLAY(2026-12-26): 유소년 축구 사이트 play.howtom.co.kr의 문의. 회사 직원 전용(서버도 막습니다).
+    key: 'howtoplay', label: 'HOWTO PLAY', path: '/howtoplay/inquiries', planet: 'pluto', staffOnly: true,
+    items: [
+      { key: 'howtoplay-inquiries', label: '문의 확인', path: '/howtoplay/inquiries', icon: 'activity' },
     ],
   },
 ];
