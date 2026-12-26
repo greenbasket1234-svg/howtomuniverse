@@ -73,6 +73,7 @@ import { createHubApi } from './lib/hub/routes.mjs';
 import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
 import { createDashboardApi } from './lib/hub/dashboard/routes.mjs';
 import { createUniverseAdapters } from './lib/hub/dashboard/adapters.mjs';
+import { createServiceAdapters } from './lib/hub/dashboard/serviceAdapters.mjs';
 import { writeAudit as writeHubAudit } from './lib/hub/audit.mjs';
 import { auditFromLog } from './lib/hub/audit.mjs';
 import { serviceClientsFromEnv } from './lib/hub/sso.mjs';
@@ -420,7 +421,18 @@ const financeApi = createFinanceApi({
   securityHeaders: SECURITY_HEADERS,
 });
 // 2단계 통합 대시보드(회사 전체 > 통합 대시보드). 사업별 어댑터가 원본을 읽고, 권한대로 걸러 보냅니다.
-const dashboardAdapters = [...createUniverseAdapters({ ownerName: () => ADMIN_USER.name })];
+const dashboardAdapters = [
+  ...createUniverseAdapters({ ownerName: () => ADMIN_USER.name }),
+  // 2-3: 자사몰·제작소는 서명한 요약 API로만 받아요(그쪽 DB를 직접 읽지 않음).
+  ...createServiceAdapters({
+    env: process.env,
+    serviceUrl: async (code) => {
+      if (!pgPool || !hubApi.state.ready) return null;
+      const r = await pgPool.query('SELECT service_url FROM hub.business_units WHERE code = $1', [code]).catch(() => ({ rows: [] }));
+      return r.rows[0]?.service_url || null;
+    },
+  }),
+];
 const dashboardApi = createDashboardApi({
   get pool() { return pgPool; },
   hubApi,
