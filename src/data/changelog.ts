@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-26-report-checks-to-reports',
+    date: '2026-12-26',
+    time: '21:50',
+    type: '변경',
+    area: '성과 보기 > 보고서 · 회사 업무',
+    title: '보고 체크를 보고서 탭으로 옮기고 회사 업무 아이콘을 나눔',
+    details: [
+      '보고 체크가 성과 보기 > 보고서의 "시트 데일리 보고" 다음 탭으로 옮겨졌어요. 예전처럼 회사 직원에게만 보이고, 광고주 계정과 광고주 한 곳만 보는 팀원에게는 보이지 않아요. 주소(/work/report-checks)는 그대로예요.',
+      '회사 업무 메뉴 아이콘: 업무요청은 받은편지함, 지출요청은 지갑, 정산은 영수증, 원장·손익은 장부, 근태관리는 달력 모양으로 바꿨어요.',
+    ],
+  },
+  {
     id: '2026-12-26-dashboard-cards-tidy',
     date: '2026-12-26',
     time: '21:40',

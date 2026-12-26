@@ -53,7 +53,7 @@ describe('업무 메뉴', () => {
     const work = universeMenuGroups.find(g => g.key === 'work')!;
     expect(work.staffOnly).toBe(true);
     expect(work.label).toBe('회사 업무');
-    expect(work.items.map(i => i.key)).toEqual(['company-dashboard', 'ad-ledger', 'work-requests', 'expense-requests', 'attendance', 'commission-settlement', 'finance-ledger', 'report-checks']);
+    expect(work.items.map(i => i.key)).toEqual(['company-dashboard', 'ad-ledger', 'work-requests', 'expense-requests', 'attendance', 'commission-settlement', 'finance-ledger']);
     expect(work.items.find(i => i.key === 'work-requests')!.label).toBe('업무요청');
     const all = universeMenuGroups.flatMap(g => g.items.flatMap(i => [i.key, ...(i.tabs ?? []).map(t => t.key)]));
     expect(all.filter(k => k === 'ad-ledger')).toHaveLength(2); // 메뉴 하나 + 첫 탭

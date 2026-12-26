@@ -99,6 +99,12 @@ export function canSeeUnitItem(itemKey: string, opts: { isOwner: boolean; isAdve
   return Boolean(opts.hubUnits?.has(unit));
 }
 
+/** 회사 직원(관리자·전체 광고주 담당)이 아니면 staffOnly 탭을 뺍니다. */
+export function withoutStaffOnlyTabs<T extends { tabs?: Array<{ staffOnly?: boolean }> }>(item: T, isStaff: boolean): T {
+  if (isStaff || !item.tabs?.some(tab => tab.staffOnly)) return item;
+  return { ...item, tabs: item.tabs.filter(tab => !tab.staffOnly) };
+}
+
 /**
  * 회사 업무 메뉴 안에서 권한이 따로 있는 항목(2026-12-26 '회사 전체'를 합칠 때 예전 기준 그대로 옮김).
  * - 정산(지급액·수수료율·영업수당), 원장·손익: 대표(최고관리자)와 '정산 담당'
@@ -190,6 +196,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         // 직원에게는 /admin 화면(시스템·권한 묶음·구독 상품 등)을 메뉴와 탭에서 뺍니다.
         .filter(item => isAdmin || user?.isAdvertiserAccount || !isAdminOnlyPath(item.path))
         .map(item => (isAdmin || user?.isAdvertiserAccount || !item.tabs ? item : { ...item, tabs: item.tabs.filter(tab => !isAdminOnlyPath(tab.path)) }))
+        // 보고서 > 보고 체크처럼 회사 직원 전용 탭은 광고주 계정·광고주 한 곳만 보는 팀원에게 숨깁니다(예전 회사 업무 메뉴와 같은 기준).
+        .map(item => withoutStaffOnlyTabs(item, isAdmin || staff))
         .map(item => (paidLocked && isFullyPaidItem(item) ? { ...item, locked: true } : item))
         // 메뉴 안 일부 탭만 유료면(AI 추천의 조치·규칙 등) 그 탭에 자물쇠를 붙입니다. 화면은 안내로 바뀝니다.
         .map(item => (paidLocked && !item.locked && item.tabs?.some(tab => tab.paid) ? { ...item, tabs: item.tabs.map(tab => (tab.paid ? { ...tab, locked: true } : tab)) } : item))

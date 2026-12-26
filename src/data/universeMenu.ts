@@ -32,6 +32,8 @@ export type UniverseMenuTab = {
   paid?: boolean;
   /** 지금 계정에서 잠긴 유료 탭(useVisibleMenuGroups가 채움). 탭 옆에 자물쇠가 붙습니다. */
   locked?: boolean;
+  /** 회사 직원(관리자·전체 광고주 담당)에게만 보이는 탭(예: 보고서 > 보고 체크). 광고주 계정·광고주 한 곳만 보는 팀원에게는 숨깁니다. */
+  staffOnly?: boolean;
 };
 
 /** 콘텐츠 제작소(별도 배포 서비스)의 실제 주소입니다. 빌드 시점에 VITE_CONTENT_STUDIO_URL로
@@ -118,6 +120,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         // 데일리 보고(카톡 문구)는 직원이 매일 쓰는 화면이라 첫 탭. 광고주 계정 메뉴에는 나오지 않습니다(advertiserMenu에 없음).
         { key: 'daily-report', label: '데일리 보고', path: '/daily-report' },
         { key: 'sheet-report', label: '시트 데일리 보고', path: '/sheet-report' },
+        // 2026-12-26: 회사 업무에 있던 보고 체크를 보고서 탭으로 옮김. 예전처럼 회사 직원에게만 보이고, 주소(/work/report-checks)는 그대로입니다.
+        { key: 'report-checks', label: '보고 체크', path: '/work/report-checks', staffOnly: true },
         { key: 'ad-data', label: '일간 광고 데이터', path: '/reports' },
         { key: 'report-center', label: '통합 보고서', path: '/report-center', prefixPath: '/report-center' },
         { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
@@ -247,7 +251,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'ad-ledger-partners', label: '영업 경로', path: '/work/ledger/partners' },
         { key: 'ad-ledger-history', label: '변경 기록', path: '/work/ledger/history' },
       ] },
-      { key: 'work-requests', label: '업무요청', path: '/work/requests', icon: 'approval', tabs: [
+      { key: 'work-requests', label: '업무요청', path: '/work/requests', icon: 'requests', tabs: [
         { key: 'work-requests', label: '전체', path: '/work/requests' },
         { key: 'work-requests-new', label: '신규·이관', path: '/work/requests/new' },
         { key: 'work-requests-change', label: '내용 변경', path: '/work/requests/change' },
@@ -255,7 +259,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'work-requests-funds', label: '광고비 입출금', path: '/work/requests/funds' },
         { key: 'work-requests-tax', label: '세금계산서', path: '/work/requests/tax' },
       ] },
-      { key: 'expense-requests', label: '지출요청', path: '/work/expenses', icon: 'approval', tabs: [
+      { key: 'expense-requests', label: '지출요청', path: '/work/expenses', icon: 'expense', tabs: [
         { key: 'expense-requests', label: '전체', path: '/work/expenses' },
         { key: 'expense-requests-howtom', label: '하우투엠', path: '/work/expenses/howtom' },
         { key: 'expense-requests-greenbasket', label: '그린바스켓', path: '/work/expenses/greenbasket' },
@@ -271,13 +275,11 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'settlement-rates', label: '수수료율', path: '/work/settlement/rates' },
         { key: 'commission-settlement-legacy', label: '예전 수당 계산', path: '/commission-settlement' },
       ] },
-      { key: 'finance-ledger', label: '원장·손익', path: '/company/finance', icon: 'settlement', tabs: [
+      { key: 'finance-ledger', label: '원장·손익', path: '/company/finance', icon: 'ledger', tabs: [
         { key: 'finance-ledger', label: '손익', path: '/company/finance' },
         { key: 'finance-entries', label: '원장', path: '/company/finance/entries' },
         { key: 'finance-periods', label: '마감·가져오기', path: '/company/finance/periods' },
       ] },
-      // 보고서 저장을 마치면 자동으로 완료 체크되게 만들 예정이라, 완성 전까지 맨 아래에 둡니다.
-      { key: 'report-checks', label: '보고 체크', path: '/work/report-checks', icon: 'reports' },
     ],
   },
   {

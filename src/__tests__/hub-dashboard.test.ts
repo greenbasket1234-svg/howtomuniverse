@@ -153,8 +153,8 @@ describe('회사 업무 메뉴(예전 회사 전체를 합침)', () => {
     const seen = (u: typeof users['대표']) => work.items
       .filter(i => canSeeCompanyWorkItem(i.key, { canSettle: canSeeSettlement(u), canDashboard: canOpenDashboard(u) }))
       .map(i => i.label);
-    const daily = ['광고계정 장부', '업무요청', '지출요청', '근태관리', '보고 체크'];
-    expect(seen(users.대표)).toEqual(['통합 대시보드', '광고계정 장부', '업무요청', '지출요청', '근태관리', '정산', '원장·손익', '보고 체크']);
+    const daily = ['광고계정 장부', '업무요청', '지출요청', '근태관리'];
+    expect(seen(users.대표)).toEqual(['통합 대시보드', '광고계정 장부', '업무요청', '지출요청', '근태관리', '정산', '원장·손익']);
     expect(seen(users.정산담당)).toEqual(seen(users.대표));
     expect(seen(users.대시보드권한)).toEqual(['통합 대시보드', ...daily]);
     expect(seen(users.일반직원)).toEqual(daily);
@@ -200,5 +200,35 @@ describe('통합 대시보드 매출·비용·이익 칸 정리', async () => {
   it('칸이 하나뿐이거나 메모가 다르면 묶지 않는다', () => {
     expect(sharedNoteParts([card('a', 1, 'x')])).toEqual([]);
     expect(sharedNoteParts([{ ...card('a', 1, 'x'), source: null }, { ...card('b', 2, 'y'), source: null }])).toEqual([]);
+  });
+});
+
+describe('보고 체크는 보고서 탭으로(직원만)', async () => {
+  const { withoutStaffOnlyTabs } = await import('../layouts/useVisibleMenuGroups');
+  const { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys } = await import('../data/advertiserMenu');
+  const report = universeMenuGroups.flatMap(g => g.items).find(i => i.key === 'report-center')!;
+  it('보고서 탭에 보고 체크가 있고, 주소는 예전 그대로', () => {
+    expect(report.tabs!.map(t => t.label)).toEqual(['데일리 보고', '시트 데일리 보고', '보고 체크', '일간 광고 데이터', '통합 보고서', '월간 보고서', '다음달 제안서']);
+    expect(report.tabs!.find(t => t.key === 'report-checks')).toMatchObject({ path: '/work/report-checks', staffOnly: true });
+    expect(activeUniverseGroup('/work/report-checks')).toBe('insights');
+    expect(universeMenuTabsFor('/work/report-checks')?.map(t => t.key)).toContain('daily-report');
+    expect(universeMenuGroups.find(g => g.key === 'work')!.items.some(i => i.key === 'report-checks')).toBe(false);
+  });
+  it('직원이 아니면(광고주 한 곳만 보는 팀원) 보고 체크 탭이 안 보인다', () => {
+    expect(withoutStaffOnlyTabs(report, true).tabs!.some(t => t.key === 'report-checks')).toBe(true);
+    expect(withoutStaffOnlyTabs(report, false).tabs!.some(t => t.key === 'report-checks')).toBe(false);
+    expect(withoutStaffOnlyTabs(report, false).tabs!.length).toBe(report.tabs!.length - 1);
+  });
+  it('광고주 계정 메뉴에는 어떤 등급이든 보고 체크가 없다', () => {
+    for (const tier of [0, 1, 2, 3, 4]) {
+      const items = advertiserGroupsFromKeys(defaultAdvertiserMenuKeys(tier)).flatMap(g => g.items);
+      expect(items.flatMap(i => [i.key, ...(i.tabs || []).map(t => t.key)])).not.toContain('report-checks');
+    }
+  });
+  it('업무요청·지출요청, 정산·원장·손익 아이콘이 서로 다르다', () => {
+    const work = universeMenuGroups.find(g => g.key === 'work')!;
+    const icon = (k: string) => work.items.find(i => i.key === k)!.icon;
+    expect(icon('work-requests')).not.toBe(icon('expense-requests'));
+    expect(icon('commission-settlement')).not.toBe(icon('finance-ledger'));
   });
 });
