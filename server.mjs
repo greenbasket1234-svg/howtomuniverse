@@ -4506,9 +4506,9 @@ async function ensureDefaultRoles(tenantId) {
 // 팀원 관리에서 사람에게 '정산 담당' 역할을 더 눌러 주면 됩니다. '관리자' 역할에도 들어 있지 않아요.
 const systemRoleReady = new Set();
 const SYSTEM_EXTRA_ROLES = [
-  { key: 'settlement.manage', name: '정산 담당', description: '업무 > 정산(매출보고·수수료정산·영업수당·세금계산서 목록, 수수료율)을 보고 고칠 수 있습니다. 기존 역할에 더해서 배정하세요.' },
-  { key: 'hub.dashboard.view', name: '통합 대시보드', description: '회사 전체 > 통합 대시보드를 볼 수 있습니다(사업 권한이 있는 사업의 운영 숫자와 자기 업무만). 매출·비용·이익은 대표님과 정산 담당만 봅니다. 기존 역할에 더해서 배정하세요.' },
-  { key: 'hr.manage', name: '인사 담당', description: '업무 > 지출요청 완료·반려, 근태관리의 연차 승인·반려와 모든 직원 출퇴근 기록, 사무실 IP 설정을 할 수 있습니다. 기존 역할에 더해서 배정하세요.' },
+  { key: 'settlement.manage', name: '정산 담당', description: '회사 업무 > 정산(매출보고·수수료정산·영업수당·세금계산서 목록, 수수료율)을 보고 고칠 수 있습니다. 기존 역할에 더해서 배정하세요.' },
+  { key: 'hub.dashboard.view', name: '통합 대시보드', description: '회사 업무 > 통합 대시보드를 볼 수 있습니다(사업 권한이 있는 사업의 운영 숫자와 자기 업무만). 매출·비용·이익은 대표님과 정산 담당만 봅니다. 기존 역할에 더해서 배정하세요.' },
+  { key: 'hr.manage', name: '인사 담당', description: '회사 업무 > 지출요청 완료·반려, 근태관리의 연차 승인·반려와 모든 직원 출퇴근 기록, 사무실 IP 설정을 할 수 있습니다. 기존 역할에 더해서 배정하세요.' },
 ];
 async function ensureSettlementRole(tenantId) {
   for (const role of SYSTEM_EXTRA_ROLES) await ensureSystemRole(tenantId, role);

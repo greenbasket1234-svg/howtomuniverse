@@ -100,6 +100,17 @@ export function canSeeUnitItem(itemKey: string, opts: { isOwner: boolean; isAdve
 }
 
 /**
+ * 회사 업무 메뉴 안에서 권한이 따로 있는 항목(2026-12-26 '회사 전체'를 합칠 때 예전 기준 그대로 옮김).
+ * - 정산(지급액·수수료율·영업수당), 원장·손익: 대표(최고관리자)와 '정산 담당'
+ * - 통합 대시보드: 대표, '정산 담당', '통합 대시보드' 권한 직원(예전 '회사 전체' 대메뉴 기준)
+ */
+export function canSeeCompanyWorkItem(itemKey: string, opts: { canSettle: boolean; canDashboard: boolean }): boolean {
+  if (itemKey === 'commission-settlement' || itemKey === 'finance-ledger') return opts.canSettle;
+  if (itemKey === 'company-dashboard') return opts.canDashboard;
+  return true;
+}
+
+/**
  * 지금 로그인한 계정이 볼 수 있는 대메뉴 목록입니다. 사이드바와 상단 메뉴 검색이 같이 씁니다.
  * - 광고주 계정: 관리자와 같은 메뉴에서 관리자가 열어준 메뉴만(없으면 구독 등급별 기본 메뉴)
  * - 내부 계정: universeMenuGroups 중 관리자 전용·메뉴 노출 설정을 반영한 것
@@ -161,8 +172,6 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
       : universeMenuGroups
         .filter(group => !group.adminOnly || isAdmin)
         .filter(group => !group.staffOnly || isAdmin || staff)
-        // 회사 전체(통합 대시보드·원장)는 대표·정산 담당·'통합 대시보드' 권한 직원만
-        .filter(group => group.key !== 'company' || canDashboard)
         .filter(group => !hubUnits || !UNIT_MENU_GROUPS[group.key] || hubUnits.has(UNIT_MENU_GROUPS[group.key]))
         .filter(group => canSeeUnitItem(group.key, { isOwner: Boolean(user?.isOwner), isAdvertiser: Boolean(user?.isAdvertiserAccount), hubUnits }))
         // 새 대메뉴 이름으로 저장한 적이 없으면 예전 이름(광고 운영·자동화 등)의 노출 설정을 이어받습니다.
@@ -176,9 +185,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .filter(item => canSeeUnitItem(item.key, { isOwner: Boolean(user?.isOwner), isAdvertiser: Boolean(user?.isAdvertiserAccount), hubUnits }))
         // 백링크 자동화는 회사 직원(전체 광고주 담당) 전용입니다.
         .filter(item => item.key !== 'backlinks' || isAdmin || staff)
-        // 업무 > 정산(지급액·수수료율·영업수당)은 대표(최고관리자)와 '정산 담당' 역할만 봅니다. 서버도 같은 기준으로 막아요.
-        .filter(item => item.key !== 'commission-settlement' || canSettle)
-        .filter(item => item.key !== 'finance-ledger' || canSettle)
+        // 회사 업무 > 정산·원장·손익은 대표와 정산 담당만, 통합 대시보드는 대표·정산 담당·'통합 대시보드' 권한 직원만. 서버도 같은 기준으로 막아요.
+        .filter(item => canSeeCompanyWorkItem(item.key, { canSettle, canDashboard }))
         // 직원에게는 /admin 화면(시스템·권한 묶음·구독 상품 등)을 메뉴와 탭에서 뺍니다.
         .filter(item => isAdmin || user?.isAdvertiserAccount || !isAdminOnlyPath(item.path))
         .map(item => (isAdmin || user?.isAdvertiserAccount || !item.tabs ? item : { ...item, tabs: item.tabs.filter(tab => !isAdminOnlyPath(tab.path)) }))

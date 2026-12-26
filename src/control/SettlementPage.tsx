@@ -253,7 +253,7 @@ function PayoutView({ data }: { data: SettlementView }) {
   };
   return <>
     <ControlPanel title={`사업자 지급 ${biz.length}곳`} description="공급가액에 부가세 10%를 더해 보내요. 줄을 누르면 매체별 기준매출과 율이 보여요.">
-      {!biz.length ? <ControlEmpty>사업자 지급할 곳이 없어요. 업무 &gt; 정산 &gt; 수수료율에서 영업 경로 율을 넣었는지 확인해 주세요.</ControlEmpty>
+      {!biz.length ? <ControlEmpty>사업자 지급할 곳이 없어요. 회사 업무 &gt; 정산 &gt; 수수료율에서 영업 경로 율을 넣었는지 확인해 주세요.</ControlEmpty>
         : <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide settle-num"><thead><tr><th>받는 곳</th><th>공급가액</th><th>부가세</th><th>송금액</th></tr></thead>
           <tbody>{biz.flatMap(x => row(x, [<td key="s">{num(x.supply)}</td>, <td key="v">{num(x.vat)}</td>, <td key="t">{num(x.transfer)}</td>]))}
             <tr className="settle-sum"><td>합계</td><td>{num(biz.reduce((s, x) => s + (x.supply || 0), 0))}</td><td>{num(biz.reduce((s, x) => s + (x.vat || 0), 0))}</td><td>{num(biz.reduce((s, x) => s + x.transfer, 0))}</td></tr></tbody></table></div>}

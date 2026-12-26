@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-26-menu-company-work',
+    date: '2026-12-26',
+    time: '21:10',
+    type: '변경',
+    area: '회사 업무',
+    title: '"회사 전체"와 "업무" 메뉴를 "회사 업무" 하나로 합침',
+    details: [
+      '통합 대시보드와 원장·손익을 "회사 업무" 메뉴 안으로 옮겼어요. 순서: 통합 대시보드, 광고계정 장부, 업무요청, 지출요청, 근태관리, 정산, 원장·손익, 보고 체크.',
+      '보는 사람은 그대로예요. 통합 대시보드는 대표·정산 담당·"통합 대시보드" 권한 직원, 정산과 원장·손익은 대표와 정산 담당만 보여요.',
+      '화면 주소(/work, /company)와 즐겨찾기는 그대로 열려요.',
+    ],
+  },
+  {
     id: '2026-12-26-my-info-real-account',
     date: '2026-12-26',
     time: '11:05',

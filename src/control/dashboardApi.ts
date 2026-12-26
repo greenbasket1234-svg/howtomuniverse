@@ -1,6 +1,6 @@
 import { apiFetch } from '../hooks/useApi';
 
-/** 회사 전체 > 통합 대시보드 (서버 lib/hub/dashboard) */
+/** 회사 업무 > 통합 대시보드 (서버 lib/hub/dashboard) */
 export type CardState = 'ok' | 'partial' | 'not_connected' | 'stale' | 'error';
 export type DashCard = {
   key: string; label: string; unit: string | null; value: number | null; unitLabel: string; compare: number | null; state: CardState;

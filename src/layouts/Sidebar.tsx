@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { KakaoSymbol } from '../components/KakaoSymbol';
 import {
-  Building2, CalendarDays, Car, ChevronDown, CircleDot, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images,
+  CalendarDays, Car, ChevronDown, CircleDot, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images,
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
   Receipt, Settings, ShieldCheck, ShoppingBasket, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
 } from 'lucide-react';
@@ -33,7 +33,6 @@ const GROUP_ICONS: Record<UniverseMenuGroup['key'], LucideIcon> = {
   howtocar: Car,
   howtoplay: CircleDot,
   greenbasket: ShoppingBasket,
-  company: Building2,
 };
 
 /** 하위 메뉴 아이콘: universeMenu의 icon 값 → 아이콘. (스튜디오 사이드바처럼 메뉴마다 아이콘을 붙입니다) */

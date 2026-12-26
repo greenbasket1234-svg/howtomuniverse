@@ -127,15 +127,47 @@ describe('어댑터 실패 처리', () => {
   });
 });
 
-describe('회사 전체 메뉴', () => {
-  it('통합 대시보드와 원장·손익이 회사 전체 메뉴에 있다', () => {
-    const g = universeMenuGroups.find(x => x.key === 'company')!;
-    expect(g.label).toBe('회사 전체');
+describe('회사 업무 메뉴(예전 회사 전체를 합침)', () => {
+  it('통합 대시보드와 원장·손익이 회사 업무 메뉴에 있다', () => {
+    expect(universeMenuGroups.find(x => (x.key as string) === 'company')).toBeUndefined();
+    const g = universeMenuGroups.find(x => x.key === 'work')!;
+    expect(g.label).toBe('회사 업무');
     expect(g.staffOnly).toBe(true);
-    expect(g.items.map(i => i.key)).toEqual(['company-dashboard', 'finance-ledger']);
-    expect(activeUniverseGroup('/company/dashboard')).toBe('company');
-    expect(activeUniverseGroup('/company/finance/entries')).toBe('company');
+    expect(g.items.map(i => i.key)).toContain('company-dashboard');
+    expect(g.items.map(i => i.key)).toContain('finance-ledger');
+    expect(activeUniverseGroup('/company/dashboard')).toBe('work');
+    expect(activeUniverseGroup('/company/finance/entries')).toBe('work');
+    expect(activeUniverseGroup('/company')).toBe('work');
     expect(universeMenuTabsFor('/company/finance/periods')?.map(t => t.label)).toEqual(['손익', '원장', '마감·가져오기']);
+  });
+  it('누가 무엇을 보는지는 합치기 전과 같다', async () => {
+    const { canSeeCompanyWorkItem } = await import('../layouts/useVisibleMenuGroups');
+    const { canOpenDashboard, canSeeSettlement } = await import('../utils/staffAccess');
+    const work = universeMenuGroups.find(x => x.key === 'work')!;
+    const users = {
+      대표: { isOwner: true, isAdvertiserAccount: false, advertiserIds: null, permissionKeys: [] },
+      정산담당: { isOwner: false, isAdvertiserAccount: false, advertiserIds: null, permissionKeys: ['settlement.manage'] },
+      대시보드권한: { isOwner: false, isAdvertiserAccount: false, advertiserIds: null, permissionKeys: ['hub.dashboard.view'] },
+      일반직원: { isOwner: false, isAdvertiserAccount: false, advertiserIds: null, permissionKeys: ['dashboard.view'] },
+    };
+    const seen = (u: typeof users['대표']) => work.items
+      .filter(i => canSeeCompanyWorkItem(i.key, { canSettle: canSeeSettlement(u), canDashboard: canOpenDashboard(u) }))
+      .map(i => i.label);
+    const daily = ['광고계정 장부', '업무요청', '지출요청', '근태관리', '보고 체크'];
+    expect(seen(users.대표)).toEqual(['통합 대시보드', '광고계정 장부', '업무요청', '지출요청', '근태관리', '정산', '원장·손익', '보고 체크']);
+    expect(seen(users.정산담당)).toEqual(seen(users.대표));
+    expect(seen(users.대시보드권한)).toEqual(['통합 대시보드', ...daily]);
+    expect(seen(users.일반직원)).toEqual(daily);
+  });
+  it('예전 업무·회사 전체 메뉴 노출 설정을 이어받는다', async () => {
+    const { isMainMenuVisible, UNIVERSE_MAIN_MENU_LABELS } = await import('../data/universeMenu');
+    expect(UNIVERSE_MAIN_MENU_LABELS).toContain('회사 업무');
+    expect(UNIVERSE_MAIN_MENU_LABELS).not.toContain('업무');
+    expect(UNIVERSE_MAIN_MENU_LABELS).not.toContain('회사 전체');
+    expect(isMainMenuVisible({}, '회사 업무')).toBe(true);
+    expect(isMainMenuVisible({ '업무': false, '회사 전체': false }, '회사 업무')).toBe(false);
+    expect(isMainMenuVisible({ '업무': false, '회사 전체': true }, '회사 업무')).toBe(true);
+    expect(isMainMenuVisible({ '업무': false, '회사 업무': true }, '회사 업무')).toBe(true);
   });
   it('첫 화면(홈)은 그대로', () => {
     expect(activeUniverseGroup('/home')).toBe('home');

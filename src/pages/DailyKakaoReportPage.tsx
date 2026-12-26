@@ -200,7 +200,7 @@ export function DailyKakaoReportPage() {
   const setDay = (a: string, b: string) => { setFrom(a); setTo(b); };
 
   return <div className="ctrl-page daily-kakao" data-no-action-modal>
-    <PageHeader title="데일리 보고" description="광고주마다 정해 둔 모양으로 보고 문구가 나와요. 복사해서 카톡에 붙여넣고, 보고 완료를 누르면 업무 > 보고 체크에 자동으로 체크돼요."/>
+    <PageHeader title="데일리 보고" description="광고주마다 정해 둔 모양으로 보고 문구가 나와요. 복사해서 카톡에 붙여넣고, 보고 완료를 누르면 회사 업무 > 보고 체크에 자동으로 체크돼요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice" role="status">{notice}</div>}
     <div className="daily-kakao-layout">

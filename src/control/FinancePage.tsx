@@ -27,7 +27,7 @@ export function FinancePage({ view = 'pnl' }: { view?: FinanceView }) {
   useEffect(() => { void load(); }, [load]);
 
   return <div className="ctrl-page ad-ledger settlement" data-no-action-modal>
-    <PageHeader title="원장·손익" description="업무 > 정산을 마감한 달, 완료한 지출요청, 그린바스켓 스마트스토어 매출 시트가 원장 초안으로 들어와요. 정산 담당이 확정한 줄만 손익에 들어가고, 하우투엠과 안나앤컴퍼니는 따로 계산해요. 공통비는 사업에 나누지 않아요."/>
+    <PageHeader title="원장·손익" description="회사 업무 > 정산을 마감한 달, 완료한 지출요청, 그린바스켓 스마트스토어 매출 시트가 원장 초안으로 들어와요. 정산 담당이 확정한 줄만 손익에 들어가고, 하우투엠과 안나앤컴퍼니는 따로 계산해요. 공통비는 사업에 나누지 않아요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     <div className="settle-months">
       <span className="ctrl-muted">기간</span>

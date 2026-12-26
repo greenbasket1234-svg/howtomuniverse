@@ -57,7 +57,7 @@ export function studioLink(next = '/') {
 }
 
 export type UniverseMenuGroup = {
-  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar' | 'howtoplay' | 'greenbasket' | 'company';
+  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar' | 'howtoplay' | 'greenbasket';
   label: string;
   path: string;
   planet: 'earth' | 'jupiter' | 'neptune' | 'saturn' | 'mars' | 'uranus' | 'venus' | 'mercury' | 'pluto';
@@ -68,7 +68,7 @@ export type UniverseMenuGroup = {
 };
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
-export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '회사 전체', '업무', '설정', '하우투카', 'HOWTO PLAY', '그린바스켓'] as const;
+export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '회사 업무', '설정', '하우투카', 'HOWTO PLAY', '그린바스켓'] as const;
 
 /**
  * 2026-12-17 메뉴 간소화 전의 대메뉴 이름. 메뉴 노출 설정은 대메뉴 이름으로 저장돼 있어서,
@@ -80,6 +80,8 @@ export const LEGACY_MAIN_MENU_LABELS: Record<string, string[]> = {
   'AI·자동화': ['자동화'],
   '플러스 서비스': ['광고 운영'],
   '콘텐츠·인사이트': ['콘텐츠·자산'],
+  // 2026-12-26 '업무'와 '회사 전체'를 '회사 업무' 하나로 합침
+  '회사 업무': ['업무', '회사 전체'],
 };
 
 /** 저장된 메뉴 노출 설정에서 이 대메뉴를 보여줄지. 새 이름 설정이 우선이고, 없으면 예전 이름 설정을 씁니다. */
@@ -233,23 +235,13 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
     ],
   },
   {
-    // 2026-12-26 통합 2단계: 회사 전체(모든 사업)를 한눈에. 대표·정산 담당·'통합 대시보드' 권한 직원만 보입니다(서버도 같은 기준).
-    // 원장·손익은 대표와 정산 담당만(업무 > 정산과 같은 기준).
-    key: 'company', label: '회사 전체', path: '/company/dashboard', planet: 'earth', staffOnly: true,
-    items: [
-      { key: 'company-dashboard', label: '통합 대시보드', path: '/company/dashboard', icon: 'dashboard' },
-      { key: 'finance-ledger', label: '원장·손익', path: '/company/finance', icon: 'settlement', tabs: [
-        { key: 'finance-ledger', label: '손익', path: '/company/finance' },
-        { key: 'finance-entries', label: '원장', path: '/company/finance/entries' },
-        { key: 'finance-periods', label: '마감·가져오기', path: '/company/finance/periods' },
-      ] },
-    ],
-  },
-  {
     // 2026-12-21: 네이버웍스에서 쓰던 회사 내부 업무(광고계정 장부, 일일 보고 체크, 정산 게시판 요청, 수수료 정산)를 모은 메뉴입니다.
     // 유니버스 광고주(광고주 메뉴)와 따로 둡니다. 회사 직원만 보입니다.
-    key: 'work', label: '업무', path: '/work/ledger', planet: 'earth', staffOnly: true,
+    // 2026-12-26: 따로 있던 '회사 전체'(통합 대시보드·원장·손익)를 합치고 이름을 '회사 업무'로 바꿨습니다. 주소(/work, /company)와 key는 그대로입니다.
+    // 통합 대시보드는 대표·정산 담당·'통합 대시보드' 권한 직원만, 정산·원장·손익은 대표와 정산 담당만 보입니다(useVisibleMenuGroups, 서버도 같은 기준).
+    key: 'work', label: '회사 업무', path: '/work/ledger', planet: 'earth', staffOnly: true,
     items: [
+      { key: 'company-dashboard', label: '통합 대시보드', path: '/company/dashboard', icon: 'dashboard' },
       { key: 'ad-ledger', label: '광고계정 장부', path: '/work/ledger', icon: 'ad-accounts', tabs: [
         { key: 'ad-ledger', label: '장부', path: '/work/ledger' },
         { key: 'ad-ledger-partners', label: '영업 경로', path: '/work/ledger/partners' },
@@ -278,6 +270,11 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'commission-settlement', label: '월 정산', path: '/work/settlement' },
         { key: 'settlement-rates', label: '수수료율', path: '/work/settlement/rates' },
         { key: 'commission-settlement-legacy', label: '예전 수당 계산', path: '/commission-settlement' },
+      ] },
+      { key: 'finance-ledger', label: '원장·손익', path: '/company/finance', icon: 'settlement', tabs: [
+        { key: 'finance-ledger', label: '손익', path: '/company/finance' },
+        { key: 'finance-entries', label: '원장', path: '/company/finance/entries' },
+        { key: 'finance-periods', label: '마감·가져오기', path: '/company/finance/periods' },
       ] },
       // 보고서 저장을 마치면 자동으로 완료 체크되게 만들 예정이라, 완성 전까지 맨 아래에 둡니다.
       { key: 'report-checks', label: '보고 체크', path: '/work/report-checks', icon: 'reports' },
@@ -463,7 +460,7 @@ export function activeUniverseGroup(pathname: string): UniverseMenuGroup['key'] 
   // /ad-accounts/connections, /ad-accounts/data-sync는 설정 > 매체 계정 연동 화면의 "열기" 버튼이
   // 유일한 진입점이라 '설정' 그룹으로 둡니다.
   if (pathname.startsWith('/ad-accounts')) return 'settings';
-  if (pathname === '/work' || pathname.startsWith('/work/') || pathname.startsWith('/commission-settlement')) return 'work';
+  if (pathname === '/work' || pathname.startsWith('/work/') || pathname.startsWith('/commission-settlement') || pathname === '/company' || pathname.startsWith('/company/')) return 'work';
   if (pathname.startsWith('/advertisers') || pathname.startsWith('/approval-queue') || pathname.startsWith('/shared-links') || pathname.startsWith('/settings/advertisers')) return 'advertisers';
   if (pathname.startsWith('/settings')) return 'settings';
   return 'operations';

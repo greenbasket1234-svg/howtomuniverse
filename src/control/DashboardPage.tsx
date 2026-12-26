@@ -13,7 +13,7 @@ const errorText = (e: unknown, fallback: string) => (e instanceof Error && e.mes
 const fmt = (v: number) => Math.round(v).toLocaleString('ko-KR');
 const isExternal = (link: string) => link.startsWith('/go/');
 
-/** 회사 전체 > 통합 대시보드 */
+/** 회사 업무 > 통합 대시보드 */
 export function DashboardPage() {
   const [range, setRange] = useState<RangeKind>('month');
   const [from, setFrom] = useState('');
