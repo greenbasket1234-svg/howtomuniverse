@@ -5,7 +5,7 @@ import { API_BASE } from '../../config/runtime';
 export type ChatMe = { enabled: boolean; allowed?: boolean; reason?: string; userKey?: string; name?: string; isOwner?: boolean; noticeAcked?: boolean; live?: boolean };
 export type ChatMember = { key: string; name: string; title: string; role: 'admin' | 'member'; lastReadId: string };
 export type ChatRoom = {
-  id: string; kind: 'dm' | 'group' | 'dept'; title: string; name: string; departmentId: string | null; myRole: 'admin' | 'member';
+  id: string; kind: 'dm' | 'group' | 'dept'; systemKey: 'all' | 'mgmt' | null; title: string; name: string; departmentId: string | null; myRole: 'admin' | 'member';
   muted: boolean; mutedUntil: string | null; unread: number; lastReadId: string; lastMessageId: string | null; lastMessageAt: string | null;
   lastPreview: string; lastSender: string; readOnly: boolean; members: ChatMember[];
 };

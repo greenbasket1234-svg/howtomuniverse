@@ -134,12 +134,16 @@ function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }:
   const [name, setName] = useState(room.name);
   const [error, setError] = useState('');
   const [inviting, setInviting] = useState(false);
-  const canManage = room.kind === 'group' && (room.myRole === 'admin' || isOwner);
+  // 고정 방(전체방·경영지원방)은 대표님만 관리해요. 전체방 사람은 자동으로 맞춰져요.
+  const fixed = room.systemKey;
+  const canManage = fixed ? isOwner : room.kind === 'group' && (room.myRole === 'admin' || isOwner);
+  const canInvite = canManage && fixed !== 'all' && !(fixed === 'mgmt' && room.members.length >= 2);
+  const canRemove = canManage && fixed !== 'all';
   const act = async (fn: () => Promise<void>) => { setError(''); try { await fn(); } catch (e) { setError(errorText(e, '처리하지 못했어요.')); } };
   return (
     <ModalPortal onClose={onClose}>
       <div className="hchat-modal">
-        <div className="hchat-modal-head"><h3>{room.kind === 'dm' ? '1:1 대화' : room.kind === 'dept' ? '부서방' : '그룹방'} 설정</h3><button type="button" className="hchat-icon-btn" onClick={onClose} aria-label="닫기"><X size={18} /></button></div>
+        <div className="hchat-modal-head"><h3>{room.kind === 'dm' ? '1:1 대화' : room.kind === 'dept' ? '부서방' : fixed ? '고정 방' : '그룹방'} 설정</h3><button type="button" className="hchat-icon-btn" onClick={onClose} aria-label="닫기"><X size={18} /></button></div>
         {canManage && (
           <div className="hchat-row">
             <label className="hchat-field grow"><span>방 이름</span><input value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>
@@ -147,6 +151,8 @@ function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }:
           </div>
         )}
         {room.kind === 'dept' && <p className="hchat-muted">부서방은 조직·사업 권한의 부서 정보로 사람이 자동으로 맞춰져요.</p>}
+        {fixed === 'all' && <p className="hchat-muted">전체방은 사내 채팅을 쓰는 직원이 모두 자동으로 들어와요. 새 직원은 자동으로 들어오고, 퇴사하면 빠져요.</p>}
+        {fixed === 'mgmt' && <p className="hchat-muted">경영지원방은 대표님 포함 두 명만 들어가는 고정 방이에요. 사람은 대표님만 바꿀 수 있어요.</p>}
         <h4 className="hchat-sub">들어 있는 사람 {room.members.length}명</h4>
         <ul className="hchat-members">
           {room.members.map(mm => (
@@ -154,7 +160,7 @@ function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }:
               <span className="hchat-avatar" aria-hidden="true">{mm.name.slice(0, 1)}</span>
               <span className="hchat-person-name">{mm.name}{mm.key === me ? ' (나)' : ''}</span>
               {mm.role === 'admin' && room.kind === 'group' && <span className="hchat-tag">관리</span>}
-              {canManage && mm.key !== me && (
+              {canRemove && mm.key !== me && mm.key !== 'owner' && (
                 <button type="button" className="hchat-link danger" onClick={() => { if (window.confirm(`${mm.name}님을 이 방에서 내보낼까요?`)) void act(async () => { await chatApi.removeMember(room.id, mm.key); const r = await chatApi.room(room.id); onChanged(r.room); }); }}>내보내기</button>
               )}
             </li>
@@ -163,10 +169,10 @@ function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }:
         {error && <p className="hchat-error">{error}</p>}
         <div className="hchat-modal-actions spread">
           <div className="hchat-row">
-            {canManage && <button type="button" className="hchat-btn" onClick={() => setInviting(true)}><UserPlus size={15} /> 초대하기</button>}
-            {canManage && <button type="button" className="hchat-btn danger" onClick={() => { if (window.confirm('방을 닫을까요? 모든 사람의 목록에서 사라지고, 대화는 보관돼요.')) void act(async () => { await chatApi.archive(room.id); onLeft(); }); }}>방 닫기</button>}
+            {canInvite && <button type="button" className="hchat-btn" onClick={() => setInviting(true)}><UserPlus size={15} /> 초대하기</button>}
+            {canManage && !fixed && <button type="button" className="hchat-btn danger" onClick={() => { if (window.confirm('방을 닫을까요? 모든 사람의 목록에서 사라지고, 대화는 보관돼요.')) void act(async () => { await chatApi.archive(room.id); onLeft(); }); }}>방 닫기</button>}
           </div>
-          {room.kind === 'group' && <button type="button" className="hchat-btn" onClick={() => { if (window.confirm('이 방에서 나갈까요?')) void act(async () => { await chatApi.removeMember(room.id, me); onLeft(); }); }}><LogOut size={15} /> 나가기</button>}
+          {room.kind === 'group' && !fixed && <button type="button" className="hchat-btn" onClick={() => { if (window.confirm('이 방에서 나갈까요?')) void act(async () => { await chatApi.removeMember(room.id, me); onLeft(); }); }}><LogOut size={15} /> 나가기</button>}
         </div>
       </div>
       {inviting && (
@@ -479,7 +485,7 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
         <button type="button" className="hchat-icon-btn hchat-back" onClick={onBack} aria-label="대화 목록으로"><ArrowLeft size={18} /></button>
         <div className="hchat-conv-title">
           <strong>{room.title}</strong>
-          <span className="hchat-muted">{room.kind === 'dm' ? '1:1' : `${room.kind === 'dept' ? '부서방' : '그룹방'} · ${room.members.length}명`}{room.muted ? ' · 알림 꺼짐' : ''}</span>
+          <span className="hchat-muted">{room.kind === 'dm' ? '1:1' : `${room.kind === 'dept' ? '부서방' : room.systemKey ? '고정 방' : '그룹방'} · ${room.members.length}명`}{room.muted ? ' · 알림 꺼짐' : ''}</span>
         </div>
         <button type="button" className="hchat-icon-btn" onClick={() => setSearchOpen(v => !v)} aria-label="대화 검색"><Search size={18} /></button>
         <div className="hchat-pop-wrap">
@@ -695,7 +701,7 @@ export function StaffChatPage() {
               <button type="button" className={`hchat-room${r.id === roomId ? ' is-on' : ''}`} onClick={() => selectRoom(r.id)}>
                 <span className={`hchat-avatar${r.kind !== 'dm' ? ' group' : ''}`} aria-hidden="true">{r.kind === 'dm' ? r.title.slice(0, 1) : <Users size={15} />}</span>
                 <span className="hchat-room-main">
-                  <span className="hchat-room-top"><strong>{r.title}</strong>{r.kind !== 'dm' && <span className="hchat-muted">{r.members.length}</span>}{r.muted && <BellOff size={12} aria-label="알림 꺼짐" />}<span className="hchat-room-time">{listTime(r.lastMessageAt)}</span></span>
+                  <span className="hchat-room-top"><strong>{r.title}</strong>{r.systemKey && <span className="hchat-tag">고정</span>}{r.kind !== 'dm' && <span className="hchat-muted">{r.members.length}</span>}{r.muted && <BellOff size={12} aria-label="알림 꺼짐" />}<span className="hchat-room-time">{listTime(r.lastMessageAt)}</span></span>
                   <span className="hchat-room-bottom"><span className="hchat-room-preview">{r.lastSender && r.kind !== 'dm' ? `${r.lastSender}: ` : ''}{r.lastPreview}</span>{r.unread > 0 && r.id !== roomId && <span className={`hchat-count${r.muted ? ' muted' : ''}`}>{r.unread > 99 ? '99+' : r.unread}</span>}</span>
                 </span>
               </button>
