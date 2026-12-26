@@ -5,7 +5,7 @@ import { ModalPortal } from '../components/ModalPortal';
 import { ChannelTag } from '../components/ChannelTag';
 import { apiFetch } from '../hooks/useApi';
 import { useAdvertisers } from '../hooks/useAdvertisers';
-import { CONTENT_STUDIO_URL } from '../data/universeMenu';
+import { studioLink } from '../data/universeMenu';
 
 // ============================================================
 // 타입
@@ -50,7 +50,7 @@ const CONTENT_TYPES = ['영상', '숏폼', '이미지', '카드뉴스', '텍스�
 const REFERENCE_SCOPES = ['구조만 참고', '후킹 참고', '톤앤매너 참고', '주제 참고', '전체적인 방향 참고'];
 const CREATE_TARGETS: { key: string; label: string; path: string; external?: boolean }[] = [
   { key: 'ad_copy', label: '광고 문구 만들기', path: '/content/ad-creation' },
-  { key: 'blog', label: '블로그 글 만들기 ↗', path: CONTENT_STUDIO_URL.replace(/\/$/,'')+'/production/blog', external: true },
+  { key: 'blog', label: '블로그 글 만들기 ↗', path: studioLink('/production/blog'), external: true },
   { key: 'video_script', label: '영상 대본 만들기', path: '/content/video-scripts' },
   { key: 'image_ad', label: '이미지 광고 기획 만들기', path: '/content/image-creation' },
   { key: 'document', label: '문서에 추가', path: '/content/documents' },

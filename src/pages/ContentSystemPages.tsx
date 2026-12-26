@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { apiFetch } from '../hooks/useApi';
-import { CONTENT_STUDIO_URL } from '../data/universeMenu';
+import { studioLink } from '../data/universeMenu';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useAuth } from '../context/AuthContext';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
@@ -36,12 +36,12 @@ const statusTone: Record<ContentProjectStatus,string> = {draft:'muted','in-progr
 const templateTypeLabel:Record<TemplateType,string>={'ad-copy':'광고 카피','image-brief':'이미지','video-script':'영상','blog':'블로그','document':'문서','monthly-report':'월간 보고서','proposal':'다음달 제안서'};
 const refTypeLabel:Record<ReferenceType,string>={image:'이미지',video:'영상',copy:'카피',landing:'랜딩페이지',competitor:'경쟁사',other:'기타'};
 const fmtDate=(value:string)=>{const d=new Date(value);return Number.isNaN(d.getTime())?'-':`${d.getFullYear()}. ${d.getMonth()+1}. ${d.getDate()}.`;};
-const CONTENT_STUDIO_BLOG_URL=CONTENT_STUDIO_URL.replace(/\/$/,'')+'/production/blog';
+const CONTENT_STUDIO_BLOG_URL=studioLink('/production/blog');
 const contentProjectRoute=(p:ContentProject)=>p.projectType==='blog'?CONTENT_STUDIO_BLOG_URL:p.projectType==='video-script'?`/content/video-scripts?project=${p.projectId}`:p.projectType==='document'?`/content/documents?project=${p.projectId}`:`/content/ad-creation?project=${p.projectId}`;
 const templateCreateRoute=(t:ContentTemplate)=>t.templateType==='blog'?CONTENT_STUDIO_BLOG_URL:t.templateType==='video-script'?`/content/video-scripts?template=${t.templateId}`:t.templateType==='document'?`/content/documents?template=${t.templateId}`:`/content/ad-creation?template=${t.templateId}`;
 /** react-router의 navigate()는 외부 절대 URL(콘텐츠 제작소 등)을 제대로 못 엽니다 -
  * http(s)로 시작하면 새 탭으로 열고, 그 외엔 평소처럼 내부 라우팅으로 이동합니다. */
-function goToProjectRoute(route:string,navigate:(path:string)=>void){if(route.startsWith('http'))window.open(route,'_blank');else navigate(route);}
+function goToProjectRoute(route:string,navigate:(path:string)=>void){if(route.startsWith('http')||route.startsWith('/go/'))window.open(route,'_blank');else navigate(route);}
 
 function emptyVariant(label:string):CopyVariant { return {variantId:`v-${label}-${Math.random().toString(36).slice(2,6)}`,label,headline:'',description:'',body:'',cta:'더 알아보기'}; }
 function sourceThumb(item:ReferenceItem, assets:Asset[]){

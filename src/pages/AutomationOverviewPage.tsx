@@ -4,7 +4,7 @@ import { Activity, AlertTriangle, CalendarClock, Database, FileText, RefreshCw, 
 import { PageHeader } from '../components/PageHeader';
 import { apiFetch } from '../hooks/useApi';
 import { automationApi, ruleScheduleSummary, nextRunAt, type AutomationRule, type AutomationRun, type BlogPublication } from '../automation/automationApi';
-import { contentStudioPath } from '../data/universeMenu';
+import { studioLink } from '../data/universeMenu';
 import { CampaignRunRetry } from '../automation/CampaignRunRetry';
 import { AdvertiserScopeBadge, useAutomationAdvertiserScope } from '../automation/advertiserScope';
 import { latestRunByRule, ruleState } from '../automation/ruleState';
@@ -17,7 +17,7 @@ const typeLabel: Record<string, string> = { report: '보고서 자동 생성', '
 const statusLabel: Record<string, string> = { success: '성공', failed: '실패', running: '실행 중' };
 const routeFor: Record<string, string> = { report: '/automation/report-generation', 'ad-copy': '/automation/ad-copy', notification: '/automation/notifications', workflow: '/automation/workflows', campaign: '/automation/scheduled-jobs' };
 /** 스튜디오 블로그 제작 화면에서 해당 글을 바로 엽니다(?project=글ID). */
-function studioBlogUrl(id: string) { return contentStudioPath(`/production/blog?project=${encodeURIComponent(id)}`); }
+function studioBlogUrl(id: string) { return studioLink(`/production/blog?project=${encodeURIComponent(id)}`); }
 function fmtTime(d: Date) { return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
 function fmtDateTime(d: Date) { return `${d.getMonth() + 1}/${d.getDate()} ${fmtTime(d)}`; }
 
@@ -88,7 +88,7 @@ export function AutomationOverviewPage() {
       <Link to="/automation/scheduled-jobs" className="auto-status-card"><div><CalendarClock size={18} /><b>캠페인·소재 ON/OFF</b></div><strong>{campaignRules.length ? `${campaignRules.filter(r => r.enabled).length}개 예약` : '예약 없음'}</strong><small>캠페인·광고세트·소재·키워드</small></Link>
       <Link to="/automation/report-generation" className="auto-status-card"><div><Activity size={18} /><b>보고서 자동 생성</b></div><strong>{reportRules.length ? `${reportRules.filter(r => r.enabled).length}개 설정` : '설정 없음'}</strong><small>월간 보고서·다음달 제안서 초안</small></Link>
       <Link to="/automation/ad-copy" className="auto-status-card"><div><Activity size={18} /><b>광고 문구 자동 생성</b></div><strong>{adCopyRules.length ? `${adCopyRules.filter(r => r.enabled).length}개 설정` : '설정 없음'}</strong><small>실제 AI 생성 연동됨</small></Link>
-      <a href={contentStudioPath('/production/blog')} target="_blank" rel="noopener noreferrer" className="auto-status-card"><div><FileText size={18} /><b>블로그 발행</b></div><strong>{todayBlogs.length ? `오늘 ${todayBlogs.length}건` : '오늘 발행 없음'}</strong><small>최근 30일 {blogs.length}건 · 콘텐츠 제작소</small></a>
+      <a href={studioLink('/production/blog')} target="_blank" rel="noopener noreferrer" className="auto-status-card"><div><FileText size={18} /><b>블로그 발행</b></div><strong>{todayBlogs.length ? `오늘 ${todayBlogs.length}건` : '오늘 발행 없음'}</strong><small>최근 30일 {blogs.length}건 · 콘텐츠 제작소</small></a>
       <Link to="/automation/notifications" className="auto-status-card"><div><AlertTriangle size={18} /><b>알림 자동화</b></div><strong>{notificationRules.length ? `${notificationRules.length}개 규칙` : '설정 없음'}</strong><small>예산 소진 감시(우선 지원)</small></Link>
     </section>
 

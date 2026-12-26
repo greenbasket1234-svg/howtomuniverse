@@ -42,6 +42,15 @@ export const CONTENT_STUDIO_URL = (import.meta.env?.VITE_CONTENT_STUDIO_URL || '
 export function contentStudioPath(path: string) {
   return `${CONTENT_STUDIO_URL}/${path.replace(/^\/+/, '')}`;
 }
+/**
+ * 유니버스 화면에서 콘텐츠 제작소로 가는 링크는 모두 이것을 씁니다(/go/studio).
+ * 회사 직원은 유니버스 로그인(SSO)으로 바로 들어가고, 광고주 계정이나 허브 준비 전에는 예전처럼 제작소 주소로 갑니다.
+ * next: 제작소 안에서 열 화면(예: /production/blog?project=1)
+ */
+export function studioLink(next = '/') {
+  const path = `/${String(next || '/').replace(/^\/+/, '')}`;
+  return path === '/' ? '/go/studio' : `/go/studio?next=${encodeURIComponent(path)}`;
+}
 
 export type UniverseMenuGroup = {
   key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar' | 'howtoplay';
@@ -171,7 +180,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       // 백링크 자동화(2026-12-18): 우리 소유 채널에 광고주 링크가 든 AI 글을 나눠 올립니다. 회사 직원 전용(서버도 막습니다).
       { key: 'backlinks', label: '백링크 자동화', path: '/backlinks', icon: 'link' },
       // 광고 제작·영상 대본·문서 작성·블로그·제작물 보관함은 모두 콘텐츠 제작소(별도 서비스) 안에 있습니다.
-      { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: CONTENT_STUDIO_URL, icon: 'palette', external: true },
+      { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: studioLink(), icon: 'palette', external: true },
     ],
   },
   {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, ExternalLink, Eye, FilePlus2, Plus, Search, Sparkles, Trash2, TrendingDown, TrendingUp, Wand2, X } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
-import { CONTENT_STUDIO_URL, contentStudioPath } from '../data/universeMenu';
+import { studioLink } from '../data/universeMenu';
 import { useSortableRows } from '../hooks/useSortableRows';
 import { MetricsDateBar } from '../components/MetricsDateBar';
 import { useAdvertisers } from '../hooks/useAdvertisers';
@@ -396,7 +396,7 @@ export function HookCtaAnalysisPage() {
     qs.set('patternTitle', `${source.creative.brand} · ${p.label} 패턴 파생 광고`);
     if (hook) qs.set('patternHook', hook);
     if (cta) qs.set('patternBenefit', `추천 CTA: ${cta}`);
-    window.open(`${contentStudioPath('production/ad')}?${qs.toString()}`, '_blank');
+    window.open(studioLink(`/production/ad?${qs.toString()}`), '_blank');
   }
   function sendAiSignal(p: HookCtaAggregate) {
     sessionStorage.setItem('howtom-hook-cta-signal-v1', JSON.stringify({ label: p.label, kind: p.kind, advertiser, media, count: p.count, avgScore: p.avgScore, validDbRate: p.validDbRate, cpa: p.cpa, confidence: p.confidence.label, createdAt: new Date().toISOString() }));
