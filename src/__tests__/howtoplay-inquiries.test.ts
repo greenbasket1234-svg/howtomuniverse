@@ -6,7 +6,8 @@ import { activeUniverseGroup, universeMenuGroups } from '../data/universeMenu';
 
 describe('HOWTO PLAY 문의', () => {
   it('회사 직원 메뉴의 맨 아래 서비스에 있고 광고주 선택칸은 숨긴다', () => {
-    const group = universeMenuGroups[universeMenuGroups.length - 1];
+    // 맨 아래 서비스 묶음: 하우투카 → HOWTO PLAY → 그린바스켓
+    const group = universeMenuGroups[universeMenuGroups.length - 2];
     expect(group).toMatchObject({ key: 'howtoplay', label: 'HOWTO PLAY', staffOnly: true });
     expect(activeUniverseGroup('/howtoplay/inquiries')).toBe('howtoplay');
     expect(shouldShowFilterBar('/howtoplay/inquiries')).toBe(false);

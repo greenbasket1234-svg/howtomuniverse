@@ -90,7 +90,7 @@ export const ADMIN_ONLY_ITEM_KEYS = new Set(['advertiser-permission']);
  * 사업 권한이 있어야 보이는 메뉴 항목(key → 사업 코드). 대메뉴와 달리 허브를 못 읽으면 숨깁니다(대표는 항상 보임).
  * 그린바스켓 관리자는 처음부터 대표만 들어갈 수 있었으므로, 권한 확인 전에는 보여 주지 않습니다.
  */
-export const UNIT_MENU_ITEMS: Record<string, string> = { greenbasket: 'gb' };
+export const UNIT_MENU_ITEMS: Record<string, string> = { greenbasket: 'gb', 'greenbasket-admin': 'gb' };
 export function canSeeUnitItem(itemKey: string, opts: { isOwner: boolean; isAdvertiser: boolean; hubUnits: Set<string> | null }): boolean {
   const unit = UNIT_MENU_ITEMS[itemKey];
   if (!unit) return true;
@@ -161,6 +161,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .filter(group => !group.adminOnly || isAdmin)
         .filter(group => !group.staffOnly || isAdmin || staff)
         .filter(group => !hubUnits || !UNIT_MENU_GROUPS[group.key] || hubUnits.has(UNIT_MENU_GROUPS[group.key]))
+        .filter(group => canSeeUnitItem(group.key, { isOwner: Boolean(user?.isOwner), isAdvertiser: Boolean(user?.isAdvertiserAccount), hubUnits }))
         // 새 대메뉴 이름으로 저장한 적이 없으면 예전 이름(광고 운영·자동화 등)의 노출 설정을 이어받습니다.
         .filter(group => isMainMenuVisible(menuVisibility, group.label));
     const withPlan = plan.gated ? [...groups.filter(group => group.key !== MY_PLAN_GROUP.key), MY_PLAN_GROUP] : groups;

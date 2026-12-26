@@ -57,7 +57,7 @@ export function studioLink(next = '/') {
 }
 
 export type UniverseMenuGroup = {
-  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar' | 'howtoplay';
+  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar' | 'howtoplay' | 'greenbasket';
   label: string;
   path: string;
   planet: 'earth' | 'jupiter' | 'neptune' | 'saturn' | 'mars' | 'uranus' | 'venus' | 'mercury' | 'pluto';
@@ -68,7 +68,7 @@ export type UniverseMenuGroup = {
 };
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
-export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '업무', '설정', '하우투카', 'HOWTO PLAY'] as const;
+export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '업무', '설정', '하우투카', 'HOWTO PLAY', '그린바스켓'] as const;
 
 /**
  * 2026-12-17 메뉴 간소화 전의 대메뉴 이름. 메뉴 노출 설정은 대메뉴 이름으로 저장돼 있어서,
@@ -185,8 +185,6 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'backlinks', label: '백링크 자동화', path: '/backlinks', icon: 'link' },
       // 광고 제작·영상 대본·문서 작성·블로그·제작물 보관함은 모두 콘텐츠 제작소(별도 서비스) 안에 있습니다.
       { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: studioLink(), icon: 'palette', external: true },
-      // 그린바스켓 자사몰 관리자(별도 서비스, 안나앤컴퍼니). 설정 > 조직·사업 권한에서 '그린바스켓'을 받은 직원과 대표에게만 보입니다.
-      { key: 'greenbasket', label: '그린바스켓 관리자 ↗', path: GB_LAUNCH_PATH, icon: 'shop', external: true },
     ],
   },
   {
@@ -342,6 +340,14 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
     key: 'howtoplay', label: 'HOWTO PLAY', path: '/howtoplay/inquiries', planet: 'pluto', staffOnly: true,
     items: [
       { key: 'howtoplay-inquiries', label: '문의 확인', path: '/howtoplay/inquiries', icon: 'activity' },
+    ],
+  },
+  {
+    // 그린바스켓 자사몰(2026-12-26, 안나앤컴퍼니): 관리자는 별도 서비스라 새 탭으로 열고 유니버스 로그인을 넘겨받습니다(/go/gb).
+    // 대표와 설정 > 조직·사업 권한에서 '그린바스켓'을 받은 직원에게만 보입니다.
+    key: 'greenbasket', label: '그린바스켓', path: GB_LAUNCH_PATH, planet: 'pluto', staffOnly: true,
+    items: [
+      { key: 'greenbasket-admin', label: '관리자 ↗', path: GB_LAUNCH_PATH, icon: 'shop', external: true },
     ],
   },
 ];

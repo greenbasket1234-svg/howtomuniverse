@@ -32,6 +32,7 @@ const GROUP_ICONS: Record<UniverseMenuGroup['key'], LucideIcon> = {
   admin: Settings,
   howtocar: Car,
   howtoplay: CircleDot,
+  greenbasket: ShoppingBasket,
 };
 
 /** 하위 메뉴 아이콘: universeMenu의 icon 값 → 아이콘. (스튜디오 사이드바처럼 메뉴마다 아이콘을 붙입니다) */
@@ -74,8 +75,8 @@ function MenuItemIcon({ icon, brandIcons }: { icon?: string; brandIcons?: string
 /** '광고주'·'설정'은 운영 메뉴와 성격이 달라 사이드바 아래쪽 "관리" 묶음으로 나눠 보여줍니다. */
 const MANAGE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['advertisers', 'work', 'settings', 'admin']);
 
-/** 하우투카와 HOWTO PLAY는 광고 운영과 별개인 서비스라 맨 아래 "서비스" 묶음에 둡니다. */
-const SERVICE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['howtocar', 'howtoplay']);
+/** 하우투카·HOWTO PLAY·그린바스켓은 광고 운영과 별개인 서비스라 맨 아래 "서비스" 묶음에 둡니다. */
+const SERVICE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['howtocar', 'howtoplay', 'greenbasket']);
 
 const cleanLabel = (label: string) => label.replace(/\s*↗\s*$/, '');
 
