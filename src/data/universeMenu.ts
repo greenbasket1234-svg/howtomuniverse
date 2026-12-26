@@ -246,6 +246,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
     key: 'work', label: '회사 업무', path: '/work/ledger', planet: 'earth', staffOnly: true,
     items: [
       { key: 'company-dashboard', label: '통합 대시보드', path: '/company/dashboard', icon: 'dashboard' },
+      // 2026-12-26 사내 직원 채팅(설계안 승인). 서버 CHAT_ENABLED가 켜져 있고 채팅을 쓸 수 있는 직원에게만 보여요(useVisibleMenuGroups).
+      { key: 'work-chat', label: '사내 채팅', path: '/work/chat', icon: 'chat' },
       { key: 'ad-ledger', label: '광고계정 장부', path: '/work/ledger', icon: 'ad-accounts', tabs: [
         { key: 'ad-ledger', label: '장부', path: '/work/ledger' },
         { key: 'ad-ledger-partners', label: '영업 경로', path: '/work/ledger/partners' },

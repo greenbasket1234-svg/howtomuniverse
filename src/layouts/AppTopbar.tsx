@@ -5,6 +5,7 @@ import { findUniverseMenuLocation } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { OptionalTopFilterBar } from './OptionalTopFilterBar';
 import { AppSwitcher } from './AppSwitcher';
+import { ChatTopbarButton } from '../features/chat/ChatTopbarButton';
 
 type SearchEntry = { key: string; label: string; context: string; path: string; external?: boolean };
 
@@ -145,6 +146,7 @@ export function AppTopbar() {
       <div className="hx-topbar-actions">
         <OptionalTopFilterBar />
         <MenuSearch />
+        <ChatTopbarButton />
       </div>
     </header>
   );

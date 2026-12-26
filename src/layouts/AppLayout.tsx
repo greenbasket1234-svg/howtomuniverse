@@ -11,6 +11,7 @@ import { isAdminOnlyPath, isPaidMenuPath, isUniverseItemActive, universeMenuTabs
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { useAutomationPlan } from '../utils/automationPlan';
 import { LEADS_PLAN_NOTICE, PaidPlanLockedPage } from '../features/paidPlan/PaidPlanNotice';
+import { ChatProvider } from '../features/chat/ChatProvider';
 
 /** 메뉴 하나로 합쳐진 화면들(universeMenu의 tabs)을 화면 상단 탭으로 오가게 합니다. */
 function MenuSectionTabs({ pathname }: { pathname: string }) {
@@ -49,6 +50,7 @@ function PageOutlet({ pathname }: { pathname: string }) {
 export function AppLayout() {
   const { pathname } = useLocation();
   return (
+    <ChatProvider>
     <div className="app-shell hx-shell">
       <Sidebar />
       <div className="main-area">
@@ -66,5 +68,6 @@ export function AppLayout() {
       <UniversalTableFilterEnhancer />
       <GlobalActionModal />
     </div>
+    </ChatProvider>
   );
 }

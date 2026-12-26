@@ -438,6 +438,13 @@ const chatApi = createChatApi({
   securityHeaders: SECURITY_HEADERS,
   ownerProfile: () => ({ name: ADMIN_USER.name }),
   notifyUsers: async (keys, message) => notifyUsers(await getCurrentTenantId(), keys, message),
+  // 새 메시지 신호(LISTEN)용 연결은 풀(최대 5개)과 따로 하나 맺습니다.
+  listenClient: async () => {
+    const { default: pgm } = await import('pg');
+    const client = new pgm.Client({ connectionString: DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 20_000 });
+    await client.connect();
+    return client;
+  },
 });
 // 2단계 통합 대시보드(회사 전체 > 통합 대시보드). 사업별 어댑터가 원본을 읽고, 권한대로 걸러 보냅니다.
 const dashboardAdapters = [

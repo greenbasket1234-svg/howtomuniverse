@@ -11,6 +11,7 @@ import { useAutomationPlan } from '../utils/automationPlan';
 import { CLICK_GUARD_PLAN_NOTICE, LEADS_PLAN_NOTICE } from '../features/paidPlan/PaidPlanNotice';
 import { adRequestsApi, LEDGER_REQUESTS_CHANGED } from '../control/adRequestsApi';
 import { loadHubMe } from '../control/hubApi';
+import { useChat } from '../features/chat/ChatProvider';
 
 /** 광고주 계정(유료 플랜 확인 대상)에게만 보이는 '내 계정 > 구독·플랜' 메뉴. 구독 상품을 비교하고 신청합니다. */
 export const MY_PLAN_GROUP: UniverseMenuGroup = {
@@ -137,6 +138,10 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   const pendingHr = usePendingHr(hrManager);
   const pendingLedgerRequests = usePendingLedgerRequests(Boolean(user && !user.isAdvertiserAccount && (isAdmin || staff)));
   const hubUnits = useHubUnitCodes(Boolean(user && !user.isAdvertiserAccount && !user.isOwner));
+  // 사내 채팅: 서버가 켜져 있고 쓸 수 있는 직원에게만 메뉴를 보여주고, 안 읽은 수를 숫자로
+  const chat = useChat();
+  const chatAllowed = Boolean(chat.me?.enabled && chat.me.allowed);
+  const chatTotal = chat.total;
   const pendingRequests = usePendingSubscriptionRequests(Boolean(user && !plan.gated && !user.isAdvertiserAccount && hasPermission('admin.plans.manage')));
 
   // 관리자 > 메뉴 노출 설정을 실제로 반영합니다. 라우트 자체는 지우지 않고 사이드바
@@ -191,6 +196,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .filter(item => canSeeUnitItem(item.key, { isOwner: Boolean(user?.isOwner), isAdvertiser: Boolean(user?.isAdvertiserAccount), hubUnits }))
         // 백링크 자동화는 회사 직원(전체 광고주 담당) 전용입니다.
         .filter(item => item.key !== 'backlinks' || isAdmin || staff)
+        .filter(item => item.key !== 'work-chat' || chatAllowed)
         // 회사 업무 > 정산·원장·손익은 대표와 정산 담당만, 통합 대시보드는 대표·정산 담당·'통합 대시보드' 권한 직원만. 서버도 같은 기준으로 막아요.
         .filter(item => canSeeCompanyWorkItem(item.key, { canSettle, canDashboard }))
         // 직원에게는 /admin 화면(시스템·권한 묶음·구독 상품 등)을 메뉴와 탭에서 뺍니다.
@@ -206,10 +212,11 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item))
         .map(item => (item.key === 'my-approvals' && (pendingApprovals ?? 0) > 0 ? { ...item, badge: String(pendingApprovals) } : item))
         .map(item => (item.key === 'work-requests' && pendingLedgerRequests > 0 ? { ...item, badge: String(pendingLedgerRequests) } : item))
+        .map(item => (item.key === 'work-chat' && chatTotal > 0 ? { ...item, badge: chatTotal > 99 ? '99+' : String(chatTotal) } : item))
         // 근태관리 > 사무실 IP는 인사 담당만, 처리 기다리는 지출요청·연차 수는 인사 담당에게 숫자로
         .map(item => (item.key === 'attendance' && !hrManager && item.tabs ? { ...item, tabs: item.tabs.filter(tab => tab.key !== 'attendance-settings') } : item))
         .map(item => (item.key === 'expense-requests' && pendingHr.expenses > 0 ? { ...item, badge: String(pendingHr.expenses) } : item))
         .map(item => (item.key === 'attendance' && pendingHr.leaves > 0 ? { ...item, badge: String(pendingHr.leaves) } : item)),
     }));
-  }, [isAdmin, staff, canSettle, canDashboard, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests, pendingApprovals, hubUnits]);
+  }, [isAdmin, staff, canSettle, canDashboard, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests, pendingApprovals, hubUnits, chatAllowed, chatTotal]);
 }

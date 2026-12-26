@@ -4,6 +4,7 @@ import {
   BookOpen, CalendarCheck, CalendarDays, Car, ChevronDown, CircleDot, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images, Inbox, Wallet,
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
   Receipt, Settings, ShieldCheck, ShoppingBasket, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
+  MessageCircle,
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -55,6 +56,7 @@ const ITEM_ICONS: Record<string, LucideIcon> = {
   settlement: Receipt,
   approval: ShieldCheck,
   requests: Inbox,
+  chat: MessageCircle,
   expense: Wallet,
   ledger: BookOpen,
   calendar: CalendarCheck,

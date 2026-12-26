@@ -108,7 +108,7 @@ describe('hub 마이그레이션 파일', () => {
   const dir = path.resolve(__dirname, '../../db/hub');
   const files = listHubMigrations(dir);
   it('번호 순서, 모두 되돌리기 파일이 있음', () => {
-    expect(files.map((f: { version: string }) => f.version)).toEqual(['001', '002', '003', '004', '005']);
+    expect(files.map((f: { version: string }) => f.version)).toEqual(['001', '002', '003', '004', '005', '006']);
     expect(files.every((f: { downSql: string | null }) => Boolean(f.downSql))).toBe(true);
   });
   it('001은 기존 public 표를 바꾸지 않음(hub 스키마만 만듦)', () => {
@@ -120,7 +120,7 @@ describe('hub 마이그레이션 파일', () => {
   it('적용한 파일 내용이 바뀌면 멈춤', () => {
     const applied = [{ version: '001', name: files[0].name, checksum: files[0].checksum }];
     expect(planHubMigrations(files, applied)).toMatchObject({ problems: [] });
-    expect(planHubMigrations(files, applied).pending.map((f: { version: string }) => f.version)).toEqual(['002', '003', '004', '005']);
+    expect(planHubMigrations(files, applied).pending.map((f: { version: string }) => f.version)).toEqual(['002', '003', '004', '005', '006']);
     expect(planHubMigrations(files, [{ ...applied[0], checksum: 'other' }]).problems.length).toBe(1);
     expect(planHubMigrations(files, [...applied, { version: '009', name: 'gone', checksum: 'x' }]).problems.length).toBe(1);
   });

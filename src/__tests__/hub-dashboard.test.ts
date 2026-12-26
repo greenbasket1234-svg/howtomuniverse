@@ -153,8 +153,9 @@ describe('회사 업무 메뉴(예전 회사 전체를 합침)', () => {
     const seen = (u: typeof users['대표']) => work.items
       .filter(i => canSeeCompanyWorkItem(i.key, { canSettle: canSeeSettlement(u), canDashboard: canOpenDashboard(u) }))
       .map(i => i.label);
-    const daily = ['광고계정 장부', '업무요청', '지출요청', '근태관리'];
-    expect(seen(users.대표)).toEqual(['통합 대시보드', '광고계정 장부', '업무요청', '지출요청', '근태관리', '정산', '원장·손익']);
+    // 사내 채팅은 서버 스위치·채팅 권한으로 따로 거릅니다(useVisibleMenuGroups의 chatAllowed).
+    const daily = ['사내 채팅', '광고계정 장부', '업무요청', '지출요청', '근태관리'];
+    expect(seen(users.대표)).toEqual(['통합 대시보드', '사내 채팅', '광고계정 장부', '업무요청', '지출요청', '근태관리', '정산', '원장·손익']);
     expect(seen(users.정산담당)).toEqual(seen(users.대표));
     expect(seen(users.대시보드권한)).toEqual(['통합 대시보드', ...daily]);
     expect(seen(users.일반직원)).toEqual(daily);

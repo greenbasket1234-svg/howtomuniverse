@@ -1,0 +1,719 @@
+/**
+ * 회사 업무 > 사내 채팅 (/work/chat). 직원끼리만 쓰는 대화방(1:1·그룹·부서).
+ * 설계: "유니버스 사내 채팅 설계안"(2026-12-26 승인). 서버: lib/hub/chatRoutes.mjs
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  ArrowLeft, Bell, BellOff, Download, FileText, Loader2, LogOut, MessageCircle, MoreHorizontal, Paperclip, Pencil, Plus, Search, Send, Settings2,
+  ShieldCheck, Trash2, UserPlus, Users, X,
+} from 'lucide-react';
+import { ModalPortal } from '../components/ModalPortal';
+import { fileToAttachment } from '../control/hrApi';
+import { pushState, turnOnPush, type PushState } from '../utils/webPush';
+import { useChat } from '../features/chat/ChatProvider';
+import {
+  CHAT_REASON_TEXT, chatApi, fetchChatFile, newClientId,
+  type AuditMessage, type AuditRoom, type ChatFile, type ChatMessage, type ChatPerson, type ChatRoom,
+} from '../features/chat/chatApi';
+import '../features/chat/chat.css';
+
+const errorText = (e: unknown, f: string) => (e instanceof Error && e.message ? e.message : f);
+const MAX_FILES = 5;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const EDIT_WINDOW_MS = 5 * 60 * 1000;
+
+const kstDay = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }) : '');
+const kstClock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: 'numeric', minute: '2-digit' }) : '');
+function listTime(iso: string | null) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const today = new Date().toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' });
+  if (d.toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' }) === today) return kstClock(iso);
+  return d.toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric' });
+}
+const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+const byId = (a: ChatMessage, b: ChatMessage) => (BigInt(a.id || '0') < BigInt(b.id || '0') ? -1 : 1);
+const idGt = (a: string, b: string) => { try { return BigInt(a || '0') > BigInt(b || '0'); } catch { return false; } };
+const isCoarse = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+
+/** 메시지 목록에 새 것을 합치기(같은 id·같은 clientId는 한 번만) */
+function mergeMessages(list: ChatMessage[], incoming: ChatMessage[]) {
+  const map = new Map(list.filter(m => !m.pending || !incoming.some(i => i.clientId && i.clientId === m.clientId)).map(m => [m.id, m]));
+  for (const m of incoming) map.set(m.id, { ...map.get(m.id), ...m, pending: false, failed: false });
+  const real = [...map.values()].filter(m => !m.pending && !m.failed).sort(byId);
+  const local = [...map.values()].filter(m => m.pending || m.failed);
+  return [...real, ...local];
+}
+
+// ───────────────────────── 사진·파일 ─────────────────────────
+function ChatImage({ file, onOpen }: { file: ChatFile; onOpen: (url: string) => void }) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true; let made = '';
+    fetchChatFile(file.id, { inline: true }).then(b => { if (!alive) return; made = URL.createObjectURL(b); setUrl(made); }).catch(() => alive && setFailed(true));
+    return () => { alive = false; if (made) URL.revokeObjectURL(made); };
+  }, [file.id]);
+  if (failed) return <FileChip file={file} />;
+  if (!url) return <div className="hchat-img-wait"><Loader2 size={16} className="hchat-spin" /></div>;
+  return <button type="button" className="hchat-img" onClick={() => onOpen(url)} aria-label={`${file.name} 크게 보기`}><img src={url} alt={file.name} /></button>;
+}
+function FileChip({ file, reason }: { file: { id: string; name: string; size: number }; reason?: string }) {
+  const [busy, setBusy] = useState(false);
+  const download = async () => {
+    setBusy(true);
+    try {
+      const blob = await fetchChatFile(file.id, { reason });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { window.alert(errorText(e, '파일을 받지 못했어요.')); } finally { setBusy(false); }
+  };
+  return (
+    <button type="button" className="hchat-file" onClick={download} disabled={busy}>
+      <FileText size={16} aria-hidden="true" />
+      <span className="hchat-file-name">{file.name}</span>
+      <span className="hchat-file-size">{sizeText(file.size)}</span>
+      {busy ? <Loader2 size={14} className="hchat-spin" /> : <Download size={14} aria-hidden="true" />}
+    </button>
+  );
+}
+
+// ───────────────────────── 사람 고르기 ─────────────────────────
+function PeoplePicker({ title, people, multiple, exclude = [], confirmLabel, withName, onClose, onDone }: {
+  title: string; people: ChatPerson[]; multiple: boolean; exclude?: string[]; confirmLabel: string; withName?: boolean;
+  onClose: () => void; onDone: (keys: string[], name: string) => Promise<void>;
+}) {
+  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const shown = people.filter(p => !exclude.includes(p.key)).filter(p => !query.trim() || `${p.name}${p.title}${p.department}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const toggle = (key: string) => setPicked(list => (multiple ? (list.includes(key) ? list.filter(k => k !== key) : [...list, key]) : [key]));
+  const submit = async () => {
+    if (!picked.length) { setError(multiple ? '한 명 이상 골라 주세요.' : '대화할 사람을 골라 주세요.'); return; }
+    if (withName && !name.trim()) { setError('방 이름을 적어 주세요.'); return; }
+    setBusy(true); setError('');
+    try { await onDone(picked, name.trim()); } catch (e) { setError(errorText(e, '처리하지 못했어요.')); setBusy(false); }
+  };
+  return (
+    <ModalPortal onClose={onClose}>
+      <div className="hchat-modal">
+        <div className="hchat-modal-head"><h3>{title}</h3><button type="button" className="hchat-icon-btn" onClick={onClose} aria-label="닫기"><X size={18} /></button></div>
+        {withName && <label className="hchat-field"><span>방 이름</span><input value={name} maxLength={60} onChange={e => setName(e.target.value)} placeholder="예: 3월 프로모션" autoFocus /></label>}
+        <label className="hchat-field"><span>직원 찾기</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="이름·부서" autoFocus={!withName} /></label>
+        <ul className="hchat-people">
+          {shown.length === 0 && <li className="hchat-muted">고를 수 있는 직원이 없어요.</li>}
+          {shown.map(p => (
+            <li key={p.key}>
+              <label className={picked.includes(p.key) ? 'is-picked' : ''}>
+                <input type={multiple ? 'checkbox' : 'radio'} name="chat-person" checked={picked.includes(p.key)} onChange={() => toggle(p.key)} />
+                <span className="hchat-avatar" aria-hidden="true">{p.name.slice(0, 1)}</span>
+                <span className="hchat-person-name">{p.name}</span>
+                <span className="hchat-muted">{[p.title, p.department].filter(Boolean).join(' · ')}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        {error && <p className="hchat-error">{error}</p>}
+        <div className="hchat-modal-actions">
+          <button type="button" className="hchat-btn" onClick={onClose}>취소</button>
+          <button type="button" className="hchat-btn primary" onClick={submit} disabled={busy}>{busy ? '처리 중…' : confirmLabel}{multiple && picked.length ? ` (${picked.length})` : ''}</button>
+        </div>
+      </div>
+    </ModalPortal>
+  );
+}
+
+// ───────────────────────── 방 설정 ─────────────────────────
+function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }: {
+  room: ChatRoom; me: string; isOwner: boolean; people: ChatPerson[]; onClose: () => void; onChanged: (r: ChatRoom) => void; onLeft: () => void;
+}) {
+  const [name, setName] = useState(room.name);
+  const [error, setError] = useState('');
+  const [inviting, setInviting] = useState(false);
+  const canManage = room.kind === 'group' && (room.myRole === 'admin' || isOwner);
+  const act = async (fn: () => Promise<void>) => { setError(''); try { await fn(); } catch (e) { setError(errorText(e, '처리하지 못했어요.')); } };
+  return (
+    <ModalPortal onClose={onClose}>
+      <div className="hchat-modal">
+        <div className="hchat-modal-head"><h3>{room.kind === 'dm' ? '1:1 대화' : room.kind === 'dept' ? '부서방' : '그룹방'} 설정</h3><button type="button" className="hchat-icon-btn" onClick={onClose} aria-label="닫기"><X size={18} /></button></div>
+        {canManage && (
+          <div className="hchat-row">
+            <label className="hchat-field grow"><span>방 이름</span><input value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>
+            <button type="button" className="hchat-btn" disabled={!name.trim() || name.trim() === room.name} onClick={() => act(async () => { const r = await chatApi.rename(room.id, name.trim()); onChanged(r.room); })}>이름 바꾸기</button>
+          </div>
+        )}
+        {room.kind === 'dept' && <p className="hchat-muted">부서방은 조직·사업 권한의 부서 정보로 사람이 자동으로 맞춰져요.</p>}
+        <h4 className="hchat-sub">들어 있는 사람 {room.members.length}명</h4>
+        <ul className="hchat-members">
+          {room.members.map(mm => (
+            <li key={mm.key}>
+              <span className="hchat-avatar" aria-hidden="true">{mm.name.slice(0, 1)}</span>
+              <span className="hchat-person-name">{mm.name}{mm.key === me ? ' (나)' : ''}</span>
+              {mm.role === 'admin' && room.kind === 'group' && <span className="hchat-tag">관리</span>}
+              {canManage && mm.key !== me && (
+                <button type="button" className="hchat-link danger" onClick={() => { if (window.confirm(`${mm.name}님을 이 방에서 내보낼까요?`)) void act(async () => { await chatApi.removeMember(room.id, mm.key); const r = await chatApi.room(room.id); onChanged(r.room); }); }}>내보내기</button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {error && <p className="hchat-error">{error}</p>}
+        <div className="hchat-modal-actions spread">
+          <div className="hchat-row">
+            {canManage && <button type="button" className="hchat-btn" onClick={() => setInviting(true)}><UserPlus size={15} /> 초대하기</button>}
+            {canManage && <button type="button" className="hchat-btn danger" onClick={() => { if (window.confirm('방을 닫을까요? 모든 사람의 목록에서 사라지고, 대화는 보관돼요.')) void act(async () => { await chatApi.archive(room.id); onLeft(); }); }}>방 닫기</button>}
+          </div>
+          {room.kind === 'group' && <button type="button" className="hchat-btn" onClick={() => { if (window.confirm('이 방에서 나갈까요?')) void act(async () => { await chatApi.removeMember(room.id, me); onLeft(); }); }}><LogOut size={15} /> 나가기</button>}
+        </div>
+      </div>
+      {inviting && (
+        <PeoplePicker title="초대하기" people={people} multiple exclude={room.members.map(mm => mm.key)} confirmLabel="초대" onClose={() => setInviting(false)}
+          onDone={async keys => { const r = await chatApi.invite(room.id, keys); onChanged(r.room); setInviting(false); }} />
+      )}
+    </ModalPortal>
+  );
+}
+
+// ───────────────────────── 대표 관리(감사 열람 등) ─────────────────────────
+function OwnerAdmin({ onClose, onJoined }: { onClose: () => void; onJoined: (r: ChatRoom) => void }) {
+  const [tab, setTab] = useState<'access' | 'groups' | 'audit'>('access');
+  const [access, setAccess] = useState<Array<{ key: string; name: string; title: string; enabled: boolean }> | null>(null);
+  const [groups, setGroups] = useState<Array<{ id: string; kind: 'group' | 'dept'; name: string; memberCount: number; joined: boolean }> | null>(null);
+  const [reason, setReason] = useState('');
+  const [auditRooms, setAuditRooms] = useState<AuditRoom[] | null>(null);
+  const [auditRoom, setAuditRoom] = useState<AuditRoom | null>(null);
+  const [auditMsgs, setAuditMsgs] = useState<AuditMessage[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    setError('');
+    if (tab === 'access' && !access) chatApi.accessList().then(r => setAccess(r.items)).catch(e => setError(errorText(e, '불러오지 못했어요.')));
+    if (tab === 'groups' && !groups) chatApi.groups().then(r => setGroups(r.items)).catch(e => setError(errorText(e, '불러오지 못했어요.')));
+  }, [tab, access, groups]);
+  const openAudit = async () => {
+    setError('');
+    try { const r = await chatApi.auditRooms(reason.trim()); setAuditRooms(r.items); setAuditRoom(null); setAuditMsgs(null); } catch (e) { setError(errorText(e, '열지 못했어요.')); }
+  };
+  const openAuditRoom = async (r: AuditRoom) => {
+    setError('');
+    try { const res = await chatApi.auditMessages(r.id, reason.trim()); setAuditRoom(r); setAuditMsgs(res.items); } catch (e) { setError(errorText(e, '열지 못했어요.')); }
+  };
+  return (
+    <ModalPortal onClose={onClose} wide>
+      <div className="hchat-modal wide">
+        <div className="hchat-modal-head"><h3>사내 채팅 관리</h3><button type="button" className="hchat-icon-btn" onClick={onClose} aria-label="닫기"><X size={18} /></button></div>
+        <div className="hchat-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'access'} className={tab === 'access' ? 'is-on' : ''} onClick={() => setTab('access')}>쓸 수 있는 직원</button>
+          <button type="button" role="tab" aria-selected={tab === 'groups'} className={tab === 'groups' ? 'is-on' : ''} onClick={() => setTab('groups')}>그룹·부서방</button>
+          <button type="button" role="tab" aria-selected={tab === 'audit'} className={tab === 'audit' ? 'is-on' : ''} onClick={() => setTab('audit')}>감사 열람</button>
+        </div>
+        {error && <p className="hchat-error">{error}</p>}
+        {tab === 'access' && (
+          <div>
+            <p className="hchat-muted">전체 광고주를 맡은 직원은 자동으로 쓸 수 있어요. 아래는 광고주 일부만 맡은 직원 계정이에요. 켜 준 사람만 사내 채팅을 써요.</p>
+            {!access ? <p className="hchat-muted">불러오는 중…</p> : access.length === 0 ? <p className="hchat-muted">해당하는 직원이 없어요.</p> : (
+              <ul className="hchat-members">
+                {access.map(a => (
+                  <li key={a.key}>
+                    <span className="hchat-avatar" aria-hidden="true">{a.name.slice(0, 1)}</span>
+                    <span className="hchat-person-name">{a.name}</span><span className="hchat-muted">{a.title}</span>
+                    <label className="hchat-switch"><input type="checkbox" checked={a.enabled} onChange={async e => {
+                      const on = e.target.checked;
+                      try { await chatApi.setAccess(a.key, on); setAccess(list => (list || []).map(x => (x.key === a.key ? { ...x, enabled: on } : x))); } catch (err) { setError(errorText(err, '바꾸지 못했어요.')); }
+                    }} /> 사용</label>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {tab === 'groups' && (
+          <div>
+            <p className="hchat-muted">들어가면 그 방 사람들에게 "대표님이 들어왔어요" 안내가 남아요.</p>
+            {!groups ? <p className="hchat-muted">불러오는 중…</p> : groups.length === 0 ? <p className="hchat-muted">아직 그룹·부서방이 없어요.</p> : (
+              <ul className="hchat-members">
+                {groups.map(g => (
+                  <li key={g.id}>
+                    <span className="hchat-tag">{g.kind === 'dept' ? '부서' : '그룹'}</span>
+                    <span className="hchat-person-name">{g.name}</span><span className="hchat-muted">{g.memberCount}명</span>
+                    {g.joined ? <span className="hchat-muted">들어가 있음</span> : (
+                      <button type="button" className="hchat-link" onClick={async () => { try { const r = await chatApi.join(g.id); setGroups(list => (list || []).map(x => (x.id === g.id ? { ...x, joined: true } : x))); onJoined(r.room); } catch (e) { setError(errorText(e, '들어가지 못했어요.')); } }}>들어가기</button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {tab === 'audit' && (
+          <div>
+            <p className="hchat-muted">1:1 대화를 포함한 모든 대화와 지우기·고치기 전 원문을 볼 수 있어요. 여는 때마다 사유와 함께 감사 기록에 남아요.</p>
+            <div className="hchat-row">
+              <label className="hchat-field grow"><span>열람 사유(5자 이상)</span><input value={reason} maxLength={300} onChange={e => setReason(e.target.value)} placeholder="예: 거래처 분쟁 확인" /></label>
+              <button type="button" className="hchat-btn primary" disabled={reason.trim().length < 5} onClick={openAudit}><ShieldCheck size={15} /> 목록 열기</button>
+            </div>
+            {auditRooms && !auditRoom && (
+              <ul className="hchat-members">
+                {auditRooms.map(r => (
+                  <li key={r.id}>
+                    <span className="hchat-tag">{r.kind === 'dm' ? '1:1' : r.kind === 'dept' ? '부서' : '그룹'}</span>
+                    <span className="hchat-person-name">{r.kind === 'dm' ? r.members.map(mm => mm.name).join(' · ') : r.name}</span>
+                    <span className="hchat-muted">메시지 {r.messageCount}개{r.archived ? ' · 닫힘' : ''}</span>
+                    <button type="button" className="hchat-link" onClick={() => openAuditRoom(r)}>열기</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {auditRoom && auditMsgs && (
+              <div className="hchat-audit">
+                <button type="button" className="hchat-link" onClick={() => { setAuditRoom(null); setAuditMsgs(null); }}><ArrowLeft size={14} /> 목록으로</button>
+                <ol>
+                  {auditMsgs.map(mm => (
+                    <li key={mm.id} className={mm.deletedAt ? 'is-deleted' : ''}>
+                      <div className="hchat-audit-meta">{mm.kind === 'system' ? '안내' : mm.senderName} · {kstDay(mm.createdAt)} {kstClock(mm.createdAt)}{mm.deletedAt ? ' · 지움' : ''}{mm.editedAt ? ' · 고침' : ''}</div>
+                      <div className="hchat-audit-body">{mm.body}</div>
+                      {mm.files.map(f => <FileChip key={f.id} file={f} reason={reason.trim()} />)}
+                      {mm.revisions.map((v, i) => <div key={i} className="hchat-audit-rev">{v.action === 'edit' ? '고치기 전' : '지우기 전'}: {v.oldBody || '(빈 내용)'}</div>)}
+                    </li>
+                  ))}
+                  {auditMsgs.length === 0 && <li className="hchat-muted">메시지가 없어요.</li>}
+                </ol>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </ModalPortal>
+  );
+}
+
+// ───────────────────────── 대화창 ─────────────────────────
+function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onLeft }: {
+  room: ChatRoom; meKey: string; isOwner: boolean; people: ChatPerson[]; onBack: () => void; onRoomChanged: (r: ChatRoom) => void; onLeft: () => void;
+}) {
+  const { subscribe, setFocus, refreshTotal } = useChat();
+  const [messages, setMessages] = useState<ChatMessage[] | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [readMap, setReadMap] = useState<Record<string, string>>(() => Object.fromEntries(room.members.map(mm => [mm.key, mm.lastReadId])));
+  const [text, setText] = useState('');
+  const [files, setFiles] = useState<Array<{ key: string; name: string; size: number; status: 'uploading' | 'done' | 'error'; id?: string; error?: string }>>([]);
+  const [error, setError] = useState('');
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [menuFor, setMenuFor] = useState('');
+  const [showSettings, setShowSettings] = useState(false);
+  const [showMute, setShowMute] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [searchResults, setSearchResults] = useState<ChatMessage[] | null>(null);
+  const [highlight, setHighlight] = useState('');
+  const [viewer, setViewer] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const keepScroll = useRef<{ height: number; top: number } | null>(null);
+  const lastRead = useRef(room.lastReadId);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+
+  const messagesRef = useRef<ChatMessage[] | null>(null);
+  messagesRef.current = messages;
+  const latestId = useMemo(() => [...(messages || [])].reverse().find(m => !m.pending && !m.failed)?.id || '0', [messages]);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await chatApi.messages(room.id);
+      setMessages(r.items); setHasMore(r.hasMore); atBottom.current = true;
+    } catch (e) { setError(errorText(e, '대화를 불러오지 못했어요.')); }
+  }, [room.id]);
+  useEffect(() => { setMessages(null); setHighlight(''); setSearchOpen(false); setSearchResults(null); void load(); }, [load]);
+  useEffect(() => { setReadMap(Object.fromEntries(room.members.map(mm => [mm.key, mm.lastReadId]))); }, [room.members]);
+  useEffect(() => { setFocus(room.id); return () => setFocus(null); }, [room.id, setFocus]);
+
+  // 새 메시지 받기(실시간) + 연결이 없을 때 20초 확인
+  useEffect(() => subscribe(ev => {
+    if (ev.type === 'message' || ev.type === 'update') {
+      if (ev.roomId !== room.id) return;
+      setMessages(list => (list ? mergeMessages(list, [ev.message]) : list));
+    } else if (ev.type === 'read') {
+      if (ev.roomId === room.id) setReadMap(m => ({ ...m, [ev.userKey]: idGt(ev.lastReadId, m[ev.userKey] || '0') ? ev.lastReadId : m[ev.userKey] }));
+    } else if (ev.type === 'poll' || ev.type === 'reconnected') {
+      const last = [...(messagesRef.current || [])].reverse().find(m => !m.pending && !m.failed)?.id;
+      if (!last) return;
+      chatApi.messages(room.id, { after: last }).then(r => { if (r.items.length) setMessages(l => (l ? mergeMessages(l, r.items) : l)); }).catch(() => {});
+    }
+  }), [subscribe, room.id]);
+
+  // 맨 아래에 있으면 새 메시지가 올 때 따라 내려가고, 위 메시지를 불러오면 보던 자리를 지킵니다.
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el || !messages) return;
+    if (keepScroll.current) { el.scrollTop = el.scrollHeight - keepScroll.current.height + keepScroll.current.top; keepScroll.current = null; return; }
+    if (highlight) { document.getElementById(`hchat-msg-${highlight}`)?.scrollIntoView({ block: 'center' }); return; }
+    if (atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [messages, highlight]);
+
+  // 읽음 표시: 화면이 보이고 맨 아래쯤이면 마지막 메시지까지 읽음으로
+  const markRead = useCallback(() => {
+    if (document.visibilityState !== 'visible' || !atBottom.current) return;
+    if (!idGt(latestId, lastRead.current)) return;
+    lastRead.current = latestId;
+    chatApi.read(room.id, latestId).then(() => refreshTotal()).catch(() => {});
+  }, [latestId, room.id, refreshTotal]);
+  useEffect(() => { markRead(); }, [markRead]);
+  useEffect(() => { const f = () => markRead(); document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, [markRead]);
+
+  const onScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (atBottom.current) markRead();
+    if (el.scrollTop < 60 && hasMore && !loadingOlder && messages?.length) void loadOlder();
+  };
+  const loadOlder = async () => {
+    const first = messages?.find(m => !m.pending);
+    if (!first) return;
+    setLoadingOlder(true);
+    try {
+      const el = listRef.current;
+      const r = await chatApi.messages(room.id, { before: first.id });
+      if (el) keepScroll.current = { height: el.scrollHeight, top: el.scrollTop };
+      setMessages(list => mergeMessages(list || [], r.items)); setHasMore(r.hasMore);
+    } catch { /* 다음에 다시 */ } finally { setLoadingOlder(false); }
+  };
+
+  const uploading = files.some(f => f.status === 'uploading');
+  const addFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const list = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!list.length) return;
+    if (files.length + list.length > MAX_FILES) { setError(`파일은 한 번에 ${MAX_FILES}개까지 보낼 수 있어요.`); return; }
+    setError('');
+    for (const f of list) {
+      const key = newClientId();
+      if (f.size > MAX_FILE_BYTES) { setFiles(x => [...x, { key, name: f.name, size: f.size, status: 'error', error: '10MB 넘음' }]); continue; }
+      setFiles(x => [...x, { key, name: f.name, size: f.size, status: 'uploading' }]);
+      try {
+        const att = await fileToAttachment(f);
+        const r = await chatApi.upload(room.id, att);
+        setFiles(x => x.map(it => (it.key === key ? { ...it, status: 'done', id: r.file.id } : it)));
+      } catch (err) {
+        setFiles(x => x.map(it => (it.key === key ? { ...it, status: 'error', error: errorText(err, '올리지 못함') } : it)));
+      }
+    }
+  };
+
+  const send = async (retry?: ChatMessage) => {
+    if (room.readOnly) return;
+    const body = retry ? retry.body : text;
+    const fileIds = retry ? [] : files.filter(f => f.status === 'done' && f.id).map(f => f.id as string);
+    if (!body.trim() && !fileIds.length) return;
+    if (!retry && uploading) { setError('파일을 다 올린 뒤 보내 주세요.'); return; }
+    const clientId = retry?.clientId || newClientId();
+    const temp: ChatMessage = { id: `local-${clientId}`, roomId: room.id, senderKey: meKey, senderName: '', kind: fileIds.length ? 'file' : 'text', body, createdAt: new Date().toISOString(), editedAt: null, deleted: false, files: [], pending: true, clientId };
+    setMessages(list => [...(list || []).filter(m => m.clientId !== clientId), temp]);
+    if (!retry) { setText(''); setFiles([]); }
+    atBottom.current = true;
+    setError('');
+    try {
+      const r = await chatApi.send(room.id, body, clientId, fileIds);
+      setMessages(list => mergeMessages((list || []).filter(m => m.clientId !== clientId), [{ ...r.message, clientId }]));
+      lastRead.current = r.message.id;
+    } catch (e) {
+      setMessages(list => (list || []).map(m => (m.clientId === clientId ? { ...m, pending: false, failed: true } : m)));
+      setError(errorText(e, '보내지 못했어요.'));
+    }
+    textRef.current?.focus();
+  };
+  const saveEdit = async () => {
+    if (!editing) return;
+    try {
+      const r = await chatApi.edit(editing.id, text);
+      setMessages(list => (list ? mergeMessages(list, [r.message]) : list));
+      setEditing(null); setText('');
+    } catch (e) { setError(errorText(e, '고치지 못했어요.')); }
+  };
+  const remove = async (m: ChatMessage) => {
+    setMenuFor('');
+    if (!window.confirm('이 메시지를 지울까요? 대화에는 "삭제된 메시지"로 보여요.')) return;
+    try { const r = await chatApi.remove(m.id); setMessages(list => (list ? mergeMessages(list, [r.message]) : list)); } catch (e) { setError(errorText(e, '지우지 못했어요.')); }
+  };
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isCoarse()) {
+      e.preventDefault();
+      if (editing) void saveEdit(); else void send();
+    }
+    if (e.key === 'Escape' && editing) { setEditing(null); setText(''); }
+  };
+  const runSearch = async () => {
+    if (searchText.trim().length < 2) { setSearchResults([]); return; }
+    try { const r = await chatApi.search(room.id, searchText.trim()); setSearchResults(r.items); } catch (e) { setError(errorText(e, '찾지 못했어요.')); }
+  };
+  const jumpTo = async (id: string) => {
+    try {
+      const r = await chatApi.messages(room.id, { around: id });
+      atBottom.current = false;
+      setMessages(r.items); setHasMore(true); setHighlight(id);
+      window.setTimeout(() => setHighlight(h => (h === id ? '' : h)), 4000);
+    } catch (e) { setError(errorText(e, '그 메시지로 가지 못했어요.')); }
+  };
+  const mute = async (until: '1h' | 'today' | 'forever' | 'off') => {
+    setShowMute(false);
+    try { const r = await chatApi.mute(room.id, until); onRoomChanged(r.room); refreshTotal(); } catch (e) { setError(errorText(e, '바꾸지 못했어요.')); }
+  };
+
+  /** 내 메시지마다: 1:1은 '읽음', 그룹·부서방은 안 읽은 사람 수 */
+  const unreadFor = (m: ChatMessage) => {
+    if (m.senderKey !== meKey || m.pending || m.failed || m.kind === 'system') return null;
+    const others = room.members.filter(mm => mm.key !== meKey);
+    const notRead = others.filter(mm => !idGt(readMap[mm.key] || '0', String(BigInt(m.id) - 1n))).length;
+    if (room.kind === 'dm') return notRead === 0 ? '읽음' : null;
+    return notRead > 0 ? String(notRead) : null;
+  };
+
+  let lastDay = '';
+  return (
+    <section className="hchat-conv" aria-label={`${room.title} 대화`}>
+      <header className="hchat-conv-head">
+        <button type="button" className="hchat-icon-btn hchat-back" onClick={onBack} aria-label="대화 목록으로"><ArrowLeft size={18} /></button>
+        <div className="hchat-conv-title">
+          <strong>{room.title}</strong>
+          <span className="hchat-muted">{room.kind === 'dm' ? '1:1' : `${room.kind === 'dept' ? '부서방' : '그룹방'} · ${room.members.length}명`}{room.muted ? ' · 알림 꺼짐' : ''}</span>
+        </div>
+        <button type="button" className="hchat-icon-btn" onClick={() => setSearchOpen(v => !v)} aria-label="대화 검색"><Search size={18} /></button>
+        <div className="hchat-pop-wrap">
+          <button type="button" className="hchat-icon-btn" onClick={() => setShowMute(v => !v)} aria-label="알림 설정">{room.muted ? <BellOff size={18} /> : <Bell size={18} />}</button>
+          {showMute && (
+            <div className="hchat-pop" role="menu">
+              {room.muted && <button type="button" role="menuitem" onClick={() => mute('off')}>알림 켜기</button>}
+              <button type="button" role="menuitem" onClick={() => mute('1h')}>1시간 끄기</button>
+              <button type="button" role="menuitem" onClick={() => mute('today')}>오늘 끄기</button>
+              <button type="button" role="menuitem" onClick={() => mute('forever')}>계속 끄기</button>
+            </div>
+          )}
+        </div>
+        <button type="button" className="hchat-icon-btn" onClick={() => setShowSettings(true)} aria-label="방 설정"><Settings2 size={18} /></button>
+      </header>
+      {searchOpen && (
+        <div className="hchat-search">
+          <div className="hchat-row">
+            <input value={searchText} onChange={e => setSearchText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void runSearch(); }} placeholder="이 방에서 찾기(두 글자 이상)" autoFocus />
+            <button type="button" className="hchat-btn" onClick={runSearch}>찾기</button>
+          </div>
+          {searchResults && (
+            <ul className="hchat-search-results">
+              {searchResults.length === 0 && <li className="hchat-muted">찾는 내용이 없어요.</li>}
+              {searchResults.map(r => (
+                <li key={r.id}><button type="button" onClick={() => jumpTo(r.id)}><span className="hchat-muted">{r.senderName} · {listTime(r.createdAt)}</span><span>{r.body || r.files.map(f => f.name).join(', ')}</span></button></li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      <div className="hchat-list" ref={listRef} onScroll={onScroll} onClick={() => setMenuFor('')}>
+        {messages === null && <p className="hchat-center hchat-muted"><Loader2 size={16} className="hchat-spin" /> 불러오는 중…</p>}
+        {hasMore && messages && <button type="button" className="hchat-older" onClick={loadOlder} disabled={loadingOlder}>{loadingOlder ? '불러오는 중…' : '이전 대화 더 보기'}</button>}
+        {messages && messages.length === 0 && <p className="hchat-center hchat-muted">첫 메시지를 보내 보세요.</p>}
+        {messages?.map(m => {
+          const day = kstDay(m.createdAt);
+          const showDay = day !== lastDay; lastDay = day;
+          const mine = m.senderKey === meKey;
+          const badge = unreadFor(m);
+          const canEdit = mine && !m.deleted && !m.pending && !m.failed && m.kind !== 'system' && m.createdAt && Date.now() - new Date(m.createdAt).getTime() < EDIT_WINDOW_MS;
+          return (
+            <div key={m.clientId || m.id}>
+              {showDay && <div className="hchat-day"><span>{day}</span></div>}
+              {m.kind === 'system' ? <div className="hchat-system">{m.body}</div> : (
+                <div id={`hchat-msg-${m.id}`} className={`hchat-msg${mine ? ' mine' : ''}${highlight === m.id ? ' is-hit' : ''}`}>
+                  {!mine && <span className="hchat-avatar" aria-hidden="true">{(m.senderName || '?').slice(0, 1)}</span>}
+                  <div className="hchat-msg-main">
+                    {!mine && room.kind !== 'dm' && <div className="hchat-sender">{m.senderName}</div>}
+                    <div className="hchat-bubble-row">
+                      {mine && (
+                        <div className="hchat-meta">
+                          {m.failed ? <button type="button" className="hchat-link danger" onClick={() => send(m)}>다시 보내기</button> : m.pending ? <span>보내는 중</span> : <>{badge && <span className={badge === '읽음' ? 'hchat-read' : 'hchat-unread'}>{badge}</span>}<span>{kstClock(m.createdAt)}</span></>}
+                        </div>
+                      )}
+                      <div className={`hchat-bubble${m.deleted ? ' is-deleted' : ''}`}>
+                        {m.deleted ? '삭제된 메시지' : (
+                          <>
+                            {m.body && <div className="hchat-text">{m.body}</div>}
+                            {m.files.length > 0 && <div className="hchat-files">{m.files.map(f => (f.image ? <ChatImage key={f.id} file={f} onOpen={setViewer} /> : <FileChip key={f.id} file={f} />))}</div>}
+                            {m.editedAt && <span className="hchat-edited">(고침)</span>}
+                          </>
+                        )}
+                      </div>
+                      {!mine && <div className="hchat-meta"><span>{kstClock(m.createdAt)}</span></div>}
+                      {mine && !m.deleted && !m.pending && !m.failed && (
+                        <div className="hchat-pop-wrap hchat-msg-more">
+                          <button type="button" className="hchat-icon-btn small" aria-label="메시지 메뉴" onClick={e => { e.stopPropagation(); setMenuFor(v => (v === m.id ? '' : m.id)); }}><MoreHorizontal size={15} /></button>
+                          {menuFor === m.id && (
+                            <div className="hchat-pop" role="menu" onClick={e => e.stopPropagation()}>
+                              {canEdit && m.body && <button type="button" role="menuitem" onClick={() => { setEditing(m); setText(m.body); setMenuFor(''); textRef.current?.focus(); }}><Pencil size={14} /> 고치기</button>}
+                              <button type="button" role="menuitem" className="danger" onClick={() => remove(m)}><Trash2 size={14} /> 지우기</button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {error && <p className="hchat-error hchat-pad">{error}</p>}
+      {room.readOnly ? <div className="hchat-readonly">상대가 퇴사했거나 채팅을 쓸 수 없어서 읽기만 할 수 있어요.</div> : (
+        <div className="hchat-composer">
+          {editing && <div className="hchat-editing">메시지 고치는 중 <button type="button" className="hchat-link" onClick={() => { setEditing(null); setText(''); }}>취소</button></div>}
+          {files.length > 0 && (
+            <div className="hchat-pending-files">
+              {files.map(f => (
+                <span key={f.key} className={`hchat-pending-file ${f.status}`}>
+                  {f.status === 'uploading' ? <Loader2 size={13} className="hchat-spin" /> : <Paperclip size={13} />}
+                  {f.name} {f.status === 'error' ? `· ${f.error}` : `· ${sizeText(f.size)}`}
+                  <button type="button" aria-label={`${f.name} 빼기`} onClick={() => setFiles(x => x.filter(it => it.key !== f.key))}><X size={12} /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="hchat-compose-row">
+            {!editing && <button type="button" className="hchat-icon-btn" onClick={() => fileInput.current?.click()} aria-label="파일 첨부"><Paperclip size={18} /></button>}
+            <input ref={fileInput} type="file" multiple hidden onChange={addFiles} />
+            <textarea ref={textRef} value={text} onChange={e => setText(e.target.value)} onKeyDown={onKeyDown} rows={1} maxLength={4000}
+              placeholder={isCoarse() ? '메시지 입력' : '메시지 입력 (Enter 보내기 · Shift+Enter 줄바꿈)'} aria-label="메시지 입력" />
+            <button type="button" className="hchat-send" onClick={() => (editing ? saveEdit() : send())} disabled={uploading || (!text.trim() && !files.some(f => f.status === 'done'))} aria-label={editing ? '고친 내용 저장' : '보내기'}>
+              {editing ? <Pencil size={17} /> : <Send size={17} />}
+            </button>
+          </div>
+        </div>
+      )}
+      {showSettings && <RoomSettings room={room} me={meKey} isOwner={isOwner} people={people} onClose={() => setShowSettings(false)} onChanged={r => { onRoomChanged(r); }} onLeft={() => { setShowSettings(false); onLeft(); }} />}
+      {viewer && <ModalPortal onClose={() => setViewer('')} wide><div className="hchat-viewer"><img src={viewer} alt="첨부 사진" /><button type="button" className="hchat-btn" onClick={() => setViewer('')}>닫기</button></div></ModalPortal>}
+    </section>
+  );
+}
+
+// ───────────────────────── 화면 전체 ─────────────────────────
+export function StaffChatPage() {
+  const { me, subscribe, refreshTotal, refreshMe } = useChat();
+  const [rooms, setRooms] = useState<ChatRoom[] | null>(null);
+  const [people, setPeople] = useState<ChatPerson[]>([]);
+  const [params, setParams] = useSearchParams();
+  const roomId = params.get('room') || '';
+  const [filter, setFilter] = useState('');
+  const [picker, setPicker] = useState<'' | 'dm' | 'group'>('');
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [error, setError] = useState('');
+  const [push, setPush] = useState<PushState | null>(null);
+  const [acking, setAcking] = useState(false);
+
+  const allowed = Boolean(me?.enabled && me.allowed);
+  const loadRooms = useCallback(async () => {
+    try { const r = await chatApi.rooms(); setRooms(r.items); } catch (e) { setError(errorText(e, '대화 목록을 불러오지 못했어요.')); }
+  }, []);
+  useEffect(() => { if (allowed) { void loadRooms(); chatApi.people().then(r => setPeople(r.items)).catch(() => {}); pushState().then(setPush).catch(() => setPush('unsupported')); } }, [allowed, loadRooms]);
+
+  // 목록 맞추기: 새 메시지는 그 방을 위로 올리고 숫자를 더해요. 방이 바뀌면 다시 불러요.
+  useEffect(() => subscribe(ev => {
+    if (ev.type === 'message') {
+      setRooms(list => {
+        if (!list) return list;
+        const found = list.find(r => r.id === ev.roomId);
+        if (!found) { void loadRooms(); return list; }
+        const m = ev.message;
+        const mine = m.senderKey === me?.userKey;
+        const viewing = ev.roomId === roomId && document.visibilityState === 'visible';
+        const next = { ...found, lastMessageId: m.id, lastMessageAt: m.createdAt, lastPreview: m.deleted ? '삭제된 메시지' : (m.body || (m.files.length ? '파일' : '')).replace(/\s+/g, ' ').slice(0, 80), lastSender: m.kind === 'system' ? '' : m.senderName,
+          unread: mine || viewing || m.kind === 'system' ? found.unread : found.unread + 1 };
+        return [next, ...list.filter(r => r.id !== ev.roomId)];
+      });
+    } else if (ev.type === 'room' || ev.type === 'reconnected' || ev.type === 'poll') {
+      void loadRooms();
+    } else if (ev.type === 'read' && ev.userKey === me?.userKey) {
+      setRooms(list => (list ? list.map(r => (r.id === ev.roomId ? { ...r, unread: 0, lastReadId: ev.lastReadId } : r)) : list));
+    }
+  }), [subscribe, loadRooms, roomId, me?.userKey]);
+
+  // 방을 열면 목록 숫자를 0으로
+  useEffect(() => { if (roomId) setRooms(list => (list ? list.map(r => (r.id === roomId ? { ...r, unread: 0 } : r)) : list)); }, [roomId]);
+
+  const selectRoom = (id: string) => setParams(prev => { const n = new URLSearchParams(prev); if (id) n.set('room', id); else n.delete('room'); return n; });
+  const current = rooms?.find(r => r.id === roomId) || null;
+  // 주소의 방이 목록에 없으면(나간 방·알림 링크) 한 번 따로 불러와요
+  useEffect(() => {
+    if (!roomId || !rooms || current) return;
+    chatApi.room(roomId).then(r => setRooms(list => (list && !list.some(x => x.id === r.room.id) ? [r.room, ...list] : list))).catch(() => { setError('그 대화방을 열 수 없어요. 나갔거나 닫힌 방이에요.'); selectRoom(''); });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomId, rooms, current]);
+
+  const shown = useMemo(() => (rooms || []).filter(r => !filter.trim() || `${r.title}${r.members.map(m => m.name).join('')}`.toLowerCase().includes(filter.trim().toLowerCase())), [rooms, filter]);
+  const upsertRoom = (r: ChatRoom) => setRooms(list => (list ? [r, ...list.filter(x => x.id !== r.id)] : [r]));
+
+  if (!me) return <div className="hchat-page"><p className="hchat-center hchat-muted"><Loader2 size={16} className="hchat-spin" /> 불러오는 중…</p></div>;
+  if (!me.enabled) return <div className="hchat-page"><div className="hchat-empty"><MessageCircle size={28} /><p>사내 채팅이 아직 켜져 있지 않아요.</p></div></div>;
+  if (!me.allowed) return <div className="hchat-page"><div className="hchat-empty"><MessageCircle size={28} /><p>{CHAT_REASON_TEXT[me.reason || ''] || '사내 채팅을 쓸 수 없는 계정이에요.'}</p></div></div>;
+
+  return (
+    <div className={`hchat-page${roomId ? ' has-room' : ''}`}>
+      {!me.noticeAcked && (
+        <ModalPortal onClose={() => {}}>
+          <div className="hchat-modal">
+            <div className="hchat-modal-head"><h3>사내 채팅 안내</h3></div>
+            <p>사내 채팅은 회사 업무용 대화예요. 대화와 파일은 보관되고, 필요하면 대표님이 확인할 수 있어요. 확인하는 때는 사유와 함께 기록이 남아요.</p>
+            <p className="hchat-muted">광고주·외부 사람과의 대화, 회사 메일·공지는 지금처럼 네이버웍스를 써 주세요.</p>
+            <div className="hchat-modal-actions">
+              <button type="button" className="hchat-btn primary" disabled={acking} onClick={async () => { setAcking(true); try { await chatApi.ackNotice(); refreshMe(); } catch (e) { setError(errorText(e, '저장하지 못했어요.')); } finally { setAcking(false); } }}>확인했어요</button>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+      <aside className="hchat-side" aria-label="대화 목록">
+        <div className="hchat-side-head">
+          <h2>사내 채팅</h2>
+          <div className="hchat-row">
+            {me.isOwner && <button type="button" className="hchat-icon-btn" onClick={() => setShowAdmin(true)} aria-label="사내 채팅 관리"><ShieldCheck size={18} /></button>}
+            <button type="button" className="hchat-icon-btn" onClick={() => setPicker('group')} aria-label="그룹방 만들기"><Users size={18} /></button>
+            <button type="button" className="hchat-icon-btn primary" onClick={() => setPicker('dm')} aria-label="1:1 대화 시작"><Plus size={18} /></button>
+          </div>
+        </div>
+        <input className="hchat-filter" value={filter} onChange={e => setFilter(e.target.value)} placeholder="대화방·이름 찾기" aria-label="대화방 찾기" />
+        {push === 'off' && (
+          <button type="button" className="hchat-push" onClick={async () => { try { await turnOnPush(); setPush('on'); } catch (e) { setError(errorText(e, '알림을 켜지 못했어요.')); } }}>
+            <Bell size={15} /> 새 메시지 알림 받기
+          </button>
+        )}
+        {push === 'ios-home' && <p className="hchat-muted hchat-pad">아이폰은 홈 화면에 추가한 앱에서만 알림을 받을 수 있어요.</p>}
+        {error && <p className="hchat-error hchat-pad">{error}</p>}
+        <ul className="hchat-rooms">
+          {rooms === null && <li className="hchat-muted hchat-pad">불러오는 중…</li>}
+          {rooms && shown.length === 0 && <li className="hchat-muted hchat-pad">{rooms.length ? '찾는 대화방이 없어요.' : '아직 대화가 없어요. 오른쪽 위 + 로 시작해 보세요.'}</li>}
+          {shown.map(r => (
+            <li key={r.id}>
+              <button type="button" className={`hchat-room${r.id === roomId ? ' is-on' : ''}`} onClick={() => selectRoom(r.id)}>
+                <span className={`hchat-avatar${r.kind !== 'dm' ? ' group' : ''}`} aria-hidden="true">{r.kind === 'dm' ? r.title.slice(0, 1) : <Users size={15} />}</span>
+                <span className="hchat-room-main">
+                  <span className="hchat-room-top"><strong>{r.title}</strong>{r.kind !== 'dm' && <span className="hchat-muted">{r.members.length}</span>}{r.muted && <BellOff size={12} aria-label="알림 꺼짐" />}<span className="hchat-room-time">{listTime(r.lastMessageAt)}</span></span>
+                  <span className="hchat-room-bottom"><span className="hchat-room-preview">{r.lastSender && r.kind !== 'dm' ? `${r.lastSender}: ` : ''}{r.lastPreview}</span>{r.unread > 0 && r.id !== roomId && <span className={`hchat-count${r.muted ? ' muted' : ''}`}>{r.unread > 99 ? '99+' : r.unread}</span>}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </aside>
+      <main className="hchat-main">
+        {current ? (
+          <Conversation key={current.id} room={current} meKey={me.userKey || ''} isOwner={Boolean(me.isOwner)} people={people}
+            onBack={() => selectRoom('')} onRoomChanged={upsertRoom} onLeft={() => { selectRoom(''); void loadRooms(); refreshTotal(); }} />
+        ) : <div className="hchat-empty"><MessageCircle size={28} /><p>왼쪽에서 대화방을 고르거나 새 대화를 시작해 보세요.</p></div>}
+      </main>
+      {picker === 'dm' && <PeoplePicker title="1:1 대화 시작" people={people} multiple={false} confirmLabel="대화 시작" onClose={() => setPicker('')} onDone={async keys => { const r = await chatApi.openDm(keys[0]); upsertRoom(r.room); selectRoom(r.room.id); setPicker(''); }} />}
+      {picker === 'group' && <PeoplePicker title="그룹방 만들기" people={people} multiple withName confirmLabel="만들기" onClose={() => setPicker('')} onDone={async (keys, name) => { const r = await chatApi.createGroup(name, keys); upsertRoom(r.room); selectRoom(r.room.id); setPicker(''); }} />}
+      {showAdmin && <OwnerAdmin onClose={() => setShowAdmin(false)} onJoined={r => { upsertRoom(r); }} />}
+    </div>
+  );
+}
+
+export default StaffChatPage;
