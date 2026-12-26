@@ -17,6 +17,7 @@ export type ChatMessage = {
   pending?: boolean; failed?: boolean; clientId?: string;
 };
 export type ChatPerson = { key: string; name: string; title: string; department: string };
+export type AdminGroup = { id: string; kind: 'group' | 'dept'; name: string; systemKey: 'all' | 'mgmt' | null; memberCount: number; joined: boolean; lastMessageAt: string | null };
 export type AuditRoom = { id: string; kind: string; name: string; archived: boolean; lastMessageAt: string | null; messageCount: number; members: Array<{ key: string; name: string; left: boolean }> };
 export type AuditMessage = {
   id: string; senderKey: string; senderName: string; kind: string; body: string; createdAt: string; editedAt: string | null; deletedAt: string | null;
@@ -57,7 +58,8 @@ export const chatApi = {
   // 대표 전용
   accessList: () => apiFetch<{ items: Array<{ key: string; name: string; title: string; enabled: boolean }> }>('/chat/admin/access'),
   setAccess: (userKey: string, enabled: boolean) => apiFetch<{ ok: true }>('/chat/admin/access', { method: 'POST', body: j({ userKey, enabled }) }),
-  groups: () => apiFetch<{ items: Array<{ id: string; kind: 'group' | 'dept'; name: string; memberCount: number; joined: boolean; lastMessageAt: string | null }> }>('/chat/admin/groups'),
+  groups: () => apiFetch<{ items: AdminGroup[] }>('/chat/admin/groups'),
+  closeGroup: (id: string) => apiFetch<{ ok: true }>(`/chat/admin/groups/${id}/close`, { method: 'POST', body: '{}' }),
   auditRooms: (reason: string) => apiFetch<{ items: AuditRoom[] }>(`/chat/admin/audit/rooms${q({ reason })}`),
   auditMessages: (id: string, reason: string, before?: string) => apiFetch<{ items: AuditMessage[]; hasMore: boolean }>(`/chat/admin/audit/rooms/${id}/messages${q({ reason, before })}`),
 };

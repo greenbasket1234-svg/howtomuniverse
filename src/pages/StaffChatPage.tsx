@@ -14,7 +14,7 @@ import { pushState, turnOnPush, type PushState } from '../utils/webPush';
 import { useChat } from '../features/chat/ChatProvider';
 import {
   CHAT_REASON_TEXT, chatApi, fetchChatFile, newClientId,
-  type AuditMessage, type AuditRoom, type ChatFile, type ChatMessage, type ChatPerson, type ChatRoom,
+  type AdminGroup, type AuditMessage, type AuditRoom, type ChatFile, type ChatMessage, type ChatPerson, type ChatRoom,
 } from '../features/chat/chatApi';
 import '../features/chat/chat.css';
 
@@ -184,10 +184,10 @@ function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }:
 }
 
 // ───────────────────────── 대표 관리(감사 열람 등) ─────────────────────────
-function OwnerAdmin({ onClose, onJoined }: { onClose: () => void; onJoined: (r: ChatRoom) => void }) {
+function OwnerAdmin({ onClose, onJoined, onClosed }: { onClose: () => void; onJoined: (r: ChatRoom) => void; onClosed: (roomId: string) => void }) {
   const [tab, setTab] = useState<'access' | 'groups' | 'audit'>('access');
   const [access, setAccess] = useState<Array<{ key: string; name: string; title: string; enabled: boolean }> | null>(null);
-  const [groups, setGroups] = useState<Array<{ id: string; kind: 'group' | 'dept'; name: string; memberCount: number; joined: boolean }> | null>(null);
+  const [groups, setGroups] = useState<AdminGroup[] | null>(null);
   const [reason, setReason] = useState('');
   const [auditRooms, setAuditRooms] = useState<AuditRoom[] | null>(null);
   const [auditRoom, setAuditRoom] = useState<AuditRoom | null>(null);
@@ -237,15 +237,22 @@ function OwnerAdmin({ onClose, onJoined }: { onClose: () => void; onJoined: (r: 
         )}
         {tab === 'groups' && (
           <div>
-            <p className="hchat-muted">들어가면 그 방 사람들에게 "대표님이 들어왔어요" 안내가 남아요.</p>
+            <p className="hchat-muted">들어가면 그 방 사람들에게 "대표님이 들어왔어요" 안내가 남아요. 그룹방은 들어가지 않고 바로 닫을 수 있어요. 닫으면 모두의 목록에서 사라지고, 대화는 보관돼 감사 열람에서 볼 수 있어요.</p>
             {!groups ? <p className="hchat-muted">불러오는 중…</p> : groups.length === 0 ? <p className="hchat-muted">아직 그룹·부서방이 없어요.</p> : (
               <ul className="hchat-members">
                 {groups.map(g => (
                   <li key={g.id}>
-                    <span className="hchat-tag">{g.kind === 'dept' ? '부서' : '그룹'}</span>
+                    <span className="hchat-tag">{g.systemKey ? '고정' : g.kind === 'dept' ? '부서' : '그룹'}</span>
                     <span className="hchat-person-name">{g.name}</span><span className="hchat-muted">{g.memberCount}명</span>
                     {g.joined ? <span className="hchat-muted">들어가 있음</span> : (
                       <button type="button" className="hchat-link" onClick={async () => { try { const r = await chatApi.join(g.id); setGroups(list => (list || []).map(x => (x.id === g.id ? { ...x, joined: true } : x))); onJoined(r.room); } catch (e) { setError(errorText(e, '들어가지 못했어요.')); } }}>들어가기</button>
+                    )}
+                    {g.kind === 'group' && !g.systemKey && (
+                      <button type="button" className="hchat-link danger" onClick={async () => {
+                        if (!window.confirm(`'${g.name}' 방을 닫을까요? 모든 사람의 목록에서 사라지고, 대화는 보관돼요.`)) return;
+                        try { await chatApi.closeGroup(g.id); setGroups(list => (list || []).filter(x => x.id !== g.id)); onClosed(g.id); }
+                        catch (e) { setError(errorText(e, '닫지 못했어요.')); }
+                      }}>닫기</button>
                     )}
                   </li>
                 ))}
@@ -717,7 +724,7 @@ export function StaffChatPage() {
       </main>
       {picker === 'dm' && <PeoplePicker title="1:1 대화 시작" people={people} multiple={false} confirmLabel="대화 시작" onClose={() => setPicker('')} onDone={async keys => { const r = await chatApi.openDm(keys[0]); upsertRoom(r.room); selectRoom(r.room.id); setPicker(''); }} />}
       {picker === 'group' && <PeoplePicker title="그룹방 만들기" people={people} multiple withName confirmLabel="만들기" onClose={() => setPicker('')} onDone={async (keys, name) => { const r = await chatApi.createGroup(name, keys); upsertRoom(r.room); selectRoom(r.room.id); setPicker(''); }} />}
-      {showAdmin && <OwnerAdmin onClose={() => setShowAdmin(false)} onJoined={r => { upsertRoom(r); }} />}
+      {showAdmin && <OwnerAdmin onClose={() => setShowAdmin(false)} onJoined={r => { upsertRoom(r); }} onClosed={id => { setRooms(list => (list ? list.filter(x => x.id !== id) : list)); if (roomId === id) selectRoom(''); refreshTotal(); }} />}
     </div>
   );
 }
