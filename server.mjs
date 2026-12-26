@@ -70,6 +70,7 @@ import { AI_KEY_PROVIDER_LABEL, AI_KEY_TEST_MAX_TOKENS, normalizeAiProvider, nor
 import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, executeNaverCreatePlan } from './lib/naverCampaignCreate.mjs';
 import { runHubMigrations } from './lib/hub/migrate.mjs';
 import { createHubApi } from './lib/hub/routes.mjs';
+import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
 import { auditFromLog } from './lib/hub/audit.mjs';
 import { serviceClientsFromEnv } from './lib/hub/sso.mjs';
 
@@ -404,6 +405,16 @@ const hubApi = createHubApi({
   hasPermission: (user, key) => hasPermission(user, key),
   addLog: (entry) => addLog(entry),
   clients: serviceClientsFromEnv(process.env),
+});
+// 2단계 통합 원장·사업별 손익(hub.finance_*). 정산 마감·지출요청 완료 때 자동으로 초안을 기록합니다(실패해도 원래 작업은 그대로).
+const financeApi = createFinanceApi({
+  get pool() { return pgPool; },
+  isReady: () => hubApi.state.ready,
+  canView: (user) => canViewSettlement(user, hasPermission),
+  sendJson: (res, status, body) => sendJson(res, status, body),
+  readJson: (req) => readJson(req),
+  getTenantId: () => getCurrentTenantId(),
+  securityHeaders: SECURITY_HEADERS,
 });
 if (pgPool) {
   try {
@@ -6122,6 +6133,7 @@ async function handleApi(req, res, pathname) {
     // 근태관리: 회사 직원이 유니버스를 쓰면 그날 처음 쓴 시각(사무실 IP면 출근)과 마지막으로 쓴 시각을 남깁니다(1분에 한 번).
     if (pgPool && !req.internalRequester && isCompanyStaff(req.requester)) touchAttendance(req, req.requester).catch(err => console.warn('[근태] 기록 실패:', err?.message || err));
     // 허브: 사업 전환 메뉴, 다른 서비스로 로그인 넘기기, 조직·사업 권한, 감사 기록
+    if (pathname.startsWith('/api/hub/finance') && await financeApi.handle(req, res, pathname, req.requester)) return;
     if (pathname.startsWith('/api/hub/') && await hubApi.handle(req, res, pathname)) return;
 
     // 데이터를 다루는 API(광고주·매체·키워드·소재 등)는 전부 Postgres(pgPool)를 직접 사용합니다.
@@ -10546,6 +10558,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           if (!canManage && !(ex.requestedByKey === me && ex.status === 'requested')) return sendJson(res, 403, { error: '처리 전인 내 요청만 지울 수 있어요.' });
           await pgPool.query('DELETE FROM expense_requests WHERE id = $1 AND tenant_id = $2', [ex.id, tenantId]);
           await addLog({ action: 'expense_deleted', requestId: ex.id, title: ex.title, ...actor });
+          if (ex.status === 'done') await financeApi.syncExpense({ id: ex.id, deleted: true }, { actorName: actor.actorName });
           return sendJson(res, 200, { ok: true });
         }
         if (!canManage) return deny();
@@ -10565,7 +10578,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         } else if (action === 'reopen') {
           await pgPool.query(`UPDATE expense_requests SET status='requested', handled_by=NULL, handled_at=NULL, updated_at=now() WHERE id=$1 AND tenant_id=$2`, [ex.id, tenantId]);
         } else return sendJson(res, 400, { error: '알 수 없는 처리예요.' });
-        return sendJson(res, 200, { item: await loadExpense(ex.id) });
+        const updated = await loadExpense(ex.id);
+        // 원장: 완료하면 비용 초안, 반려·되돌리면 초안 무효(확정한 줄이면 조정 줄)
+        if (updated && (updated.status === 'done' || ex.status === 'done')) await financeApi.syncExpense(updated, { actorName: actor.actorName });
+        return sendJson(res, 200, { item: updated });
       }
 
       // ---- 연차 ----
@@ -10815,6 +10831,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (sub === 'reopen' && req.method === 'POST') {
         await pgPool.query(`UPDATE settlement_months SET status='open', result=NULL, closed_by=NULL, closed_at=NULL, updated_at=now() WHERE id=$1`, [m.id]);
         await addLog({ action: 'settlement_reopened', month, ...actor });
+        await financeApi.settlementReopened(month, { actorName: actor.actorName });
         return sendJson(res, 200, await view(month));
       }
       if (m.status === 'closed') return sendJson(res, 409, { error: '마감한 달이에요. 고치려면 먼저 마감을 풀어 주세요.' });
@@ -10824,6 +10841,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         await pgPool.query(`UPDATE settlement_months SET status='closed', result=$2, closed_by=$3, closed_at=now(), updated_at=now() WHERE id=$1`,
           [m.id, JSON.stringify(computed), actor.actorName]);
         await addLog({ action: 'settlement_closed', month, ...actor });
+        await financeApi.syncSettlementMonth(month, computed, { actorName: actor.actorName });
         return sendJson(res, 200, await view(month));
       }
       // 애드이피션시 통합 정산내역서(구글·크리테오): 엑셀의 시트들을 받아 "계정상세"를 읽고, 이 달의 애드이피션시 줄을 새로 바꿈
