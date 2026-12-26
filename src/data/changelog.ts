@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-26-howtoplay-inquiries',
+    date: '2026-12-26',
+    time: '10:40',
+    type: '추가',
+    area: 'HOWTO PLAY > 문의 확인',
+    title: 'HOWTO PLAY 문의를 유니버스에서 보기',
+    details: [
+      '메뉴 맨 아래 서비스에 HOWTO PLAY를 넣었어요. 회사 직원에게만 보여요.',
+      '사이트로 들어온 레슨 문의, 코치 등록 신청, 홍보·제휴 문의를 한 화면에서 보고 처리 상태와 메모를 남겨요.',
+      '사이트 관리자 화면과 같은 기록이라 한쪽에서 바꾸면 다른 쪽도 바뀌어요. 코치 연결과 체험 기록은 사이트 관리자에서 남겨요.',
+    ],
+  },
+  {
     id: '2026-12-25-howtocar-owner-intake',
     date: '2026-12-25',
     time: '19:42',
