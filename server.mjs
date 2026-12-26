@@ -451,6 +451,9 @@ const dashboardApi = createDashboardApi({
   getTenantId: () => getCurrentTenantId(),
   audit: (ev) => writeHubAudit(pgPool, ev),
   adapters: () => dashboardAdapters,
+  readJson: (req) => readJson(req),
+  // 매일 기록 전에 등록한 스마트스토어 매출 시트(그 달·전달)를 다시 읽어 원장을 맞춰요.
+  beforeSnapshot: (date) => financeApi.readSheetsForDate(date),
 });
 if (pgPool) {
   try {
@@ -6171,7 +6174,7 @@ async function handleApi(req, res, pathname) {
     if (pgPool && !req.internalRequester && isCompanyStaff(req.requester)) touchAttendance(req, req.requester).catch(err => console.warn('[근태] 기록 실패:', err?.message || err));
     // 허브: 사업 전환 메뉴, 다른 서비스로 로그인 넘기기, 조직·사업 권한, 감사 기록
     if (pathname.startsWith('/api/hub/finance') && await financeApi.handle(req, res, pathname, req.requester)) return;
-    if (pathname === '/api/hub/dashboard' && await dashboardApi.handle(req, res, pathname, req.requester)) return;
+    if ((pathname === '/api/hub/dashboard' || pathname.startsWith('/api/hub/dashboard/')) && await dashboardApi.handle(req, res, pathname, req.requester)) return;
     if (pathname.startsWith('/api/hub/') && await hubApi.handle(req, res, pathname)) return;
 
     // 데이터를 다루는 API(광고주·매체·키워드·소재 등)는 전부 Postgres(pgPool)를 직접 사용합니다.
@@ -15883,6 +15886,22 @@ if (pgPool) scheduleMetaLeadSheetSync();
 if (pgPool) scheduleClickGuard();
 if (pgPool) scheduleBacklinkWorker();
 if (pgPool) scheduleRentcarAlerts();
+// 통합 대시보드 매일 기록: 한국시간 04:30 이후(DB 백업 04:00 뒤) 전날 값을 남깁니다. 서버가 그 시각에 꺼져 있었으면 켜진 뒤 한 번 돌고,
+// 같은 날 두 번 돌지 않게 DB의 날짜 키(hub.job_runs)로 막아요.
+let lastDashboardSnapshotDay = '';
+function scheduleDashboardSnapshot() {
+  setInterval(() => {
+    const kst = new Date(Date.now() + 9 * 3600 * 1000);
+    const day = kst.toISOString().slice(0, 10);
+    const minutes = kst.getUTCHours() * 60 + kst.getUTCMinutes();
+    if (minutes < 4 * 60 + 30 || lastDashboardSnapshotDay === day || !hubApi.state.ready) return;
+    lastDashboardSnapshotDay = day;
+    dashboardApi.runDailySnapshot()
+      .then(r => { if (!r.skipped) console.log(`[대시보드 기록] ${r.result?.date || ''} ${r.ok ? '완료' : `일부 실패: ${r.error}`}`); })
+      .catch(error => { lastDashboardSnapshotDay = ''; console.error('[대시보드 기록] 처리되지 않은 오류:', error?.message || error); });
+  }, 60_000).unref?.();
+}
+if (pgPool) scheduleDashboardSnapshot();
 
 http.createServer(async (req,res)=>{
   let pathname;

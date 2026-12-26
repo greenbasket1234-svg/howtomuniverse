@@ -18,7 +18,10 @@ export type DashboardData = {
     people: { state: string; note?: string; columns?: Array<{ key: string; label: string }>; rows: PeopleRow[]; salesVisible?: boolean };
   };
   sources: DashSource[];
+  trend?: { days: string[]; series: Record<string, Array<number | null>> } | null;
+  lastSnapshot?: SnapshotRun | null;
 };
+export type SnapshotRun = { id: string; trigger: 'auto' | 'manual'; actor: string; startedAt: string; finishedAt: string | null; ok: boolean | null; date: string; error: string; counts: { day: number; month: number } };
 export type RangeKind = 'today' | 'week' | 'month' | 'last_month' | 'custom';
 
 export const dashboardApi = {
@@ -28,4 +31,6 @@ export const dashboardApi = {
     if (refresh) q.set('refresh', '1');
     return apiFetch<DashboardData>(`/hub/dashboard?${q.toString()}`);
   },
+  runs: () => apiFetch<{ items: SnapshotRun[] }>('/hub/dashboard/runs'),
+  snapshot: (date: string) => apiFetch<{ ok: boolean; skipped?: boolean; error?: string; result?: { day: number; month: number } }>('/hub/dashboard/snapshot', { method: 'POST', body: JSON.stringify({ date }) }),
 };
