@@ -71,6 +71,8 @@ import { NAVER_CREATE_ACTION, normalizeNaverCreatePlan, planHash, planSummary, e
 import { runHubMigrations } from './lib/hub/migrate.mjs';
 import { createHubApi } from './lib/hub/routes.mjs';
 import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
+import { createDashboardApi } from './lib/hub/dashboard/routes.mjs';
+import { writeAudit as writeHubAudit } from './lib/hub/audit.mjs';
 import { auditFromLog } from './lib/hub/audit.mjs';
 import { serviceClientsFromEnv } from './lib/hub/sso.mjs';
 
@@ -415,6 +417,17 @@ const financeApi = createFinanceApi({
   readJson: (req) => readJson(req),
   getTenantId: () => getCurrentTenantId(),
   securityHeaders: SECURITY_HEADERS,
+});
+// 2단계 통합 대시보드(회사 전체 > 통합 대시보드). 사업별 어댑터가 원본을 읽고, 권한대로 걸러 보냅니다.
+const dashboardAdapters = [];
+const dashboardApi = createDashboardApi({
+  get pool() { return pgPool; },
+  hubApi,
+  hasPermission: (user, key) => hasPermission(user, key),
+  sendJson: (res, status, body) => sendJson(res, status, body),
+  getTenantId: () => getCurrentTenantId(),
+  audit: (ev) => writeHubAudit(pgPool, ev),
+  adapters: () => dashboardAdapters,
 });
 if (pgPool) {
   try {
@@ -4468,6 +4481,7 @@ async function ensureDefaultRoles(tenantId) {
 const systemRoleReady = new Set();
 const SYSTEM_EXTRA_ROLES = [
   { key: 'settlement.manage', name: '정산 담당', description: '업무 > 정산(매출보고·수수료정산·영업수당·세금계산서 목록, 수수료율)을 보고 고칠 수 있습니다. 기존 역할에 더해서 배정하세요.' },
+  { key: 'hub.dashboard.view', name: '통합 대시보드', description: '회사 전체 > 통합 대시보드를 볼 수 있습니다(사업 권한이 있는 사업의 운영 숫자와 자기 업무만). 매출·비용·이익은 대표님과 정산 담당만 봅니다. 기존 역할에 더해서 배정하세요.' },
   { key: 'hr.manage', name: '인사 담당', description: '업무 > 지출요청 완료·반려, 근태관리의 연차 승인·반려와 모든 직원 출퇴근 기록, 사무실 IP 설정을 할 수 있습니다. 기존 역할에 더해서 배정하세요.' },
 ];
 async function ensureSettlementRole(tenantId) {
@@ -6134,6 +6148,7 @@ async function handleApi(req, res, pathname) {
     if (pgPool && !req.internalRequester && isCompanyStaff(req.requester)) touchAttendance(req, req.requester).catch(err => console.warn('[근태] 기록 실패:', err?.message || err));
     // 허브: 사업 전환 메뉴, 다른 서비스로 로그인 넘기기, 조직·사업 권한, 감사 기록
     if (pathname.startsWith('/api/hub/finance') && await financeApi.handle(req, res, pathname, req.requester)) return;
+    if (pathname === '/api/hub/dashboard' && await dashboardApi.handle(req, res, pathname, req.requester)) return;
     if (pathname.startsWith('/api/hub/') && await hubApi.handle(req, res, pathname)) return;
 
     // 데이터를 다루는 API(광고주·매체·키워드·소재 등)는 전부 Postgres(pgPool)를 직접 사용합니다.

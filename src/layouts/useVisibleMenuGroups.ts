@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { usePendingApprovalCount } from '../control/advertiserApprovalsApi';
 import { useAuth } from '../context/AuthContext';
 import { isAdminOnlyPath, isFullyPaidItem, isMainMenuVisible, universeMenuGroups, type UniverseMenuGroup } from '../data/universeMenu';
-import { canManageHr, canSeeSettlement, isFullScopeStaff } from '../utils/staffAccess';
+import { canManageHr, canOpenDashboard, canSeeSettlement, isFullScopeStaff } from '../utils/staffAccess';
 import { hrApi, HR_CHANGED } from '../control/hrApi';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
 import { subscriptionApi, SUBSCRIPTION_REQUESTS_CHANGED } from '../utils/subscriptionApi';
@@ -115,6 +115,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   // 부정클릭차단: '부정클릭차단' 구독이 없는 광고주 계정·광고주 한 곳 팀원은 잠그고 구독 안내를 띄웁니다.
   const clickGuardLocked = plan.gated && !plan.clickGuardAllowed;
   const canSettle = canSeeSettlement(user);
+  const canDashboard = canOpenDashboard(user);
   const hrManager = canManageHr(user);
   const pendingHr = usePendingHr(hrManager);
   const pendingLedgerRequests = usePendingLedgerRequests(Boolean(user && !user.isAdvertiserAccount && (isAdmin || staff)));
@@ -160,6 +161,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
       : universeMenuGroups
         .filter(group => !group.adminOnly || isAdmin)
         .filter(group => !group.staffOnly || isAdmin || staff)
+        // 회사 전체(통합 대시보드·원장)는 대표·정산 담당·'통합 대시보드' 권한 직원만
+        .filter(group => group.key !== 'company' || canDashboard)
         .filter(group => !hubUnits || !UNIT_MENU_GROUPS[group.key] || hubUnits.has(UNIT_MENU_GROUPS[group.key]))
         .filter(group => canSeeUnitItem(group.key, { isOwner: Boolean(user?.isOwner), isAdvertiser: Boolean(user?.isAdvertiserAccount), hubUnits }))
         // 새 대메뉴 이름으로 저장한 적이 없으면 예전 이름(광고 운영·자동화 등)의 노출 설정을 이어받습니다.
@@ -175,6 +178,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .filter(item => item.key !== 'backlinks' || isAdmin || staff)
         // 업무 > 정산(지급액·수수료율·영업수당)은 대표(최고관리자)와 '정산 담당' 역할만 봅니다. 서버도 같은 기준으로 막아요.
         .filter(item => item.key !== 'commission-settlement' || canSettle)
+        .filter(item => item.key !== 'finance-ledger' || canSettle)
         // 직원에게는 /admin 화면(시스템·권한 묶음·구독 상품 등)을 메뉴와 탭에서 뺍니다.
         .filter(item => isAdmin || user?.isAdvertiserAccount || !isAdminOnlyPath(item.path))
         .map(item => (isAdmin || user?.isAdvertiserAccount || !item.tabs ? item : { ...item, tabs: item.tabs.filter(tab => !isAdminOnlyPath(tab.path)) }))
@@ -191,5 +195,5 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .map(item => (item.key === 'expense-requests' && pendingHr.expenses > 0 ? { ...item, badge: String(pendingHr.expenses) } : item))
         .map(item => (item.key === 'attendance' && pendingHr.leaves > 0 ? { ...item, badge: String(pendingHr.leaves) } : item)),
     }));
-  }, [isAdmin, staff, canSettle, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests, pendingApprovals, hubUnits]);
+  }, [isAdmin, staff, canSettle, canDashboard, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests, pendingApprovals, hubUnits]);
 }

@@ -57,7 +57,7 @@ export function studioLink(next = '/') {
 }
 
 export type UniverseMenuGroup = {
-  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar' | 'howtoplay' | 'greenbasket';
+  key: 'home' | 'operations' | 'insights' | 'reports' | 'content' | 'automation' | 'plus' | 'assets' | 'advertisers' | 'work' | 'settings' | 'admin' | 'howtocar' | 'howtoplay' | 'greenbasket' | 'company';
   label: string;
   path: string;
   planet: 'earth' | 'jupiter' | 'neptune' | 'saturn' | 'mars' | 'uranus' | 'venus' | 'mercury' | 'pluto';
@@ -68,7 +68,7 @@ export type UniverseMenuGroup = {
 };
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
-export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '업무', '설정', '하우투카', 'HOWTO PLAY', '그린바스켓'] as const;
+export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '회사 전체', '업무', '설정', '하우투카', 'HOWTO PLAY', '그린바스켓'] as const;
 
 /**
  * 2026-12-17 메뉴 간소화 전의 대메뉴 이름. 메뉴 노출 설정은 대메뉴 이름으로 저장돼 있어서,
@@ -230,6 +230,19 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'advertiser-portal', label: '접속 화면 미리보기', path: '/advertisers/portal-preview' },
       ] },
       { key: 'advertiser-activity', label: '활동 기록', path: '/advertisers/activity', icon: 'history' },
+    ],
+  },
+  {
+    // 2026-12-26 통합 2단계: 회사 전체(모든 사업)를 한눈에. 대표·정산 담당·'통합 대시보드' 권한 직원만 보입니다(서버도 같은 기준).
+    // 원장·손익은 대표와 정산 담당만(업무 > 정산과 같은 기준).
+    key: 'company', label: '회사 전체', path: '/company/dashboard', planet: 'earth', staffOnly: true,
+    items: [
+      { key: 'company-dashboard', label: '통합 대시보드', path: '/company/dashboard', icon: 'dashboard' },
+      { key: 'finance-ledger', label: '원장·손익', path: '/company/finance', icon: 'settlement', tabs: [
+        { key: 'finance-ledger', label: '손익', path: '/company/finance' },
+        { key: 'finance-entries', label: '원장', path: '/company/finance/entries' },
+        { key: 'finance-periods', label: '마감·가져오기', path: '/company/finance/periods' },
+      ] },
     ],
   },
   {

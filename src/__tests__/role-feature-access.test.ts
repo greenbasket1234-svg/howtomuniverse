@@ -8,6 +8,7 @@ describe('기능별 이용 권한 표', () => {
     const server = readFileSync('server.mjs', 'utf8');
     const checked = new Set([...server.matchAll(/(?:hasPermission\(\w+(?:\.\w+)?|denyUnlessPermitted\(res, \w+(?:\.\w+)?), '([\w.]+)'\)/g)].map(m => m[1]));
     checked.add('settlement.manage'); // lib/adLedger.mjs의 SETTLEMENT_PERMISSION
+    checked.add('hub.dashboard.view'); // lib/hub/dashboard/cards.mjs의 DASHBOARD_PERMISSION
     expect(ROLE_CONTROLLED_FEATURES.map(f => f.featureKey).sort()).toEqual([...checked].sort());
   });
   it('직원 기본 권한이 서버와 같다', () => {

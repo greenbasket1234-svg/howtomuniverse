@@ -1,0 +1,143 @@
+// 2단계 통합 대시보드: 권한·기간·칸 모양·어댑터 실패 처리·메뉴
+import { describe, expect, it } from 'vitest';
+import { CATALOG, assembleDashboard, card, dashboardAccess, dashboardRange, filterPeople } from '../../lib/hub/dashboard/cards.mjs';
+import { runAdapters } from '../../lib/hub/dashboard/routes.mjs';
+import { canOpenDashboard } from '../utils/staffAccess';
+import { activeUniverseGroup, universeMenuGroups, universeMenuTabsFor } from '../data/universeMenu';
+
+const perms = (keys: string[]) => (_u: unknown, k: string) => keys.includes(k);
+const owner = { id: 'owner', isOwner: true, name: '대표' };
+const staff = (id: string, extra: Record<string, unknown> = {}) => ({ id, isOwner: false, isAdvertiserAccount: false, advertiserIds: null, name: id, ...extra });
+const range = dashboardRange({ kind: 'month' }, new Date('2026-12-26T08:00:00Z'));
+
+describe('누가 무엇을 보나', () => {
+  it('대표는 모든 사업과 돈 칸', () => {
+    const a = dashboardAccess(owner, perms([]), []);
+    expect(a).toMatchObject({ canOpen: true, canSeeMoney: true, canSeeAllPeople: true });
+    expect([...a.units!].sort()).toEqual(['ad', 'car', 'gb', 'studio']);
+  });
+  it('정산 담당은 돈 칸, 사업 칸은 자기 사업 권한만', () => {
+    const a = dashboardAccess(staff('u1'), perms(['settlement.manage']), ['ad', 'gb']);
+    expect(a).toMatchObject({ canOpen: true, canSeeMoney: true });
+    expect([...a.units!].sort()).toEqual(['ad', 'gb']);
+  });
+  it("'통합 대시보드' 권한 직원은 열지만 돈·다른 사람 실적은 못 봄", () => {
+    const a = dashboardAccess(staff('u2'), perms(['hub.dashboard.view']), ['ad', 'car']);
+    expect(a).toMatchObject({ canOpen: true, canSeeMoney: false, canSeeAllPeople: false });
+  });
+  it('권한 없는 직원·광고 일부 담당자·광고주·상담 업체는 못 엶', () => {
+    expect(dashboardAccess(staff('u3'), perms([]), ['ad']).canOpen).toBe(false);
+    expect(dashboardAccess(staff('u4', { advertiserIds: ['x'] }), perms(['hub.dashboard.view']), ['ad']).canOpen).toBe(false);
+    expect(dashboardAccess({ id: 'a', isAdvertiserAccount: true }, perms(['hub.dashboard.view']), []).canOpen).toBe(false);
+    expect(dashboardAccess({ id: 'p', rentcarPartnerId: 3 }, perms(['hub.dashboard.view']), []).canOpen).toBe(false);
+    expect(dashboardAccess(null, perms([]), []).canOpen).toBe(false);
+  });
+  it('화면 기준이 서버와 같다', () => {
+    expect(canOpenDashboard({ isOwner: true, isAdvertiserAccount: false, advertiserIds: null, permissionKeys: [] } as never)).toBe(true);
+    expect(canOpenDashboard({ isOwner: false, isAdvertiserAccount: false, advertiserIds: null, permissionKeys: ['hub.dashboard.view'] } as never)).toBe(true);
+    expect(canOpenDashboard({ isOwner: false, isAdvertiserAccount: false, advertiserIds: null, permissionKeys: ['settlement.manage'] } as never)).toBe(true);
+    expect(canOpenDashboard({ isOwner: false, isAdvertiserAccount: false, advertiserIds: ['x'], permissionKeys: ['hub.dashboard.view'] } as never)).toBe(false);
+    expect(canOpenDashboard({ isOwner: false, isAdvertiserAccount: false, advertiserIds: null, permissionKeys: [] } as never)).toBe(false);
+  });
+});
+
+describe('기간(한국 시간)', () => {
+  const now = new Date('2026-12-26T16:30:00Z'); // 한국 12-27 01:30
+  it('이번 달·오늘·이번 주·지난달', () => {
+    expect(dashboardRange({ kind: 'month' }, now)).toMatchObject({ from: '2026-12-01', to: '2026-12-27', months: ['2026-12'] });
+    expect(dashboardRange({ kind: 'today' }, now)).toMatchObject({ from: '2026-12-27', to: '2026-12-27', days: 1, prev: { from: '2026-12-26', to: '2026-12-26' } });
+    expect(dashboardRange({ kind: 'week' }, now)).toMatchObject({ from: '2026-12-21', to: '2026-12-27' });
+    expect(dashboardRange({ kind: 'last_month' }, now)).toMatchObject({ from: '2026-11-01', to: '2026-11-30', months: ['2026-11'] });
+  });
+  it('직접 고른 기간: 순서 바로잡고 1년까지', () => {
+    expect(dashboardRange({ kind: 'custom', from: '2026-12-10', to: '2026-11-20' }, now)).toMatchObject({ from: '2026-11-20', to: '2026-12-10', months: ['2026-11', '2026-12'] });
+    expect(dashboardRange({ kind: 'custom', from: '2020-01-01', to: '2026-12-10' }, now).from).toBe('2025-12-09');
+    expect(dashboardRange({ kind: 'custom', from: 'x', to: '' }, now).kind).toBe('custom'.length ? 'custom' : 'month');
+  });
+});
+
+describe('칸 모양', () => {
+  it('연동 전·오류 칸은 숫자를 버린다(0을 지어내지 않음)', () => {
+    expect(card('a', 'A', { value: 5, state: 'not_connected' }).value).toBeNull();
+    expect(card('a', 'A', { value: 5, compare: 3, state: 'error' })).toMatchObject({ value: null, compare: null });
+    expect(card('a', 'A', { value: 5, state: 'ok' }).value).toBe(5);
+    expect(card('a', 'A', { value: 5, state: 'weird' as never }).state).toBe('error');
+  });
+  it('원본이 없는 칸은 이유를 적어 둔다', () => {
+    const car = CATALOG.units.car.cards.find(c => c.key === 'car.contracts')!;
+    expect(car.state).toBe('not_connected');
+    expect(car.note).toMatch(/계약 성사/);
+    expect(CATALOG.units.studio.cards.find(c => c.key === 'studio.aiCost')!.note).toMatch(/금액/);
+  });
+});
+
+describe('대시보드 조립', () => {
+  it('값이 없으면 모든 칸이 연동 전', () => {
+    const d = assembleDashboard({ access: dashboardAccess(owner, perms([]), []), range })!;
+    const all = [...d.sections.money!.flatMap(e => e.cards), ...d.sections.customers, ...d.sections.units.flatMap(u => u.cards)];
+    expect(all.length).toBeGreaterThan(20);
+    expect(all.every(c => c.state === 'not_connected' && c.value === null)).toBe(true);
+    expect(d.sections.people.state).toBe('not_connected');
+  });
+  it('하우투엠과 안나앤컴퍼니는 따로, 합계 칸 없음', () => {
+    const d = assembleDashboard({ access: dashboardAccess(owner, perms([]), []), range })!;
+    expect(d.sections.money!.map(e => e.entity)).toEqual(['howtom', 'anna']);
+    expect(JSON.stringify(d.sections.money).includes('money.total')).toBe(false);
+  });
+  it('돈 칸은 정산 권한이 없으면 아예 보내지 않음', () => {
+    const d = assembleDashboard({ access: dashboardAccess(staff('u2'), perms(['hub.dashboard.view']), ['ad']), range, values: { 'money.howtom.revenue': { state: 'ok', value: 100 } } })!;
+    expect(d.sections.money).toBeUndefined();
+    expect(JSON.stringify(d)).not.toContain('money.howtom');
+    expect(d.canSeeMoney).toBe(false);
+  });
+  it('사업 권한 없는 사업 칸·고객 칸·원본은 빠짐', () => {
+    const d = assembleDashboard({
+      access: dashboardAccess(staff('u2'), perms(['hub.dashboard.view']), ['car']), range,
+      values: { 'gb.orders': { state: 'ok', value: 9 } },
+      sources: [{ key: 'gb', name: '자사몰', unit: 'gb' }, { key: 'car', name: '상담', unit: 'car' }, { key: 'money', name: '정산', money: true }],
+    })!;
+    expect(d.sections.units.map(u => u.unit)).toEqual(['car']);
+    expect(d.sections.customers.map(c => c.unit)).toEqual(['car']);
+    expect(d.sources.map(s => s.key)).toEqual(['car']);
+  });
+  it('직원 실적: 권한 직원은 자기 줄만, 영업 실적 칸 없음', () => {
+    const people = { state: 'ok', columns: [{ key: 'requests', label: '업무요청' }], rows: [
+      { key: 'u2', name: 'u2', counts: { requests: 3 }, sales: 1000 }, { key: 'u9', name: '다른 사람', counts: { requests: 7 }, sales: 2000 },
+    ] };
+    const mine = filterPeople(people, dashboardAccess(staff('u2'), perms(['hub.dashboard.view']), ['ad']));
+    expect(mine.rows.map(r => r.key)).toEqual(['u2']);
+    expect(mine.rows[0].sales).toBeUndefined();
+    const all = filterPeople(people, dashboardAccess(owner, perms([]), []));
+    expect(all.rows).toHaveLength(2);
+    expect(all.salesVisible).toBe(true);
+  });
+});
+
+describe('어댑터 실패 처리', () => {
+  it('하나가 실패하거나 늦어도 나머지 값은 나가고, 실패는 원본 상태에 남음', async () => {
+    const r = await runAdapters([
+      { key: 'ok', name: '잘 됨', run: async () => ({ values: { 'car.leads': { state: 'ok', value: 4 } } }) },
+      { key: 'bad', name: '고장', run: async () => { throw new Error('연결 끊김'); } },
+      { key: 'slow', name: '느림', run: () => new Promise(res => setTimeout(() => res({ values: { 'gb.orders': { state: 'ok', value: 1 } } }), 200)) },
+    ], {}, { timeoutMs: 50 });
+    expect(r.values['car.leads'].value).toBe(4);
+    expect(r.values['gb.orders']).toBeUndefined();
+    expect(r.sources.find(s => s.key === 'bad')).toMatchObject({ state: 'error', error: '연결 끊김' });
+    expect(r.sources.find(s => s.key === 'slow')!.error).toMatch(/초 안에/);
+  });
+});
+
+describe('회사 전체 메뉴', () => {
+  it('통합 대시보드와 원장·손익이 회사 전체 메뉴에 있다', () => {
+    const g = universeMenuGroups.find(x => x.key === 'company')!;
+    expect(g.label).toBe('회사 전체');
+    expect(g.staffOnly).toBe(true);
+    expect(g.items.map(i => i.key)).toEqual(['company-dashboard', 'finance-ledger']);
+    expect(activeUniverseGroup('/company/dashboard')).toBe('company');
+    expect(activeUniverseGroup('/company/finance/entries')).toBe('company');
+    expect(universeMenuTabsFor('/company/finance/periods')?.map(t => t.label)).toEqual(['손익', '원장', '마감·가져오기']);
+  });
+  it('첫 화면(홈)은 그대로', () => {
+    expect(activeUniverseGroup('/home')).toBe('home');
+  });
+});

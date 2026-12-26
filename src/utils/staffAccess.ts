@@ -24,3 +24,11 @@ export function canManageHr(user: Pick<AuthUser, 'isAdvertiserAccount' | 'advert
   if (user.isOwner) return true;
   return isFullScopeStaff(user) && Boolean(user.permissionKeys?.includes(HR_PERMISSION));
 }
+
+/** 회사 전체 > 통합 대시보드(서버 lib/hub/dashboard/cards.mjs의 dashboardAccess와 같은 기준). 팀원 관리에서 '통합 대시보드' 역할로 줍니다. */
+export const DASHBOARD_PERMISSION = 'hub.dashboard.view';
+export function canOpenDashboard(user: Pick<AuthUser, 'isAdvertiserAccount' | 'advertiserIds' | 'isOwner' | 'permissionKeys'> | null | undefined): boolean {
+  if (!user || user.isAdvertiserAccount) return false;
+  if (user.isOwner) return true;
+  return isFullScopeStaff(user) && Boolean(user.permissionKeys?.includes(SETTLEMENT_PERMISSION) || user.permissionKeys?.includes(DASHBOARD_PERMISSION));
+}
