@@ -90,6 +90,7 @@ function DashCardView({ c }: { c: DashCard }) {
   const body = <>
     <span>{c.label}</span>
     {c.value === null ? <b className="ctrl-muted">{STATE_TEXT[c.state] || '-'}</b> : <b style={muted ? { color: '#94a3b8' } : undefined}>{fmt(c.value)}{c.unitLabel ? ` ${c.unitLabel}` : ''}</b>}
+    {c.secondary && c.value !== null && <small className="ctrl-muted" style={{ display: 'block' }}>{c.secondary.label} {fmt(c.secondary.value)}{c.unitLabel ? ` ${c.unitLabel}` : ''}</small>}
     {c.compare !== null && c.value !== null && <small className="ctrl-muted">앞 기간 {fmt(c.compare)}{c.unitLabel ? ` ${c.unitLabel}` : ''}</small>}
     {(c.note || c.source) && <small className="ctrl-muted" style={{ display: 'block' }}>{[c.source, c.note].filter(Boolean).join(' · ')}</small>}
   </>;

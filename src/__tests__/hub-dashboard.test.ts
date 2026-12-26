@@ -141,3 +141,18 @@ describe('회사 전체 메뉴', () => {
     expect(activeUniverseGroup('/home')).toBe('home');
   });
 });
+
+describe('직원별 업무 이름 맞추기', async () => {
+  const { peopleRows, PEOPLE_COLUMNS } = await import('../../lib/hub/dashboard/adapters.mjs');
+  it('이름이 한 명과 맞으면 그 직원 줄, 같은 이름이 둘이면 확인 필요, 0건 직원도 보임', () => {
+    const staff = [{ key: 'owner', name: '대표' }, { key: 'u1', name: '윤지영' }, { key: 'u2', name: '김민수' }, { key: 'u3', name: '김민수' }, { key: 'u4', name: '이선훈' }];
+    const rows = peopleRows({ requests: [{ name: '윤지영', count: 3 }, { name: '김민수', count: 2 }, { name: '퇴사자', count: 1 }], reportChecks: [{ name: ' 윤지영 ', count: 4 }] }, staff, PEOPLE_COLUMNS);
+    const yoon = rows.find(r => r.key === 'u1')!;
+    expect(yoon.counts).toMatchObject({ requests: 3, reportChecks: 4 });
+    const kim = rows.find(r => r.name === '김민수')!;
+    expect(kim).toMatchObject({ key: 'name:김민수', ambiguous: true });
+    expect(rows.find(r => r.key === 'u4')!.counts.requests).toBe(0);
+    expect(rows.find(r => r.name === '퇴사자')!.counts.requests).toBe(1);
+    expect(rows[0].key).toBe('u1'); // 많이 처리한 순
+  });
+});

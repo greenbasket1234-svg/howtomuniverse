@@ -72,6 +72,7 @@ import { runHubMigrations } from './lib/hub/migrate.mjs';
 import { createHubApi } from './lib/hub/routes.mjs';
 import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
 import { createDashboardApi } from './lib/hub/dashboard/routes.mjs';
+import { createUniverseAdapters } from './lib/hub/dashboard/adapters.mjs';
 import { writeAudit as writeHubAudit } from './lib/hub/audit.mjs';
 import { auditFromLog } from './lib/hub/audit.mjs';
 import { serviceClientsFromEnv } from './lib/hub/sso.mjs';
@@ -419,7 +420,7 @@ const financeApi = createFinanceApi({
   securityHeaders: SECURITY_HEADERS,
 });
 // 2단계 통합 대시보드(회사 전체 > 통합 대시보드). 사업별 어댑터가 원본을 읽고, 권한대로 걸러 보냅니다.
-const dashboardAdapters = [];
+const dashboardAdapters = [...createUniverseAdapters({ ownerName: () => ADMIN_USER.name })];
 const dashboardApi = createDashboardApi({
   get pool() { return pgPool; },
   hubApi,

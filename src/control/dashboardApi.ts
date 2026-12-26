@@ -4,7 +4,7 @@ import { apiFetch } from '../hooks/useApi';
 export type CardState = 'ok' | 'partial' | 'not_connected' | 'stale' | 'error';
 export type DashCard = {
   key: string; label: string; unit: string | null; value: number | null; unitLabel: string; compare: number | null; state: CardState;
-  source: string | null; asOf?: string | null; note: string; link: string | null;
+  source: string | null; asOf?: string | null; note: string; link: string | null; secondary?: { label: string; value: number } | null;
 };
 export type DashSource = { key: string; name: string; unit: string | null; state: string; note: string; at: string; error: string };
 export type PeopleRow = { key: string; name: string; ambiguous?: boolean; counts: Record<string, number>; sales?: number | null };
