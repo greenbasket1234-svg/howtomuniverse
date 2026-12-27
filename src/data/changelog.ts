@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-27-studio-login-for-everyone',
+    date: '2026-12-27',
+    time: '10:30',
+    type: '변경',
+    area: '콘텐츠제작소 > 로그인',
+    title: '콘텐츠제작소 로그인을 광고주도 직원도 똑같이 쓰게 바꿈',
+    details: [
+      '로그인 화면에서 직원·대표와 광고주를 나누던 안내를 빼고, 이메일·비밀번호 로그인을 누구나 쓰는 기본으로 두었어요.',
+      '"유니버스 계정으로 바로 로그인"은 회사 직원만 됐는데, 콘텐츠제작소 이용권이 있는 광고주 계정도 들어갈 수 있어요.',
+      '이용권이 없는 광고주에게는 관리자용 설정 안내 대신 담당자에게 문의하라고 보여 줘요.',
+    ],
+  },
+  {
     id: '2026-12-26-dashboard-no-advertiser-filter',
     date: '2026-12-26',
     time: '21:35',

@@ -61,7 +61,9 @@ describe('SSO 요청 확인', () => {
   });
   it('사용자 정보에는 비밀번호 같은 값이 없음', () => {
     const p = ssoUserPayload({ id: 'u1', email: 'a@b.c', name: '홍', isOwner: false, password_hash: 'x' }, { code: 'studio', role: 'member' }, 100);
-    expect(p).toEqual({ sub: 'u1', email: 'a@b.c', name: '홍', is_owner: false, unit: 'studio', role: 'member', auth_time: 100 });
+    expect(p).toEqual({ sub: 'u1', email: 'a@b.c', name: '홍', is_owner: false, is_advertiser: false, unit: 'studio', role: 'member', auth_time: 100 });
+    expect(ssoUserPayload({ id: 'u2', isAdvertiserAccount: true }, { code: 'studio', role: 'member' }, 1).is_advertiser).toBe(true);
+    expect(serviceClientsFromEnv({}).map(c => [c.clientId, c.advertisers])).toEqual([['studio', true], ['gb', false]]);
     expect(ssoUserPayload({ id: 'owner', isOwner: true }, { code: 'gb', role: 'admin' }, 1).sub).toBe('owner');
   });
   it('/sso/authorize 주소에서 필요한 값만 읽음', () => {
