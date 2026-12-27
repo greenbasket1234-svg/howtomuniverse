@@ -3,6 +3,7 @@ import { Check, Eye, FileArchive, FileSpreadsheet, Pencil, Plus, Trash2, X } fro
 import { useSearchParams } from 'react-router-dom';
 import { ModalPortal } from '../components/ModalPortal';
 import { PageHeader } from '../components/PageHeader';
+import { ProgressSummary, type BarPart } from './CompanyUi';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import { LedgerPager } from './LedgerPager';
 import { adLedgerApi, COMMISSION_LABEL, LEDGER_PAGE_SIZE, STATUS_LABEL, TAX_LABEL, type LedgerCommissionMode, type LedgerEntry, type LedgerPartner, type LedgerTaxMode } from './adLedgerApi';
@@ -51,6 +52,8 @@ export function AdLedgerRequestsPage({ kind }: { kind?: RequestKind }) {
   </div>;
 }
 
+const STATUS_BAR_TONE: Record<RequestStatus, BarPart['tone']> = { pending: 'orange', done: 'purple', rejected: 'gray' };
+
 /** 요청 목록(종류 하나 또는 전체) */
 export function AdLedgerRequests({ kind, entries, partners, canEdit, query, openId, onOpened, onLedgerChanged }: {
   kind?: RequestKind;
@@ -84,7 +87,7 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, open
   useEffect(() => { setFilters(f => ({ ...f, query })); }, [query]);
   useEffect(() => { setFilters(f => ({ ...f, kind: kind || '' })); }, [kind]);
   const all = useMemo(() => items ?? [], [items]);
-  const pending = all.filter(r => r.status === 'pending' && (!kind || r.kind === kind)).length;
+  const countOf = (s: RequestStatus) => all.filter(r => r.status === s && (!kind || r.kind === kind)).length;
 
   const shown = useMemo(() => filterRequests(all, filters), [all, filters]);
   useEffect(() => { setPage(1); }, [filters]);
@@ -153,7 +156,7 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, open
     </>}>
     {loadError && <div className="ctrl-form-error">{loadError}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
-    {pending > 0 && filters.status !== 'pending' && <button type="button" className="ad-req-pending" onClick={() => setF({ status: 'pending' })}>처리할 요청이 {pending}건 있어요. 모아 보기</button>}
+    <ProgressSummary waitingKey="pending" active={filters.status} onPick={key => setF({ status: key as RequestFilters['status'] })} parts={(['pending', 'done', 'rejected'] as RequestStatus[]).map(s => ({ key: s, label: REQUEST_STATUS_LABEL[s], value: countOf(s), tone: STATUS_BAR_TONE[s] }))}/>
     <div className="ad-ledger-filters">
       <input value={filters.query} onChange={e => setF({ query: e.target.value })} placeholder="광고주·계정 아이디·사람 검색" aria-label="검색"/>
       <select value={filters.status} onChange={e => setF({ status: e.target.value as RequestFilters['status'] })} aria-label="상태"><option value="">상태 전체</option>{(Object.keys(REQUEST_STATUS_LABEL) as RequestStatus[]).map(s => <option key={s} value={s}>{REQUEST_STATUS_LABEL[s]}</option>)}</select>

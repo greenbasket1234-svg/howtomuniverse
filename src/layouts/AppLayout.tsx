@@ -7,10 +7,11 @@ import { GlobalAdvertiserFilterScope } from './GlobalAdvertiserFilterScope';
 import { UniversalTableFilterEnhancer } from '../components/UniversalTableFilterEnhancer';
 import { SectionTabs } from '../components/SectionTabs';
 import { useAuth } from '../context/AuthContext';
-import { isAdminOnlyPath, isPaidMenuPath, isUniverseItemActive, universeMenuTabsFor } from '../data/universeMenu';
+import { activeUniverseGroup, HQ_GROUP_KEY, isAdminOnlyPath, isPaidMenuPath, isUniverseItemActive, universeMenuTabsFor } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { useAutomationPlan } from '../utils/automationPlan';
 import { LEADS_PLAN_NOTICE, PaidPlanLockedPage } from '../features/paidPlan/PaidPlanNotice';
+import { CompanyScope } from '../control/CompanyUi';
 import { ChatProvider } from '../features/chat/ChatProvider';
 
 /** 메뉴 하나로 합쳐진 화면들(universeMenu의 tabs)을 화면 상단 탭으로 오가게 합니다. */
@@ -49,9 +50,12 @@ function PageOutlet({ pathname }: { pathname: string }) {
 
 export function AppLayout() {
   const { pathname } = useLocation();
+  // HOWTOM HQ(회사 업무) 화면은 흰 바탕의 간결한 모양을 씁니다(styles/company.css).
+  const company = activeUniverseGroup(pathname) === HQ_GROUP_KEY;
   return (
     <ChatProvider>
-    <div className="app-shell hx-shell">
+    <CompanyScope.Provider value={company}>
+    <div className={`app-shell hx-shell${company ? ' is-company' : ''}`}>
       <Sidebar />
       <div className="main-area">
         <AppTopbar />
@@ -68,6 +72,7 @@ export function AppLayout() {
       <UniversalTableFilterEnhancer />
       <GlobalActionModal />
     </div>
+    </CompanyScope.Provider>
     </ChatProvider>
   );
 }

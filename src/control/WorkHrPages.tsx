@@ -4,6 +4,7 @@ import { Bell, BellOff, Check, Download, EyeOff, FileArchive, LogOut, Paperclip,
 import { readBoardBackupPosts, type BoardPost } from './adRequestsApi';
 import { pushState, sendTestPush, turnOffPush, turnOnPush, type PushState } from '../utils/webPush';
 import { PageHeader } from '../components/PageHeader';
+import { ProgressSummary } from './CompanyUi';
 import { ModalPortal } from '../components/ModalPortal';
 import { useAuth } from '../context/AuthContext';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
@@ -68,6 +69,7 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
     return () => window.clearTimeout(t);
   }, [scrollTo, limit, filtered]);
   const shown = filtered.slice(0, limit);
+  const countOf = (s: Expense['status']) => (items ?? []).filter(x => x.status === s).length;
   const act = async (fn: () => Promise<unknown>, message: string) => {
     setError(''); setNotice('');
     try { await fn(); setNotice(message); notifyHrChanged(); await load(); } catch (e) { setError(errorText(e, '처리하지 못했어요.')); }
@@ -85,6 +87,11 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
     {items !== null && <PushToggle manager={canManage}/>}
+    <ProgressSummary waitingKey="requested" active={status} onPick={key => setStatus(key as typeof status)} parts={[
+      { key: 'requested', label: EXPENSE_STATUS_LABEL.requested, value: countOf('requested'), tone: 'orange' },
+      { key: 'done', label: EXPENSE_STATUS_LABEL.done, value: countOf('done'), tone: 'purple' },
+      { key: 'rejected', label: EXPENSE_STATUS_LABEL.rejected, value: countOf('rejected'), tone: 'gray' },
+    ]}/>
     <div className="ad-ledger-filters">
       <button type="button" className="btn primary" onClick={() => setForm(emptyExpense(company || 'howtom'))}><Plus size={15}/> 지출요청 올리기</button>
       <select value={status} onChange={e => setStatus(e.target.value as typeof status)} aria-label="상태"><option value="">모든 상태</option>{Object.entries(EXPENSE_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
@@ -99,7 +106,7 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
         <tbody>{shown.map(x => <tr key={x.id} id={`expense-${x.id}`} className={x.id === target ? 'hr-target' : undefined}>
           <td><ControlStatus tone={STATUS_TONE[x.status]}>{EXPENSE_STATUS_LABEL[x.status]}</ControlStatus></td>
           <td>{EXPENSE_COMPANY_LABEL[x.company]}</td>
-          <td><b>{x.title}</b>{x.detail && <span className={`ctrl-cell-sub hr-pre${open.has(x.id) ? '' : ' hr-clamp'}`} onClick={() => setOpen(o => { const n = new Set(o); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })} title={open.has(x.id) ? '' : '눌러서 펼치기'}>{x.detail}</span>}
+          <td className="hr-expense-title"><b>{x.title}</b>{x.detail && <span className={`ctrl-cell-sub hr-pre${open.has(x.id) ? '' : ' hr-clamp'}`} onClick={() => setOpen(o => { const n = new Set(o); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })} title={open.has(x.id) ? '' : '눌러서 펼치기'}>{x.detail}</span>}
             {x.attachments.map(a => <button key={a.id} type="button" className="hr-file" onClick={() => void hrApi.download(`/hr/expenses/${x.id}/attachments/${a.id}`, a.name).catch(e => setError(errorText(e, '내려받지 못했어요.')))}><Paperclip size={12}/> {a.name}</button>)}</td>
           <td>{wonText(x.amount)}</td><td>{x.dueOn}</td><td className="hr-pre">{x.payee}</td>
           <td>{x.requestedBy}<span className="ctrl-cell-sub">{x.requestedOn}</span></td>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { ClipboardPaste, FileArchive, FileSpreadsheet, Inbox, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { ChevronDown, ClipboardPaste, FileArchive, FileSpreadsheet, Inbox, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { LedgerPager } from './LedgerPager';
 import { PageHeader } from '../components/PageHeader';
@@ -48,6 +48,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
   const [loadError, setLoadError] = useState('');
   const [filters, setFilters] = useState<LedgerFilters>(emptyLedgerFilters);
   const [grouped, setGrouped] = useState(true);
+  const [moreFilters, setMoreFilters] = useState(false);
   const [editing, setEditing] = useState<{ id: string; input: LedgerEntryInput } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [cleanupOpen, setCleanupOpen] = useState(false);
@@ -117,6 +118,9 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
     </div></td>}
   </tr>;
   const colCount = canEdit ? 11 : 10;
+  // 자주 쓰는 필터만 늘 보이고, 나머지는 '상세 필터'에 있어요. 걸어 둔 필터가 있으면 접히지 않아요.
+  const moreActive = [filters.tax, filters.commission, filters.recipient, filters.duplicate, filters.bonus].filter(Boolean).length;
+  const showMore = moreFilters || moreActive > 0;
 
   return <div className="ctrl-page ad-ledger" data-no-action-modal>
     <PageHeader title="광고계정 장부" description="네이버웍스 게시판에 올리던 광고계정 등록을 여기서 관리해요. 유니버스에 등록한 광고주와는 따로예요. 유니버스를 쓰는 광고주만 연결해 두면 돼요."/>
@@ -136,12 +140,15 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
         <input value={filters.query} onChange={e => setF({ query: e.target.value })} placeholder="광고주·아이디·메모 검색" aria-label="검색"/>
         <select value={filters.media} onChange={e => setF({ media: e.target.value })} aria-label="매체"><option value="">매체 전체</option>{mediaOptions.map(m => <option key={m}>{m}</option>)}</select>
         <select value={filters.partnerId} onChange={e => setF({ partnerId: e.target.value })} aria-label="영업 경로"><option value="">영업 경로 전체</option><option value="__none">영업 경로 없음</option>{partners.map(p => <option key={p.id} value={p.id}>{p.name} ({PARTNER_KIND_LABEL[p.kind]}){p.endedOn ? ' · 종료' : ''}</option>)}</select>
-        <select value={filters.tax} onChange={e => setF({ tax: e.target.value as LedgerFilters['tax'] })} aria-label="세금계산서"><option value="">세금계산서 전체</option><option value="yes">받음</option><option value="delegated">위임</option><option value="no">안 받음</option></select>
-        <select value={filters.commission} onChange={e => setF({ commission: e.target.value as LedgerFilters['commission'] })} aria-label="수수료"><option value="">수수료 전체</option><option value="route">영업 경로 지급</option><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select>
-        <select value={filters.recipient} onChange={e => setF({ recipient: e.target.value })} aria-label="수수료 받는 사람"><option value="">받는 사람 전체</option>{recipients.map(r => <option key={r}>{r}</option>)}</select>
         <select value={filters.status} onChange={e => setF({ status: e.target.value as LedgerFilters['status'] })} aria-label="상태"><option value="">상태 전체</option><option value="active">운영 중</option><option value="stopped">중지</option></select>
-        <select value={filters.duplicate} onChange={e => setF({ duplicate: e.target.value as LedgerFilters['duplicate'] })} aria-label="중복 의심"><option value="">중복 표시 전체</option><option value="only">중복 의심만 ({duplicateIds.size})</option></select>
-        <select value={filters.bonus || ''} onChange={e => setF({ bonus: e.target.value as '' | 'only' })} aria-label="추가 수당"><option value="">추가 수당 전체</option><option value="only">추가 수당 있는 계정만 ({items.filter(x => x.bonusRecipient).length})</option></select>
+        <button type="button" className="btn secondary mini" aria-expanded={showMore} onClick={() => setMoreFilters(o => !o)} disabled={moreActive > 0}>상세 필터{moreActive ? ` ${moreActive}` : ''} <ChevronDown size={13}/></button>
+        {showMore && <>
+          <select value={filters.tax} onChange={e => setF({ tax: e.target.value as LedgerFilters['tax'] })} aria-label="세금계산서"><option value="">세금계산서 전체</option><option value="yes">받음</option><option value="delegated">위임</option><option value="no">안 받음</option></select>
+          <select value={filters.commission} onChange={e => setF({ commission: e.target.value as LedgerFilters['commission'] })} aria-label="수수료"><option value="">수수료 전체</option><option value="route">영업 경로 지급</option><option value="none">없음</option><option value="fee">수수료 지급</option><option value="personal">개인지급</option><option value="business">사업자지급</option></select>
+          <select value={filters.recipient} onChange={e => setF({ recipient: e.target.value })} aria-label="수수료 받는 사람"><option value="">받는 사람 전체</option>{recipients.map(r => <option key={r}>{r}</option>)}</select>
+          <select value={filters.duplicate} onChange={e => setF({ duplicate: e.target.value as LedgerFilters['duplicate'] })} aria-label="중복 의심"><option value="">중복 표시 전체</option><option value="only">중복 의심만 ({duplicateIds.size})</option></select>
+          <select value={filters.bonus || ''} onChange={e => setF({ bonus: e.target.value as '' | 'only' })} aria-label="추가 수당"><option value="">추가 수당 전체</option><option value="only">추가 수당 있는 계정만 ({items.filter(x => x.bonusRecipient).length})</option></select>
+        </>}
         <label className="ad-ledger-toggle"><input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)}/> 광고주별로 묶기</label>
         {filtered && <button type="button" className="btn secondary mini" onClick={() => setFilters(emptyLedgerFilters)}><X size={13}/> 필터 지우기</button>}
       </div>

@@ -1,3 +1,5 @@
+import { Description } from '../control/CompanyUi';
+
 export function PageHeader({
   title,
   description,
@@ -12,7 +14,7 @@ export function PageHeader({
       <div className="page-header-top">
         <div>
           <h1>{title}</h1>
-          {description && <p>{description}</p>}
+          {description && <Description text={description}/>}
         </div>
         {action}
       </div>

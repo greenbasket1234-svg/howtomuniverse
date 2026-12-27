@@ -69,6 +69,13 @@ export type UniverseMenuGroup = {
   staffOnly?: boolean;
 };
 
+/**
+ * 2026-12-27: '회사 업무' 묶음은 유니버스 왼쪽 메뉴에서 빼고, 왼쪽 위 앱 전환 메뉴의 별도 앱 'HOWTOM HQ'로 보여 줍니다.
+ * 화면 주소(/work, /company), 권한, 메뉴 노출 설정 이름('회사 업무')은 그대로입니다.
+ */
+export const HQ_GROUP_KEY = 'work';
+export const HQ_NAME = 'HOWTOM HQ';
+
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
 export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '회사 업무', '설정', '하우투카', 'HOWTO PLAY', '그린바스켓'] as const;
 

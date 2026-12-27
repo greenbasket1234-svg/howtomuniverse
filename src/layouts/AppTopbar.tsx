@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ExternalLink, Search } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { findUniverseMenuLocation } from '../data/universeMenu';
+import { findUniverseMenuLocation, HQ_GROUP_KEY, HQ_NAME } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { OptionalTopFilterBar } from './OptionalTopFilterBar';
 import { AppSwitcher } from './AppSwitcher';
@@ -24,16 +24,18 @@ function MenuSearch() {
     const list: SearchEntry[] = [];
     const seen = new Set<string>();
     for (const group of groups) {
+      // HQ 화면은 새 이름으로도, 예전 이름(회사 업무)으로도 찾을 수 있게 둘 다 적어요.
+      const groupLabel = group.key === HQ_GROUP_KEY ? `${HQ_NAME} · ${group.label}` : group.label;
       for (const item of group.items) {
         const itemLabel = cleanLabel(item.label);
         if (!seen.has(item.path)) {
           seen.add(item.path);
-          list.push({ key: `${group.key}:${item.key}`, label: itemLabel, context: group.label, path: item.path, external: item.external });
+          list.push({ key: `${group.key}:${item.key}`, label: itemLabel, context: groupLabel, path: item.path, external: item.external });
         }
         for (const tab of item.tabs ?? []) {
           if (seen.has(tab.path)) continue;
           seen.add(tab.path);
-          list.push({ key: `${group.key}:${item.key}:${tab.key}`, label: tab.label, context: `${group.label} · ${itemLabel}`, path: tab.path });
+          list.push({ key: `${group.key}:${item.key}:${tab.key}`, label: tab.label, context: `${groupLabel} · ${itemLabel}`, path: tab.path });
         }
       }
     }
@@ -128,8 +130,8 @@ function Breadcrumb() {
   }
   return (
     <nav className="hx-crumbs" aria-label="현재 위치">
-      <span>{location.group.label}</span>
-      <ChevronRight size={14} aria-hidden="true" />
+      {/* HQ에서는 바로 왼쪽 앱 전환 버튼에 이름이 있어서 되풀이하지 않아요 */}
+      {location.group.key !== HQ_GROUP_KEY && <><span>{location.group.label}</span><ChevronRight size={14} aria-hidden="true" /></>}
       {location.item.external
         ? <strong>{cleanLabel(location.item.label)}</strong>
         : <Link to={location.item.path} aria-current="page"><strong>{cleanLabel(location.item.label)}</strong></Link>}

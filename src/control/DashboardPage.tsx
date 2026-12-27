@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { PageHeader } from '../components/PageHeader';
 import { useAuth } from '../context/AuthContext';
 import { canOpenDashboard } from '../utils/staffAccess';
+import { StackBar } from './CompanyUi';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import { dashboardApi, type DashCard, type DashboardData, type RangeKind, type SnapshotRun } from './dashboardApi';
 
@@ -40,33 +41,43 @@ export function DashboardPage() {
         <input type="date" value={to} onChange={e => { setTo(e.target.value); setRange('custom'); }} aria-label="끝 날짜"/>
       </span>
       {data && <span className="ctrl-muted" style={{ marginLeft: 'auto' }}>
-        {data.range.label} {data.range.from} ~ {data.range.to} · {new Date(data.generatedAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })} 기준{notConnected ? ` · 연동 전 ${notConnected}칸` : ''}
+        {data.range.from} ~ {data.range.to} · {new Date(data.generatedAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })} 기준{notConnected ? ` · 연동 전 ${notConnected}칸` : ''}
       </span>}
       {data?.canSeeMoney && <button type="button" className="btn secondary mini" disabled={busy} onClick={() => void load(true)}><RefreshCw size={13}/> 지금 다시 계산</button>}
     </div>
     {!data && !error && <ControlEmpty>불러오는 중...</ControlEmpty>}
     {data && <>
-      {data.sections.money && <ControlPanel title="매출·비용·이익" description="하우투엠과 안나앤컴퍼니는 따로 계산하고, 두 법인을 더한 합계는 만들지 않아요. 통합 원장 기준이고, 정산 담당이 확정하기 전 초안이 섞이면 '일부'로 표시해요.">
-        <div className="dash-entity-row">
-          {data.sections.money.map(en => <MoneyEntity key={en.entity} name={en.name} cards={en.cards} trend={data.trend}/>)}
+      {data.sections.money && <section className="co-section">
+        <SectionHead title="매출·비용·이익" note="법인별로 따로 계산해요. 확정 전 초안이 섞이면 '일부'로 표시해요."/>
+        <div className="co-grid">
+          {data.sections.money.map(en => <MoneyEntity key={en.entity} name={en.name} cards={en.cards}/>)}
         </div>
-      </ControlPanel>}
-      <ControlPanel title="고객" description="사업마다 따로 센 숫자예요. 같은 사람이 여러 사업에 있으면 각각 세요(중복 제거 전).">
-        <CardGrid cards={data.sections.customers} trend={data.trend}/>
-      </ControlPanel>
-      <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))' }}>
-        {data.sections.units.map(u => <ControlPanel key={u.unit} title={u.name} actions={<UnitLink link={u.link}>상세 화면</UnitLink>}>
-          <CardGrid cards={u.cards} trend={data.trend}/>
-        </ControlPanel>)}
-      </div>
+      </section>}
+      <section className="co-section">
+        <SectionHead title="사업별 현황" note={data.range.label}/>
+        <div className="co-grid">
+          {data.sections.units.map(u => <MetricCard key={u.unit} title={u.name} cards={u.cards} trend={data.trend} action={<UnitLink link={u.link}/>}/>)}
+        </div>
+      </section>
+      <section className="co-section">
+        <SectionHead title="고객" note="사업마다 따로 센 숫자예요(중복 제거 전)."/>
+        <div className="co-card co-stats">{data.sections.customers.map(c => <CardLink key={c.key} link={c.link} className="co-stat">
+          <span>{c.label}</span><CardValue c={c}/>
+          {c.secondary && c.value !== null && <small>{c.secondary.label} {withUnit(c.secondary.value, c)}</small>}
+        </CardLink>)}</div>
+        <SourceNotes cards={data.sections.customers}/>
+      </section>
       <PeoplePanel data={data}/>
-      {data.canSeeMoney && <SnapshotPanel last={data.lastSnapshot || null} onDone={() => load(true)}/>}
+      <details className="co-fold" open={data.sources.some(s => s.state === 'error') || data.lastSnapshot?.ok === false}>
+        <summary>데이터 상태<span>원본 {data.sources.length}개{data.canSeeMoney ? ' · 매일 기록' : ''}</span></summary>
       <ControlPanel title="원본 상태" description="어디서 숫자를 읽었는지, 마지막으로 언제 읽었는지 보여요.">
         {data.sources.length ? <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table"><thead><tr><th>원본</th><th>상태</th><th>내용</th><th>읽은 시각</th></tr></thead>
           <tbody>{data.sources.map(s => <tr key={s.key}><td>{s.name}</td><td>{s.state === 'error' ? <ControlStatus tone="danger">오류</ControlStatus> : s.state === 'not_connected' ? <ControlStatus tone="neutral">연동 전</ControlStatus> : <ControlStatus tone="success">연결됨</ControlStatus>}</td>
             <td>{s.error || s.note}</td><td>{new Date(s.at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</td></tr>)}</tbody></table></div>
           : <ControlEmpty>아직 연결한 원본이 없어요. 모든 칸이 '연동 전'이에요.</ControlEmpty>}
       </ControlPanel>
+      {data.canSeeMoney && <SnapshotPanel last={data.lastSnapshot || null} onDone={() => load(true)}/>}
+      </details>
     </>}
   </div>;
 }
@@ -76,15 +87,61 @@ function countNotConnected(d: DashboardData) {
   return all.filter(c => c.state === 'not_connected').length;
 }
 
-function UnitLink({ link, children }: { link: string; children: ReactNode }) {
-  return isExternal(link) ? <a className="btn secondary mini" href={link} target="_blank" rel="noopener noreferrer">{children} ↗</a> : <Link className="btn secondary mini" to={link}>{children}</Link>;
+function UnitLink({ link }: { link: string }) {
+  return isExternal(link) ? <a className="co-link" href={link} target="_blank" rel="noopener noreferrer">자세히 ↗</a> : <Link className="co-link" to={link}>자세히</Link>;
+}
+
+function SectionHead({ title, note }: { title: string; note?: string }) {
+  return <h2 className="co-section-head">{title}{note && <span>{note}</span>}</h2>;
 }
 
 type Trend = DashboardData['trend'];
-export function CardGrid({ cards, trend, hide }: { cards: DashCard[]; trend?: Trend; hide?: ReadonlySet<string> }) {
-  return <div className="dash-kpis">
-    {cards.map(c => <DashCardView key={c.key} c={c} series={trend?.series[c.key]} days={trend?.days} hide={hide}/>)}
-  </div>;
+const withUnit = (v: number, c: DashCard) => `${fmt(v)}${c.unitLabel}`;
+
+/** 값이 있으면 숫자, 없으면 '연동 전' 같은 상태 표시 */
+function CardValue({ c }: { c: DashCard }) {
+  if (c.value === null) return <ControlStatus tone={c.state === 'error' ? 'danger' : 'neutral'}>{STATE_TEXT[c.state] || '-'}</ControlStatus>;
+  return <b className={c.value < 0 ? 'is-negative' : undefined}>{withUnit(c.value, c)}{(c.state === 'stale' || c.state === 'error') && <small className="co-state">{STATE_TEXT[c.state]}</small>}</b>;
+}
+
+/** 줄 오른쪽: (앞 기간) 값 */
+function RowValue({ c }: { c: DashCard }) {
+  const sub = c.value === null ? '' : [c.secondary && `${c.secondary.label} ${withUnit(c.secondary.value, c)}`, c.compare !== null && `앞 기간 ${withUnit(c.compare, c)}`].filter(Boolean).join(' · ');
+  return <span className="co-row-value">{sub && <small>{sub}</small>}<CardValue c={c}/></span>;
+}
+
+function CardLink({ link, className, children }: { link: string | null; className: string; children: ReactNode }) {
+  if (!link) return <div className={className}>{children}</div>;
+  return isExternal(link) ? <a className={className} href={link} target="_blank" rel="noopener noreferrer">{children}</a> : <Link className={className} to={link}>{children}</Link>;
+}
+
+/** 칸마다 달린 출처·메모는 접어 두고 필요할 때 펼쳐 봅니다 */
+function SourceNotes({ cards }: { cards: DashCard[] }) {
+  const rows = cards.map(c => ({ key: c.key, label: c.label, text: noteParts(c).join(' · ') })).filter(r => r.text);
+  if (!rows.length) return null;
+  return <details className="co-notes"><summary>출처·기준</summary><ul>{rows.map(r => <li key={r.key}><b>{r.label}</b> {r.text}</li>)}</ul></details>;
+}
+
+/** 사업 카드: 대표 숫자 하나를 크게, 나머지는 줄로 */
+export function MetricCard({ title, cards, trend, action }: { title: string; cards: DashCard[]; trend?: Trend; action?: ReactNode }) {
+  const main = cards.find(c => c.value !== null);
+  const connected = Boolean(main);
+  const rest = cards.filter(c => c !== main);
+  const series = main && trend?.series[main.key];
+  return <section className="co-card">
+    <header className="co-card-head"><h3>{title}</h3>{!connected && <ControlStatus>연동 전</ControlStatus>}{action}</header>
+    {main && <CardLink link={main.link} className="co-hero">
+      <span className="co-hero-value"><b className={`co-big${(main.value ?? 0) < 0 ? ' is-negative' : ''}`}>{fmt(main.value ?? 0)}<small>{main.unitLabel}</small></b><span>{main.label}</span></span>
+      {main.compare !== null && <span className="co-sub">앞 기간 {withUnit(main.compare, main)}</span>}
+      {main.secondary && <span className="co-sub">{main.secondary.label} {withUnit(main.secondary.value, main)}</span>}
+      {(main.state === 'stale' || main.state === 'error') && <span className="co-sub">{STATE_TEXT[main.state]}</span>}
+      {series && trend && <Spark series={series} days={trend.days}/>}
+    </CardLink>}
+    <div className="co-rows">{rest.map(c => <CardLink key={c.key} link={c.link} className="co-row">
+      <span>{c.label}</span>{connected ? <RowValue c={c}/> : <em>-</em>}
+    </CardLink>)}</div>
+    <SourceNotes cards={cards}/>
+  </section>;
 }
 
 /** 칸 아래 출처·메모를 ' · '로 나눈 조각들 */
@@ -101,13 +158,28 @@ export function sharedNoteParts(cards: DashCard[]): string[] {
   return first.filter(part => rest.every(parts => parts.includes(part)));
 }
 
-/** 매출·비용·이익의 법인 하나(하우투엠 / 안나앤컴퍼니) */
-export function MoneyEntity({ name, cards, trend }: { name: string; cards: DashCard[]; trend?: Trend }) {
+/** 매출·비용·이익의 법인 하나(하우투엠 / 안나앤컴퍼니): 이익을 크게, 매출이 비용과 이익으로 나뉜 막대, 나머지 숫자 */
+export function MoneyEntity({ name, cards }: { name: string; cards: DashCard[] }) {
+  const by = (kind: string) => cards.find(c => c.key.endsWith(`.${kind}`));
+  const net = by('net'); const cost = by('cost');
   const shared = sharedNoteParts(cards);
-  return <section className="dash-entity">
-    <h4>{name}</h4>
-    {shared.length > 0 && <p className="dash-entity-note">{shared.join(' · ')}</p>}
-    <CardGrid cards={cards} trend={trend} hide={new Set(shared)}/>
+  const extra = net ? noteParts(net).filter(p => !shared.includes(p)) : [];
+  const partial = cards.some(c => c.state === 'partial');
+  const profit = net?.value ?? null; const spent = cost?.value ?? null;
+  return <section className="co-card">
+    <header className="co-card-head"><h3>{name}</h3>{partial && <ControlStatus tone="warning">일부 확정 전</ControlStatus>}{net?.link && <UnitLink link={net.link}/>}</header>
+    {!net || profit === null ? <p className="co-empty">{net?.note || '아직 원장 기록이 없어요.'}</p> : <>
+      <div className="co-hero">
+        <span className="co-hero-value"><b className={`co-big${profit < 0 ? ' is-negative' : ''}`}>{fmt(profit)}<small>{net.unitLabel}</small></b><span>{net.label}</span></span>
+        {net.compare !== null && <span className="co-sub">앞 기간 {withUnit(net.compare, net)}</span>}
+      </div>
+      {spent !== null && <>
+        <StackBar label={`비용 ${fmt(spent)}원, 이익 ${fmt(profit)}원`} parts={[{ key: 'cost', label: '비용', value: spent, tone: 'orange' }, { key: 'net', label: '이익', value: profit, tone: 'purple' }]}/>
+        <div className="co-legend"><span><i className="orange"/>비용</span><span><i className="purple"/>이익</span></div>
+      </>}
+      <div className="co-rows">{cards.filter(c => c !== net).map(c => <div key={c.key} className="co-row"><span>{c.label}</span><RowValue c={c}/></div>)}</div>
+      {(shared.length > 0 || extra.length > 0) && <details className="co-notes"><summary>출처·기준</summary><ul>{[...shared, ...extra].map(t => <li key={t}>{t}</li>)}</ul></details>}
+    </>}
   </section>;
 }
 
@@ -122,25 +194,6 @@ function Spark({ series, days }: { series: Array<number | null>; days: string[] 
     <title>{label}</title>
     <polyline fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.5} points={pts.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ')}/>
   </svg>;
-}
-
-function DashCardView({ c, series, days, hide }: { c: DashCard; series?: Array<number | null>; days?: string[]; hide?: ReadonlySet<string> }) {
-  const muted = c.state !== 'ok' && c.state !== 'partial';
-  const unit = c.unitLabel ? ` ${c.unitLabel}` : '';
-  const note = noteParts(c).filter(part => !hide?.has(part)).join(' · ');
-  const body = <div className="dash-card" title={c.note}>
-    <span className="dash-card-label">{c.label}</span>
-    {c.value === null
-      ? <b className="dash-card-value is-empty">{STATE_TEXT[c.state] || '-'}</b>
-      : <b className={`dash-card-value${muted ? ' is-muted' : c.value < 0 ? ' is-negative' : ''}`}>{fmt(c.value)}<small>{unit}</small></b>}
-    {c.secondary && c.value !== null && <span className="dash-card-sub">{c.secondary.label} {fmt(c.secondary.value)}{unit}</span>}
-    {c.compare !== null && c.value !== null && <span className="dash-card-sub">앞 기간 {fmt(c.compare)}{unit}</span>}
-    {note && <span className="dash-card-note">{note}</span>}
-    {series && days && <Spark series={series} days={days}/>}
-  </div>;
-  if (!c.link) return body;
-  return isExternal(c.link) ? <a className="dash-card-link" href={c.link} target="_blank" rel="noopener noreferrer">{body}</a>
-    : <Link className="dash-card-link" to={c.link}>{body}</Link>;
 }
 
 function PeoplePanel({ data }: { data: DashboardData }) {
@@ -172,7 +225,7 @@ function SnapshotPanel({ last, onDone }: { last: SnapshotRun | null; onDone: () 
     } catch (e) { setError(errorText(e, '다시 계산하지 못했어요.')); } finally { setBusy(false); }
   };
   const when = (s: string) => new Date(s).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
-  return <ControlPanel title="매일 기록" description="매일 새벽 4시 30분에 전날 하루와 이번 달 누적 값을 남겨 칸 아래 작은 그래프(최근 14일)에 써요. 같은 날짜를 다시 계산해도 기록은 하나예요.">
+  return <ControlPanel title="매일 기록" description="매일 새벽 4시 30분에 전날 하루와 이번 달 누적 값을 남겨 카드의 작은 그래프(최근 14일)에 써요. 같은 날짜를 다시 계산해도 기록은 하나예요.">
     {last ? <p>{last.ok === false ? <ControlStatus tone="danger">실패</ControlStatus> : last.ok ? <ControlStatus tone="success">완료</ControlStatus> : <ControlStatus tone="info">진행 중</ControlStatus>}{' '}
       마지막 기록: {last.date} ({last.trigger === 'auto' ? '자동' : `수동 · ${last.actor}`}, {when(last.startedAt)}){last.error ? <span className="ctrl-form-error" style={{ display: 'block' }}>{last.error}</span> : null}</p>
       : <p className="ctrl-muted">아직 기록이 없어요. 내일 새벽 4시 30분에 처음 남겨요.</p>}

@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { activeUniverseGroup, isUniverseItemActive, type UniverseMenuGroup } from '../data/universeMenu';
+import { activeUniverseGroup, HQ_GROUP_KEY, HQ_NAME, isUniverseItemActive, type UniverseMenuGroup } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { PaidPlanModal } from '../features/paidPlan/PaidPlanNotice';
 import { MediaLogo } from '../components/MediaLogo';
@@ -79,7 +79,7 @@ function MenuItemIcon({ icon, brandIcons }: { icon?: string; brandIcons?: string
 }
 
 /** '광고주'·'설정'은 운영 메뉴와 성격이 달라 사이드바 아래쪽 "관리" 묶음으로 나눠 보여줍니다. */
-const MANAGE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['advertisers', 'work', 'settings', 'admin']);
+const MANAGE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['advertisers', 'settings', 'admin']);
 
 /** 하우투카·HOWTO PLAY·그린바스켓은 광고 운영과 별개인 서비스라 맨 아래 "서비스" 묶음에 둡니다. */
 const SERVICE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['howtocar', 'howtoplay', 'greenbasket']);
@@ -87,14 +87,14 @@ const SERVICE_GROUP_KEYS = new Set<UniverseMenuGroup['key']>(['howtocar', 'howto
 const cleanLabel = (label: string) => label.replace(/\s*↗\s*$/, '');
 
 /** HOWTOM 유니버스 브랜드 마크(사이드바용). 콘텐츠 제작소(Studio)와 같은 모양: 그라디언트 글자 마크 + Sora 글꼴 워드마크 */
-export function HowtomBrandMark({ compact = false }: { compact?: boolean }) {
+export function HowtomBrandMark({ compact = false, hq = false }: { compact?: boolean; hq?: boolean }) {
   return (
     <span className={`hx-brand ${compact ? 'is-compact' : ''}`}>
-      <span className="hx-brand-mark" aria-hidden="true">U</span>
+      <span className="hx-brand-mark" aria-hidden="true">{hq ? 'H' : 'U'}</span>
       {!compact && (
         <span className="hx-brand-text">
           <strong>HOWTOM</strong>
-          <span>Universe · 광고 성과 플랫폼</span>
+          <span>{hq ? 'HQ · 회사 업무' : 'Universe · 광고 성과 플랫폼'}</span>
         </span>
       )}
     </span>
@@ -233,9 +233,15 @@ export function Sidebar() {
   const [paidNotice, setPaidNotice] = useState<{ label: string; notice?: { title: string; body: string } } | null>(null);
 
   const rail = collapsed && !mobileOpen;
-  const operateGroups = groups.filter(group => !MANAGE_GROUP_KEYS.has(group.key) && !SERVICE_GROUP_KEYS.has(group.key));
-  const manageGroups = groups.filter(group => MANAGE_GROUP_KEYS.has(group.key));
-  const serviceGroups = groups.filter(group => SERVICE_GROUP_KEYS.has(group.key));
+  // HOWTOM HQ(회사 업무)에 있을 때는 HQ 메뉴만, 유니버스에 있을 때는 HQ를 뺀 메뉴만 보여 줍니다(왼쪽 위 앱 전환 메뉴로 오감).
+  const hqGroup = groups.find(group => group.key === HQ_GROUP_KEY);
+  const hq = currentGroup === HQ_GROUP_KEY && hqGroup?.items.length ? hqGroup : null;
+  const homePath = hq ? hq.items[0].path : '/home';
+  const homeLabel = hq ? `${HQ_NAME} 첫 화면` : 'HOWTOM 유니버스 홈';
+  const universeGroups = groups.filter(group => group.key !== HQ_GROUP_KEY);
+  const operateGroups = universeGroups.filter(group => !MANAGE_GROUP_KEYS.has(group.key) && !SERVICE_GROUP_KEYS.has(group.key));
+  const manageGroups = universeGroups.filter(group => MANAGE_GROUP_KEYS.has(group.key));
+  const serviceGroups = universeGroups.filter(group => SERVICE_GROUP_KEYS.has(group.key));
 
   const renderGroup = (group: UniverseMenuGroup) => {
     const Icon = GROUP_ICONS[group.key] ?? Megaphone;
@@ -311,8 +317,8 @@ export function Sidebar() {
   return (
     <Fragment>
       <header className="hx-mobilebar">
-        <Link to="/home" className="hx-mobilebar-brand" aria-label="HOWTOM 유니버스 홈">
-          <HowtomBrandMark />
+        <Link to={homePath} className="hx-mobilebar-brand" aria-label={homeLabel}>
+          <HowtomBrandMark hq={Boolean(hq)} />
         </Link>
         <button
           type="button"
@@ -328,8 +334,8 @@ export function Sidebar() {
 
       <aside className={`hx-sidebar ${rail ? 'is-collapsed' : ''} ${mobileOpen ? 'is-mobile-open' : ''}`} aria-label="주 메뉴">
         <div className="hx-brand-row">
-          <Link to="/home" className="hx-brand-link" aria-label="HOWTOM 유니버스 홈" title={rail ? '홈' : undefined}>
-            <HowtomBrandMark compact={rail} />
+          <Link to={homePath} className="hx-brand-link" aria-label={homeLabel} title={rail ? (hq ? HQ_NAME : '홈') : undefined}>
+            <HowtomBrandMark compact={rail} hq={Boolean(hq)} />
           </Link>
           <button
             type="button"
@@ -343,12 +349,22 @@ export function Sidebar() {
         </div>
 
         <nav className="hx-nav">
+          {hq ? <ul className="hx-sub hx-hq-list">{hq.items.map(item => {
+            const active = isUniverseItemActive(pathname, item, hq.items);
+            const label = cleanLabel(item.label);
+            return <li key={item.key}><Link to={item.path} className={`hx-sub-item ${active ? 'is-active' : ''}`} aria-current={active ? 'page' : undefined} aria-label={rail ? label : undefined} title={rail ? label : undefined}>
+              <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
+              {!rail && <span>{label}</span>}
+              {!rail && item.badge && <em className="hx-sub-badge">{item.badge}</em>}
+            </Link></li>;
+          })}</ul> : <>
           {operateGroups.length > 0 && !rail && <div className="hx-section-label">운영</div>}
           {operateGroups.map(renderGroup)}
           {manageGroups.length > 0 && (rail ? <div className="hx-divider" /> : <div className="hx-section-label">관리</div>)}
           {manageGroups.map(renderGroup)}
           {serviceGroups.length > 0 && (rail ? <div className="hx-divider" /> : <div className="hx-section-label">서비스</div>)}
           {serviceGroups.map(renderGroup)}
+          </>}
         </nav>
 
         <SidebarFooter collapsed={rail} />
