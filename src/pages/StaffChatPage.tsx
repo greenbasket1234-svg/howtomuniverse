@@ -38,6 +38,42 @@ const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed
 const byId = (a: ChatMessage, b: ChatMessage) => (BigInt(a.id || '0') < BigInt(b.id || '0') ? -1 : 1);
 const idGt = (a: string, b: string) => { try { return BigInt(a || '0') > BigInt(b || '0'); } catch { return false; } };
 const isCoarse = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+const MENTION_ALL = 'all';
+const mentionsMe = (m: ChatMessage, meKey: string) => Boolean(m.mentions?.includes(meKey) || m.mentions?.includes(MENTION_ALL));
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** 글 속 '@이름'(부른 사람만)을 색으로 보여 줘요 */
+function MessageText({ body, mentions, members, meKey }: { body: string; mentions?: string[]; members: Array<{ key: string; name: string }>; meKey: string }) {
+  const names = new Map<string, string>();
+  for (const k of mentions || []) {
+    if (k === MENTION_ALL) names.set('전체', MENTION_ALL);
+    else { const n = members.find(mm => mm.key === k)?.name; if (n) names.set(n, k); }
+  }
+  if (!names.size) return <div className="hchat-text">{body}</div>;
+  const re = new RegExp(`@(${[...names.keys()].sort((a, b) => b.length - a.length).map(escapeRe).join('|')})`, 'g');
+  const parts: Array<string | { name: string; key: string }> = [];
+  let last = 0;
+  for (const hit of body.matchAll(re)) {
+    if (hit.index! > last) parts.push(body.slice(last, hit.index));
+    parts.push({ name: hit[1], key: names.get(hit[1]) || '' });
+    last = hit.index! + hit[0].length;
+  }
+  if (last < body.length) parts.push(body.slice(last));
+  return <div className="hchat-text">{parts.map((p, i) => (typeof p === 'string' ? p : <span key={i} className={`hchat-mention${p.key === meKey || p.key === MENTION_ALL ? ' is-me' : ''}`}>@{p.name}</span>))}</div>;
+}
+/** 커서 앞에 '@글자'를 치는 중이면 그 글자(없으면 null) */
+export function mentionQueryAt(text: string, caret: number): { start: number; query: string } | null {
+  const before = text.slice(0, caret);
+  const hit = /(^|[\s(\[{"'“‘,.:;!?·])@([^\s@]{0,20})$/.exec(before);
+  if (!hit) return null;
+  return { start: caret - hit[2].length - 1, query: hit[2] };
+}
+/** 붙여넣은 캡처는 이름이 'image.png'라서 알아보기 쉬운 이름으로 바꿔요 */
+function pastedFileName(f: File) {
+  if (f.name && f.name !== 'image.png' && f.name !== 'image.jpg') return f.name;
+  const d = new Date(Date.now() + 9 * 3600 * 1000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+  return `캡처-${d}.${ext}`;
+}
 
 /** 메시지 목록에 새 것을 합치기(같은 id·같은 clientId는 한 번만) */
 function mergeMessages(list: ChatMessage[], incoming: ChatMessage[]) {
@@ -363,7 +399,9 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [readMap, setReadMap] = useState<Record<string, string>>(() => Object.fromEntries(room.members.map(mm => [mm.key, mm.lastReadId])));
   const [text, setText] = useState('');
-  const [files, setFiles] = useState<Array<{ key: string; name: string; size: number; status: 'uploading' | 'done' | 'error'; id?: string; error?: string }>>([]);
+  const [files, setFiles] = useState<Array<{ key: string; name: string; size: number; status: 'uploading' | 'done' | 'error'; id?: string; error?: string; preview?: string }>>([]);
+  const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [menuFor, setMenuFor] = useState('');
@@ -456,15 +494,22 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
   const addFiles = async (e: ChangeEvent<HTMLInputElement>) => {
     const list = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!list.length) return;
+    await uploadFiles(list);
+  };
+  // 파일 고르기·캡처 붙여넣기·끌어다 놓기가 모두 같은 길로 올라가요(10MB·5개 제한 같음)
+  const uploadFiles = async (input: File[]) => {
+    const list = input;
+    if (!list.length || room.readOnly) return;
     if (files.length + list.length > MAX_FILES) { setError(`파일은 한 번에 ${MAX_FILES}개까지 보낼 수 있어요.`); return; }
     setError('');
     for (const f of list) {
       const key = newClientId();
-      if (f.size > MAX_FILE_BYTES) { setFiles(x => [...x, { key, name: f.name, size: f.size, status: 'error', error: '10MB 넘음' }]); continue; }
-      setFiles(x => [...x, { key, name: f.name, size: f.size, status: 'uploading' }]);
+      const name = pastedFileName(f);
+      if (f.size > MAX_FILE_BYTES) { setFiles(x => [...x, { key, name, size: f.size, status: 'error', error: '10MB 넘음' }]); continue; }
+      const preview = /^image\/(png|jpe?g|gif|webp)$/i.test(f.type) ? URL.createObjectURL(f) : undefined;
+      setFiles(x => [...x, { key, name, size: f.size, status: 'uploading', preview }]);
       try {
-        const att = await fileToAttachment(f);
+        const att = await fileToAttachment(f.name === name ? f : new File([f], name, { type: f.type }));
         const r = await chatApi.upload(room.id, att);
         setFiles(x => x.map(it => (it.key === key ? { ...it, status: 'done', id: r.file.id } : it)));
       } catch (err) {
@@ -498,6 +543,42 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
     }
     textRef.current?.focus();
   };
+  // @멘션: '@'를 치면 이 방 사람(나 빼고)과 @전체(1:1 제외)를 골라 넣어요
+  const mentionOptions = useMemo(() => {
+    if (!mention) return [] as Array<{ key: string; name: string }>;
+    const q = mention.query.trim();
+    const people = room.members.filter(mm => mm.key !== meKey).map(mm => ({ key: mm.key, name: mm.name }));
+    const all = room.kind !== 'dm' ? [{ key: MENTION_ALL, name: '전체' }] : [];
+    return [...all, ...people].filter(p => !q || p.name.includes(q)).slice(0, 8);
+  }, [mention, room.members, room.kind, meKey]);
+  const onTextChange = (value: string, caret: number) => {
+    setText(value);
+    const hit = mentionQueryAt(value, caret);
+    setMention(hit ? { ...hit, index: 0 } : null);
+  };
+  const pickMention = (p: { key: string; name: string }) => {
+    if (!mention) return;
+    const el = textRef.current;
+    const caret = el ? el.selectionStart : text.length;
+    const insert = `@${p.name} `;
+    const next = text.slice(0, mention.start) + insert + text.slice(caret);
+    setText(next); setMention(null);
+    const pos = mention.start + insert.length;
+    window.setTimeout(() => { el?.focus(); el?.setSelectionRange(pos, pos); }, 0);
+  };
+  // 캡처 붙여넣기(Ctrl+V): 클립보드에 사진이 있으면 파일로 올려요. 글만 있으면 원래대로 붙여넣어요.
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (editing) return;
+    const imgs = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'));
+    if (!imgs.length) return;
+    e.preventDefault();
+    void uploadFiles(imgs);
+  };
+  const onDrop = (e: React.DragEvent) => {
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault(); setDragging(false);
+    if (!editing) void uploadFiles(Array.from(e.dataTransfer.files));
+  };
   const saveEdit = async () => {
     if (!editing) return;
     try {
@@ -512,6 +593,12 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
     try { const r = await chatApi.remove(m.id); setMessages(list => (list ? mergeMessages(list, [r.message]) : list)); } catch (e) { setError(errorText(e, '지우지 못했어요.')); }
   };
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (mention && mentionOptions.length && !e.nativeEvent.isComposing) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setMention(m => (m ? { ...m, index: (m.index + 1) % mentionOptions.length } : m)); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setMention(m => (m ? { ...m, index: (m.index - 1 + mentionOptions.length) % mentionOptions.length } : m)); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickMention(mentionOptions[Math.min(mention.index, mentionOptions.length - 1)]); return; }
+      if (e.key === 'Escape') { e.preventDefault(); setMention(null); return; }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isCoarse()) {
       e.preventDefault();
       if (editing) void saveEdit(); else void send();
@@ -546,7 +633,10 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
 
   let lastDay = '';
   return (
-    <section className="hchat-conv" aria-label={`${room.title} 대화`}>
+    <section className={`hchat-conv${dragging ? ' is-dragging' : ''}`} aria-label={`${room.title} 대화`}
+      onDragOver={e => { if (e.dataTransfer?.types?.includes('Files') && !room.readOnly) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={e => { if (e.currentTarget === e.target) setDragging(false); }} onDrop={onDrop}>
+      {dragging && <div className="hchat-drop" aria-hidden="true">여기에 놓으면 파일을 올려요</div>}
       <header className="hchat-conv-head">
         <button type="button" className="hchat-icon-btn hchat-back" onClick={onBack} aria-label="대화 목록으로"><ArrowLeft size={18} /></button>
         <div className="hchat-conv-title">
@@ -607,10 +697,10 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
                           {m.failed ? <button type="button" className="hchat-link danger" onClick={() => send(m)}>다시 보내기</button> : m.pending ? <span>보내는 중</span> : <>{badge && <span className={badge === '읽음' ? 'hchat-read' : 'hchat-unread'}>{badge}</span>}<span>{kstClock(m.createdAt)}</span></>}
                         </div>
                       )}
-                      <div className={`hchat-bubble${m.deleted ? ' is-deleted' : ''}${m.kind === 'alert' ? ' is-alert' : ''}${m.kind === 'task' ? ' is-task' : ''}`}>
+                      <div className={`hchat-bubble${m.deleted ? ' is-deleted' : ''}${m.kind === 'alert' ? ' is-alert' : ''}${m.kind === 'task' ? ' is-task' : ''}${!mine && !m.deleted && mentionsMe(m, meKey) ? ' is-mention' : ''}`}>
                         {m.deleted ? '삭제된 메시지' : (
                           <>
-                            {m.kind === 'alert' ? <AlertCard message={m} /> : m.kind === 'task' ? <TaskCard message={m} meKey={meKey} isOwner={isOwner} onOpen={setTaskOpen} onError={setError} /> : m.body && <div className="hchat-text">{m.body}</div>}
+                            {m.kind === 'alert' ? <AlertCard message={m} /> : m.kind === 'task' ? <TaskCard message={m} meKey={meKey} isOwner={isOwner} onOpen={setTaskOpen} onError={setError} /> : m.body && <MessageText body={m.body} mentions={m.mentions} members={room.members} meKey={meKey} />}
                             {m.files.length > 0 && <div className="hchat-files">{m.files.map(f => (f.image ? <ChatImage key={f.id} file={f} onOpen={setViewer} /> : <FileChip key={f.id} file={f} />))}</div>}
                             {m.editedAt && <span className="hchat-edited">(고침)</span>}
                           </>
@@ -645,7 +735,8 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
             <div className="hchat-pending-files">
               {files.map(f => (
                 <span key={f.key} className={`hchat-pending-file ${f.status}`}>
-                  {f.status === 'uploading' ? <Loader2 size={13} className="hchat-spin" /> : <Paperclip size={13} />}
+                  {f.preview ? <img src={f.preview} alt="" className="hchat-pending-thumb" /> : f.status === 'uploading' ? <Loader2 size={13} className="hchat-spin" /> : <Paperclip size={13} />}
+                  {f.preview && f.status === 'uploading' && <Loader2 size={13} className="hchat-spin" />}
                   {f.name} {f.status === 'error' ? `· ${f.error}` : `· ${sizeText(f.size)}`}
                   <button type="button" aria-label={`${f.name} 빼기`} onClick={() => setFiles(x => x.filter(it => it.key !== f.key))}><X size={12} /></button>
                 </span>
@@ -656,8 +747,20 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
             {!editing && <button type="button" className="hchat-icon-btn" onClick={() => fileInput.current?.click()} aria-label="파일 첨부"><Paperclip size={18} /></button>}
             {!editing && <button type="button" className="hchat-icon-btn" onClick={() => { const slash = parseSlashTask(text); setTaskDraft({ title: slash ?? '' }); if (slash !== null) setText(''); }} aria-label="할 일 올리기" title="할 일 올리기 (/할일)"><ListTodo size={18} /></button>}
             <input ref={fileInput} type="file" multiple hidden onChange={addFiles} />
-            <textarea ref={textRef} value={text} onChange={e => setText(e.target.value)} onKeyDown={onKeyDown} rows={1} maxLength={4000}
-              placeholder={isCoarse() ? '메시지 입력 · /할일' : '메시지 입력 (Enter 보내기 · Shift+Enter 줄바꿈 · /할일 로 할 일 올리기)'} aria-label="메시지 입력" />
+            {mention && mentionOptions.length > 0 && (
+              <ul className="hchat-mention-pop" role="listbox" aria-label="부를 사람">
+                {mentionOptions.map((p, i) => (
+                  <li key={p.key} role="option" aria-selected={i === mention.index}>
+                    <button type="button" className={i === mention.index ? 'is-on' : ''} onMouseDown={e => { e.preventDefault(); pickMention(p); }}>
+                      <span className="hchat-avatar small" aria-hidden="true">{p.key === MENTION_ALL ? '@' : p.name.slice(0, 1)}</span>
+                      {p.key === MENTION_ALL ? '전체 (이 방 모두)' : p.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <textarea ref={textRef} value={text} onChange={e => onTextChange(e.target.value, e.target.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste} onBlur={() => window.setTimeout(() => setMention(null), 150)} rows={1} maxLength={4000}
+              placeholder={isCoarse() ? '메시지 입력 · @이름 · /할일' : '메시지 입력 (Enter 보내기 · Shift+Enter 줄바꿈 · @이름으로 부르기 · 캡처 붙여넣기 · /할일)'} aria-label="메시지 입력" />
             <button type="button" className="hchat-send" onClick={() => (editing ? saveEdit() : send())} disabled={uploading || (!text.trim() && !files.some(f => f.status === 'done'))} aria-label={editing ? '고친 내용 저장' : '보내기'}>
               {editing ? <Pencil size={17} /> : <Send size={17} />}
             </button>
@@ -708,18 +811,19 @@ export function StaffChatPage() {
         const mine = m.senderKey === me?.userKey;
         const viewing = ev.roomId === roomId && document.visibilityState === 'visible';
         const next = { ...found, lastMessageId: m.id, lastMessageAt: m.createdAt, lastPreview: m.deleted ? '삭제된 메시지' : (m.body || (m.files.length ? '파일' : '')).replace(/\s+/g, ' ').slice(0, 80), lastSender: m.kind === 'system' ? '' : m.senderName,
-          unread: mine || viewing || m.kind === 'system' ? found.unread : found.unread + 1 };
+          unread: mine || viewing || m.kind === 'system' ? found.unread : found.unread + 1,
+          mentioned: found.mentioned || (!mine && !viewing && !m.deleted && mentionsMe(m, me?.userKey || '')) };
         return [next, ...list.filter(r => r.id !== ev.roomId)];
       });
     } else if (ev.type === 'room' || ev.type === 'reconnected' || ev.type === 'poll') {
       void loadRooms();
     } else if (ev.type === 'read' && ev.userKey === me?.userKey) {
-      setRooms(list => (list ? list.map(r => (r.id === ev.roomId ? { ...r, unread: 0, lastReadId: ev.lastReadId } : r)) : list));
+      setRooms(list => (list ? list.map(r => (r.id === ev.roomId ? { ...r, unread: 0, mentioned: false, lastReadId: ev.lastReadId } : r)) : list));
     }
   }), [subscribe, loadRooms, roomId, me?.userKey]);
 
   // 방을 열면 목록 숫자를 0으로
-  useEffect(() => { if (roomId) setRooms(list => (list ? list.map(r => (r.id === roomId ? { ...r, unread: 0 } : r)) : list)); }, [roomId]);
+  useEffect(() => { if (roomId) setRooms(list => (list ? list.map(r => (r.id === roomId ? { ...r, unread: 0, mentioned: false } : r)) : list)); }, [roomId]);
 
   const selectRoom = (id: string) => setParams(prev => { const n = new URLSearchParams(prev); if (id) n.set('room', id); else n.delete('room'); return n; });
   const current = rooms?.find(r => r.id === roomId) || null;
@@ -777,7 +881,7 @@ export function StaffChatPage() {
                 <span className={`hchat-avatar${r.kind !== 'dm' ? ' group' : ''}`} aria-hidden="true">{r.kind === 'dm' ? r.title.slice(0, 1) : <Users size={15} />}</span>
                 <span className="hchat-room-main">
                   <span className="hchat-room-top"><strong>{r.title}</strong>{r.systemKey && <span className="hchat-tag">고정</span>}{r.kind !== 'dm' && <span className="hchat-muted">{r.members.length}</span>}{r.muted && <BellOff size={12} aria-label="알림 꺼짐" />}<span className="hchat-room-time">{listTime(r.lastMessageAt)}</span></span>
-                  <span className="hchat-room-bottom"><span className="hchat-room-preview">{r.lastSender && r.kind !== 'dm' ? `${r.lastSender}: ` : ''}{r.lastPreview}</span>{r.unread > 0 && r.id !== roomId && <span className={`hchat-count${r.muted ? ' muted' : ''}`}>{r.unread > 99 ? '99+' : r.unread}</span>}</span>
+                  <span className="hchat-room-bottom"><span className="hchat-room-preview">{r.lastSender && r.kind !== 'dm' ? `${r.lastSender}: ` : ''}{r.lastPreview}</span>{r.mentioned && r.id !== roomId && <span className="hchat-at" title="나를 부른 메시지가 있어요" aria-label="나를 부른 메시지">@</span>}{r.unread > 0 && r.id !== roomId && <span className={`hchat-count${r.muted ? ' muted' : ''}`}>{r.unread > 99 ? '99+' : r.unread}</span>}</span>
                 </span>
               </button>
             </li>

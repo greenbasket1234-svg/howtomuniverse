@@ -6,7 +6,7 @@ export type ChatMe = { enabled: boolean; allowed?: boolean; reason?: string; use
 export type ChatMember = { key: string; name: string; title: string; role: 'admin' | 'member'; lastReadId: string };
 export type ChatRoom = {
   id: string; kind: 'dm' | 'group' | 'dept'; systemKey: 'all' | 'mgmt' | 'alerts' | null; title: string; name: string; departmentId: string | null; myRole: 'admin' | 'member';
-  muted: boolean; mutedUntil: string | null; unread: number; lastReadId: string; lastMessageId: string | null; lastMessageAt: string | null;
+  muted: boolean; mutedUntil: string | null; unread: number; mentioned?: boolean; lastReadId: string; lastMessageId: string | null; lastMessageAt: string | null;
   lastPreview: string; lastSender: string; readOnly: boolean; members: ChatMember[];
 };
 export type ChatFile = { id: string; name: string; mime: string; size: number; image: boolean };
@@ -21,6 +21,8 @@ export type ChatMessage = {
   task?: ChatTaskCard | null;
   /** 알림(kind 'alert')의 '자세히 보기' 사이트 안 주소 */
   link?: string | null;
+  /** 이 메시지가 부른 사람(user_key, @전체는 'all') */
+  mentions?: string[];
   createdAt: string | null; editedAt: string | null; deleted: boolean; files: ChatFile[];
   /** 화면에서만: 보내는 중·실패 */
   pending?: boolean; failed?: boolean; clientId?: string;

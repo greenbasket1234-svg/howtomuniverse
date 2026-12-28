@@ -163,3 +163,21 @@
 .hchat-taskcard .hchat-row{margin-top:4px}
 .hchat-taskcard.is-gone{min-width:0}
 .hchat-msg-more.other{order:3}
+
+/* @멘션 */
+.hchat-mention{color:var(--accent);font-weight:600}
+.hchat-mention.is-me{background:rgba(245,158,11,.18);color:#b45309;border-radius:4px;padding:0 2px}
+.hchat-msg.mine .hchat-mention{color:#fff;text-decoration:underline}
+.hchat-msg.mine .hchat-mention.is-me{background:rgba(255,255,255,.2);color:#fff}
+.hchat-bubble.is-mention{box-shadow:0 0 0 2px #f59e0b}
+.hchat-at{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;margin-left:4px;border-radius:99px;background:#f59e0b;color:#fff;font-size:11px;font-weight:700}
+.hchat-compose-row{position:relative}
+.hchat-mention-pop{position:absolute;left:44px;bottom:calc(100% + 6px);z-index:30;min-width:200px;max-width:280px;margin:0;padding:4px;list-style:none;background:var(--card-bg);border:1px solid var(--border-strong);border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.14)}
+.hchat-mention-pop button{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border:0;border-radius:7px;background:none;font:inherit;font-size:13.5px;color:var(--text-primary);text-align:left;cursor:pointer}
+.hchat-mention-pop button.is-on,.hchat-mention-pop button:hover{background:var(--neutral-bg,#f1f5f9)}
+.hchat-avatar.small{width:22px;height:22px;font-size:11px}
+/* 캡처 붙여넣기·끌어다 놓기 */
+.hchat-pending-thumb{width:34px;height:34px;object-fit:cover;border-radius:5px;border:1px solid var(--border)}
+.hchat-conv{position:relative}
+.hchat-conv.is-dragging .hchat-list{opacity:.5}
+.hchat-drop{position:absolute;inset:8px;z-index:20;display:flex;align-items:center;justify-content:center;border:2px dashed var(--accent);border-radius:12px;background:rgba(99,102,241,.06);color:var(--accent);font-weight:700;pointer-events:none}
