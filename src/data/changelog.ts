@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-28-dashboard-money-hidden',
+    date: '2026-12-28',
+    time: '10:10',
+    type: '변경',
+    area: 'HOWTOM HQ',
+    title: '통합 대시보드의 금액은 대표·정산 담당에게만 보여요',
+    details: [
+      "'통합 대시보드' 역할만 받은 직원에게는 광고비·결제 금액·AI 비용 칸도 보이지 않아요. 매출·비용·이익은 전부터 보이지 않았어요.",
+      '직원에게는 새 상담·주문·전환 같은 건수와 자기 업무만 보여요.',
+      "대표님 화면의 매출·비용·이익 제목 옆에 '대표님과 정산 담당에게만 보여요'라고 적었어요.",
+    ],
+  },
+  {
     id: '2026-12-27-company-clean-design',
     date: '2026-12-27',
     time: '17:00',

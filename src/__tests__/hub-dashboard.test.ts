@@ -25,6 +25,19 @@ describe('누가 무엇을 보나', () => {
     const a = dashboardAccess(staff('u2'), perms(['hub.dashboard.view']), ['ad', 'car']);
     expect(a).toMatchObject({ canOpen: true, canSeeMoney: false, canSeeAllPeople: false });
   });
+  it('금액(원) 칸은 대표·정산 담당에게만 보냄: 광고비·결제 금액·AI 비용도 뺌', () => {
+    const units = ['ad', 'car', 'gb', 'studio'];
+    const values = { 'ad.spend': { state: 'ok', value: 55540166 }, 'gb.paid': { state: 'ok', value: 120000 }, 'ad.results': { state: 'ok', value: 7 } };
+    const keysFor = (keys: string[]) => {
+      const out = assembleDashboard({ access: dashboardAccess(staff('u2'), perms(keys), units), range, values })!;
+      return { json: JSON.stringify(out), won: [...(out.sections.money || []).flatMap((e: any) => e.cards), ...out.sections.customers, ...out.sections.units.flatMap((u: any) => u.cards)].filter((c: any) => c.unitLabel === '원').map((c: any) => c.key), units: out.sections.units };
+    };
+    const general = keysFor(['hub.dashboard.view']);
+    expect(general.won).toEqual([]);
+    expect(general.json).not.toMatch(/55540166|120000/);
+    expect(general.units.find((u: any) => u.unit === 'ad').cards.find((c: any) => c.key === 'ad.results').value).toBe(7);
+    expect(keysFor(['settlement.manage']).won).toEqual(expect.arrayContaining(['ad.spend', 'gb.paid', 'studio.aiCost', 'money.howtom.net']));
+  });
   it('권한 없는 직원·광고 일부 담당자·광고주·상담 업체는 못 엶', () => {
     expect(dashboardAccess(staff('u3'), perms([]), ['ad']).canOpen).toBe(false);
     expect(dashboardAccess(staff('u4', { advertiserIds: ['x'] }), perms(['hub.dashboard.view']), ['ad']).canOpen).toBe(false);

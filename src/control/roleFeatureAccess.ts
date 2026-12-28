@@ -17,7 +17,7 @@ export const ROLE_CONTROLLED_FEATURES: FeatureRow[] = [
   { featureKey: 'advertisers.view', label: '광고주 장부 보기' },
   { featureKey: 'advertisers.manage', label: '광고주 관리' },
   { featureKey: 'settlement.manage', label: '정산 보기·관리', note: '지급액·수수료율·영업수당. 전체 광고주를 담당하는 직원만' },
-  { featureKey: 'hub.dashboard.view', label: '통합 대시보드 보기', note: '사업 권한이 있는 사업의 운영 숫자와 자기 업무만. 매출·비용·이익은 대표·정산 담당만' },
+  { featureKey: 'hub.dashboard.view', label: '통합 대시보드 보기', note: '사업 권한이 있는 사업의 건수와 자기 업무만. 매출·비용·이익, 광고비, 결제 금액 같은 금액은 대표·정산 담당만' },
   { featureKey: 'settings.manage', label: '설정 관리' },
   { featureKey: 'admin.users.manage', label: '사용자 관리' },
   { featureKey: 'admin.roles.manage', label: '권한 관리' },

@@ -48,7 +48,7 @@ export function DashboardPage() {
     {!data && !error && <ControlEmpty>불러오는 중...</ControlEmpty>}
     {data && <>
       {data.sections.money && <section className="co-section">
-        <SectionHead title="매출·비용·이익" note="법인별로 따로 계산해요. 확정 전 초안이 섞이면 '일부'로 표시해요."/>
+        <SectionHead title="매출·비용·이익" note="대표님과 정산 담당에게만 보여요. 법인별로 따로 계산하고, 확정 전 초안이 섞이면 '일부'로 표시해요."/>
         <div className="co-grid">
           {data.sections.money.map(en => <MoneyEntity key={en.entity} name={en.name} cards={en.cards}/>)}
         </div>
