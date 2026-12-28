@@ -1478,6 +1478,24 @@ CREATE TABLE IF NOT EXISTS app_user_kakao_logins (
   UNIQUE (tenant_id, user_key),
   UNIQUE (tenant_id, kakao_user_id)
 );
+-- 12-28 회사 Google 로그인: 직원 계정에 연결된 Google 계정과 로그인 정책. lib/googleLogin.mjs와 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS app_user_google_logins (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_key TEXT NOT NULL,
+  user_id UUID REFERENCES app_users(id) ON DELETE CASCADE,
+  google_sub TEXT NOT NULL,
+  google_email TEXT NOT NULL,
+  linked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_login_at TIMESTAMPTZ,
+  UNIQUE (tenant_id, user_key),
+  UNIQUE (tenant_id, google_sub)
+);
+CREATE TABLE IF NOT EXISTS login_policies (
+  tenant_id UUID PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  staff_google_only BOOLEAN NOT NULL DEFAULT false,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- 12-22 업무 > 지출요청 · 근태관리(연차·출퇴근). 처리·승인은 '인사 담당'(hr.manage) 역할. lib/hr.mjs
 CREATE TABLE IF NOT EXISTS expense_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

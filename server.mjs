@@ -40,6 +40,10 @@ import {
   KAKAO_LOGIN_TABLE_SQL, buildKakaoLoginUrl, signKakaoLoginToken, verifyKakaoLoginToken, stateMatchesBrowser, readCookie, kakaoLoginCookie,
 } from './lib/kakaoLogin.mjs';
 import {
+  GOOGLE_LOGIN_CALLBACK_PATH, GOOGLE_LOGIN_STATE_COOKIE, GOOGLE_LOGIN_TICKET_COOKIE, GOOGLE_LOGIN_PENDING_COOKIE, GOOGLE_LOGIN_TABLE_SQL,
+  STAFF_GOOGLE_ONLY_MESSAGE, googleLoginSecret, parseGoogleLoginDomains, buildGoogleLoginUrl, checkGoogleIdToken, googleLoginCookie,
+} from './lib/googleLogin.mjs';
+import {
   CONNECTOR_TABLE_SQL, CONNECTOR_MCP_PATH, CONNECTOR_SCOPE, CONNECTOR_CODE_SECONDS, CONNECTOR_ACCESS_SECONDS, CONNECTOR_REFRESH_SECONDS, CONNECTOR_MAX_SECONDS, CONNECTOR_REFRESH_GRACE_SECONDS,
   CONNECTOR_REDIRECT_URIS, CONNECTOR_PAGE_HEADERS, MCP_VERSIONS, newConnectorToken, hashConnectorToken, ownerPasswordTag, tagMatches, connectorMetadata, connectorChallenge, registerConnectorClient,
   checkAuthorizeRequest, authorizeRedirect, sameResource, pkceMatches, connectorLoginPage, handleMcpMessage, runConnectorTool,
@@ -5094,6 +5098,11 @@ async function removeKakaoLoginLink(tenantId, userKey) {
   const r = await pgPool.query('DELETE FROM app_user_kakao_logins WHERE tenant_id=$1 AND user_key=$2 RETURNING id', [tenantId, String(userKey)]);
   return r.rows.length > 0;
 }
+/** 관리자가 비밀번호를 새로 정해 주면 카카오·Google 연결을 모두 끊습니다. */
+async function removeSocialLoginLinks(tenantId, userKey) {
+  await removeKakaoLoginLink(tenantId, userKey);
+  await removeGoogleLoginLink(tenantId, userKey);
+}
 /**
  * 로그인 화면에서 바로 연결: 방금 카카오에서 본인 확인한 카카오계정(쿠키의 표)을, 비밀번호까지 확인된 계정에 연결합니다.
  * 이미 다른 카카오계정이 연결된 계정이면 바꾸지 않습니다(바꾸려면 설정 > 내 정보에서 해제). 실패해도 로그인은 그대로 됩니다.
@@ -5228,6 +5237,7 @@ async function handleKakaoLogin(req, res, pathname) {
       sendJson(res, 401, { error: inactiveAccountMessage(row?.status) });
       return true;
     }
+    if (await staffMustUseGoogle(row.id)) { sendJson(res, 403, { error: STAFF_GOOGLE_ONLY_MESSAGE }); return true; }
     const login = await issueMemberLogin(row, now);
     addLog({ action: 'login_success', email: row.email, ip, method: 'kakao', result: 'success' });
     sendJson(res, 200, login);
@@ -5264,6 +5274,204 @@ async function handleKakaoLogin(req, res, pathname) {
   if (req.method === 'DELETE' && pathname === '/api/auth/kakao/link') {
     if (await removeKakaoLoginLink(tenantId, userKey)) addLog({ action: 'kakao_login_unlinked', email: user.email, actorId: user.id, ip, result: 'success' });
     sendJson(res, 200, { ok: true });
+    return true;
+  }
+  sendJson(res, 404, { error: '찾을 수 없는 주소입니다.' });
+  return true;
+}
+
+/* ── Google 로그인(회사 직원용) ────────────────────────────────────────
+   @howtom.co.kr Google Workspace 계정으로 로그인합니다. 규칙은 lib/googleLogin.mjs에 있습니다.
+   Railway 환경변수 GOOGLE_LOGIN_CLIENT_ID, GOOGLE_LOGIN_CLIENT_SECRET이 있어야 켜집니다(구글 광고용 키와 별개).
+   승인된 리디렉션 URI: https://app.howtom.co.kr/api/auth/google/callback */
+const GOOGLE_LOGIN_CLIENT_ID = (process.env.GOOGLE_LOGIN_CLIENT_ID || '').trim();
+const GOOGLE_LOGIN_CLIENT_SECRET = (process.env.GOOGLE_LOGIN_CLIENT_SECRET || '').trim();
+const GOOGLE_LOGIN_DOMAINS = parseGoogleLoginDomains(process.env.GOOGLE_LOGIN_DOMAIN);
+const GOOGLE_LOGIN_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_LOGIN_SECRET = googleLoginSecret(JWT_SECRET);
+function googleLoginEnabled() {
+  return Boolean(GOOGLE_LOGIN_CLIENT_ID && GOOGLE_LOGIN_CLIENT_SECRET && JWT_SECRET && ADMIN_EMAIL && ADMIN_PASSWORD && pgPool);
+}
+function googleLoginRedirectUri() {
+  return process.env.GOOGLE_LOGIN_REDIRECT_URI || `${(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr').replace(/\/+$/, '')}${GOOGLE_LOGIN_CALLBACK_PATH}`;
+}
+let googleLoginTableReady = null;
+function ensureGoogleLoginTable() {
+  googleLoginTableReady ??= pgPool.query(GOOGLE_LOGIN_TABLE_SQL).catch(error => { googleLoginTableReady = null; throw error; });
+  return googleLoginTableReady;
+}
+async function removeGoogleLoginLink(tenantId, userKey) {
+  await ensureGoogleLoginTable();
+  const r = await pgPool.query('DELETE FROM app_user_google_logins WHERE tenant_id=$1 AND user_key=$2 RETURNING id', [tenantId, String(userKey)]);
+  return r.rows.length > 0;
+}
+/** 회사 직원 계정(광고주·하우투카 업체가 아닌 app_users)인지 확인하는 조건 */
+const STAFF_ROW_SQL = `u.is_advertiser_account = false AND ${RENTCAR_PARTNER_ID_SQL} IS NULL`;
+async function isStaffRow(userId) {
+  return Boolean((await pgPool.query(`SELECT 1 FROM app_users u WHERE u.id=$1 AND ${STAFF_ROW_SQL}`, [userId])).rows.length);
+}
+/** "직원은 Google로만 로그인"이 켜져 있어 이 계정의 비밀번호·카카오 로그인을 막아야 하는지. 대표(owner)는 비상용으로 항상 비밀번호를 쓸 수 있습니다. */
+async function staffMustUseGoogle(userId) {
+  if (!googleLoginEnabled()) return false; // 키가 빠지면 아무도 못 들어오는 일이 없게 비밀번호를 다시 엽니다.
+  await ensureGoogleLoginTable();
+  const policy = (await pgPool.query('SELECT staff_google_only FROM login_policies WHERE tenant_id=$1', [await getCurrentTenantId()])).rows[0];
+  return Boolean(policy?.staff_google_only) && isStaffRow(userId);
+}
+/** 계정에 Google 계정을 연결합니다. 이미 다른 Google 계정이 연결돼 있으면 바꾸지 않고 false. */
+async function linkGoogleLogin(tenantId, userKey, google) {
+  await ensureGoogleLoginTable();
+  const r = await pgPool.query(
+    `INSERT INTO app_user_google_logins (tenant_id, user_key, user_id, google_sub, google_email) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`,
+    [tenantId, userKey, userKey === 'owner' ? null : userKey, google.sub, google.email]);
+  if (r.rows.length) return true;
+  return Boolean((await pgPool.query('SELECT 1 FROM app_user_google_logins WHERE tenant_id=$1 AND user_key=$2 AND google_sub=$3', [tenantId, userKey, google.sub])).rows.length);
+}
+/** 비밀번호까지 확인된 계정에, 방금 Google에서 확인한 회사 계정을 연결합니다(이메일이 서로 다를 때 처음 한 번). */
+async function connectPendingGoogle(req, userKey, email) {
+  try {
+    const pending = verifyKakaoLoginToken(readCookie(req.headers.cookie, GOOGLE_LOGIN_PENDING_COOKIE), ['pending'], GOOGLE_LOGIN_SECRET);
+    if (!pending || !googleLoginEnabled()) return 'expired';
+    if (userKey !== 'owner' && !await isStaffRow(userKey)) return 'staff_only';
+    if (!await linkGoogleLogin(await getCurrentTenantId(), userKey, { sub: pending.sub, email: pending.email })) return 'already_linked';
+    addLog({ action: 'google_login_linked', email, actorId: userKey, ip: getClientIp(req), result: 'success' });
+    return 'linked';
+  } catch (error) {
+    console.error('[Google 로그인] 로그인 화면 연결 실패:', error?.message || error);
+    return 'failed';
+  }
+}
+/** 인증 코드를 회사 Google 계정 정보로 바꿉니다. 받은 토큰은 저장하지 않고 버립니다. */
+async function fetchGoogleLoginAccount(code, nonce) {
+  const r = await fetch(GOOGLE_LOGIN_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: GOOGLE_LOGIN_CLIENT_ID, client_secret: GOOGLE_LOGIN_CLIENT_SECRET, redirect_uri: googleLoginRedirectUri() }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.id_token) throw new Error(`토큰 발급 실패 ${r.status} ${data.error || ''}`);
+  return checkGoogleIdToken(data.id_token, { clientId: GOOGLE_LOGIN_CLIENT_ID, nonce, domains: GOOGLE_LOGIN_DOMAINS });
+}
+
+async function handleGoogleLogin(req, res, pathname) {
+  const enabled = googleLoginEnabled();
+  const secure = googleLoginRedirectUri().startsWith('https:');
+  const ip = getClientIp(req);
+
+  if (req.method === 'GET' && pathname === '/api/auth/google/config') { sendJson(res, 200, { enabled }); return true; }
+
+  // Google이 브라우저를 돌려보내는 주소입니다. 화면에는 오류 문장 대신 정해진 코드만 넘깁니다.
+  if (req.method === 'GET' && pathname === GOOGLE_LOGIN_CALLBACK_PATH) {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const back = (code, ticket, pending) => {
+      const cookies = [googleLoginCookie(GOOGLE_LOGIN_STATE_COOKIE, '', 0, secure)];
+      if (ticket) cookies.push(googleLoginCookie(GOOGLE_LOGIN_TICKET_COOKIE, ticket, KAKAO_LOGIN_TICKET_SECONDS, secure));
+      if (pending) cookies.push(googleLoginCookie(GOOGLE_LOGIN_PENDING_COOKIE, pending, KAKAO_LOGIN_PENDING_SECONDS, secure));
+      res.writeHead(302, { ...SECURITY_HEADERS, 'Referrer-Policy': 'no-referrer', Location: `/?google_login=${code}`, 'Cache-Control': 'no-store', 'Set-Cookie': cookies });
+      res.end();
+      return true;
+    };
+    if (!enabled) return back('unavailable');
+    const state = verifyKakaoLoginToken(q.get('state') || '', ['login'], GOOGLE_LOGIN_SECRET);
+    if (!state || !stateMatchesBrowser(state, readCookie(req.headers.cookie, GOOGLE_LOGIN_STATE_COOKIE))) return back('expired');
+    if (q.get('error')) return back(q.get('error') === 'access_denied' ? 'cancelled' : 'failed');
+    if (!q.get('code')) return back('failed');
+    try {
+      const google = await fetchGoogleLoginAccount(q.get('code'), state.idNonce);
+      if (google.error) {
+        if (google.error === 'wrong_domain') addLog({ action: 'login_failed', email: '', ip, method: 'google', result: 'fail' });
+        return back(google.error);
+      }
+      const tenantId = await getCurrentTenantId();
+      await ensureGoogleLoginTable();
+      let userKey = (await pgPool.query('SELECT user_key FROM app_user_google_logins WHERE tenant_id=$1 AND google_sub=$2', [tenantId, google.sub])).rows[0]?.user_key;
+      if (!userKey) {
+        // 회사 Workspace가 확인해 준 주소와 유니버스 이메일이 같으면 같은 사람으로 보고 바로 연결합니다.
+        userKey = google.email === ADMIN_USER.email.toLowerCase()
+          ? 'owner'
+          : (await pgPool.query(`SELECT u.id FROM app_users u WHERE u.tenant_id=$1 AND lower(u.email)=$2 AND ${STAFF_ROW_SQL}`, [tenantId, google.email])).rows[0]?.id;
+        if (!userKey) return back('not_linked', null, signKakaoLoginToken('pending', { sub: google.sub, email: google.email }, GOOGLE_LOGIN_SECRET, KAKAO_LOGIN_PENDING_SECONDS));
+        if (!await linkGoogleLogin(tenantId, userKey, google)) return back('already_linked');
+        addLog({ action: 'google_login_linked', email: google.email, actorId: userKey, ip, result: 'success' });
+      }
+      return back('ok', signKakaoLoginToken('ticket', { userKey, sub: google.sub }, GOOGLE_LOGIN_SECRET, KAKAO_LOGIN_TICKET_SECONDS));
+    } catch (error) {
+      console.error('[Google 로그인] 콜백 처리 실패:', error?.message || error);
+      return back('failed');
+    }
+  }
+
+  if (!enabled) { sendJson(res, 400, { error: 'Google 로그인이 아직 설정되지 않았습니다.' }); return true; }
+  const tenantId = await getCurrentTenantId();
+  await ensureGoogleLoginTable();
+
+  if (req.method === 'POST' && pathname === '/api/auth/google/start') {
+    if (!checkLoginRateLimit(ip)) { sendJson(res, 429, { error: '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.' }); return true; }
+    const nonce = crypto.randomBytes(24).toString('base64url');
+    const idNonce = crypto.randomBytes(24).toString('base64url');
+    const state = signKakaoLoginToken('login', { nonce, idNonce }, GOOGLE_LOGIN_SECRET, KAKAO_LOGIN_STATE_SECONDS);
+    res.setHeader('Set-Cookie', googleLoginCookie(GOOGLE_LOGIN_STATE_COOKIE, nonce, KAKAO_LOGIN_STATE_SECONDS, secure));
+    sendJson(res, 200, { url: buildGoogleLoginUrl({ clientId: GOOGLE_LOGIN_CLIENT_ID, redirectUri: googleLoginRedirectUri(), state, nonce: idNonce, domains: GOOGLE_LOGIN_DOMAINS }) });
+    return true;
+  }
+
+  // 콜백이 남긴 1분짜리 표(HttpOnly 쿠키)를 실제 로그인으로 바꿉니다.
+  if (req.method === 'POST' && pathname === '/api/auth/google/finish') {
+    const ticket = verifyKakaoLoginToken(readCookie(req.headers.cookie, GOOGLE_LOGIN_TICKET_COOKIE), ['ticket'], GOOGLE_LOGIN_SECRET);
+    res.setHeader('Set-Cookie', googleLoginCookie(GOOGLE_LOGIN_TICKET_COOKIE, '', 0, secure));
+    if (!ticket) { sendJson(res, 401, { error: 'Google 로그인 시간이 지났어요. 다시 시도해 주세요.' }); return true; }
+    const link = (await pgPool.query('UPDATE app_user_google_logins SET last_login_at=now() WHERE tenant_id=$1 AND user_key=$2 AND google_sub=$3 RETURNING user_key', [tenantId, ticket.userKey, ticket.sub])).rows[0];
+    if (!link) { sendJson(res, 401, { error: 'Google 연결이 해제된 계정입니다. 다시 로그인해 주세요.' }); return true; }
+    const now = Math.floor(Date.now() / 1000);
+    if (link.user_key === 'owner') {
+      const { token, session } = issueSessionToken({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, ADMIN_USER, now);
+      addLog({ action: 'login_success', email: ADMIN_USER.email, ip, method: 'google', result: 'success' });
+      sendJson(res, 200, { token, user: ADMIN_USER, session });
+      return true;
+    }
+    const row = (await pgPool.query('SELECT id, email, name, status FROM app_users WHERE id=$1 AND tenant_id=$2', [link.user_key, tenantId])).rows[0];
+    if (!row || row.status !== 'active' || !await isStaffRow(row.id)) {
+      addLog({ action: 'login_failed', email: row?.email || '', ip, method: 'google', result: 'fail' });
+      sendJson(res, 401, { error: row?.status === 'active' ? 'Google 로그인은 회사 직원 계정만 쓸 수 있어요.' : inactiveAccountMessage(row?.status) });
+      return true;
+    }
+    const login = await issueMemberLogin(row, now);
+    addLog({ action: 'login_success', email: row.email, ip, method: 'google', result: 'success' });
+    sendJson(res, 200, login);
+    return true;
+  }
+
+  // 여기부터는 로그인한 본인만
+  const user = await resolveRequestUser(req);
+  if (!user) { sendJson(res, 401, { error: '인증이 만료되었거나 유효하지 않습니다.' }); return true; }
+  const userKey = String(user.id);
+  if (req.method === 'GET' && pathname === '/api/auth/google/link') {
+    const row = (await pgPool.query('SELECT google_email, linked_at, last_login_at FROM app_user_google_logins WHERE tenant_id=$1 AND user_key=$2', [tenantId, userKey])).rows[0];
+    sendJson(res, 200, { linked: Boolean(row), email: row?.google_email || null, linkedAt: row?.linked_at || null, lastLoginAt: row?.last_login_at || null });
+    return true;
+  }
+  if (req.method === 'DELETE' && pathname === '/api/auth/google/link') {
+    if (await staffMustUseGoogle(user.isOwner ? null : user.id)) { sendJson(res, 400, { error: '지금은 Google로만 로그인하게 되어 있어 연결을 해제할 수 없어요.' }); return true; }
+    if (await removeGoogleLoginLink(tenantId, userKey)) addLog({ action: 'google_login_unlinked', email: user.email, actorId: user.id, ip, result: 'success' });
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+  // 대표만: 직원별 연결 상태와 "직원은 Google로만 로그인" 설정
+  if (pathname === '/api/auth/google/policy' && (req.method === 'GET' || req.method === 'PUT')) {
+    if (!user.isOwner) { sendJson(res, 403, { error: '대표 계정만 볼 수 있는 설정입니다.' }); return true; }
+    if (req.method === 'PUT') {
+      let body;
+      try { body = await readJson(req); } catch { sendJson(res, 400, { error: '요청 본문이 올바르지 않습니다.' }); return true; }
+      if (typeof body.staffGoogleOnly !== 'boolean') { sendJson(res, 400, { error: '설정 값이 올바르지 않습니다.' }); return true; }
+      await pgPool.query(`INSERT INTO login_policies (tenant_id, staff_google_only) VALUES ($1,$2)
+        ON CONFLICT (tenant_id) DO UPDATE SET staff_google_only=EXCLUDED.staff_google_only, updated_at=now()`, [tenantId, body.staffGoogleOnly]);
+      addLog({ action: body.staffGoogleOnly ? 'google_only_enabled' : 'google_only_disabled', email: user.email, actorId: user.id, ip, result: 'success' });
+    }
+    const policy = (await pgPool.query('SELECT staff_google_only FROM login_policies WHERE tenant_id=$1', [tenantId])).rows[0];
+    const staff = (await pgPool.query(
+      `SELECT u.name, u.email, g.google_email FROM app_users u LEFT JOIN app_user_google_logins g ON g.tenant_id=u.tenant_id AND g.user_key=u.id::text
+        WHERE u.tenant_id=$1 AND u.status='active' AND ${STAFF_ROW_SQL} ORDER BY (g.google_email IS NOT NULL), u.name`, [tenantId])).rows;
+    sendJson(res, 200, { staffGoogleOnly: Boolean(policy?.staff_google_only), staff: staff.map(r => ({ name: r.name, email: r.email, googleEmail: r.google_email || null })) });
     return true;
   }
   sendJson(res, 404, { error: '찾을 수 없는 주소입니다.' });
@@ -5419,6 +5627,7 @@ async function handleConnectorAuthorize(req, res) {
   const fail = message => { addLog({ action: 'login_failed', email, ip, result: 'fail' }); return page(401, { request, email, error: message }); };
   if (!found) return fail('아이디 또는 비밀번호가 올바르지 않아요.');
   if (found.row && found.row.status !== 'active') return fail(inactiveAccountMessage(found.row.status));
+  if (found.row && await staffMustUseGoogle(found.row.id)) return fail('지금은 직원이 Google로만 로그인하게 되어 있어 새로 연결할 수 없어요. 대표에게 문의하세요.');
   const tenantId = await getCurrentTenantId();
   const userKey = found.owner ? 'owner' : String(found.row.id);
   const ownerTag = found.owner ? ownerPasswordTag(ADMIN_PASSWORD, JWT_SECRET) : null;
@@ -5498,13 +5707,22 @@ async function handleAuth(req, res, pathname) {
   // 카카오 쿠키는 /api/auth/kakao 아래로만 보내지므로 주소를 따로 둡니다.
   const connectingKakao = pathname === '/api/auth/kakao/connect';
   if (pathname.startsWith('/api/auth/kakao/') && !connectingKakao) return handleKakaoLogin(req, res, pathname);
+  const connectingGoogle = pathname === '/api/auth/google/connect';
+  if (pathname.startsWith('/api/auth/google/') && !connectingGoogle) return handleGoogleLogin(req, res, pathname);
 
-  if (req.method === 'POST' && (pathname === '/api/auth/login' || connectingKakao)) {
-    const withKakao = async (login, userKey, loginEmail) => {
-      if (!connectingKakao) return login;
-      const kakao = await connectPendingKakao(req, userKey, loginEmail);
-      res.setHeader('Set-Cookie', kakaoLoginCookie(KAKAO_LOGIN_PENDING_COOKIE, '', 0, kakaoLoginRedirectUri().startsWith('https:')));
-      return { ...login, kakao };
+  if (req.method === 'POST' && (pathname === '/api/auth/login' || connectingKakao || connectingGoogle)) {
+    const connectSocial = async (userKey, loginEmail) => {
+      if (connectingKakao) {
+        const kakao = await connectPendingKakao(req, userKey, loginEmail);
+        res.setHeader('Set-Cookie', kakaoLoginCookie(KAKAO_LOGIN_PENDING_COOKIE, '', 0, kakaoLoginRedirectUri().startsWith('https:')));
+        return { kakao };
+      }
+      if (connectingGoogle) {
+        const google = await connectPendingGoogle(req, userKey, loginEmail);
+        res.setHeader('Set-Cookie', googleLoginCookie(GOOGLE_LOGIN_PENDING_COOKIE, '', 0, googleLoginRedirectUri().startsWith('https:')));
+        return { google };
+      }
+      return {};
     };
     if (!JWT_SECRET || !ADMIN_EMAIL || !ADMIN_PASSWORD) {
       sendJson(res, 500, { error: '서버에 로그인 정보가 설정되지 않았습니다. Railway 환경변수(HOWTOM_ADMIN_EMAIL, HOWTOM_ADMIN_PASSWORD, JWT_SECRET)를 확인하세요.' });
@@ -5527,7 +5745,7 @@ async function handleAuth(req, res, pathname) {
     if (found?.owner) {
       const { token, session } = issueSessionToken({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, ADMIN_USER, now);
       addLog({ action: 'login_success', email, ip, result: 'success' });
-      sendJson(res, 200, await withKakao({ token, user: ADMIN_USER, session }, 'owner', ADMIN_USER.email));
+      sendJson(res, 200, { token, user: ADMIN_USER, session, ...await connectSocial('owner', ADMIN_USER.email) });
       return true;
     }
 
@@ -5538,9 +5756,18 @@ async function handleAuth(req, res, pathname) {
         sendJson(res, 401, { error: inactiveAccountMessage(row.status) });
         return true;
       }
+      // Google 계정을 처음 연결하는 중이면 비밀번호를 한 번 확인해야 하므로 통과시키고, 연결이 안 되면 로그인도 막습니다.
+      const googleOnly = await staffMustUseGoogle(row.id);
+      if (googleOnly && !connectingGoogle) {
+        addLog({ action: 'login_failed', email, ip, result: 'fail' });
+        sendJson(res, 403, { error: STAFF_GOOGLE_ONLY_MESSAGE });
+        return true;
+      }
+      const social = await connectSocial(row.id, row.email);
+      if (googleOnly && social.google !== 'linked') { sendJson(res, 403, { error: STAFF_GOOGLE_ONLY_MESSAGE }); return true; }
       const login = await issueMemberLogin(row, now);
       addLog({ action: 'login_success', email, ip, result: 'success' });
-      sendJson(res, 200, await withKakao(login, row.id, row.email));
+      sendJson(res, 200, { ...login, ...social });
       return true;
     }
 
@@ -8960,7 +9187,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (sets.length) {
           const upd = await pgPool.query(`UPDATE app_users SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 AND tenant_id = $2 AND is_owner = false RETURNING id`, params);
           if (!upd.rows.length) return sendJson(res, 404, { error: '팀원 계정을 찾을 수 없거나 수정할 수 없는 계정입니다.' });
-          if (body.newPassword) await removeKakaoLoginLink(tenantId, targetId);
+          if (body.newPassword) await removeSocialLoginLinks(tenantId, targetId);
           if (body.status !== undefined) addLog({ action: body.status === 'disabled' ? 'user_disabled' : 'user_enabled', targetUserId: targetId, actorId: requester.id });
         }
         if (body.roleIds !== undefined || body.advertiserIds !== undefined) {
@@ -9085,7 +9312,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           if (String(body.newPassword).length < 8) return sendJson(res, 400, { error: '비밀번호는 8자 이상이어야 합니다.' });
           if (!reqRow.rows[0].user_id) return sendJson(res, 400, { error: '이 요청에 연결된 계정을 찾을 수 없어 비밀번호를 바꿀 수 없습니다. 계정이 실제로 존재하는지 이메일을 다시 확인해주세요.' });
           await pgPool.query('UPDATE app_users SET password_hash=$2, session_revoked_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$3 AND is_owner=false', [reqRow.rows[0].user_id, hashUserPassword(String(body.newPassword)), tenantId]);
-          await removeKakaoLoginLink(tenantId, reqRow.rows[0].user_id);
+          await removeSocialLoginLinks(tenantId, reqRow.rows[0].user_id);
         }
         await pgPool.query(`UPDATE password_reset_requests SET status='resolved', resolved_at=now() WHERE id=$1`, [requestId]);
         return sendJson(res, 200, { ok: true });
@@ -11246,7 +11473,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (sets.length) {
           params.push(accountId, tenantId);
           await pgPool.query(`UPDATE app_users SET ${sets.join(', ')}, updated_at = now() WHERE id = $${params.length - 1} AND tenant_id = $${params.length}`, params);
-          if (body.resetPassword) await removeKakaoLoginLink(tenantId, accountId);
+          if (body.resetPassword) await removeSocialLoginLinks(tenantId, accountId);
         }
         if (nextAdvertiserId) {
           await pgPool.query('UPDATE app_memberships SET advertiser_ids = $1::uuid[], updated_at = now() WHERE user_id = $2', [[nextAdvertiserId], accountId]);
@@ -14743,7 +14970,7 @@ async function changeRentcarAccount(req, tenantId, account, requester) {
     const password = String(body.password ?? '');
     if (password.length < 8 || password.length > 200) return [400, { error: '비밀번호는 8자 이상으로 적어 주세요.' }];
     await pgPool.query('UPDATE app_users SET password_hash=$2, session_revoked_at=now(), updated_at=now() WHERE id=$1', [account.id, hashUserPassword(password)]);
-    await removeKakaoLoginLink(tenantId, account.id);
+    await removeSocialLoginLinks(tenantId, account.id);
     await log('rentcar_account_password_reset');
     return [200, { ok: true }];
   }

@@ -30,7 +30,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   user_deleted: '계정 삭제', user_scope_changed: '담당 광고주 변경', user_roles_changed: '권한 묶음 변경', password_changed: '비밀번호 변경',
   password_change_failed: '비밀번호 변경 실패', password_reset_requested: '비밀번호 재설정 요청', invite_created: '팀원 초대', invite_reissued: '초대 링크 다시 만들기',
   invite_accepted: '초대 수락', signup_requested: '가입 신청', signup_approved: '가입 승인', signup_rejected: '가입 거절', kakao_login_linked: '카카오 연결',
-  kakao_login_unlinked: '카카오 연결 해제', claude_connected: 'Claude 연결', claude_disconnected: 'Claude 연결 해제', role_created: '권한 묶음 만들기',
+  kakao_login_unlinked: '카카오 연결 해제', google_login_linked: 'Google 연결', google_login_unlinked: 'Google 연결 해제', google_only_enabled: '직원 Google 전용 로그인 켬', google_only_disabled: '직원 Google 전용 로그인 끔', claude_connected: 'Claude 연결', claude_disconnected: 'Claude 연결 해제', role_created: '권한 묶음 만들기',
   role_updated: '권한 묶음 수정', role_deleted: '권한 묶음 삭제', advertiser_account_password_reset: '광고주 계정 비밀번호 재설정', rentcar_account_created: '하우투카 업체 계정 만들기',
   sso_login: '다른 서비스 로그인', sso_login_denied: '다른 서비스 로그인 거절', sso_code_reused: '로그인 코드 재사용 시도', sso_client_auth_failed: '서비스 비밀값 불일치',
   unit_access_changed: '사업 권한 변경', staff_profile_updated: '인사 정보 변경', org_entity_updated: '법인 정보 변경', org_unit_updated: '사업 설정 변경',

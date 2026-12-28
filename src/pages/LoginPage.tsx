@@ -7,6 +7,8 @@ import { AuthLayout } from './AuthLayout';
 import { API_BASE } from '../config/runtime';
 import { KakaoSymbol } from '../components/KakaoSymbol';
 import { clearKakaoLoginResult, kakaoLoginMessage, readKakaoLoginResult } from '../utils/kakaoLogin';
+import { GoogleSymbol } from '../components/GoogleSymbol';
+import { clearGoogleLoginResult, googleLoginMessage, readGoogleLoginResult } from '../utils/googleLogin';
 import { IDLE_LOGOUT_REASON, LOGOUT_REASON_KEY } from '../utils/sessionIdle';
 import { rememberSsoReturn, takeSsoReturn } from '../control/hubApi';
 
@@ -14,14 +16,14 @@ import { rememberSsoReturn, takeSsoReturn } from '../control/hubApi';
 const INQUIRY_EMAIL = (import.meta.env?.VITE_INQUIRY_EMAIL || 'p.team@howtom.co.kr').trim();
 
 export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSwitchToSignup?: () => void; onSwitchToForgotPassword?: () => void }) {
-  const { login, finishKakaoLogin, connectKakaoLogin } = useAuth();
+  const { login, finishKakaoLogin, connectKakaoLogin, finishGoogleLogin, connectGoogleLogin } = useAuth();
   const navigate = useNavigate();
   // 알림 링크처럼 특정 화면 주소로 들어왔다가 로그인하면 그 화면으로 돌아가요.
   const [returnTo] = useState(() => {
     if (typeof window === 'undefined') return '/home';
     const { pathname, search } = window.location;
-    // 카카오 로그인에서 돌아왔으면, 다른 서비스(콘텐츠제작소 등)로 가던 중이었는지 확인해 그리로 돌아가요.
-    if (/kakao_login=/.test(search)) return takeSsoReturn() || '/home';
+    // 카카오·Google 로그인에서 돌아왔으면, 다른 서비스(콘텐츠제작소 등)로 가던 중이었는지 확인해 그리로 돌아가요.
+    if (/(kakao|google)_login=/.test(search)) return takeSsoReturn() || '/home';
     if (pathname === '/' || pathname === '/login' || pathname.startsWith('/invite')) return '/home';
     return pathname + search;
   });
@@ -35,13 +37,17 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
 
   const [kakaoEnabled, setKakaoEnabled] = useState(false);
   const [kakaoBusy, setKakaoBusy] = useState(false);
-  // 아직 연결 안 된 카카오계정으로 들어왔으면, 이 화면에서 아이디·비밀번호를 한 번 확인하고 바로 연결합니다.
-  const [connecting, setConnecting] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  // 아직 연결 안 된 카카오·Google 계정으로 들어왔으면, 이 화면에서 아이디·비밀번호를 한 번 확인하고 바로 연결합니다.
+  const [connecting, setConnecting] = useState<'kakao' | 'google' | null>(null);
   const kakaoHandled = useRef(false);
+  const googleHandled = useRef(false);
 
-  // 서버에 카카오 앱 키가 있을 때만 버튼을 보여줍니다.
+  // 서버에 카카오 앱 키·Google 로그인 키가 있을 때만 버튼을 보여줍니다.
   useEffect(() => {
     fetch(`${API_BASE}/auth/kakao/config`).then(r => r.json()).then((d: { enabled?: boolean }) => setKakaoEnabled(Boolean(d.enabled))).catch(() => {});
+    fetch(`${API_BASE}/auth/google/config`).then(r => r.json()).then((d: { enabled?: boolean }) => setGoogleEnabled(Boolean(d.enabled))).catch(() => {});
   }, []);
 
   // 카카오에서 돌아왔으면(?kakao_login=...) 로그인을 마치거나 안 된 이유를 보여줍니다.
@@ -50,7 +56,7 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
     if (!result || kakaoHandled.current) return;
     kakaoHandled.current = true;
     clearKakaoLoginResult();
-    if (result === 'not_linked') { setConnecting(true); return; }
+    if (result === 'not_linked') { setConnecting('kakao'); return; }
     if (result !== 'ok') { setError(kakaoLoginMessage(result)); return; }
     setKakaoBusy(true);
     finishKakaoLogin()
@@ -58,6 +64,35 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
       .catch((err: unknown) => setError(err instanceof Error ? err.message : kakaoLoginMessage('failed')))
       .finally(() => setKakaoBusy(false));
   }, [finishKakaoLogin, navigate, returnTo]);
+
+  useEffect(() => {
+    const result = readGoogleLoginResult(window.location.search);
+    if (!result || googleHandled.current) return;
+    googleHandled.current = true;
+    clearGoogleLoginResult();
+    if (result === 'not_linked') { setConnecting('google'); return; }
+    if (result !== 'ok') { setError(googleLoginMessage(result)); return; }
+    setGoogleBusy(true);
+    finishGoogleLogin()
+      .then(() => navigate(returnTo, { replace: true }))
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : googleLoginMessage('failed')))
+      .finally(() => setGoogleBusy(false));
+  }, [finishGoogleLogin, navigate, returnTo]);
+
+  const startGoogle = async () => {
+    setGoogleBusy(true);
+    setError('');
+    rememberSsoReturn(returnTo);
+    try {
+      const res = await fetch(`${API_BASE}/auth/google/start`, { method: 'POST' });
+      const data = await res.json().catch(() => ({})) as { url?: string; error?: string };
+      if (!res.ok || !data.url) throw new Error(data.error ?? googleLoginMessage('failed'));
+      window.location.assign(data.url);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : googleLoginMessage('failed'));
+      setGoogleBusy(false);
+    }
+  };
 
   const startKakao = async () => {
     setKakaoBusy(true);
@@ -85,6 +120,13 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
         navigate(returnTo, { replace: true });
         return;
       }
+      if (connecting === 'google') {
+        const google = await connectGoogleLogin(id, pw);
+        navigate(returnTo, { replace: true });
+        if (google === 'linked') toastSaved('회사 Google 계정을 연결했어요. 다음부터 Google 로그인만 누르면 돼요.');
+        else showToast(google === 'already_linked' || google === 'staff_only' ? googleLoginMessage(google) : '로그인은 됐지만 Google 계정은 연결하지 못했어요. 다음에 다시 시도해 주세요.', 'error', 6000);
+        return;
+      }
       const kakao = await connectKakaoLogin(id, pw);
       navigate(returnTo, { replace: true });
       if (kakao === 'linked') toastSaved('카카오계정을 연결했어요. 다음부터 카카오 로그인만 누르면 돼요.');
@@ -104,8 +146,8 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
     <AuthLayout>
         <form className="hx-login-form" onSubmit={submit}>
           <div className="hx-login-head">
-            <h2>{connecting ? '카카오계정 연결' : '로그인'}</h2>
-            <p>{connecting ? '처음 한 번만 유니버스 아이디와 비밀번호를 확인할게요. 다음부터는 카카오 로그인만 누르면 돼요.' : '발급받은 계정으로 로그인하세요.'}</p>
+            <h2>{connecting === 'google' ? '회사 Google 계정 연결' : connecting ? '카카오계정 연결' : '로그인'}</h2>
+            <p>{connecting ? '처음 한 번만 유니버스 아이디와 비밀번호를 확인할게요. 다음부터는 ' + (connecting === 'google' ? 'Google' : '카카오') + ' 로그인만 누르면 돼요.' : '발급받은 계정으로 로그인하세요.'}</p>
           </div>
 
           <label className="hx-login-field">
@@ -154,9 +196,14 @@ export function LoginPage({ onSwitchToSignup, onSwitchToForgotPassword }: { onSw
           )}
 
           <button type="submit" className="hx-login-submit" disabled={loading}>
-            {loading ? '로그인 중...' : connecting ? '로그인하고 카카오 연결' : '로그인'}
+            {loading ? '로그인 중...' : connecting ? `로그인하고 ${connecting === 'google' ? 'Google' : '카카오'} 연결` : '로그인'}
           </button>
-          {connecting && <button type="button" className="hx-login-secondary" onClick={() => { setConnecting(false); setError(''); }} disabled={loading}>연결하지 않고 돌아가기</button>}
+          {connecting && <button type="button" className="hx-login-secondary" onClick={() => { setConnecting(null); setError(''); }} disabled={loading}>연결하지 않고 돌아가기</button>}
+          {googleEnabled && !connecting && (
+            <button type="button" className="hx-login-google" onClick={startGoogle} disabled={loading || googleBusy}>
+              <GoogleSymbol /> {googleBusy ? 'Google 로그인 중...' : 'Google 로그인 (직원)'}
+            </button>
+          )}
           {kakaoEnabled && !connecting && (
             <button type="button" className="hx-login-kakao" onClick={startKakao} disabled={loading || kakaoBusy}>
               <KakaoSymbol /> {kakaoBusy ? '카카오 로그인 중...' : '카카오 로그인'}

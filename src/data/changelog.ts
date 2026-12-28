@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-28-google-login',
+    date: '2026-12-28',
+    time: '18:04',
+    type: '추가',
+    area: '로그인',
+    title: '직원은 회사 Google 계정(@howtom.co.kr)으로 로그인',
+    details: [
+      '로그인 화면에 Google 로그인 버튼이 생겨요. 회사 Google 계정만 되고 개인 Gmail은 막혀요.',
+      '유니버스 이메일이 회사 메일과 같으면 바로 연결되고, 다르면 처음 한 번만 비밀번호를 확인해요.',
+      '대표는 내 정보에서 직원별 연결 상태를 보고 "직원은 Google로만 로그인"을 켤 수 있어요. 처음에는 꺼져 있고, 대표 계정은 켜도 비밀번호 로그인이 계속 돼요.',
+      '광고주 로그인은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-28-hq-browser-tab',
     date: '2026-12-28',
     time: '10:50',

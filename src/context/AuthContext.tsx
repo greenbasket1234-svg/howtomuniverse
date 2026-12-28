@@ -42,6 +42,9 @@ type AuthContextValue = AuthState & {
   finishKakaoLogin: () => Promise<void>;
   /** 아이디·비밀번호로 로그인하면서 방금 확인한 카카오계정도 연결합니다. 연결 결과 코드('linked' 등)를 돌려줍니다. */
   connectKakaoLogin: (email: string, password: string) => Promise<string>;
+  /** 회사 Google 로그인도 카카오와 같은 순서로 마치거나(finish), 처음 한 번 비밀번호를 확인하고 연결합니다(connect). */
+  finishGoogleLogin: () => Promise<void>;
+  connectGoogleLogin: (email: string, password: string) => Promise<string>;
   /** reason='idle'이면 로그인 화면에 "사용하지 않아 로그아웃되었습니다" 안내를 띄웁니다. */
   logout: (reason?: unknown) => void;
   /** 사용 중일 때 서버에서 토큰을 새로 받아 로그인을 연장합니다(미사용 자동 로그아웃용). */
@@ -137,7 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const data = await res.json().catch(() => ({ error: `인증 서버 응답 오류 (${res.status})` })) as { token?: string; user?: AuthUser; error?: string; kakao?: string; session?: { idleTimeoutSeconds?: number } };
+      const data = await res.json().catch(() => ({ error: `인증 서버 응답 오류 (${res.status})` })) as { token?: string; user?: AuthUser; error?: string; kakao?: string; google?: string; session?: { idleTimeoutSeconds?: number } };
       if (!res.ok) throw new Error(data.error ?? '로그인 실패');
       if (!data.token || !data.user) throw new Error('인증 서버가 토큰 또는 사용자 정보를 반환하지 않았습니다.');
       storeIdleSeconds(data.session?.idleTimeoutSeconds);
@@ -146,7 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(TOKEN_KEY, data.token);
       localStorage.setItem(USER_KEY, JSON.stringify(data.user));
       setState({ user: data.user, token: data.token, loading: false });
-      return data.kakao ?? '';
+      return data.kakao ?? data.google ?? '';
     } catch (e) {
       setState(s => ({ ...s, loading: false }));
       throw e;
@@ -156,6 +159,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string) => { await requestLogin('/auth/login', { email, password }); }, [requestLogin]);
   const finishKakaoLogin = useCallback(async () => { await requestLogin('/auth/kakao/finish', {}); }, [requestLogin]);
   const connectKakaoLogin = useCallback((email: string, password: string) => requestLogin('/auth/kakao/connect', { email, password }), [requestLogin]);
+
+  const finishGoogleLogin = useCallback(async () => { await requestLogin('/auth/google/finish', {}); }, [requestLogin]);
+  const connectGoogleLogin = useCallback((email: string, password: string) => requestLogin('/auth/google/connect', { email, password }), [requestLogin]);
 
   const logout = useCallback((reason?: unknown) => {
     // 버튼의 onClick={logout}처럼 이벤트가 들어올 수 있어 문자열일 때만 사유로 씁니다.
@@ -218,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const hasPermission = useCallback((key: string) => Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes(key)), [state.user]);
 
   return (
-    <AuthContext.Provider value={{ ...state, login, finishKakaoLogin, connectKakaoLogin, logout, refreshSession, hasPermission, refreshUser, replaceToken, isAdmin: Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes('admin.system.manage')) }}>
+    <AuthContext.Provider value={{ ...state, login, finishKakaoLogin, connectKakaoLogin, finishGoogleLogin, connectGoogleLogin, logout, refreshSession, hasPermission, refreshUser, replaceToken, isAdmin: Boolean(state.user?.isOwner || state.user?.permissionKeys?.includes('admin.system.manage')) }}>
       {children}
     </AuthContext.Provider>
   );
