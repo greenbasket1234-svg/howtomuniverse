@@ -131,7 +131,7 @@ describe('렌트카 디비 배정', () => {
   });
   it('플러스 서비스 메뉴에 있다', () => {
     const last = universeMenuGroups.find(group => group.key === 'howtocar')!;
-    expect(last).toMatchObject({ key: 'howtocar', label: '하우투카', staffOnly: true });
+    expect(last).toMatchObject({ key: 'howtocar', label: 'HOWTO CAR', staffOnly: true });
     expect(last.items.map(i => i.path)).toEqual(['/howtocar/leads', '/howtocar/partners', '/howtocar/referral']);
   });
 });

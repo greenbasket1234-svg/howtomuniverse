@@ -268,10 +268,13 @@ describe('통합 대시보드·원장·손익에는 상단 광고주 선택이 �
 describe('서비스 메뉴는 HOWTOM HQ 아래로', async () => {
   const { hqMenu, isHqGroupKey } = await import('../data/universeMenu');
   const pick = (keys: string[]) => universeMenuGroups.filter(g => keys.includes(g.key));
-  it('회사 업무와 서비스가 HQ 메뉴에 함께 들어간다', () => {
+  it('회사 업무와 서비스가 HQ 메뉴에 함께 들어간다', async () => {
     const hq = hqMenu(universeMenuGroups);
     expect(hq.items.map(i => i.key)[0]).toBe('company-dashboard');
-    expect(hq.services.map(g => g.label)).toEqual(['하우투카', 'HOWTO PLAY', '그린바스켓']);
+    expect(hq.services.map(g => g.label)).toEqual(['HOWTO CAR', 'HOWTO PLAY', '그린바스켓']);
+    const { isMainMenuVisible } = await import('../data/universeMenu');
+    expect(isMainMenuVisible({ '하우투카': false }, 'HOWTO CAR')).toBe(false);
+    expect(isMainMenuVisible({}, 'HOWTO CAR')).toBe(true);
     expect(hq.entryPath).toBe('/company/dashboard');
     for (const p of ['/howtocar/leads', '/howtocar/referral', '/howtoplay/inquiries', '/work/ledger', '/company/finance']) expect(isHqGroupKey(activeUniverseGroup(p))).toBe(true);
     for (const p of ['/home', '/dashboard', '/advertisers', '/settings']) expect(isHqGroupKey(activeUniverseGroup(p))).toBe(false);
