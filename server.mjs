@@ -44,6 +44,7 @@ import {
   STAFF_GOOGLE_ONLY_MESSAGE, googleLoginSecret, parseGoogleLoginDomains, buildGoogleLoginUrl, checkGoogleIdToken, googleLoginCookie,
 } from './lib/googleLogin.mjs';
 import { GMAIL_BASE, GMAIL_SCOPE, isAttachmentId, isMessageId, mailDetail, mailErrorInfo, mailListQuery, mailSummary, resolveMailbox } from './lib/companyMail.mjs';
+import { DRIVE_SCOPE, DRIVE_API, createDriveClient, SHEET_MIME, REPORT_DRIVE_TABLE_SQL, driveParams, driveSheetListParams, driveSheetView, driveErrorMessage, parseDriveId, isDriveId, newReportSheetName } from './lib/googleDrive.mjs';
 import { CALENDAR_SCOPE, LEAVE_CALENDAR_TABLE_SQL, calendarErrorText, normalizeCalendarId, planLeaveCalendar, runLeaveCalendarPlan } from './lib/leaveCalendar.mjs';
 import {
   CONNECTOR_TABLE_SQL, CONNECTOR_MCP_PATH, CONNECTOR_SCOPE, CONNECTOR_CODE_SECONDS, CONNECTOR_ACCESS_SECONDS, CONNECTOR_REFRESH_SECONDS, CONNECTOR_MAX_SECONDS, CONNECTOR_REFRESH_GRACE_SECONDS,
@@ -2185,6 +2186,26 @@ async function sheetsApi(method, pathAndQuery, body) {
     }
     console.warn(`[구글 시트] 일시 오류(${res?.status || '연결 실패'}) - ${SHEET_RETRY_DELAYS_MS[attempt] / 1000}초 뒤 다시 보냅니다(${attempt + 1}/${SHEET_RETRY_DELAYS_MS.length}).`);
     await new Promise(r => setTimeout(r, SHEET_RETRY_DELAYS_MS[attempt]));
+  }
+}
+
+/**
+ * Google Drive API 호출(서비스 계정 자신의 권한, 도메인 전체 위임 없음). 공유 드라이브용 supportsAllDrives는 lib/googleDrive.mjs의
+ * driveParams()가 붙입니다. 보고 시트 공유 드라이브와 다른 Drive 기능이 함께 씁니다.
+ * 실패하면 error.status와 사용자가 할 일을 담은 message를 던집니다.
+ */
+const reportDriveClient = createDriveClient({ getToken: () => googleServiceToken(DRIVE_SCOPE) });
+async function driveApi(method, path, { params = null, body = null } = {}) {
+  const sa = googleServiceAccount();
+  if (!sa) throw Object.assign(new Error('서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.'), { status: 0 });
+  try {
+    const res = await reportDriveClient.call(method, `${DRIVE_API}/${path}?${(params || driveParams()).toString()}`,
+      body ? { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {});
+    return await res.json().catch(() => ({}));
+  } catch (error) {
+    const status = Number(error?.status) || 0;
+    const data = error?.google ? { error: error.google } : { error: { message: error?.message || String(error) } };
+    throw Object.assign(new Error(driveErrorMessage(status, data, sa.clientEmail)), { status });
   }
 }
 
@@ -5520,6 +5541,7 @@ async function gmailGet(mailbox, path) {
 /* ── 승인된 연차 → Google 캘린더 ───────────────────────────────────────
    규칙은 lib/leaveCalendar.mjs에 있습니다. 5분마다, 그리고 연차가 바뀔 때 바로 맞춥니다. */
 let leaveCalendarTableReady = null;
+let reportDriveTableReady = null; // 보고 시트 공유 드라이브 설정 표(처음 쓸 때 한 번 만듭니다)
 function ensureLeaveCalendarTable() {
   leaveCalendarTableReady ??= pgPool.query(LEAVE_CALENDAR_TABLE_SQL).catch(error => { leaveCalendarTableReady = null; throw error; });
   return leaveCalendarTableReady;
@@ -7303,6 +7325,112 @@ async function handleApi(req, res, pathname) {
         clearStoreRevenueCache(advertiserId);
         await addLog({ action: 'kpi_revenue_basis', advertiserId, advertiserName: r.rows[0].name, basis: raw, by: requester.name || requester.email || '' });
         return sendJson(res, 200, { ok: true, id: advertiserId, basis: raw, basisLabel: KPI_REVENUE_BASIS_LABEL[raw] });
+      }
+      return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
+
+    // ---- 보고 시트 공유 드라이브: 서비스 계정이 멤버인 회사 공유 드라이브에서 시트를 고르고, 양식으로 새 보고 시트를 만듭니다 ----
+    // 설정은 대표만, 시트 고르기는 직원, 새 시트 만들기는 보고서 생성 권한. 시트 연결 자체는 지금처럼 각 화면의 연결 버튼으로 합니다.
+    if (pathname === '/api/report-drive' || pathname.startsWith('/api/report-drive/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!isCompanyStaff(requester)) return sendJson(res, 403, { error: '회사 직원만 쓸 수 있어요.' });
+      const tenantId = await getCurrentTenantId();
+      reportDriveTableReady ??= pgPool.query(REPORT_DRIVE_TABLE_SQL).catch(error => { reportDriveTableReady = null; throw error; });
+      await reportDriveTableReady;
+      const sa = googleServiceAccount();
+      const isOwner = Boolean(requester.isOwner);
+      const canCreate = canEditReportSheets(requester);
+      const settingsRow = async () => (await pgPool.query('SELECT * FROM report_drive_settings WHERE tenant_id=$1', [tenantId])).rows[0] || null;
+      const driveFail = (error, fallback) => sendJson(res, error?.status === 0 && !sa ? 400 : 502, { error: error?.message || fallback });
+
+      if (req.method === 'GET' && pathname === '/api/report-drive') {
+        const row = await settingsRow();
+        return sendJson(res, 200, {
+          configured: Boolean(sa), canManage: isOwner, canCreate,
+          serviceAccountEmail: isOwner || canCreate ? (sa?.clientEmail || '') : '',
+          drive: row ? { id: row.drive_id, name: row.drive_name } : null,
+          template: row?.template_id ? { id: row.template_id, name: row.template_name || '' } : null,
+        });
+      }
+      // 서비스 계정이 멤버인 공유 드라이브 목록(설정 화면에서 고르기)
+      if (req.method === 'GET' && pathname === '/api/report-drive/drives') {
+        if (!isOwner) return sendJson(res, 403, { error: '대표 계정만 바꿀 수 있는 설정이에요.' });
+        try {
+          const data = await driveApi('GET', 'drives', { params: driveParams({ pageSize: 100, fields: 'drives(id,name)' }) });
+          return sendJson(res, 200, { drives: (data?.drives || []).map(d => ({ id: String(d.id), name: String(d.name || '') })) });
+        } catch (error) { return driveFail(error, '공유 드라이브 목록을 불러오지 못했어요.'); }
+      }
+      if (pathname === '/api/report-drive' && (req.method === 'PUT' || req.method === 'DELETE')) {
+        if (!isOwner) return sendJson(res, 403, { error: '대표 계정만 바꿀 수 있는 설정이에요.' });
+        const actor = { actorId: requester.id, actorName: actorNameOf(requester) };
+        if (req.method === 'DELETE') {
+          await pgPool.query('DELETE FROM report_drive_settings WHERE tenant_id=$1', [tenantId]);
+          await addLog({ action: 'report_drive_cleared', ...actor });
+          return sendJson(res, 200, { ok: true });
+        }
+        if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+        const body = await readJson(req);
+        const driveId = parseDriveId(body?.driveId || body?.driveUrl);
+        if (!driveId) return sendJson(res, 400, { error: '공유 드라이브를 골라 주세요.' });
+        let drive;
+        try { drive = await driveApi('GET', `drives/${encodeURIComponent(driveId)}`, { params: driveParams({ fields: 'id,name' }) }); }
+        catch (error) { return driveFail(error, '공유 드라이브를 열지 못했어요.'); }
+        let template = null;
+        const templateId = String(body?.templateId || '').trim();
+        if (templateId) {
+          if (!isDriveId(templateId)) return sendJson(res, 400, { error: '양식 시트를 다시 골라 주세요.' });
+          let f;
+          try { f = await driveApi('GET', `files/${encodeURIComponent(templateId)}`, { params: driveParams({ fields: 'id,name,mimeType,driveId,trashed' }) }); }
+          catch (error) { return driveFail(error, '양식 시트를 열지 못했어요.'); }
+          if (f?.mimeType !== SHEET_MIME || f?.trashed) return sendJson(res, 400, { error: '양식은 구글 시트여야 해요.' });
+          if (f?.driveId !== driveId) return sendJson(res, 400, { error: '양식 시트는 고른 공유 드라이브 안에 있어야 해요.' });
+          template = { id: String(f.id), name: String(f.name || '') };
+        }
+        await pgPool.query(
+          `INSERT INTO report_drive_settings (tenant_id, drive_id, drive_name, template_id, template_name, updated_by) VALUES ($1,$2,$3,$4,$5,$6)
+           ON CONFLICT (tenant_id) DO UPDATE SET drive_id=EXCLUDED.drive_id, drive_name=EXCLUDED.drive_name, template_id=EXCLUDED.template_id,
+             template_name=EXCLUDED.template_name, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+          [tenantId, String(drive.id), String(drive.name || '').slice(0, 200), template?.id || null, template?.name?.slice(0, 200) || null, actorNameOf(requester)]);
+        await addLog({ action: 'report_drive_saved', driveName: drive.name || '', templateName: template?.name || null, ...actor });
+        return sendJson(res, 200, { ok: true, drive: { id: String(drive.id), name: String(drive.name || '') }, template });
+      }
+      // 공유 드라이브 안의 구글 시트(이름 검색, 최근 수정 순)
+      if (req.method === 'GET' && pathname === '/api/report-drive/sheets') {
+        const row = await settingsRow();
+        if (!row) return sendJson(res, 409, { error: '대표님이 설정 > 연동에서 보고 시트 공유 드라이브를 먼저 정해야 해요.' });
+        if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+        const qs = new URL(req.url, 'http://x').searchParams;
+        try {
+          const data = await driveApi('GET', 'files', { params: driveSheetListParams({ driveId: row.drive_id, q: qs.get('q') || '', pageToken: qs.get('pageToken') || '' }) });
+          return sendJson(res, 200, { drive: { id: row.drive_id, name: row.drive_name }, files: (data?.files || []).map(driveSheetView), nextPageToken: data?.nextPageToken || null });
+        } catch (error) { return driveFail(error, '공유 드라이브의 시트를 불러오지 못했어요.'); }
+      }
+      // 양식 시트를 복사해 광고주 새 보고 시트를 만듭니다(연결은 하지 않음: 화면에서 지금처럼 연결 버튼으로).
+      if (req.method === 'POST' && pathname === '/api/report-drive/create') {
+        if (!canCreate) return sendJson(res, 403, { error: '새 보고 시트는 보고서 생성 권한이 있는 팀원만 만들 수 있어요.' });
+        const row = await settingsRow();
+        if (!row?.template_id) return sendJson(res, 409, { error: '대표님이 설정 > 연동에서 보고 시트 양식을 먼저 정해야 해요.' });
+        if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+        const body = await readJson(req);
+        const advertiserId = cleanText(body?.advertiserId || '', 60);
+        if (!/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+        if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+        const adv = (await pgPool.query('SELECT id, name FROM advertisers WHERE id=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
+        if (!adv) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+        const name = newReportSheetName(adv.name, body?.name);
+        try {
+          // 양식이 들어 있는 폴더에 만듭니다(양식이 드라이브 맨 위에 있으면 맨 위).
+          const t = await driveApi('GET', `files/${encodeURIComponent(row.template_id)}`, { params: driveParams({ fields: 'id,parents,driveId,trashed' }) });
+          if (t?.trashed || t?.driveId !== row.drive_id) return sendJson(res, 409, { error: '양식 시트가 휴지통에 있거나 공유 드라이브 밖으로 옮겨졌어요. 대표님이 설정에서 양식을 다시 정해 주세요.' });
+          const copy = await driveApi('POST', `files/${encodeURIComponent(row.template_id)}/copy`, {
+            params: driveParams({ fields: 'id,name,modifiedTime' }),
+            body: { name, parents: [t?.parents?.[0] || row.drive_id] },
+          });
+          await addLog({ action: 'report_sheet_created', advertiserId, advertiserName: adv.name, sheetName: copy?.name || name, actorId: requester.id, actorName: actorNameOf(requester) });
+          return sendJson(res, 200, { ok: true, file: driveSheetView(copy) });
+        } catch (error) { return driveFail(error, '새 보고 시트를 만들지 못했어요.'); }
       }
       return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
     }

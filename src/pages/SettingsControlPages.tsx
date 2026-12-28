@@ -13,6 +13,7 @@ import { subscriptionApi } from '../utils/subscriptionApi';
 import { runSave, toastSaved, toastSaveError } from '../utils/saveToast';
 import { KakaoLoginPanel } from '../control/KakaoLoginPanel';
 import { GoogleLoginPanel } from '../control/GoogleLoginPanel';
+import { ReportDrivePanel } from '../control/ReportDrivePanel';
 import { ClaudeConnectionPanel } from '../control/ClaudeConnectionPanel';
 import { MyProfilePanel } from '../control/MyProfilePanel';
 import { TeamMembersPanel } from '../control/TeamMembersPanel';
@@ -197,6 +198,7 @@ function IntegrationSettings(){
         <Link className="ctrl-work-integration-row" to="/sheet-report"><FileText size={18}/><div><b>시트 데일리 보고</b><span>일일 성과를 광고주 보고 시트에 채워요</span></div>{sheetStatus(overview?.reportSheets,'곳')}</Link>
         <Link className="ctrl-work-integration-row" to="/sheet-report"><BarChart3 size={18}/><div><b>GA4 자사몰 매출</b><span>구매 매출을 읽어 보고와 자사몰 ROAS에 써요 (취소·환불 미반영)</span></div>{sheetStatus(overview?.ga4,'곳')}</Link>
       </div>
+      <ReportDrivePanel/>
     </ControlPanel>
     <div style={{gridColumn:'1 / -1'}}><ControlPanel title="준비 중인 연동">
       <div className="ctrl-work-integration-list">

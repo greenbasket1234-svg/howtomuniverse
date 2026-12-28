@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Copy, FileSpreadsheet, Play, Trash2 } from 'lucide-react';
 import { metaLeadsApi, sheetColumnOptions, type MetaLeadForm, type MetaLeadMatchFormats, type MetaLeadSheetHeaderResponse, type MetaLeadSheetSync, type MetaLeadSheetSyncsResponse } from '../utils/metaLeadsApi';
+import { DriveSheetPicker } from './DriveSheetPicker';
 
 /**
  * 메타 잠재고객 > 구글 시트로 쌓기
@@ -145,6 +146,7 @@ export function MetaLeadSheetSyncCard({ advertiserId, form, forms }: Props) {
           <label style={{ fontSize: 13 }}>2) 시트 주소
             <input value={sheetUrl} onChange={e => { setSheetUrl(e.target.value); setHeaderInfo(null); }} placeholder="https://docs.google.com/spreadsheets/d/…" style={{ width: '100%' }} />
           </label>
+          <DriveSheetPicker onPick={url => { setSheetUrl(url); setHeaderInfo(null); }} />
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
             <label style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
               <input type="radio" checked={mode === 'match'} onChange={() => { setMode('match'); setHeaderInfo(null); }} /> 이미 쓰는 시트에 맞춰 넣기

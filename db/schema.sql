@@ -1572,6 +1572,16 @@ CREATE TABLE IF NOT EXISTS leave_calendar_events (
   synced_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, leave_id, calendar_id)
 );
+-- 12-28 보고 시트를 두는 회사 공유 드라이브(회사에 하나). lib/googleDrive.mjs REPORT_DRIVE_TABLE_SQL과 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS report_drive_settings (
+  tenant_id UUID PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  drive_id TEXT NOT NULL,
+  drive_name TEXT NOT NULL DEFAULT '',
+  template_id TEXT,
+  template_name TEXT,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- 받은 연차: 사람·해마다 한 줄. person_key는 팀원 키(owner 또는 app_users.id), 계정 없는 옛 직원은 'name:이름'.
 CREATE TABLE IF NOT EXISTS leave_allotments (
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

@@ -4,6 +4,7 @@ import { PageHeader } from '../components/PageHeader';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { advertiserForFilter } from '../utils/advertiserMatch';
+import { DriveSheetPicker } from '../components/DriveSheetPicker';
 import { reportSheetsApi, type ReportSheetChange, type ReportSheetGrid, type ReportSheetRow } from '../utils/reportSheetsApi';
 
 /**
@@ -238,6 +239,10 @@ export function SheetDailyReportPage() {
                 <button className="btn primary" onClick={() => void connect()} disabled={!sheetUrl.trim() || linking || !grid.configured}>{linking ? '연결 중…' : '연결'}</button>
                 {editingLink && <button className="btn secondary" onClick={() => setEditingLink(false)}>취소</button>}
               </div>
+              <DriveSheetPicker
+                createFor={{ advertiserId: grid.advertiser.id, advertiserName: grid.advertiser.name }}
+                onPick={(url, name) => { setSheetUrl(url); flash(`'${name}' 시트를 골랐어요. 탭 이름 형식을 확인하고 연결을 눌러 주세요.`); }}
+              />
             </div>
           ) : (
             <div style={{ fontSize: 13, color: '#64748b' }}>이 광고주는 아직 보고 시트가 연결되지 않았어요. 보고서 생성 권한이 있는 팀원이 연결할 수 있어요.</div>
