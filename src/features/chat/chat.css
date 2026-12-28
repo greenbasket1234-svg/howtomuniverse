@@ -179,7 +179,6 @@
 /* 캡처 붙여넣기·끌어다 놓기 */
 .hchat-pending-thumb{width:34px;height:34px;object-fit:cover;border-radius:5px;border:1px solid var(--border)}
 .hchat-conv{position:relative}
-.hchat-conv.is-dragging .hchat-list{opacity:.5}
 .hchat-drop{position:absolute;inset:8px;z-index:20;display:flex;align-items:center;justify-content:center;border:2px dashed var(--accent);border-radius:12px;background:rgba(99,102,241,.06);color:var(--accent);font-weight:700;pointer-events:none}
 
 /* 체크·OK 표시와 답장 */

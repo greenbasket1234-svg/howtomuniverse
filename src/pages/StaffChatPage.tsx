@@ -407,6 +407,30 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(null);
   const [replyTarget, setReplyTarget] = useState<ChatMessage | null>(null);
   const [dragging, setDragging] = useState(false);
+  // 끌기 표시는 파일을 방 위에서 끌고 있는 동안만 보여요. 끌기 중에는 dragover가 계속 오니,
+  // 0.3초 동안 안 오면(방 밖으로 나감·다른 곳에 놓음·끌기 취소) 저절로 꺼져요. 놓기·Esc·창 밖으로 나가도 바로 꺼져요.
+  const dragTimer = useRef<number | null>(null);
+  const stopDragging = useCallback(() => {
+    if (dragTimer.current) { window.clearTimeout(dragTimer.current); dragTimer.current = null; }
+    setDragging(false);
+  }, []);
+  const keepDragging = useCallback(() => {
+    setDragging(true);
+    if (dragTimer.current) window.clearTimeout(dragTimer.current);
+    dragTimer.current = window.setTimeout(() => { dragTimer.current = null; setDragging(false); }, 300);
+  }, []);
+  useEffect(() => {
+    if (!dragging) return;
+    const end = () => stopDragging();
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') stopDragging(); };
+    window.addEventListener('drop', end); window.addEventListener('dragend', end); window.addEventListener('blur', end);
+    window.addEventListener('mouseup', end); window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('drop', end); window.removeEventListener('dragend', end); window.removeEventListener('blur', end);
+      window.removeEventListener('mouseup', end); window.removeEventListener('keydown', onKey);
+    };
+  }, [dragging, stopDragging]);
+  useEffect(() => () => { if (dragTimer.current) window.clearTimeout(dragTimer.current); }, []);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [menuFor, setMenuFor] = useState('');
@@ -581,8 +605,9 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
     void uploadFiles(imgs);
   };
   const onDrop = (e: React.DragEvent) => {
+    stopDragging();
     if (!e.dataTransfer?.files?.length) return;
-    e.preventDefault(); setDragging(false);
+    e.preventDefault();
     if (!editing) void uploadFiles(Array.from(e.dataTransfer.files));
   };
   const saveEdit = async () => {
@@ -648,8 +673,8 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
   let lastDay = '';
   return (
     <section className={`hchat-conv${dragging ? ' is-dragging' : ''}`} aria-label={`${room.title} 대화`}
-      onDragOver={e => { if (e.dataTransfer?.types?.includes('Files') && !room.readOnly) { e.preventDefault(); setDragging(true); } }}
-      onDragLeave={e => { if (e.currentTarget === e.target) setDragging(false); }} onDrop={onDrop}>
+      onDragOver={e => { if (Array.from(e.dataTransfer?.types || []).includes('Files') && !room.readOnly) { e.preventDefault(); keepDragging(); } }}
+      onDragLeave={e => { const next = e.relatedTarget as Node | null; if (!next || !e.currentTarget.contains(next)) stopDragging(); }} onDrop={onDrop}>
       {dragging && <div className="hchat-drop" aria-hidden="true">여기에 놓으면 파일을 올려요</div>}
       <header className="hchat-conv-head">
         <button type="button" className="hchat-icon-btn hchat-back" onClick={onBack} aria-label="대화 목록으로"><ArrowLeft size={18} /></button>
