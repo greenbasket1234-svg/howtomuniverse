@@ -86,6 +86,20 @@ export function isHqGroupKey(key: string): boolean {
   return key === HQ_GROUP_KEY || (HQ_SERVICE_GROUP_KEYS as readonly string[]).includes(key);
 }
 /**
+ * 브라우저 탭 이름과 아이콘(2026-12-28): HQ 화면(회사 업무·서비스)은 'HOWTOM HQ · 화면 이름'과 검은 H 아이콘,
+ * 유니버스 화면은 예전처럼 'HOWTOM 유니버스'와 보라 U 아이콘. 탭이 여러 개 열려 있어도 헷갈리지 않게 합니다.
+ */
+export function browserTabFor(pathname: string): { title: string; icon: string } {
+  if (!isHqGroupKey(activeUniverseGroup(pathname))) return { title: 'HOWTOM 유니버스', icon: '/favicon-universe.svg' };
+  const location = findUniverseMenuLocation(pathname);
+  const tabs = location?.item.tabs ?? [];
+  const tab = tabs.find(t => pathname === t.path)
+    ?? tabs.filter(t => pathname.startsWith(`${t.prefixPath ?? t.path}/`)).sort((x, y) => (y.prefixPath ?? y.path).length - (x.prefixPath ?? x.path).length)[0];
+  const page = location ? (tab && tab.path !== location.item.path ? `${location.item.label} · ${tab.label}` : location.item.label) : '';
+  return { title: page ? `${HQ_NAME} · ${page.replace(/\s*↗\s*$/, '')}` : HQ_NAME, icon: '/favicon-hq.svg' };
+}
+
+/**
  * 지금 계정이 볼 수 있는 메뉴에서 HQ 메뉴를 만듭니다: 회사 업무 항목 + 서비스 묶음, 그리고 HQ로 들어갈 첫 화면.
  * 들어갈 화면이 없으면(entryPath null) HQ를 열지 않고, 서비스는 예전처럼 유니버스 메뉴에 남습니다.
  */
