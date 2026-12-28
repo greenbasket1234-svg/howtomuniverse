@@ -72,6 +72,7 @@ import { runHubMigrations } from './lib/hub/migrate.mjs';
 import { createHubApi } from './lib/hub/routes.mjs';
 import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
 import { createChatApi } from './lib/hub/chatRoutes.mjs';
+import { requestChatAlert, expenseChatAlert, expenseResultChatAlert, rentcarChatAlert } from './lib/hub/chatAlerts.mjs';
 import { createDashboardApi } from './lib/hub/dashboard/routes.mjs';
 import { createUniverseAdapters } from './lib/hub/dashboard/adapters.mjs';
 import { createServiceAdapters } from './lib/hub/dashboard/serviceAdapters.mjs';
@@ -438,6 +439,8 @@ const chatApi = createChatApi({
   securityHeaders: SECURITY_HEADERS,
   ownerProfile: () => ({ name: ADMIN_USER.name }),
   notifyUsers: async (keys, message) => notifyUsers(await getCurrentTenantId(), keys, message),
+  // 업무 알림방에 자동으로 들어갈 사람: 인사 담당 역할(지출요청 처리)이 있는 직원 + 대표
+  alertRoomKeys: async () => userKeysWithPermission(await getCurrentTenantId(), 'hr.manage'),
   // 새 메시지 신호(LISTEN)용 연결은 풀(최대 5개)과 따로 하나 맺습니다.
   listenClient: async () => {
     const { default: pgm } = await import('pg');
@@ -9931,6 +9934,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           sendNaverWorksText(requestAlertText(item, actor.actorName, process.env.APP_PUBLIC_URL))
             .then(r => { if (r.sent) console.log('[네이버웍스] 업무요청 알림 보냄'); })
             .catch(err => console.warn('[네이버웍스] 업무요청 알림 실패:', err.message));
+          // 사내 채팅 업무 알림방에도 같은 알림(채팅이 꺼져 있으면 아무것도 안 해요)
+          chatApi.postAlert(requestChatAlert(item, actor.actorName)).catch(() => {});
           return sendJson(res, 201, item);
         }
         if (!one) return sendJson(res, 404, { error: '없는 요청입니다.' });
@@ -10594,8 +10599,12 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           await client.query('COMMIT');
         } catch (err) { await client.query('ROLLBACK').catch(() => {}); throw err; } finally { client.release(); }
         await addLog({ action: 'expense_created', requestId: String(id), title: value.title, company: value.company, amount: value.amount, ...actor });
-        userKeysWithPermission(tenantId, 'hr.manage').then(keys => notifyUsers(tenantId, keys, {
-          title: `지출요청 · ${myName}`, body: `${value.title}${value.amount ? ` · ${value.amount.toLocaleString('ko-KR')}원` : ''}`, url: '/work/expenses' }, me)).catch(() => {});
+        userKeysWithPermission(tenantId, 'hr.manage').then(keys => {
+          notifyUsers(tenantId, keys, {
+            title: `지출요청 · ${myName}`, body: `${value.title}${value.amount ? ` · ${value.amount.toLocaleString('ko-KR')}원` : ''}`, url: '/work/expenses' }, me);
+          // 사내 채팅 업무 알림방에도 남겨요. 휴대폰 알림은 위에서 이미 받은 사람에게는 또 보내지 않아요.
+          return chatApi.postAlert({ ...expenseChatAlert({ id: String(id), ...value }, myName), skipPushKeys: keys });
+        }).catch(() => {});
         // 네이버웍스 지출요청 대화방 알림(NAVERWORKS_EXPENSE_CHANNEL_ID가 없으면 아무것도 안 해요)
         sendNaverWorksText(expenseAlertText({ id: String(id), ...value }, myName, process.env.APP_PUBLIC_URL), { channel: 'expense' })
           .then(r => { if (r.sent) console.log('[네이버웍스] 지출요청 알림 보냄'); })
@@ -10632,11 +10641,14 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           await pgPool.query(`UPDATE expense_requests SET status='done', handler_memo=$3, reject_reason=NULL, handled_by=$4, handled_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$2`, [ex.id, tenantId, memo || null, myName]);
           await addLog({ action: 'expense_done', requestId: ex.id, title: ex.title, memo, ...actor });
           notifyUsers(tenantId, [ex.requestedByKey], { title: '지출요청 완료', body: `${ex.title}${memo ? ` · ${memo}` : ''}`, url: '/work/expenses' }, me);
+          // 신청한 사람에게만: 처리한 사람과의 1:1에 결과를 남겨요(휴대폰 알림은 위에서 이미 갔어요)
+          chatApi.postDirectAlert({ fromKey: me, toKey: ex.requestedByKey, ...expenseResultChatAlert(ex, 'done', memo), skipPushKeys: [ex.requestedByKey] }).catch(() => {});
         } else if (action === 'rejected') {
           if (!reason) return sendJson(res, 400, { error: '반려 사유를 적어 주세요.' });
           await pgPool.query(`UPDATE expense_requests SET status='rejected', reject_reason=$3, handled_by=$4, handled_at=now(), updated_at=now() WHERE id=$1 AND tenant_id=$2`, [ex.id, tenantId, reason, myName]);
           await addLog({ action: 'expense_rejected', requestId: ex.id, title: ex.title, reason, ...actor });
           notifyUsers(tenantId, [ex.requestedByKey], { title: '지출요청 반려', body: `${ex.title} · ${reason}`, url: '/work/expenses' }, me);
+          chatApi.postDirectAlert({ fromKey: me, toKey: ex.requestedByKey, ...expenseResultChatAlert(ex, 'rejected', reason), skipPushKeys: [ex.requestedByKey] }).catch(() => {});
         } else if (action === 'reopen') {
           await pgPool.query(`UPDATE expense_requests SET status='requested', handled_by=NULL, handled_at=NULL, updated_at=now() WHERE id=$1 AND tenant_id=$2`, [ex.id, tenantId]);
         } else return sendJson(res, 400, { error: '알 수 없는 처리예요.' });
@@ -15824,7 +15836,7 @@ function scheduleGoogleBudgetCheck() {
  */
 async function sendRentcarAlerts() {
   const mode = rentcarAlertMode();
-  if (!mode.works && !mode.push) return;
+  if (!mode.works && !mode.push && !mode.chat) return;
   await ensureRentcarTables();
   const r = await pgPool.query(
     `UPDATE rentcar_leads l SET notified_at = now()
@@ -15838,6 +15850,8 @@ async function sendRentcarAlerts() {
     const alert = rentcarAlert(lead, process.env.APP_PUBLIC_URL);
     if (mode.works) await sendNaverWorksText(rentcarAlertText(alert), { channel: 'rentcar' }).catch(err => console.warn('[하우투카 알림] 네이버웍스 실패:', err?.message || err));
     if (tenantId) await notifyUsers(tenantId, keys, alert);
+    // 사내 채팅 업무 알림방(휴대폰 알림은 위에서 받은 사람에게는 또 보내지 않아요)
+    if (mode.chat) await chatApi.postAlert({ ...rentcarChatAlert(alert), skipPushKeys: keys }).catch(() => {});
   }
   console.log(`[하우투카 알림] 새 상담 ${r.rows.length}건 알림`);
 }

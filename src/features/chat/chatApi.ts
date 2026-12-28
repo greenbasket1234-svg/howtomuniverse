@@ -5,19 +5,21 @@ import { API_BASE } from '../../config/runtime';
 export type ChatMe = { enabled: boolean; allowed?: boolean; reason?: string; userKey?: string; name?: string; isOwner?: boolean; noticeAcked?: boolean; live?: boolean };
 export type ChatMember = { key: string; name: string; title: string; role: 'admin' | 'member'; lastReadId: string };
 export type ChatRoom = {
-  id: string; kind: 'dm' | 'group' | 'dept'; systemKey: 'all' | 'mgmt' | null; title: string; name: string; departmentId: string | null; myRole: 'admin' | 'member';
+  id: string; kind: 'dm' | 'group' | 'dept'; systemKey: 'all' | 'mgmt' | 'alerts' | null; title: string; name: string; departmentId: string | null; myRole: 'admin' | 'member';
   muted: boolean; mutedUntil: string | null; unread: number; lastReadId: string; lastMessageId: string | null; lastMessageAt: string | null;
   lastPreview: string; lastSender: string; readOnly: boolean; members: ChatMember[];
 };
 export type ChatFile = { id: string; name: string; mime: string; size: number; image: boolean };
 export type ChatMessage = {
-  id: string; roomId: string; senderKey: string; senderName: string; kind: 'text' | 'file' | 'system'; body: string;
+  id: string; roomId: string; senderKey: string; senderName: string; kind: 'text' | 'file' | 'system' | 'alert'; body: string;
+  /** 알림(kind 'alert')의 '자세히 보기' 사이트 안 주소 */
+  link?: string | null;
   createdAt: string | null; editedAt: string | null; deleted: boolean; files: ChatFile[];
   /** 화면에서만: 보내는 중·실패 */
   pending?: boolean; failed?: boolean; clientId?: string;
 };
 export type ChatPerson = { key: string; name: string; title: string; department: string };
-export type AdminGroup = { id: string; kind: 'group' | 'dept'; name: string; systemKey: 'all' | 'mgmt' | null; memberCount: number; joined: boolean; lastMessageAt: string | null };
+export type AdminGroup = { id: string; kind: 'group' | 'dept'; name: string; systemKey: 'all' | 'mgmt' | 'alerts' | null; memberCount: number; joined: boolean; lastMessageAt: string | null };
 export type AuditRoom = { id: string; kind: string; name: string; archived: boolean; lastMessageAt: string | null; messageCount: number; members: Array<{ key: string; name: string; left: boolean }> };
 export type AuditMessage = {
   id: string; senderKey: string; senderName: string; kind: string; body: string; createdAt: string; editedAt: string | null; deletedAt: string | null;

@@ -140,3 +140,14 @@
   .hchat-msg-more{opacity:1}
   .hchat-img,.hchat-img img{max-width:200px}
 }
+
+/* 사이트 알림 카드(업무 알림방·1:1 결과 알림) */
+.hchat-alert{display:flex;flex-direction:column;gap:3px;min-width:200px;max-width:340px}
+.hchat-alert-label{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--accent)}
+.hchat-alert-title{font-size:14px;line-height:1.4;word-break:break-word}
+.hchat-alert-line{font-size:13px;color:var(--text-secondary,inherit);word-break:break-word}
+.hchat-alert .hchat-btn{align-self:flex-start;margin-top:6px}
+.hchat-btn.small{padding:5px 10px;font-size:12.5px}
+/* 알림 카드는 내가 보낸 것이어도 밝은 카드로 보여요(파란 말풍선 위 글씨가 묻히지 않게) */
+.hchat-msg.mine .hchat-bubble.is-alert{background:var(--card-bg);border-color:var(--border-strong);color:var(--text-primary)}
+.hchat-bubble.is-alert{border-left:3px solid var(--accent)}
