@@ -31,7 +31,8 @@ import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KE
 import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate, KAKAO_MESSAGE_ROW_PREFIX, KAKAO_MESSAGE_REST_PREFIX, kakaoMessageCampaignId, splitMessageCost, assignMessagesToRows, KAKAO_MESSAGE_REPORTS_PATH, buildMessageReportRequests, parseMessageConversions, attachMessageConversions } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
 import { NAVER_KEYWORDS_COLLECTED_TODAY_SQL, TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
-import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
+import { GMAIL_SEND_SCOPE, GMAIL_SEND_URL, COMPANY_MAIL_TABLE_SQL, REPORT_MAIL_BODY_LIMIT, normalizeSenderInput, normalizeReportMail, canSendAs, buildMime, sendErrorText } from './lib/companyMailSend.mjs';
+import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteEmailContent, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { ONBOARDING_INVITED, ONBOARDING_ACTIVE, normalizeEmail, validateAdvertiserOnboarding, draftAdvertiserName } from './lib/advertiserInvites.mjs';
 import { planStaffApprovalScope, cleanRoleIds, advertiserIdForApproval, isReusableRejectedSignup, ROLE_REQUIRED_ERROR, ADVERTISER_REQUIRED_ERROR, PENDING_SIGNUP_FOR_ADVERTISER_MSG } from './lib/signupApproval.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
@@ -5514,6 +5515,144 @@ async function gmailGet(mailbox, path) {
   throw Object.assign(new Error(`Gmail 조회 실패 ${r.status}`), { mail: mailErrorInfo(r.status, data) });
 }
 
+/** 관리 콘솔의 도메인 전체 위임에 넣을 범위 전부. 한 번 저장하면 전체가 바뀌므로 화면마다 같은 목록을 안내합니다. */
+const GOOGLE_DELEGATION_SCOPES = [GMAIL_SCOPE, CALENDAR_SCOPE, GMAIL_SEND_SCOPE].join(',');
+
+/* ── 회사 주소로 메일 보내기 ───────────────────────────────────────────
+   규칙은 lib/companyMailSend.mjs에 있습니다. 첨부는 메모리에서 바로 Gmail로 넘기고 저장하지 않습니다. */
+let companyMailTableReady = null;
+function ensureCompanyMailTable() {
+  companyMailTableReady ??= pgPool.query(COMPANY_MAIL_TABLE_SQL).catch(error => { companyMailTableReady = null; throw error; });
+  return companyMailTableReady;
+}
+async function companyMailSettings(tenantId) {
+  await ensureCompanyMailTable();
+  return (await pgPool.query('SELECT * FROM company_mail_settings WHERE tenant_id=$1', [tenantId])).rows[0] || null;
+}
+/** 켜져 있을 때만 발신 설정을 돌려줍니다. */
+async function activeCompanyMail() {
+  if (!pgPool || !googleServiceAccount()) return null;
+  const settings = await companyMailSettings(await getCurrentTenantId());
+  return settings?.enabled ? settings : null;
+}
+/** 실패하면 error.send(화면에 보일 문장)를 붙여 던집니다. */
+async function sendCompanyMail(settings, mail) {
+  let token;
+  try { token = await googleUserToken(GMAIL_SEND_SCOPE, settings.account_email); } catch (error) {
+    if (error?.google) error.send = sendErrorText(error.google.status, error.google.data);
+    throw error;
+  }
+  let r;
+  try {
+    r = await fetch(GMAIL_SEND_URL, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'message/rfc822' },
+      body: buildMime({ fromName: settings.from_name, fromEmail: settings.from_email, ...mail }), signal: AbortSignal.timeout(90_000),
+    });
+  } catch (error) {
+    throw Object.assign(error, { send: '메일이 나갔는지 확인하지 못했어요. 다시 보내기 전에 보낸편지함을 확인해 주세요.' });
+  }
+  if (r.ok) return;
+  if (r.status === 401) googleUserTokens.delete(`${GMAIL_SEND_SCOPE}|${settings.account_email}`);
+  const data = await r.json().catch(() => ({}));
+  throw Object.assign(new Error(`Gmail 발송 실패 ${r.status}`), { send: sendErrorText(r.status, data) });
+}
+/** 초대 메일: 회사 주소가 켜져 있으면 그 주소로, 아니면 예전 방식(Resend)으로 보냅니다. 실패해도 초대는 유지됩니다. */
+async function sendInvite({ to, ...invite }) {
+  try {
+    const settings = await activeCompanyMail();
+    if (!settings) return await sendInviteEmail({ to, ...invite });
+    await sendCompanyMail(settings, { to: [to], ...inviteEmailContent(invite) });
+    return { sent: true };
+  } catch (error) {
+    return { sent: false, reason: 'gmail', detail: String(error?.message || error).slice(0, 300) };
+  }
+}
+async function inviteMailReady() {
+  return inviteMailConfigured() || Boolean(await activeCompanyMail().catch(() => null));
+}
+async function companyMailOwnerState(tenantId) {
+  const s = await companyMailSettings(tenantId);
+  const sa = googleServiceAccount();
+  return {
+    enabled: Boolean(s?.enabled), accountEmail: s?.account_email || '', fromEmail: s?.from_email || '', fromName: s?.from_name || 'HOWTOM',
+    setup: { clientId: sa?.clientId || null, scopes: GOOGLE_DELEGATION_SCOPES },
+  };
+}
+async function handleReportMail(req, res, pathname) {
+  if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+  const requester = req.requester;
+  if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+  if (!isCompanyStaff(requester)) return sendJson(res, 403, { error: '회사 직원만 쓸 수 있어요.' });
+  const tenantId = await getCurrentTenantId();
+  const actor = { actorId: requester.id, actorName: actorNameOf(requester) };
+
+  if (pathname === '/api/report-mail/settings' && (req.method === 'GET' || req.method === 'PUT')) {
+    if (!requester.isOwner) return sendJson(res, 403, { error: '대표 계정만 바꿀 수 있는 설정이에요.' });
+    if (req.method === 'PUT') {
+      const body = await readJson(req);
+      if (body?.enabled === false) {
+        await ensureCompanyMailTable();
+        await pgPool.query('UPDATE company_mail_settings SET enabled=false, updated_at=now() WHERE tenant_id=$1', [tenantId]);
+      } else {
+        if (!googleServiceAccount()) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+        const { value, error } = normalizeSenderInput(body, GOOGLE_LOGIN_DOMAINS);
+        if (error) return sendJson(res, 400, { error });
+        // 켜기 전에 실제로 보낼 수 있는지 확인합니다: 보내기 권한, 그리고 보내는 주소가 이 계정에 등록돼 있는지.
+        try {
+          await googleUserToken(GMAIL_SEND_SCOPE, value.accountEmail);
+          const list = await gmailGet(value.accountEmail, '/settings/sendAs');
+          if (!canSendAs(list.sendAs, value.fromEmail)) return sendJson(res, 400, { error: `${value.accountEmail}의 Gmail 설정 > 계정 > '다른 주소에서 메일 보내기'에 ${value.fromEmail}이 아직 없어요. 추가한 뒤 다시 눌러 주세요.` });
+        } catch (error) {
+          if (!error?.google && !error?.mail) throw error;
+          return sendJson(res, 400, { error: error.google ? sendErrorText(error.google.status, error.google.data) : error.mail.error });
+        }
+        await ensureCompanyMailTable();
+        await pgPool.query(`INSERT INTO company_mail_settings (tenant_id, enabled, account_email, from_email, from_name) VALUES ($1,true,$2,$3,$4)
+          ON CONFLICT (tenant_id) DO UPDATE SET enabled=true, account_email=EXCLUDED.account_email, from_email=EXCLUDED.from_email, from_name=EXCLUDED.from_name, updated_at=now()`, [tenantId, value.accountEmail, value.fromEmail, value.fromName]);
+      }
+      await addLog({ action: body?.enabled === false ? 'company_mail_off' : 'company_mail_on', ...actor });
+    }
+    return sendJson(res, 200, await companyMailOwnerState(tenantId));
+  }
+
+  const settings = await activeCompanyMail();
+  if (pathname === '/api/report-mail' && req.method === 'GET') {
+    const advertiserId = new URL(req.url, 'http://x').searchParams.get('advertiserId') || '';
+    if (!settings || !advertiserId) return sendJson(res, 200, { enabled: Boolean(settings), from: settings?.from_email || null, contacts: [], recent: [] });
+    if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+    const [contacts, recent] = await Promise.all([
+      pgPool.query(`SELECT name, title, email FROM advertiser_contacts WHERE tenant_id=$1 AND advertiser_id::text=$2 AND email IS NOT NULL AND email<>'' ORDER BY created_at`, [tenantId, advertiserId]),
+      pgPool.query(`SELECT created_at, data FROM activity_logs WHERE tenant_id=$1 AND action='report_mail_sent' AND data->>'advertiserId'=$2 ORDER BY id DESC LIMIT 3`, [tenantId, advertiserId]),
+    ]);
+    return sendJson(res, 200, {
+      enabled: true, from: settings.from_email, contacts: contacts.rows,
+      recent: recent.rows.map(r => ({ at: r.created_at, by: r.data.actorName || '', to: r.data.recipients || [], filename: r.data.filename || '' })),
+    });
+  }
+  if (pathname === '/api/report-mail' && req.method === 'POST') {
+    if (!settings) return sendJson(res, 409, { error: '회사 메일 발송이 아직 켜져 있지 않아요.' });
+    const body = await readJson(req, REPORT_MAIL_BODY_LIMIT);
+    const advertiserId = String(body?.advertiserId || '');
+    if (!advertiserId || !canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+    const advertiser = (await pgPool.query('SELECT name FROM advertisers WHERE tenant_id=$1 AND id::text=$2', [tenantId, advertiserId])).rows[0];
+    if (!advertiser) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+    const { value, error } = normalizeReportMail(body);
+    if (error) return sendJson(res, 400, { error });
+    // 답장은 보낸 담당자에게 가도록, Google 로그인으로 확인된 회사 주소가 있으면 답장 주소로 넣습니다.
+    await ensureGoogleLoginTable();
+    const replyTo = (await pgPool.query('SELECT google_email FROM app_user_google_logins WHERE tenant_id=$1 AND user_key=$2', [tenantId, userKeyOf(requester)])).rows[0]?.google_email;
+    const log = { advertiserId, targetName: advertiser.name, recipients: value.to, filename: value.attachment.filename, ...actor };
+    try { await sendCompanyMail(settings, { ...value, replyTo }); } catch (error) {
+      console.error('[보고서 메일] 발송 실패:', error?.message || error);
+      await addLog({ action: 'report_mail_failed', ...log, result: 'failed', error: error?.send || '' });
+      return sendJson(res, 502, { error: error?.send || '메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요.' });
+    }
+    await addLog({ action: 'report_mail_sent', ...log, result: 'success' });
+    return sendJson(res, 200, { ok: true });
+  }
+  return sendJson(res, 404, { error: '없는 주소예요.' });
+}
+
 /* ── 승인된 연차 → Google 캘린더 ───────────────────────────────────────
    규칙은 lib/leaveCalendar.mjs에 있습니다. 5분마다, 그리고 연차가 바뀔 때 바로 맞춥니다. */
 let leaveCalendarTableReady = null;
@@ -5574,7 +5713,7 @@ async function leaveCalendarState(tenantId) {
   const sa = googleServiceAccount();
   return {
     enabled: Boolean(s?.enabled), calendarId: s?.calendar_id || '', ownEmail: own, lastSyncedAt: s?.last_synced_at || null, lastError: s?.last_error || null, unlinked,
-    setup: { clientId: sa?.clientId || null, clientEmail: sa?.clientEmail || null, scopes: `${GMAIL_SCOPE},${CALENDAR_SCOPE}` },
+    setup: { clientId: sa?.clientId || null, clientEmail: sa?.clientEmail || null, scopes: GOOGLE_DELEGATION_SCOPES },
   };
 }
 
@@ -5599,7 +5738,7 @@ async function handleCompanyMail(req, res, pathname) {
         WHERE u.tenant_id=$1 AND u.status='active' AND ${STAFF_ROW_SQL} ORDER BY u.name`, [tenantId])).rows;
     const mailboxes = staff.filter(s => s.address !== own && GOOGLE_LOGIN_DOMAINS.includes(s.address.split('@')[1])).map(s => ({ name: s.name, address: s.address }));
     if (own) mailboxes.unshift({ name: '내 메일', address: own });
-    return sendJson(res, 200, { ...base, mailboxes, setup: { clientId: sa?.clientId || null, clientEmail: sa?.clientEmail || null, scope: GMAIL_SCOPE } });
+    return sendJson(res, 200, { ...base, mailboxes, setup: { clientId: sa?.clientId || null, clientEmail: sa?.clientEmail || null, scope: GOOGLE_DELEGATION_SCOPES } });
   }
   // 직원 본인: 대표가 내 메일함을 언제 봤는지
   if (pathname === '/api/mail/views') {
@@ -6167,7 +6306,7 @@ async function handleAuth(req, res, pathname) {
 }
 
 
-function readJson(req) {
+function readJson(req, limit = 15_000_000) {
   // 스케줄러 내부 호출(callApiInternally)은 본문을 미리 넣어 둡니다. 이벤트로만 넘기면 핸들러가 readJson 전에
   // await를 거칠 때 data/end가 먼저 지나가 버려 요청이 영원히 멈춥니다(2026-12-17 30분 자동 갱신에서 발견).
   if (req.internalBody !== undefined) return Promise.resolve(req.internalBody);
@@ -6179,7 +6318,7 @@ function readJson(req) {
     req.on('data', (chunk) => {
       chunks.push(chunk);
       size += chunk.length;
-      if (size > 15_000_000) { req.destroy(); reject(new Error('요청 데이터가 너무 큽니다.')); }
+      if (size > limit) { req.destroy(); reject(new Error('요청 데이터가 너무 큽니다.')); }
     });
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8');
@@ -6961,10 +7100,10 @@ async function handleApi(req, res, pathname) {
       } finally {
         client.release();
       }
-      const mail = await sendInviteEmail({ to: email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
+      const mail = await sendInvite({ to: email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
       if (!mail.sent && mail.reason !== 'not_configured') console.warn('[광고주 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
       await addLog({ action: 'advertiser_invited', advertiserId: String(advertiserId), email, targetUserId: userId, actorId: requester.id, actorName: actorNameOf(requester), emailSent: mail.sent });
-      return sendJson(res, 201, { id: userId, advertiserId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
+      return sendJson(res, 201, { id: userId, advertiserId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: await inviteMailReady(), validDays: INVITE_VALID_DAYS });
     }
     const advertiserInviteMatch = pathname.match(/^\/api\/advertisers\/([^/]+)\/(invite-link|invite)$/);
     if (advertiserInviteMatch && ((advertiserInviteMatch[2] === 'invite-link' && req.method === 'POST') || (advertiserInviteMatch[2] === 'invite' && req.method === 'DELETE'))) {
@@ -6998,11 +7137,11 @@ async function handleApi(req, res, pathname) {
       const body = await readJson(req).catch(() => ({}));
       let emailSent = false;
       if (body.sendEmail) {
-        const mail = await sendInviteEmail({ to: target.email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
+        const mail = await sendInvite({ to: target.email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
         emailSent = mail.sent;
       }
       await addLog({ action: 'advertiser_invite_reissued', advertiserId: String(adv.id), email: target.email, targetUserId: target.id, actorId: requester.id, actorName: actorNameOf(requester), emailSent });
-      return sendJson(res, 200, { id: target.id, advertiserId: adv.id, email: target.email, invitePath: invitePath(token), expiresAt, emailSent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
+      return sendJson(res, 200, { id: target.id, advertiserId: adv.id, email: target.email, invitePath: invitePath(token), expiresAt, emailSent, emailConfigured: await inviteMailReady(), validDays: INVITE_VALID_DAYS });
     }
     const advertiserMatch = pathname.match(/^\/api\/advertisers\/([^/]+)$/);
     if (advertiserMatch && (req.method === 'PUT' || req.method === 'PATCH')) {
@@ -9200,7 +9339,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         // 팀원 관리에는 회사 직원 계정만 보여 줍니다. 광고주가 로그인하는 계정은 광고주 > 포털 계정(/api/advertiser-accounts)에서 관리합니다.
         // 환경변수로 로그인하는 최초 관리자는 app_users에 없어서, 이름·직책만 따로 알려 줍니다(화면에서 고칠 수 없음).
         const owner = rows.rows.some(x => x.is_owner) ? null : { name: ADMIN_USER.name, title: ADMIN_USER.title, email: ADMIN_USER.email };
-        return sendJson(res, 200, { items: rows.rows, owner, inviteMail: inviteMailConfigured() });
+        return sendJson(res, 200, { items: rows.rows, owner, inviteMail: await inviteMailReady() });
       }
 
       // ── 팀원 초대 ─────────────────────────────────────────────────────
@@ -9256,10 +9395,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           [tenantId, userId, roleIds, advertiserIds]);
         await logScopeChange({ targetUserId: userId, targetName: name, before: prevMembership ? (prevMembership.advertiser_ids ?? null) : [], after: advertiserIds ?? null, requester, via: 'invite' });
         const company = (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
-        const mail = await sendInviteEmail({ to: email, name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
+        const mail = await sendInvite({ to: email, name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
         if (!mail.sent && mail.reason !== 'not_configured') console.warn('[팀원 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
         addLog({ action: prev ? 'invite_reissued' : 'invite_created', email, targetUserId: userId, actorId: requester.id, emailSent: mail.sent });
-        return sendJson(res, prev ? 200 : 201, { id: userId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
+        return sendJson(res, prev ? 200 : 201, { id: userId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: await inviteMailReady(), validDays: INVITE_VALID_DAYS });
       }
 
       // 초대 링크 다시 만들기(이전 링크는 바로 무효). 아직 수락 안 한 계정만.
@@ -9277,11 +9416,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         let emailSent = false;
         if (body.sendEmail) {
           const company = (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
-          const mail = await sendInviteEmail({ to: t.email, name: t.name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
+          const mail = await sendInvite({ to: t.email, name: t.name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
           emailSent = mail.sent;
         }
         addLog({ action: 'invite_reissued', email: t.email, targetUserId: t.id, actorId: requester.id, emailSent });
-        return sendJson(res, 200, { id: t.id, email: t.email, invitePath: invitePath(token), expiresAt, emailSent, emailConfigured: inviteMailConfigured(), validDays: INVITE_VALID_DAYS });
+        return sendJson(res, 200, { id: t.id, email: t.email, invitePath: invitePath(token), expiresAt, emailSent, emailConfigured: await inviteMailReady(), validDays: INVITE_VALID_DAYS });
       }
 
       // 이 계정의 모든 로그인을 지금 끊기(계정은 그대로 사용 가능, 다시 로그인하면 됨).
@@ -10833,6 +10972,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
 
     // ── HOWTOM HQ > 메일(회사 Gmail 읽기 전용, 저장 안 함) ─────────────────
+    if (pathname === '/api/report-mail' || pathname === '/api/report-mail/settings') return await handleReportMail(req, res, pathname);
     if (pathname.startsWith('/api/mail/')) return await handleCompanyMail(req, res, pathname);
 
     // ── 업무 > 지출요청 · 근태관리(연차·출퇴근) ─────────────────────────
