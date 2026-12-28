@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-28-hq-browser-tab',
+    date: '2026-12-28',
+    time: '10:50',
+    type: '개선',
+    area: 'HOWTOM HQ',
+    title: 'HQ 화면은 브라우저 탭 이름과 아이콘을 다르게',
+    details: [
+      'HOWTOM HQ 화면(회사 업무·서비스)은 브라우저 탭에 "HOWTOM HQ · 화면 이름"과 검은 H 아이콘이 보여요.',
+      '유니버스 화면은 탭 이름 "HOWTOM 유니버스" 그대로이고, 아이콘은 왼쪽 위 로고와 같은 보라 U로 정했어요(전에는 정해진 아이콘이 없어 브라우저가 임의로 그렸어요).',
+    ],
+  },
+  {
     id: '2026-12-28-services-under-hq',
     date: '2026-12-28',
     time: '10:40',

@@ -291,3 +291,19 @@ describe('서비스 메뉴는 HOWTOM HQ 아래로', async () => {
     expect(hqMenu(pick(['insights'])).entryPath).toBeNull();
   });
 });
+
+describe('HQ 화면은 브라우저 탭 이름·아이콘이 다르다', async () => {
+  const { browserTabFor } = await import('../data/universeMenu');
+  it('HQ 화면: HOWTOM HQ · 화면 이름, 검은 H 아이콘', () => {
+    expect(browserTabFor('/company/dashboard')).toEqual({ title: 'HOWTOM HQ · 통합 대시보드', icon: '/favicon-hq.svg' });
+    expect(browserTabFor('/work/expenses/greenbasket').title).toBe('HOWTOM HQ · 지출요청 · 그린바스켓');
+    expect(browserTabFor('/work/expenses').title).toBe('HOWTOM HQ · 지출요청');
+    expect(browserTabFor('/howtocar/leads')).toEqual({ title: 'HOWTOM HQ · 상담 DB', icon: '/favicon-hq.svg' });
+    expect(browserTabFor('/howtoplay/inquiries').title).toBe('HOWTOM HQ · 문의 확인');
+  });
+  it('유니버스 화면은 예전 그대로', () => {
+    for (const p of ['/home', '/dashboard', '/daily-report', '/work/report-checks', '/settings/control/team']) {
+      expect(browserTabFor(p)).toEqual({ title: 'HOWTOM 유니버스', icon: '/favicon-universe.svg' });
+    }
+  });
+});
