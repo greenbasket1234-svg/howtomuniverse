@@ -181,3 +181,16 @@
 .hchat-conv{position:relative}
 .hchat-conv.is-dragging .hchat-list{opacity:.5}
 .hchat-drop{position:absolute;inset:8px;z-index:20;display:flex;align-items:center;justify-content:center;border:2px dashed var(--accent);border-radius:12px;background:rgba(99,102,241,.06);color:var(--accent);font-weight:700;pointer-events:none}
+
+/* 체크·OK 표시와 답장 */
+.hchat-reacts{display:flex;gap:4px;margin-top:3px}
+.hchat-msg.mine .hchat-reacts{justify-content:flex-end}
+.hchat-react{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border:1px solid var(--border-strong);border-radius:99px;background:var(--card-bg);font-size:12px;color:var(--text-secondary,#475569);cursor:pointer}
+.hchat-react.is-mine{border-color:var(--accent);color:var(--accent);background:rgba(99,102,241,.08)}
+.hchat-ok-mark{display:inline-block;font-size:9.5px;font-weight:800;letter-spacing:-.2px;line-height:1;padding:2px 3px;border-radius:4px;border:1px solid currentColor}
+.hchat-quote{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;margin:0 0 5px;padding:4px 8px;border:0;border-left:3px solid var(--accent);border-radius:4px;background:rgba(15,23,42,.05);font:inherit;font-size:12px;color:inherit;text-align:left;cursor:pointer}
+.hchat-quote span{opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+.hchat-quote:disabled{cursor:default;opacity:.7}
+.hchat-msg.mine .hchat-quote{background:rgba(255,255,255,.18);border-left-color:#fff}
+.hchat-replying{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;margin-bottom:6px;border-left:3px solid var(--accent);background:var(--neutral-bg,#f1f5f9);border-radius:6px;font-size:12.5px}
+.hchat-replying span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

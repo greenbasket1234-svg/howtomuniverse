@@ -23,6 +23,10 @@ export type ChatMessage = {
   link?: string | null;
   /** 이 메시지가 부른 사람(user_key, @전체는 'all') */
   mentions?: string[];
+  /** 체크·OK 표시를 누른 사람 */
+  reactions?: { check: string[]; ok: string[] };
+  /** 답장한 원래 메시지 */
+  replyTo?: { id: string; senderName: string; preview: string; deleted: boolean } | null;
   createdAt: string | null; editedAt: string | null; deleted: boolean; files: ChatFile[];
   /** 화면에서만: 보내는 중·실패 */
   pending?: boolean; failed?: boolean; clientId?: string;
@@ -54,7 +58,8 @@ export const chatApi = {
   createGroup: (name: string, members: string[]) => apiFetch<{ room: ChatRoom }>('/chat/rooms', { method: 'POST', body: j({ kind: 'group', name, members }) }),
   rename: (id: string, name: string) => apiFetch<{ room: ChatRoom }>(`/chat/rooms/${id}`, { method: 'PATCH', body: j({ name }) }),
   messages: (id: string, opts: { before?: string; after?: string; around?: string } = {}) => apiFetch<{ items: ChatMessage[]; hasMore: boolean }>(`/chat/rooms/${id}/messages${q(opts)}`),
-  send: (id: string, body: string, clientId: string, fileIds: string[] = []) => apiFetch<{ message: ChatMessage }>(`/chat/rooms/${id}/messages`, { method: 'POST', body: j({ body, clientId, fileIds }) }),
+  send: (id: string, body: string, clientId: string, fileIds: string[] = [], replyTo?: string) => apiFetch<{ message: ChatMessage }>(`/chat/rooms/${id}/messages`, { method: 'POST', body: j({ body, clientId, fileIds, ...(replyTo ? { replyTo } : {}) }) }),
+  react: (messageId: string, kind: 'check' | 'ok') => apiFetch<{ message: ChatMessage }>(`/chat/messages/${messageId}/reactions`, { method: 'POST', body: j({ kind }) }),
   upload: (id: string, file: { name: string; mime: string; data: string }) => apiFetch<{ file: ChatFile }>(`/chat/rooms/${id}/files`, { method: 'POST', body: j(file) }),
   read: (id: string, lastId: string) => apiFetch<{ lastReadId: string; total: number }>(`/chat/rooms/${id}/read`, { method: 'POST', body: j({ lastId }) }),
   mute: (id: string, until: '1h' | 'today' | 'forever' | 'off') => apiFetch<{ room: ChatRoom; total: number }>(`/chat/rooms/${id}/mute`, { method: 'POST', body: j({ until }) }),

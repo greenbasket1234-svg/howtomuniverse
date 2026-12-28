@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, Bell, BellOff, Check, Download, EyeOff, FileText, ListTodo, Loader2, LogOut, MessageCircle, MoreHorizontal, Paperclip, Pencil, Plus, RotateCcw, Search, Send, Settings2,
-  ShieldCheck, Trash2, UserPlus, Users, X,
+  Reply, ShieldCheck, Trash2, UserPlus, Users, X,
 } from 'lucide-react';
 import { ModalPortal } from '../components/ModalPortal';
 import { fileToAttachment } from '../control/hrApi';
@@ -68,6 +68,10 @@ export function mentionQueryAt(text: string, caret: number): { start: number; qu
   return { start: caret - hit[2].length - 1, query: hit[2] };
 }
 /** 붙여넣은 캡처는 이름이 'image.png'라서 알아보기 쉬운 이름으로 바꿔요 */
+/** 답장할 메시지 앞부분 */
+function replyPreview(m: ChatMessage) {
+  return (m.body || '').replace(/\s+/g, ' ').slice(0, 60) || (m.files.length ? '파일' : m.kind === 'task' ? '할 일' : '');
+}
 function pastedFileName(f: File) {
   if (f.name && f.name !== 'image.png' && f.name !== 'image.jpg') return f.name;
   const d = new Date(Date.now() + 9 * 3600 * 1000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
@@ -401,6 +405,7 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Array<{ key: string; name: string; size: number; status: 'uploading' | 'done' | 'error'; id?: string; error?: string; preview?: string }>>([]);
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(null);
+  const [replyTarget, setReplyTarget] = useState<ChatMessage | null>(null);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<ChatMessage | null>(null);
@@ -434,7 +439,7 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
       setMessages(r.items); setHasMore(r.hasMore); atBottom.current = true;
     } catch (e) { setError(errorText(e, '대화를 불러오지 못했어요.')); }
   }, [room.id]);
-  useEffect(() => { setMessages(null); setHighlight(''); setSearchOpen(false); setSearchResults(null); void load(); }, [load]);
+  useEffect(() => { setMessages(null); setHighlight(''); setSearchOpen(false); setSearchResults(null); setReplyTarget(null); void load(); }, [load]);
   useEffect(() => { setReadMap(Object.fromEntries(room.members.map(mm => [mm.key, mm.lastReadId]))); }, [room.members]);
   useEffect(() => { setFocus(room.id); return () => setFocus(null); }, [room.id, setFocus]);
 
@@ -528,13 +533,14 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
     if (!body.trim() && !fileIds.length) return;
     if (!retry && uploading) { setError('파일을 다 올린 뒤 보내 주세요.'); return; }
     const clientId = retry?.clientId || newClientId();
-    const temp: ChatMessage = { id: `local-${clientId}`, roomId: room.id, senderKey: meKey, senderName: '', kind: fileIds.length ? 'file' : 'text', body, createdAt: new Date().toISOString(), editedAt: null, deleted: false, files: [], pending: true, clientId };
+    const reply = retry ? (retry.replyTo || null) : (replyTarget ? { id: replyTarget.id, senderName: replyTarget.senderName, preview: replyPreview(replyTarget), deleted: false } : null);
+    const temp: ChatMessage = { id: `local-${clientId}`, roomId: room.id, senderKey: meKey, senderName: '', kind: fileIds.length ? 'file' : 'text', body, createdAt: new Date().toISOString(), editedAt: null, deleted: false, files: [], pending: true, clientId, replyTo: reply };
     setMessages(list => [...(list || []).filter(m => m.clientId !== clientId), temp]);
-    if (!retry) { setText(''); setFiles([]); }
+    if (!retry) { setText(''); setFiles([]); setReplyTarget(null); }
     atBottom.current = true;
     setError('');
     try {
-      const r = await chatApi.send(room.id, body, clientId, fileIds);
+      const r = await chatApi.send(room.id, body, clientId, fileIds, reply?.id);
       setMessages(list => mergeMessages((list || []).filter(m => m.clientId !== clientId), [{ ...r.message, clientId }]));
       lastRead.current = r.message.id;
     } catch (e) {
@@ -604,11 +610,19 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
       if (editing) void saveEdit(); else void send();
     }
     if (e.key === 'Escape' && editing) { setEditing(null); setText(''); }
+    else if (e.key === 'Escape' && replyTarget) setReplyTarget(null);
   };
   const runSearch = async () => {
     if (searchText.trim().length < 2) { setSearchResults([]); return; }
     try { const r = await chatApi.search(room.id, searchText.trim()); setSearchResults(r.items); } catch (e) { setError(errorText(e, '찾지 못했어요.')); }
   };
+  // 체크·OK 표시: 누르면 붙고 다시 누르면 빠져요
+  const react = async (m: ChatMessage, kind: 'check' | 'ok') => {
+    setMenuFor('');
+    try { const r = await chatApi.react(m.id, kind); setMessages(list => (list ? mergeMessages(list, [r.message]) : list)); } catch (e) { setError(errorText(e, '표시하지 못했어요.')); }
+  };
+  const startReply = (m: ChatMessage) => { setMenuFor(''); setEditing(null); setReplyTarget(m); window.setTimeout(() => textRef.current?.focus(), 0); };
+  const nameOf = (key: string) => room.members.find(mm => mm.key === key)?.name || (key === meKey ? '나' : '퇴사한 직원');
   const jumpTo = async (id: string) => {
     try {
       const r = await chatApi.messages(room.id, { around: id });
@@ -700,6 +714,12 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
                       <div className={`hchat-bubble${m.deleted ? ' is-deleted' : ''}${m.kind === 'alert' ? ' is-alert' : ''}${m.kind === 'task' ? ' is-task' : ''}${!mine && !m.deleted && mentionsMe(m, meKey) ? ' is-mention' : ''}`}>
                         {m.deleted ? '삭제된 메시지' : (
                           <>
+                            {m.replyTo && (
+                              <button type="button" className="hchat-quote" onClick={() => { if (!m.replyTo!.deleted) void jumpTo(m.replyTo!.id); }} disabled={m.replyTo.deleted} title={m.replyTo.deleted ? undefined : '원래 메시지로 가기'}>
+                                <strong>{m.replyTo.deleted ? '원래 메시지' : (m.replyTo.senderName || '직원')}</strong>
+                                <span>{m.replyTo.deleted ? '삭제된 메시지예요' : m.replyTo.preview}</span>
+                              </button>
+                            )}
                             {m.kind === 'alert' ? <AlertCard message={m} /> : m.kind === 'task' ? <TaskCard message={m} meKey={meKey} isOwner={isOwner} onOpen={setTaskOpen} onError={setError} /> : m.body && <MessageText body={m.body} mentions={m.mentions} members={room.members} meKey={meKey} />}
                             {m.files.length > 0 && <div className="hchat-files">{m.files.map(f => (f.image ? <ChatImage key={f.id} file={f} onOpen={setViewer} /> : <FileChip key={f.id} file={f} />))}</div>}
                             {m.editedAt && <span className="hchat-edited">(고침)</span>}
@@ -707,19 +727,37 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
                         )}
                       </div>
                       {!mine && <div className="hchat-meta"><span>{kstClock(m.createdAt)}</span></div>}
-                      {!m.deleted && !m.pending && !m.failed && m.kind !== 'task' && (mine ? m.kind !== 'alert' : !room.readOnly) && (
+                      {!m.deleted && !m.pending && !m.failed && !room.readOnly && (
                         <div className={`hchat-pop-wrap hchat-msg-more${mine ? '' : ' other'}`}>
                           <button type="button" className="hchat-icon-btn small" aria-label="메시지 메뉴" onClick={e => { e.stopPropagation(); setMenuFor(v => (v === m.id ? '' : m.id)); }}><MoreHorizontal size={15} /></button>
                           {menuFor === m.id && (
                             <div className="hchat-pop" role="menu" onClick={e => e.stopPropagation()}>
-                              {!room.readOnly && <button type="button" role="menuitem" onClick={() => { setMenuFor(''); setTaskDraft({ title: (m.body.split('\n')[0] || m.files[0]?.name || '').slice(0, 200), sourceMessageId: m.id }); }}><ListTodo size={14} /> 할 일로 만들기</button>}
-                              {mine && canEdit && m.body && <button type="button" role="menuitem" onClick={() => { setEditing(m); setText(m.body); setMenuFor(''); textRef.current?.focus(); }}><Pencil size={14} /> 고치기</button>}
-                              {mine && <button type="button" role="menuitem" className="danger" onClick={() => remove(m)}><Trash2 size={14} /> 지우기</button>}
+                              <button type="button" role="menuitem" onClick={() => void react(m, 'check')}><Check size={14} /> {m.reactions?.check.includes(meKey) ? '체크 빼기' : '체크'}</button>
+                              <button type="button" role="menuitem" onClick={() => void react(m, 'ok')}><span className="hchat-ok-mark" aria-hidden="true">OK</span> {m.reactions?.ok.includes(meKey) ? 'OK 빼기' : 'OK 표시'}</button>
+                              <button type="button" role="menuitem" onClick={() => startReply(m)}><Reply size={14} /> 답장</button>
+                              {m.kind !== 'task' && !(mine && m.kind === 'alert') && <button type="button" role="menuitem" onClick={() => { setMenuFor(''); setTaskDraft({ title: (m.body.split('\n')[0] || m.files[0]?.name || '').slice(0, 200), sourceMessageId: m.id }); }}><ListTodo size={14} /> 할 일로 만들기</button>}
+                              {mine && canEdit && m.body && m.kind !== 'alert' && m.kind !== 'task' && <button type="button" role="menuitem" onClick={() => { setEditing(m); setText(m.body); setMenuFor(''); textRef.current?.focus(); }}><Pencil size={14} /> 고치기</button>}
+                              {mine && m.kind !== 'alert' && m.kind !== 'task' && <button type="button" role="menuitem" className="danger" onClick={() => remove(m)}><Trash2 size={14} /> 지우기</button>}
                             </div>
                           )}
                         </div>
                       )}
                     </div>
+                    {!m.deleted && m.reactions && (m.reactions.check.length > 0 || m.reactions.ok.length > 0) && (
+                      <div className="hchat-reacts">
+                        {(['check', 'ok'] as const).filter(k => m.reactions![k].length > 0).map(k => {
+                          const keys = m.reactions![k];
+                          const minePressed = keys.includes(meKey);
+                          const names = keys.map(nameOf).join(', ');
+                          return (
+                            <button key={k} type="button" className={`hchat-react${minePressed ? ' is-mine' : ''}`} onClick={() => { if (!room.readOnly) void react(m, k); }}
+                              title={`${k === 'check' ? '체크' : 'OK'}: ${names}`} aria-label={`${k === 'check' ? '체크' : 'OK'} ${keys.length}명: ${names}${minePressed ? ', 나도 누름' : ''}`}>
+                              {k === 'check' ? <Check size={12} aria-hidden="true" /> : <span className="hchat-ok-mark" aria-hidden="true">OK</span>} {keys.length}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -731,6 +769,12 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
       {room.readOnly ? <div className="hchat-readonly">상대가 퇴사했거나 채팅을 쓸 수 없어서 읽기만 할 수 있어요.</div> : (
         <div className="hchat-composer">
           {editing && <div className="hchat-editing">메시지 고치는 중 <button type="button" className="hchat-link" onClick={() => { setEditing(null); setText(''); }}>취소</button></div>}
+          {!editing && replyTarget && (
+            <div className="hchat-replying">
+              <span><strong>{replyTarget.senderKey === meKey ? '나' : replyTarget.senderName}</strong>님에게 답장 · {replyPreview(replyTarget)}</span>
+              <button type="button" className="hchat-icon-btn small" aria-label="답장 취소" onClick={() => setReplyTarget(null)}><X size={14} /></button>
+            </div>
+          )}
           {files.length > 0 && (
             <div className="hchat-pending-files">
               {files.map(f => (
