@@ -3,7 +3,7 @@
  * 설계: "유니버스 사내 채팅 설계안"(2026-12-26 승인). 서버: lib/hub/chatRoutes.mjs
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, Bell, BellOff, Download, FileText, Loader2, LogOut, MessageCircle, MoreHorizontal, Paperclip, Pencil, Plus, Search, Send, Settings2,
   ShieldCheck, Trash2, UserPlus, Users, X,
@@ -137,8 +137,8 @@ function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }:
   // 고정 방(전체방·경영지원방)은 대표님만 관리해요. 전체방 사람은 자동으로 맞춰져요.
   const fixed = room.systemKey;
   const canManage = fixed ? isOwner : room.kind === 'group' && (room.myRole === 'admin' || isOwner);
-  const canInvite = canManage && fixed !== 'all' && !(fixed === 'mgmt' && room.members.length >= 2);
-  const canRemove = canManage && fixed !== 'all';
+  const canInvite = canManage && fixed !== 'all' && fixed !== 'alerts' && !(fixed === 'mgmt' && room.members.length >= 2);
+  const canRemove = canManage && fixed !== 'all' && fixed !== 'alerts';
   const act = async (fn: () => Promise<void>) => { setError(''); try { await fn(); } catch (e) { setError(errorText(e, '처리하지 못했어요.')); } };
   return (
     <ModalPortal onClose={onClose}>
@@ -153,6 +153,7 @@ function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }:
         {room.kind === 'dept' && <p className="hchat-muted">부서방은 조직·사업 권한의 부서 정보로 사람이 자동으로 맞춰져요.</p>}
         {fixed === 'all' && <p className="hchat-muted">전체방은 사내 채팅을 쓰는 직원이 모두 자동으로 들어와요. 새 직원은 자동으로 들어오고, 퇴사하면 빠져요.</p>}
         {fixed === 'mgmt' && <p className="hchat-muted">경영지원방은 대표님 포함 두 명만 들어가는 고정 방이에요. 사람은 대표님만 바꿀 수 있어요.</p>}
+        {fixed === 'alerts' && <p className="hchat-muted">업무 알림방에는 새 업무요청·세금계산서·지출요청·하우투카 상담 알림이 와요. 대표님과 인사 담당 역할이 있는 직원이 자동으로 들어오고, 역할이 빠지면 자동으로 빠져요.</p>}
         <h4 className="hchat-sub">들어 있는 사람 {room.members.length}명</h4>
         <ul className="hchat-members">
           {room.members.map(mm => (
@@ -303,6 +304,21 @@ function OwnerAdmin({ onClose, onJoined, onClosed }: { onClose: () => void; onJo
 }
 
 // ───────────────────────── 대화창 ─────────────────────────
+/** 사이트 알림 카드: 첫 줄은 제목, '자세히 보기'는 그 항목을 열어요(사이트 안 주소만). */
+function AlertCard({ message }: { message: ChatMessage }) {
+  const navigate = useNavigate();
+  const [title, ...rest] = message.body.split('\n');
+  const link = message.link && message.link.startsWith('/') && !message.link.startsWith('//') ? message.link : '';
+  return (
+    <div className="hchat-alert">
+      <span className="hchat-alert-label"><Bell size={12} aria-hidden="true" /> 유니버스 알림</span>
+      <strong className="hchat-alert-title">{title}</strong>
+      {rest.map((line, i) => <span key={i} className="hchat-alert-line">{line}</span>)}
+      {link && <button type="button" className="hchat-btn small" onClick={() => navigate(link)}>자세히 보기</button>}
+    </div>
+  );
+}
+
 function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onLeft }: {
   room: ChatRoom; meKey: string; isOwner: boolean; people: ChatPerson[]; onBack: () => void; onRoomChanged: (r: ChatRoom) => void; onLeft: () => void;
 }) {
@@ -548,17 +564,17 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
                           {m.failed ? <button type="button" className="hchat-link danger" onClick={() => send(m)}>다시 보내기</button> : m.pending ? <span>보내는 중</span> : <>{badge && <span className={badge === '읽음' ? 'hchat-read' : 'hchat-unread'}>{badge}</span>}<span>{kstClock(m.createdAt)}</span></>}
                         </div>
                       )}
-                      <div className={`hchat-bubble${m.deleted ? ' is-deleted' : ''}`}>
+                      <div className={`hchat-bubble${m.deleted ? ' is-deleted' : ''}${m.kind === 'alert' ? ' is-alert' : ''}`}>
                         {m.deleted ? '삭제된 메시지' : (
                           <>
-                            {m.body && <div className="hchat-text">{m.body}</div>}
+                            {m.kind === 'alert' ? <AlertCard message={m} /> : m.body && <div className="hchat-text">{m.body}</div>}
                             {m.files.length > 0 && <div className="hchat-files">{m.files.map(f => (f.image ? <ChatImage key={f.id} file={f} onOpen={setViewer} /> : <FileChip key={f.id} file={f} />))}</div>}
                             {m.editedAt && <span className="hchat-edited">(고침)</span>}
                           </>
                         )}
                       </div>
                       {!mine && <div className="hchat-meta"><span>{kstClock(m.createdAt)}</span></div>}
-                      {mine && !m.deleted && !m.pending && !m.failed && (
+                      {mine && !m.deleted && !m.pending && !m.failed && m.kind !== 'alert' && (
                         <div className="hchat-pop-wrap hchat-msg-more">
                           <button type="button" className="hchat-icon-btn small" aria-label="메시지 메뉴" onClick={e => { e.stopPropagation(); setMenuFor(v => (v === m.id ? '' : m.id)); }}><MoreHorizontal size={15} /></button>
                           {menuFor === m.id && (

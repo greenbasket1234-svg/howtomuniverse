@@ -17,8 +17,8 @@ describe('하우투카 새 상담 알림', () => {
     expect(rentcarAlert({ name: '이영', car: '', media: 'naver_organic', duplicate: true }).body).toBe('차종 상담 · 유입 네이버 검색 · 최근에 신청한 번호');
   });
   it('보낼 곳 설정', () => {
-    expect(rentcarAlertMode({ RENTCAR_ALERT: 'works' })).toEqual({ works: true, push: false });
-    expect(rentcarAlertMode({ RENTCAR_ALERT: 'off' })).toEqual({ works: false, push: false });
-    expect(rentcarAlertMode({})).toEqual({ works: true, push: true });
+    expect(rentcarAlertMode({ RENTCAR_ALERT: 'works' })).toEqual({ works: true, push: false, chat: true });
+    expect(rentcarAlertMode({ RENTCAR_ALERT: 'off' })).toEqual({ works: false, push: false, chat: false });
+    expect(rentcarAlertMode({})).toEqual({ works: true, push: true, chat: true });
   });
 });
