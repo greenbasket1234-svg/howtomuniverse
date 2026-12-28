@@ -1,0 +1,109 @@
+/* 회사 업무 > 일정·할 일. 클래스는 hcal- 로 시작해요('ad' 로 시작하는 이름은 광고 차단기가 숨겨서 쓰지 않아요). */
+.hcal-layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+.hcal-main{background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px;min-width:0}
+.hcal-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.hcal-title{font-size:16px;min-width:110px;text-align:center}
+.hcal-seg{display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--radius-sm);overflow:hidden}
+.hcal-seg button{border:0;background:var(--card-bg);padding:5px 11px;font-size:12.5px;cursor:pointer;color:var(--text-secondary)}
+.hcal-seg button + button{border-left:1px solid var(--border-strong)}
+.hcal-seg button.is-on{background:var(--accent);color:#fff}
+.hcal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--border);border-left:1px solid var(--border)}
+.hcal-wd{font-size:12px;color:var(--text-secondary);text-align:center;padding:6px 0;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--page-bg)}
+.hcal-wd.weekend{color:var(--danger)}
+.hcal-cell{min-height:104px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);padding:4px;display:flex;flex-direction:column;gap:3px;cursor:pointer;min-width:0}
+.hcal-grid.week .hcal-cell{min-height:320px}
+.hcal-cell:hover{background:var(--page-bg)}
+.hcal-cell.out{background:var(--page-bg)}
+.hcal-cell.out .hcal-day{color:var(--text-muted)}
+.hcal-cell.is-sel{outline:2px solid var(--accent);outline-offset:-2px}
+.hcal-cell-head{display:flex;align-items:center}
+.hcal-day{font-size:12.5px;font-weight:600;color:var(--text-primary);padding:1px 5px;border-radius:10px}
+.hcal-cell.weekend .hcal-day{color:var(--danger)}
+.hcal-cell.today .hcal-day{background:var(--accent);color:#fff}
+.hcal-cell-items{display:flex;flex-direction:column;gap:2px;min-width:0}
+.hcal-chip{display:flex;align-items:center;gap:4px;width:100%;min-width:0;border:0;border-radius:5px;padding:2px 5px;font-size:11.5px;line-height:1.35;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:inherit}
+.hcal-chip svg{flex-shrink:0}
+.hcal-chip-text{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.hcal-chip-who{flex-shrink:0;opacity:.75;font-size:10.5px}
+.hcal-chip.leave{background:#f3e8ff;color:#7c3aed;cursor:default}
+.hcal-chip.event{background:#e0f2fe;color:#0369a1}
+.hcal-chip.task{background:var(--accent-bg);color:var(--accent)}
+.hcal-chip.task.today{background:#fef3c7;color:#b45309}
+.hcal-chip.task.overdue{background:var(--danger-bg);color:var(--danger)}
+.hcal-chip.task.done{background:var(--neutral-bg);color:var(--text-muted);text-decoration:line-through}
+.hcal-more{border:0;background:none;font-size:11.5px;color:var(--text-secondary);text-align:left;padding:1px 5px;cursor:pointer}
+.hcal-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.hcal-legend .hcal-chip{width:auto;cursor:default}
+.hcal-side{display:flex;flex-direction:column;gap:12px;min-width:0}
+.hcal-box{background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px;display:flex;flex-direction:column;gap:8px}
+.hcal-box-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.hcal-box-head strong{font-size:14.5px}
+.hcal-day-list{display:flex;flex-direction:column;gap:3px}
+.hcal-day-list .hcal-chip{font-size:12.5px;padding:4px 7px;white-space:normal}
+.hcal-bucket h4{margin:4px 0;font-size:12.5px;color:var(--text-secondary);display:flex;gap:5px}
+.hcal-bucket h4 span{color:var(--text-muted)}
+.hcal-bucket.overdue h4{color:var(--danger)}
+.hcal-bucket.today h4{color:#b45309}
+.hcal-bucket ul,.hcal-plain{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.hcal-task-row{display:flex;align-items:flex-start;gap:8px;padding:5px 2px;border-radius:6px}
+.hcal-task-row:hover{background:var(--page-bg)}
+.hcal-check{width:18px;height:18px;margin-top:2px;border-radius:50%;border:1.5px solid var(--border-strong);background:var(--card-bg);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;color:#fff;padding:0}
+.hcal-check:hover:not(:disabled){border-color:var(--accent)}
+.hcal-check.is-on{background:var(--success,#16a34a);border-color:var(--success,#16a34a)}
+.hcal-check:disabled{cursor:default;opacity:.5}
+.hcal-task-main{display:flex;flex-direction:column;gap:1px;border:0;background:none;padding:0;text-align:left;cursor:pointer;min-width:0;flex:1;font:inherit;color:inherit}
+.hcal-task-title{font-size:13.5px;font-weight:600;word-break:break-word}
+.hcal-task-row.done .hcal-task-title{text-decoration:line-through;color:var(--text-muted)}
+.hcal-task-row.overdue .hcal-task-main .hchat-muted{color:var(--danger)}
+/* 창 */
+.hcal-input{padding:7px 9px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:14px;color:var(--text-primary);background:var(--card-bg);font-family:inherit}
+.hcal-textarea{padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font:inherit;font-size:14px;color:var(--text-primary);resize:vertical}
+.hcal-due{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.hcal-people{display:flex;flex-direction:column;gap:6px}
+.hcal-people-list{display:flex;flex-wrap:wrap;gap:6px;max-height:160px;overflow-y:auto}
+.hcal-person{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border-strong);border-radius:16px;padding:4px 10px 4px 7px;font-size:13px;color:var(--text-primary);cursor:pointer}
+.hcal-person.is-on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent);font-weight:600}
+.hcal-person input{margin:0}
+.hcal-detail-title{display:flex;align-items:flex-start;gap:8px}
+.hcal-detail-title strong{font-size:16px;line-height:1.4;word-break:break-word}
+.hcal-detail-title strong.is-done{text-decoration:line-through;color:var(--text-muted)}
+.hcal-state{display:inline-flex;align-items:center;font-size:11px;font-weight:600;border-radius:6px;padding:2px 6px;flex-shrink:0;background:var(--accent-bg);color:var(--accent)}
+.hcal-state.today{background:#fef3c7;color:#b45309}
+.hcal-state.overdue{background:var(--danger-bg);color:var(--danger)}
+.hcal-state.done{background:#dcfce7;color:#15803d}
+.hcal-state.deleted{background:var(--neutral-bg);color:var(--text-muted)}
+.hcal-state.event{background:#e0f2fe;color:#0369a1}
+.hcal-dl{display:grid;grid-template-columns:80px 1fr;gap:5px 10px;margin:0;font-size:13.5px}
+.hcal-dl dt{color:var(--text-secondary)}
+.hcal-dl dd{margin:0;word-break:break-word}
+.hcal-note{white-space:pre-wrap;font-size:13.5px;background:var(--page-bg);border-radius:8px;padding:8px 10px}
+.hcal-history summary{font-size:12.5px;color:var(--text-secondary);cursor:pointer}
+.hcal-history ul{margin:6px 0 0;padding-left:16px;font-size:12px;color:var(--text-secondary);display:flex;flex-direction:column;gap:2px}
+/* 통합 대시보드 이번 주 카드 */
+.hcal-weekcard{background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px 14px;margin-bottom:16px}
+.hcal-weekcard-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.hcal-weekcard-head h3{margin:0;font-size:15px}
+.hcal-weekrow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.hcal-weekday{border:1px solid var(--border);border-radius:8px;padding:6px;min-height:92px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.hcal-weekday.today{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.hcal-weekday-head{font-size:12px;font-weight:600;color:var(--text-secondary)}
+.hcal-weekday.today .hcal-weekday-head{color:var(--accent)}
+.hcal-weekcard-foot{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:12.5px;color:var(--text-secondary)}
+@media (max-width: 1100px){
+  .hcal-layout{grid-template-columns:1fr}
+}
+@media (max-width: 720px){
+  .hcal-main{padding:8px}
+  .hcal-grid.month .hcal-cell{min-height:64px;padding:2px}
+  .hcal-grid.month .hcal-chip-text,.hcal-grid.month .hcal-chip-who{display:none}
+  .hcal-grid.month .hcal-chip{padding:2px;justify-content:center}
+  .hcal-grid.week{grid-template-columns:1fr}
+  .hcal-grid.week .hcal-wd{display:none}
+  .hcal-grid.week .hcal-cell{min-height:0}
+  .hcal-weekrow{grid-template-columns:1fr}
+  .hcal-weekday{min-height:0}
+  .hcal-weekday:empty{display:none}
+}
+.hcal-link{color:var(--accent);font-size:13px;text-decoration:none}
+.hcal-link:hover{text-decoration:underline}
+.hcal-weekcard-head h3{display:inline-flex;align-items:center;gap:6px}

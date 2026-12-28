@@ -72,6 +72,7 @@ import { runHubMigrations } from './lib/hub/migrate.mjs';
 import { createHubApi } from './lib/hub/routes.mjs';
 import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
 import { createChatApi } from './lib/hub/chatRoutes.mjs';
+import { createTaskApi } from './lib/hub/taskRoutes.mjs';
 import { requestChatAlert, expenseChatAlert, expenseResultChatAlert, rentcarChatAlert } from './lib/hub/chatAlerts.mjs';
 import { createDashboardApi } from './lib/hub/dashboard/routes.mjs';
 import { createUniverseAdapters } from './lib/hub/dashboard/adapters.mjs';
@@ -449,6 +450,16 @@ const chatApi = createChatApi({
     return client;
   },
 });
+// 회사 업무 > 일정·할 일(hub.tasks, hub.calendar_events). 설계: "통합 대시보드 캘린더 + 채팅에서 담당자 지정 할 일"(2026-12-28 승인)
+const taskApi = createTaskApi({
+  get pool() { return pgPool; },
+  isReady: () => hubApi.state.ready,
+  sendJson: (res, status, body) => sendJson(res, status, body),
+  readJson: (req) => readJson(req),
+  chat: chatApi,
+  notifyUsers: async (keys, message) => notifyUsers(await getCurrentTenantId(), keys, message),
+  tenantId: () => getCurrentTenantId(),
+});
 // 2단계 통합 대시보드(회사 전체 > 통합 대시보드). 사업별 어댑터가 원본을 읽고, 권한대로 걸러 보냅니다.
 const dashboardAdapters = [
   ...createUniverseAdapters({ ownerName: () => ADMIN_USER.name }),
@@ -485,6 +496,7 @@ if (pgPool) {
     } else {
       await hubApi.markReady();
       chatApi.start();
+      taskApi.start();
       console.log(`[hub] 준비 완료${result.applied.length ? ` (새로 적용: ${result.applied.join(', ')})` : ''}`);
     }
   } catch (error) {
@@ -6210,6 +6222,7 @@ async function handleApi(req, res, pathname) {
     // 허브: 사업 전환 메뉴, 다른 서비스로 로그인 넘기기, 조직·사업 권한, 감사 기록
     // 사내 직원 채팅: 광고주·업체 계정은 chatApi 안에서 막습니다.
     if ((pathname === '/api/chat' || pathname.startsWith('/api/chat/')) && await chatApi.handle(req, res, pathname, req.requester)) return;
+    if ((pathname === '/api/calendar' || pathname.startsWith('/api/calendar/')) && await taskApi.handle(req, res, pathname, req.requester)) return;
     if (pathname.startsWith('/api/hub/finance') && await financeApi.handle(req, res, pathname, req.requester)) return;
     if ((pathname === '/api/hub/dashboard' || pathname.startsWith('/api/hub/dashboard/')) && await dashboardApi.handle(req, res, pathname, req.requester)) return;
     if (pathname.startsWith('/api/hub/') && await hubApi.handle(req, res, pathname)) return;

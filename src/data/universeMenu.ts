@@ -291,6 +291,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'company-dashboard', label: '통합 대시보드', path: '/company/dashboard', icon: 'dashboard' },
       // 2026-12-26 사내 직원 채팅(설계안 승인). 서버 CHAT_ENABLED가 켜져 있고 채팅을 쓸 수 있는 직원에게만 보여요(useVisibleMenuGroups).
       { key: 'work-chat', label: '사내 채팅', path: '/work/chat', icon: 'chat' },
+      // 2026-12-28 일정·할 일(직원 전원): 할 일 마감일·승인된 연차·회사 일정 캘린더, 채팅방에서 올린 할 일
+      { key: 'work-calendar', label: '일정·할 일', path: '/work/calendar', icon: 'tasks' },
       { key: 'ad-ledger', label: '광고계정 장부', path: '/work/ledger', icon: 'ad-accounts', tabs: [
         { key: 'ad-ledger', label: '장부', path: '/work/ledger' },
         { key: 'ad-ledger-partners', label: '영업 경로', path: '/work/ledger/partners' },

@@ -7,6 +7,7 @@ import { canOpenDashboard } from '../utils/staffAccess';
 import { StackBar } from './CompanyUi';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
 import { dashboardApi, type DashCard, type DashboardData, type RangeKind, type SnapshotRun } from './dashboardApi';
+import { WeekCalendarCard } from '../features/calendar/WeekCalendarCard';
 
 const RANGES: Array<[RangeKind, string]> = [['today', '오늘'], ['week', '이번 주'], ['month', '이번 달'], ['last_month', '지난달']];
 const STATE_TEXT: Record<string, string> = { not_connected: '연동 전', stale: '마지막 값', error: '오류', partial: '일부' };
@@ -33,6 +34,8 @@ export function DashboardPage() {
   return <div className="ctrl-page ad-ledger settlement company-dashboard" data-no-action-modal>
     <PageHeader title="통합 대시보드" description="모든 사업을 한 화면에서 봐요. 칸마다 출처와 기준 시각이 있고, 아직 연결하지 않은 원본은 숫자 대신 '연동 전'으로 보여요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
+    {/* 2026-12-28 이번 주 일정·할 일(팀 전체). 전체 화면은 회사 업무 > 일정·할 일 */}
+    <WeekCalendarCard/>
     <div className="settle-months">
       {RANGES.map(([k, label]) => <button key={k} type="button" className={`ctrl-chip${range === k ? ' active' : ''}`} onClick={() => setRange(k)}>{label}</button>)}
       <span className="settle-open" style={{ marginLeft: 0 }}>

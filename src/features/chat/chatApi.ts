@@ -10,8 +10,15 @@ export type ChatRoom = {
   lastPreview: string; lastSender: string; readOnly: boolean; members: ChatMember[];
 };
 export type ChatFile = { id: string; name: string; mime: string; size: number; image: boolean };
+/** 할 일 카드(kind 'task')에 붙는 그 할 일의 지금 상태(서버: lib/hub/tasks.mjs taskCardFromRow) */
+export type ChatTaskCard = {
+  id: string; title: string; assigneeKey: string; assigneeName: string; createdBy: string; createdByName: string;
+  dueOn: string | null; dueTime: string | null; status: 'open' | 'done'; state: 'done' | 'overdue' | 'today' | 'upcoming' | 'nodue' | 'deleted'; doneByName: string; deleted: boolean;
+};
 export type ChatMessage = {
-  id: string; roomId: string; senderKey: string; senderName: string; kind: 'text' | 'file' | 'system' | 'alert'; body: string;
+  id: string; roomId: string; senderKey: string; senderName: string; kind: 'text' | 'file' | 'system' | 'alert' | 'task'; body: string;
+  /** 할 일 카드면 그 할 일(지운 할 일이면 deleted) */
+  task?: ChatTaskCard | null;
   /** 알림(kind 'alert')의 '자세히 보기' 사이트 안 주소 */
   link?: string | null;
   createdAt: string | null; editedAt: string | null; deleted: boolean; files: ChatFile[];

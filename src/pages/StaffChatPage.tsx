@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, Bell, BellOff, Download, EyeOff, FileText, Loader2, LogOut, MessageCircle, MoreHorizontal, Paperclip, Pencil, Plus, Search, Send, Settings2,
+  ArrowLeft, Bell, BellOff, Check, Download, EyeOff, FileText, ListTodo, Loader2, LogOut, MessageCircle, MoreHorizontal, Paperclip, Pencil, Plus, RotateCcw, Search, Send, Settings2,
   ShieldCheck, Trash2, UserPlus, Users, X,
 } from 'lucide-react';
 import { ModalPortal } from '../components/ModalPortal';
@@ -16,6 +16,8 @@ import {
   CHAT_REASON_TEXT, chatApi, fetchChatFile, newClientId,
   type AdminGroup, type AuditMessage, type AuditRoom, type ChatFile, type ChatMessage, type ChatPerson, type ChatRoom,
 } from '../features/chat/chatApi';
+import { calendarApi, dueLabel, parseSlashTask, STATE_LABEL, type CalPerson } from '../features/calendar/calendarApi';
+import { TaskCreateModal, TaskDetailModal } from '../features/calendar/TaskModals';
 import '../features/chat/chat.css';
 
 const errorText = (e: unknown, f: string) => (e instanceof Error && e.message ? e.message : f);
@@ -324,6 +326,34 @@ function AlertCard({ message }: { message: ChatMessage }) {
   );
 }
 
+/** 할 일 카드: 제목·담당·마감, 담당자·맡긴 사람·대표는 바로 완료(다시 열기). 누르면 자세히 보기. */
+export function TaskCard({ message, meKey, isOwner, onOpen, onError }: { message: ChatMessage; meKey: string; isOwner: boolean; onOpen: (taskId: string) => void; onError: (text: string) => void }) {
+  const t = message.task;
+  const [busy, setBusy] = useState(false);
+  if (!t || t.deleted) {
+    return <div className="hchat-taskcard is-gone"><span className="hchat-taskcard-label"><ListTodo size={12} aria-hidden="true" /> 할 일</span><span className="hchat-muted">지운 할 일이에요.</span></div>;
+  }
+  const can = isOwner || t.assigneeKey === meKey || t.createdBy === meKey;
+  const toggle = async () => {
+    setBusy(true);
+    try { await calendarApi.updateTask(t.id, { done: t.status !== 'done' }); } catch (e) { onError(errorText(e, '바꾸지 못했어요.')); } finally { setBusy(false); }
+  };
+  return (
+    <div className={`hchat-taskcard ${t.state}`}>
+      <span className="hchat-taskcard-label"><ListTodo size={12} aria-hidden="true" /> 할 일 <span className={`hcal-state ${t.state}`}>{STATE_LABEL[t.state]}</span></span>
+      <button type="button" className={`hchat-taskcard-title${t.status === 'done' ? ' is-done' : ''}`} onClick={() => onOpen(t.id)}>{t.title}</button>
+      <span className="hchat-taskcard-line">담당 {t.assigneeName}{t.assigneeKey === meKey ? ' (나)' : ''} · {dueLabel(t.dueOn, t.dueTime)}</span>
+      {t.status === 'done' && t.doneByName && <span className="hchat-taskcard-line">{t.doneByName}님이 완료했어요</span>}
+      <div className="hchat-row">
+        {can && (t.status === 'done'
+          ? <button type="button" className="hchat-btn small" disabled={busy} onClick={toggle}><RotateCcw size={13} /> 다시 열기</button>
+          : <button type="button" className="hchat-btn small primary" disabled={busy} onClick={toggle}><Check size={13} /> 완료</button>)}
+        <button type="button" className="hchat-btn small" onClick={() => onOpen(t.id)}>자세히</button>
+      </div>
+    </div>
+  );
+}
+
 function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onLeft }: {
   room: ChatRoom; meKey: string; isOwner: boolean; people: ChatPerson[]; onBack: () => void; onRoomChanged: (r: ChatRoom) => void; onLeft: () => void;
 }) {
@@ -344,6 +374,9 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
   const [searchResults, setSearchResults] = useState<ChatMessage[] | null>(null);
   const [highlight, setHighlight] = useState('');
   const [viewer, setViewer] = useState('');
+  // 할 일: 올리기 창(제목·출처 메시지 미리 채움), 자세히 보기
+  const [taskDraft, setTaskDraft] = useState<{ title: string; sourceMessageId?: string } | null>(null);
+  const [taskOpen, setTaskOpen] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const keepScroll = useRef<{ height: number; top: number } | null>(null);
@@ -351,6 +384,8 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
   const fileInput = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
 
+  // 할 일 담당자 후보: 이 방에 지금 들어 있는 사람(나 포함)
+  const roomPeople: CalPerson[] = useMemo(() => room.members.map(mm => ({ key: mm.key, name: mm.name, title: mm.title, department: '' })), [room.members]);
   const messagesRef = useRef<ChatMessage[] | null>(null);
   messagesRef.current = messages;
   const latestId = useMemo(() => [...(messages || [])].reverse().find(m => !m.pending && !m.failed)?.id || '0', [messages]);
@@ -440,6 +475,9 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
 
   const send = async (retry?: ChatMessage) => {
     if (room.readOnly) return;
+    // '/할일 제목' 은 보내지 않고 할 일 올리기 창을 열어요.
+    const slash = retry ? null : parseSlashTask(text);
+    if (slash !== null && !files.length) { setTaskDraft({ title: slash }); setText(''); return; }
     const body = retry ? retry.body : text;
     const fileIds = retry ? [] : files.filter(f => f.status === 'done' && f.id).map(f => f.id as string);
     if (!body.trim() && !fileIds.length) return;
@@ -569,23 +607,24 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
                           {m.failed ? <button type="button" className="hchat-link danger" onClick={() => send(m)}>다시 보내기</button> : m.pending ? <span>보내는 중</span> : <>{badge && <span className={badge === '읽음' ? 'hchat-read' : 'hchat-unread'}>{badge}</span>}<span>{kstClock(m.createdAt)}</span></>}
                         </div>
                       )}
-                      <div className={`hchat-bubble${m.deleted ? ' is-deleted' : ''}${m.kind === 'alert' ? ' is-alert' : ''}`}>
+                      <div className={`hchat-bubble${m.deleted ? ' is-deleted' : ''}${m.kind === 'alert' ? ' is-alert' : ''}${m.kind === 'task' ? ' is-task' : ''}`}>
                         {m.deleted ? '삭제된 메시지' : (
                           <>
-                            {m.kind === 'alert' ? <AlertCard message={m} /> : m.body && <div className="hchat-text">{m.body}</div>}
+                            {m.kind === 'alert' ? <AlertCard message={m} /> : m.kind === 'task' ? <TaskCard message={m} meKey={meKey} isOwner={isOwner} onOpen={setTaskOpen} onError={setError} /> : m.body && <div className="hchat-text">{m.body}</div>}
                             {m.files.length > 0 && <div className="hchat-files">{m.files.map(f => (f.image ? <ChatImage key={f.id} file={f} onOpen={setViewer} /> : <FileChip key={f.id} file={f} />))}</div>}
                             {m.editedAt && <span className="hchat-edited">(고침)</span>}
                           </>
                         )}
                       </div>
                       {!mine && <div className="hchat-meta"><span>{kstClock(m.createdAt)}</span></div>}
-                      {mine && !m.deleted && !m.pending && !m.failed && m.kind !== 'alert' && (
-                        <div className="hchat-pop-wrap hchat-msg-more">
+                      {!m.deleted && !m.pending && !m.failed && m.kind !== 'task' && (mine ? m.kind !== 'alert' : !room.readOnly) && (
+                        <div className={`hchat-pop-wrap hchat-msg-more${mine ? '' : ' other'}`}>
                           <button type="button" className="hchat-icon-btn small" aria-label="메시지 메뉴" onClick={e => { e.stopPropagation(); setMenuFor(v => (v === m.id ? '' : m.id)); }}><MoreHorizontal size={15} /></button>
                           {menuFor === m.id && (
                             <div className="hchat-pop" role="menu" onClick={e => e.stopPropagation()}>
-                              {canEdit && m.body && <button type="button" role="menuitem" onClick={() => { setEditing(m); setText(m.body); setMenuFor(''); textRef.current?.focus(); }}><Pencil size={14} /> 고치기</button>}
-                              <button type="button" role="menuitem" className="danger" onClick={() => remove(m)}><Trash2 size={14} /> 지우기</button>
+                              {!room.readOnly && <button type="button" role="menuitem" onClick={() => { setMenuFor(''); setTaskDraft({ title: (m.body.split('\n')[0] || m.files[0]?.name || '').slice(0, 200), sourceMessageId: m.id }); }}><ListTodo size={14} /> 할 일로 만들기</button>}
+                              {mine && canEdit && m.body && <button type="button" role="menuitem" onClick={() => { setEditing(m); setText(m.body); setMenuFor(''); textRef.current?.focus(); }}><Pencil size={14} /> 고치기</button>}
+                              {mine && <button type="button" role="menuitem" className="danger" onClick={() => remove(m)}><Trash2 size={14} /> 지우기</button>}
                             </div>
                           )}
                         </div>
@@ -615,9 +654,10 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
           )}
           <div className="hchat-compose-row">
             {!editing && <button type="button" className="hchat-icon-btn" onClick={() => fileInput.current?.click()} aria-label="파일 첨부"><Paperclip size={18} /></button>}
+            {!editing && <button type="button" className="hchat-icon-btn" onClick={() => { const slash = parseSlashTask(text); setTaskDraft({ title: slash ?? '' }); if (slash !== null) setText(''); }} aria-label="할 일 올리기" title="할 일 올리기 (/할일)"><ListTodo size={18} /></button>}
             <input ref={fileInput} type="file" multiple hidden onChange={addFiles} />
             <textarea ref={textRef} value={text} onChange={e => setText(e.target.value)} onKeyDown={onKeyDown} rows={1} maxLength={4000}
-              placeholder={isCoarse() ? '메시지 입력' : '메시지 입력 (Enter 보내기 · Shift+Enter 줄바꿈)'} aria-label="메시지 입력" />
+              placeholder={isCoarse() ? '메시지 입력 · /할일' : '메시지 입력 (Enter 보내기 · Shift+Enter 줄바꿈 · /할일 로 할 일 올리기)'} aria-label="메시지 입력" />
             <button type="button" className="hchat-send" onClick={() => (editing ? saveEdit() : send())} disabled={uploading || (!text.trim() && !files.some(f => f.status === 'done'))} aria-label={editing ? '고친 내용 저장' : '보내기'}>
               {editing ? <Pencil size={17} /> : <Send size={17} />}
             </button>
@@ -626,6 +666,13 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
       )}
       {showSettings && <RoomSettings room={room} me={meKey} isOwner={isOwner} people={people} onClose={() => setShowSettings(false)} onChanged={r => { onRoomChanged(r); }} onLeft={() => { setShowSettings(false); onLeft(); }} />}
       {viewer && <ModalPortal onClose={() => setViewer('')} wide><div className="hchat-viewer"><img src={viewer} alt="첨부 사진" /><button type="button" className="hchat-btn" onClick={() => setViewer('')}>닫기</button></div></ModalPortal>}
+      {taskDraft && (
+        <TaskCreateModal people={roomPeople} me={meKey} roomId={room.id} roomTitle={room.title} sourceMessageId={taskDraft.sourceMessageId} defaultTitle={taskDraft.title}
+          defaultAssignees={room.kind === 'dm' ? roomPeople.filter(p => p.key !== meKey).map(p => p.key) : []}
+          onClose={() => setTaskDraft(null)}
+          onCreated={tasks => { setTaskDraft(null); atBottom.current = true; if (tasks.some(t => t.messageId)) chatApi.messages(room.id, { after: latestId }).then(r => setMessages(l => (l ? mergeMessages(l, r.items) : l))).catch(() => {}); }} />
+      )}
+      {taskOpen && <TaskDetailModal taskId={taskOpen} me={meKey} people={roomPeople} onClose={() => setTaskOpen('')} onChanged={() => {}} />}
     </section>
   );
 }

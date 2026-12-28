@@ -151,3 +151,15 @@
 /* 알림 카드는 내가 보낸 것이어도 밝은 카드로 보여요(파란 말풍선 위 글씨가 묻히지 않게) */
 .hchat-msg.mine .hchat-bubble.is-alert{background:var(--card-bg);border-color:var(--border-strong);color:var(--text-primary)}
 .hchat-bubble.is-alert{border-left:3px solid var(--accent)}
+
+/* 할 일 카드(채팅방에서 올린 할 일). 내가 올린 것이어도 밝은 카드로 보여요. */
+.hchat-bubble.is-task,.hchat-msg.mine .hchat-bubble.is-task{background:var(--card-bg);border-color:var(--border-strong);color:var(--text-primary);border-left:3px solid var(--success,#16a34a)}
+.hchat-taskcard{display:flex;flex-direction:column;gap:4px;min-width:220px;max-width:340px}
+.hchat-taskcard-label{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--success,#16a34a);font-weight:600}
+.hchat-taskcard-title{border:0;background:none;padding:0;text-align:left;font:inherit;font-size:14.5px;font-weight:700;line-height:1.4;color:var(--text-primary);cursor:pointer;word-break:break-word}
+.hchat-taskcard-title:hover{text-decoration:underline}
+.hchat-taskcard-title.is-done{text-decoration:line-through;color:var(--text-muted)}
+.hchat-taskcard-line{font-size:12.5px;color:var(--text-secondary)}
+.hchat-taskcard .hchat-row{margin-top:4px}
+.hchat-taskcard.is-gone{min-width:0}
+.hchat-msg-more.other{order:3}
