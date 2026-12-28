@@ -8,6 +8,7 @@ import { ProgressSummary } from './CompanyUi';
 import { ModalPortal } from '../components/ModalPortal';
 import { useAuth } from '../context/AuthContext';
 import { ControlEmpty, ControlPanel, ControlStatus } from './ControlUi';
+import { LeaveCalendarPanel } from './LeaveCalendarPanel';
 import {
   ATTENDANCE_STATUS_LABEL, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, fileToAttachment, hrApi, kstTime, kstToday,
   minutesText, notifyHrChanged, wonText, workedMin,
@@ -440,6 +441,7 @@ export function LeavePage() {
           </tr>)}</tbody></table></div>}
       {data && data.items.length > shown && <div className="hr-more"><button type="button" className="btn secondary" onClick={() => setLimit(shown + PAGE)}>더 보기 ({(data.items.length - shown).toLocaleString('ko-KR')}건 남음)</button></div>}
     </ControlPanel>
+    <LeaveCalendarPanel/>
     {importing && <HrImportModal onClose={() => setImporting(false)} onDone={async message => { setImporting(false); setNotice(message); notifyHrChanged(); await load(); }}/>}
   </div>;
 }

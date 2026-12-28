@@ -1553,6 +1553,25 @@ CREATE TABLE IF NOT EXISTS leave_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_leave_requests_tenant ON leave_requests (tenant_id, status, start_on DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_leave_requests_source ON leave_requests (tenant_id, source_post_id) WHERE source_post_id IS NOT NULL;
+-- 12-28 승인된 연차 → Google 캘린더. lib/leaveCalendar.mjs와 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS leave_calendar_settings (
+  tenant_id UUID PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  enabled BOOLEAN NOT NULL DEFAULT false,
+  calendar_id TEXT NOT NULL,
+  acting_email TEXT NOT NULL,
+  last_synced_at TIMESTAMPTZ,
+  last_error TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS leave_calendar_events (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  leave_id UUID NOT NULL,
+  calendar_id TEXT NOT NULL,
+  acting_email TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  synced_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, leave_id, calendar_id)
+);
 -- 받은 연차: 사람·해마다 한 줄. person_key는 팀원 키(owner 또는 app_users.id), 계정 없는 옛 직원은 'name:이름'.
 CREATE TABLE IF NOT EXISTS leave_allotments (
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

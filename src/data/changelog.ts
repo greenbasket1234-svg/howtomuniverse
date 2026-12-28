@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-28-leave-google-calendar',
+    date: '2026-12-28',
+    time: '18:33',
+    type: '추가',
+    area: 'HOWTOM HQ · 근태관리',
+    title: '승인된 연차를 Google 캘린더에 자동으로',
+    details: [
+      '연차를 승인하면 회사 공용 캘린더에는 "이름 연차"로, 본인 Google 캘린더에는 "연차"로 들어가요. 반차도 돼요.',
+      '승인을 취소하거나 연차를 지우면 캘린더에서도 빠져요. 연차 사유는 캘린더에 넣지 않아요.',
+      '대표가 근태관리 > 연차 화면에서 켜야 시작돼요.',
+    ],
+  },
+  {
     id: '2026-12-28-hq-mail',
     date: '2026-12-28',
     time: '18:19',

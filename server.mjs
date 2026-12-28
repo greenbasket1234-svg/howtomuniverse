@@ -44,6 +44,7 @@ import {
   STAFF_GOOGLE_ONLY_MESSAGE, googleLoginSecret, parseGoogleLoginDomains, buildGoogleLoginUrl, checkGoogleIdToken, googleLoginCookie,
 } from './lib/googleLogin.mjs';
 import { GMAIL_BASE, GMAIL_SCOPE, isAttachmentId, isMessageId, mailDetail, mailErrorInfo, mailListQuery, mailSummary, resolveMailbox } from './lib/companyMail.mjs';
+import { CALENDAR_SCOPE, LEAVE_CALENDAR_TABLE_SQL, calendarErrorText, normalizeCalendarId, planLeaveCalendar, runLeaveCalendarPlan } from './lib/leaveCalendar.mjs';
 import {
   CONNECTOR_TABLE_SQL, CONNECTOR_MCP_PATH, CONNECTOR_SCOPE, CONNECTOR_CODE_SECONDS, CONNECTOR_ACCESS_SECONDS, CONNECTOR_REFRESH_SECONDS, CONNECTOR_MAX_SECONDS, CONNECTOR_REFRESH_GRACE_SECONDS,
   CONNECTOR_REDIRECT_URIS, CONNECTOR_PAGE_HEADERS, MCP_VERSIONS, newConnectorToken, hashConnectorToken, ownerPasswordTag, tagMatches, connectorMetadata, connectorChallenge, registerConnectorClient,
@@ -5481,29 +5482,100 @@ async function handleGoogleLogin(req, res, pathname) {
 
 /* ── HOWTOM HQ > 메일 ─────────────────────────────────────────────────
    규칙은 lib/companyMail.mjs에 있습니다. 메일 내용은 DB·디스크·로그 어디에도 남기지 않습니다. */
-const gmailTokens = new Map(); // 메일함 주소 → { token, expiresAt } (메모리에만)
-async function gmailToken(mailbox) {
-  const cached = gmailTokens.get(mailbox);
+const googleUserTokens = new Map(); // '권한 범위|주소' → { token, expiresAt } (메모리에만)
+/** 도메인 전체 위임으로 회사 계정 하나의 토큰을 받습니다(메일 읽기, 연차 캘린더). 실패하면 error.google = { status, data } */
+async function googleUserToken(scope, email) {
+  const key = `${scope}|${email}`;
+  const cached = googleUserTokens.get(key);
   if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
-  const sa = googleServiceAccount();
-  if (!sa) throw Object.assign(new Error('mail'), { mail: { status: 409, code: 'MAIL_NO_KEY', error: '서버에 구글 서비스 계정이 설정되지 않았어요.' } });
   const r = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: serviceAccountJwt(sa, undefined, GMAIL_SCOPE, mailbox) }),
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: serviceAccountJwt(googleServiceAccount(), undefined, scope, email) }),
     signal: AbortSignal.timeout(15_000),
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok || !data.access_token) throw Object.assign(new Error(`Gmail 인증 실패 ${r.status} ${data.error || ''}`), { mail: mailErrorInfo(r.status, data) });
-  gmailTokens.set(mailbox, { token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 });
+  if (!r.ok || !data.access_token) throw Object.assign(new Error(`Google 인증 실패 ${r.status} ${data.error || ''}`), { google: { status: r.status, data } });
+  googleUserTokens.set(key, { token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 });
   return data.access_token;
+}
+async function gmailToken(mailbox) {
+  if (!googleServiceAccount()) throw Object.assign(new Error('mail'), { mail: { status: 409, code: 'MAIL_NO_KEY', error: '서버에 구글 서비스 계정이 설정되지 않았어요.' } });
+  try { return await googleUserToken(GMAIL_SCOPE, mailbox); } catch (error) {
+    if (error?.google) error.mail = mailErrorInfo(error.google.status, error.google.data);
+    throw error;
+  }
 }
 async function gmailGet(mailbox, path) {
   const r = await fetch(`${GMAIL_BASE}${path}`, { headers: { Authorization: `Bearer ${await gmailToken(mailbox)}` }, signal: AbortSignal.timeout(30_000) });
   const data = await r.json().catch(() => ({}));
   if (r.ok) return data;
-  if (r.status === 401) gmailTokens.delete(mailbox);
+  if (r.status === 401) googleUserTokens.delete(`${GMAIL_SCOPE}|${mailbox}`);
   throw Object.assign(new Error(`Gmail 조회 실패 ${r.status}`), { mail: mailErrorInfo(r.status, data) });
+}
+
+/* ── 승인된 연차 → Google 캘린더 ───────────────────────────────────────
+   규칙은 lib/leaveCalendar.mjs에 있습니다. 5분마다, 그리고 연차가 바뀔 때 바로 맞춥니다. */
+let leaveCalendarTableReady = null;
+function ensureLeaveCalendarTable() {
+  leaveCalendarTableReady ??= pgPool.query(LEAVE_CALENDAR_TABLE_SQL).catch(error => { leaveCalendarTableReady = null; throw error; });
+  return leaveCalendarTableReady;
+}
+async function googleCalendarCall(email, method, url, body) {
+  let token;
+  try { token = await googleUserToken(CALENDAR_SCOPE, email); } catch (error) {
+    if (error?.google) throw Object.assign(error, { calendar: calendarErrorText(error.google.status, error.google.data) });
+    throw error;
+  }
+  const r = await fetch(url, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(20_000) });
+  if (r.status === 401) googleUserTokens.delete(`${CALENDAR_SCOPE}|${email}`);
+  return { status: r.status, data: await r.json().catch(() => ({})) };
+}
+async function syncLeaveCalendarOnce() {
+  if (!pgPool || !googleServiceAccount()) return;
+  await ensureLeaveCalendarTable();
+  const tenantId = await getCurrentTenantId();
+  const settings = (await pgPool.query('SELECT * FROM leave_calendar_settings WHERE tenant_id=$1 AND enabled', [tenantId])).rows[0];
+  if (!settings) return;
+  await ensureGoogleLoginTable();
+  const [approved, links, existing] = await Promise.all([
+    pgPool.query(`SELECT * FROM leave_requests WHERE tenant_id=$1 AND status='approved'`, [tenantId]),
+    pgPool.query(`SELECT g.user_key, g.google_email FROM app_user_google_logins g LEFT JOIN app_users u ON u.id=g.user_id WHERE g.tenant_id=$1 AND (g.user_key='owner' OR u.status='active')`, [tenantId]),
+    pgPool.query('SELECT leave_id::text AS "leaveId", calendar_id AS "calendarId", acting_email AS "actingEmail", fingerprint FROM leave_calendar_events WHERE tenant_id=$1', [tenantId]),
+  ]);
+  const plan = planLeaveCalendar({
+    approved: approved.rows.map(leaveFromRow), emails: new Map(links.rows.map(r => [r.user_key, r.google_email])), existing: existing.rows,
+    calendarId: settings.calendar_id, actingEmail: settings.acting_email, today: hrKstDate(),
+  });
+  const result = await runLeaveCalendarPlan(plan, {
+    call: googleCalendarCall,
+    saveEvent: e => pgPool.query(
+      `INSERT INTO leave_calendar_events (tenant_id, leave_id, calendar_id, acting_email, fingerprint) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (tenant_id, leave_id, calendar_id) DO UPDATE SET acting_email=EXCLUDED.acting_email, fingerprint=EXCLUDED.fingerprint, synced_at=now()`,
+      [tenantId, e.leaveId, e.calendarId, e.actingEmail, e.fingerprint]),
+    deleteEvent: e => pgPool.query('DELETE FROM leave_calendar_events WHERE tenant_id=$1 AND leave_id=$2 AND calendar_id=$3', [tenantId, e.leaveId, e.calendarId]),
+  });
+  await pgPool.query('UPDATE leave_calendar_settings SET last_synced_at=now(), last_error=$2 WHERE tenant_id=$1', [tenantId, result.error]);
+  if (result.failed) console.error(`[연차 캘린더] ${result.failed}건 실패: ${result.error}`);
+}
+// 한 번에 하나씩만 돌리고, 도는 중에 연차가 또 바뀌면 끝난 뒤 한 번 더 맞춥니다.
+let leaveCalendarRun = Promise.resolve();
+function syncLeaveCalendar() {
+  leaveCalendarRun = leaveCalendarRun.then(syncLeaveCalendarOnce).catch(error => { console.error('[연차 캘린더] 맞추기 실패:', error?.message || error); });
+  return leaveCalendarRun;
+}
+async function leaveCalendarState(tenantId) {
+  await ensureLeaveCalendarTable();
+  await ensureGoogleLoginTable();
+  const s = (await pgPool.query('SELECT * FROM leave_calendar_settings WHERE tenant_id=$1', [tenantId])).rows[0];
+  const own = (await pgPool.query(`SELECT google_email FROM app_user_google_logins WHERE tenant_id=$1 AND user_key='owner'`, [tenantId])).rows[0]?.google_email || null;
+  const unlinked = (await pgPool.query(
+    `SELECT u.name FROM app_users u WHERE u.tenant_id=$1 AND u.status='active' AND ${STAFF_ROW_SQL} AND NOT EXISTS (SELECT 1 FROM app_user_google_logins g WHERE g.tenant_id=u.tenant_id AND g.user_key=u.id::text) ORDER BY u.name`, [tenantId])).rows.map(r => r.name);
+  const sa = googleServiceAccount();
+  return {
+    enabled: Boolean(s?.enabled), calendarId: s?.calendar_id || '', ownEmail: own, lastSyncedAt: s?.last_synced_at || null, lastError: s?.last_error || null, unlinked,
+    setup: { clientId: sa?.clientId || null, clientEmail: sa?.clientEmail || null, scopes: `${GMAIL_SCOPE},${CALENDAR_SCOPE}` },
+  };
 }
 
 async function handleCompanyMail(req, res, pathname) {
@@ -10902,6 +10974,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           }
           await client.query('COMMIT');
         } catch (err) { await client.query('ROLLBACK').catch(() => {}); throw err; } finally { client.release(); }
+        if (savedLeaves) void syncLeaveCalendar();
         if (savedExpenses || savedLeaves) await addLog({ action: 'hr_imported', expenses: savedExpenses, leaves: savedLeaves, pending: pendingCount, ...actor });
         return sendJson(res, 200, { expenses: savedExpenses, leaves: savedLeaves, already: plan.already, pending: pendingCount });
       }
@@ -11062,6 +11135,26 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         await addLog({ action: 'leave_allotment_saved', year: value.year, userName: value.userName, days: value.days, ...actor });
         return sendJson(res, 200, { ok: true });
       }
+      // 승인된 연차를 Google 캘린더에 넣는 설정(대표만)
+      if (pathname === '/api/hr/google-calendar' && (req.method === 'GET' || req.method === 'PUT')) {
+        if (!requester.isOwner) return sendJson(res, 403, { error: '대표 계정만 바꿀 수 있는 설정이에요.' });
+        if (req.method === 'PUT') {
+          const body = await readJson(req);
+          const current = await leaveCalendarState(tenantId);
+          if (body?.enabled === false) await pgPool.query('UPDATE leave_calendar_settings SET enabled=false, updated_at=now() WHERE tenant_id=$1', [tenantId]);
+          else {
+            const calendarId = normalizeCalendarId(body?.calendarId);
+            if (!calendarId) return sendJson(res, 400, { error: '공용 캘린더 ID를 확인해 주세요. @group.calendar.google.com으로 끝나는 주소예요.' });
+            if (!googleServiceAccount()) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+            if (!current.ownEmail) return sendJson(res, 400, { error: '먼저 대표 계정으로 Google 로그인을 한 번 해 주세요.' });
+            await pgPool.query(`INSERT INTO leave_calendar_settings (tenant_id, enabled, calendar_id, acting_email) VALUES ($1,true,$2,$3)
+              ON CONFLICT (tenant_id) DO UPDATE SET enabled=true, calendar_id=EXCLUDED.calendar_id, acting_email=EXCLUDED.acting_email, last_error=NULL, updated_at=now()`, [tenantId, calendarId, current.ownEmail]);
+            await syncLeaveCalendar();
+          }
+          await addLog({ action: body?.enabled === false ? 'leave_calendar_off' : 'leave_calendar_on', ...actor });
+        }
+        return sendJson(res, 200, await leaveCalendarState(tenantId));
+      }
       if (req.method === 'POST' && pathname === '/api/hr/leaves') {
         const { value, error } = normalizeLeaveInput(await readJson(req));
         if (error) return sendJson(res, 400, { error });
@@ -11086,6 +11179,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           if (!canManage && !(lv.userKey === me && lv.status === 'requested')) return sendJson(res, 403, { error: '승인 전인 내 요청만 지울 수 있어요.' });
           await pgPool.query('DELETE FROM leave_requests WHERE id = $1 AND tenant_id = $2', [lv.id, tenantId]);
           await addLog({ action: 'leave_deleted', requestId: lv.id, userName: lv.userName, ...actor });
+          void syncLeaveCalendar();
           return sendJson(res, 200, { ok: true });
         }
         if (!canManage) return deny();
@@ -11103,6 +11197,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         } else if (body?.action === 'reopen') {
           await pgPool.query(`UPDATE leave_requests SET status='requested', handled_by=NULL, handled_at=NULL, updated_at=now() WHERE id=$1 AND tenant_id=$2`, [lv.id, tenantId]);
         } else return sendJson(res, 400, { error: '알 수 없는 처리예요.' });
+        void syncLeaveCalendar();
         const after = await pgPool.query('SELECT * FROM leave_requests WHERE id = $1', [lv.id]);
         return sendJson(res, 200, { item: leaveFromRow(after.rows[0]) });
       }
@@ -16272,6 +16367,7 @@ function scheduleTodaySync() {
 }
 if (pgPool) scheduleAutoSync();
 if (pgPool) scheduleTodaySync();
+if (pgPool) setInterval(() => { void syncLeaveCalendar(); }, 5 * 60_000).unref();
 if (pgPool) scheduleAutomationRules();
 if (pgPool) scheduleNaverBizmoneyCheck();
 if (pgPool) scheduleGoogleBudgetCheck();
