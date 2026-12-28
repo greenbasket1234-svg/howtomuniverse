@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, Bell, BellOff, Download, FileText, Loader2, LogOut, MessageCircle, MoreHorizontal, Paperclip, Pencil, Plus, Search, Send, Settings2,
+  ArrowLeft, Bell, BellOff, Download, EyeOff, FileText, Loader2, LogOut, MessageCircle, MoreHorizontal, Paperclip, Pencil, Plus, Search, Send, Settings2,
   ShieldCheck, Trash2, UserPlus, Users, X,
 } from 'lucide-react';
 import { ModalPortal } from '../components/ModalPortal';
@@ -173,7 +173,12 @@ function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }:
             {canInvite && <button type="button" className="hchat-btn" onClick={() => setInviting(true)}><UserPlus size={15} /> 초대하기</button>}
             {canManage && !fixed && <button type="button" className="hchat-btn danger" onClick={() => { if (window.confirm('방을 닫을까요? 모든 사람의 목록에서 사라지고, 대화는 보관돼요.')) void act(async () => { await chatApi.archive(room.id); onLeft(); }); }}>방 닫기</button>}
           </div>
-          {room.kind === 'group' && !fixed && <button type="button" className="hchat-btn" onClick={() => { if (window.confirm('이 방에서 나갈까요?')) void act(async () => { await chatApi.removeMember(room.id, me); onLeft(); }); }}><LogOut size={15} /> 나가기</button>}
+          <div className="hchat-row">
+            {(room.kind === 'dm' || (room.kind === 'group' && !fixed)) && (
+              <button type="button" className="hchat-btn" onClick={() => { if (window.confirm('내 목록에서만 숨길까요? 상대에게는 그대로 보이고, 대화도 남아요. 새 메시지가 오면 다시 보여요.')) void act(async () => { await chatApi.hide(room.id); onLeft(); }); }}><EyeOff size={15} /> 내 목록에서 숨기기</button>
+            )}
+            {room.kind === 'group' && !fixed && <button type="button" className="hchat-btn" onClick={() => { if (window.confirm('이 방에서 나갈까요?')) void act(async () => { await chatApi.removeMember(room.id, me); onLeft(); }); }}><LogOut size={15} /> 나가기</button>}
+          </div>
         </div>
       </div>
       {inviting && (

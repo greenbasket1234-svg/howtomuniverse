@@ -36,6 +36,8 @@ function usePendingSubscriptionRequests(enabled: boolean): number {
   return count;
 }
 
+const PENDING_REFRESH_MS = 60_000;
+
 /** 회사 직원: 업무 > 업무요청의 처리할(요청됨) 건수. 업무요청 메뉴 옆 숫자로 보여줍니다. */
 function usePendingLedgerRequests(enabled: boolean): number {
   const [count, setCount] = useState(0);
@@ -48,7 +50,9 @@ function usePendingLedgerRequests(enabled: boolean): number {
     void load();
     window.addEventListener('focus', load);
     window.addEventListener(LEDGER_REQUESTS_CHANGED, load);
-    return () => { alive = false; window.removeEventListener('focus', load); window.removeEventListener(LEDGER_REQUESTS_CHANGED, load); };
+    // 화면을 열어 둔 채여도 새로 들어온 요청이 숫자에 보이게 1분마다 다시 읽어요(창이 보일 때만).
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load(); }, PENDING_REFRESH_MS);
+    return () => { alive = false; window.clearInterval(timer); window.removeEventListener('focus', load); window.removeEventListener(LEDGER_REQUESTS_CHANGED, load); };
   }, [enabled]);
   return count;
 }
@@ -63,7 +67,9 @@ function usePendingHr(enabled: boolean) {
     void load();
     window.addEventListener('focus', load);
     window.addEventListener(HR_CHANGED, load);
-    return () => { alive = false; window.removeEventListener('focus', load); window.removeEventListener(HR_CHANGED, load); };
+    // 화면을 열어 둔 채여도 새로 들어온 요청이 숫자에 보이게 1분마다 다시 읽어요(창이 보일 때만).
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load(); }, PENDING_REFRESH_MS);
+    return () => { alive = false; window.clearInterval(timer); window.removeEventListener('focus', load); window.removeEventListener(HR_CHANGED, load); };
   }, [enabled]);
   return count;
 }

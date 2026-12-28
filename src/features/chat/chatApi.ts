@@ -52,6 +52,7 @@ export const chatApi = {
   invite: (id: string, userKeys: string[]) => apiFetch<{ room: ChatRoom; added: number }>(`/chat/rooms/${id}/members`, { method: 'POST', body: j({ userKeys }) }),
   removeMember: (id: string, key: string) => apiFetch<{ ok: true }>(`/chat/rooms/${id}/members/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   archive: (id: string) => apiFetch<{ ok: true }>(`/chat/rooms/${id}/archive`, { method: 'POST', body: '{}' }),
+  hide: (id: string) => apiFetch<{ ok: true; total: number }>(`/chat/rooms/${id}/hide`, { method: 'POST', body: '{}' }),
   join: (id: string) => apiFetch<{ room: ChatRoom }>(`/chat/rooms/${id}/join`, { method: 'POST', body: '{}' }),
   search: (id: string, text: string) => apiFetch<{ items: ChatMessage[] }>(`/chat/rooms/${id}/search${q({ q: text })}`),
   edit: (messageId: string, body: string) => apiFetch<{ message: ChatMessage }>(`/chat/messages/${messageId}`, { method: 'PATCH', body: j({ body }) }),

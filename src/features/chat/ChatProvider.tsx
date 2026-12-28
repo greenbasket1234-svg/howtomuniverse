@@ -8,6 +8,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { API_BASE } from '../../config/runtime';
 import { useAuth } from '../../context/AuthContext';
 import { chatApi, type ChatMe, type ChatMessage } from './chatApi';
+import { LEDGER_REQUESTS_CHANGED } from '../../control/adRequestsApi';
+import { HR_CHANGED } from '../../control/hrApi';
 
 export type ChatEvent =
   | { type: 'message' | 'update'; roomId: string; message: ChatMessage }
@@ -79,8 +81,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (!first) emit({ type: 'reconnected' });
         first = false;
       } else if (event === 'message' || event === 'update') {
-        emit({ type: event, roomId: String(data.roomId), message: data.message as ChatMessage });
+        const message = data.message as ChatMessage;
+        emit({ type: event, roomId: String(data.roomId), message });
         refreshTotal();
+        // 업무 알림(새 업무요청·지출요청 등)이 오면 메뉴의 '처리할 일' 숫자도 바로 다시 읽어요.
+        if (event === 'message' && message?.kind === 'alert') {
+          window.dispatchEvent(new Event(LEDGER_REQUESTS_CHANGED));
+          window.dispatchEvent(new Event(HR_CHANGED));
+        }
       } else if (event === 'read') {
         emit({ type: 'read', roomId: String(data.roomId), userKey: String(data.userKey), lastReadId: String(data.lastReadId) });
         refreshTotal();

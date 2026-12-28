@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { KakaoSymbol } from '../components/KakaoSymbol';
 import {
   BookOpen, CalendarCheck, CalendarDays, Car, ChevronDown, CircleDot, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images, Inbox, Wallet,
@@ -14,6 +14,7 @@ import { PaidPlanModal } from '../features/paidPlan/PaidPlanNotice';
 import { MediaLogo } from '../components/MediaLogo';
 import { hrApi } from '../control/hrApi';
 import { isFullScopeStaff } from '../utils/staffAccess';
+import { useTitleBadge } from './useTitleBadge';
 
 const SIDEBAR_COLLAPSED_KEY = 'howtom-universe-v09-sidebar-collapsed';
 const OPEN_GROUPS_KEY = 'howtom-universe-v09-open-groups';
@@ -182,6 +183,13 @@ export function Sidebar() {
   const { pathname } = useLocation();
   const { user, refreshUser } = useAuth();
   const groups = useVisibleMenuGroups();
+  // 확인할 일(안 읽은 채팅·처리할 요청) 합계를 브라우저 탭 제목 앞에 붙여요. 같은 메뉴가 두 번 나와도 한 번만 세요.
+  const waitingTotal = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const g of groups) for (const item of g.items) if (item.badge) seen.set(item.key, parseInt(item.badge, 10) || 0);
+    return [...seen.values()].reduce((a, b) => a + b, 0);
+  }, [groups]);
+  useTitleBadge(waitingTotal);
   const currentGroup = activeUniverseGroup(pathname);
 
   // 광고주 계정은 로그인 후 관리자가 등급을 바꿨을 수 있어, 화면을 옮길 때마다 최신 등급을 다시 확인합니다.
@@ -249,6 +257,8 @@ export function Sidebar() {
     const isCurrent = currentGroup === group.key;
     const isOpen = !rail && openGroups.includes(group.key);
     const subId = `hx-sub-${group.key}`;
+    // 메뉴 묶음이 닫혀 있거나 사이드바를 접었을 때도 안에 확인할 일이 있으면 보이게 해요.
+    const waiting = group.items.reduce((sum, item) => sum + (parseInt(item.badge || '', 10) || 0), 0);
     return (
       <div key={group.key} className={`hx-group ${isCurrent ? 'is-current' : ''} ${isOpen ? 'is-open' : ''}`}>
         <button
@@ -261,6 +271,8 @@ export function Sidebar() {
         >
           <Icon size={18} strokeWidth={1.8} aria-hidden />
           {!rail && <span className="hx-group-label">{group.label}</span>}
+          {!rail && !isOpen && waiting > 0 && <em className="hx-sub-badge" aria-label={`확인할 일 ${waiting}건`}>{waiting > 99 ? '99+' : waiting}</em>}
+          {rail && waiting > 0 && <span className="hx-rail-dot" role="img" aria-label={`확인할 일 ${waiting}건`} />}
           {!rail && <ChevronDown size={15} className="hx-chevron" aria-hidden />}
         </button>
         {isOpen && (
@@ -353,10 +365,11 @@ export function Sidebar() {
           {hq ? <>{hq.items.length > 0 && <ul className="hx-sub hx-hq-list">{hq.items.map(item => {
             const active = isUniverseItemActive(pathname, item, hq.items);
             const label = cleanLabel(item.label);
-            return <li key={item.key}><Link to={item.path} className={`hx-sub-item ${active ? 'is-active' : ''}`} aria-current={active ? 'page' : undefined} aria-label={rail ? label : undefined} title={rail ? label : undefined}>
+            return <li key={item.key}><Link to={item.path} className={`hx-sub-item ${active ? 'is-active' : ''}`} aria-current={active ? 'page' : undefined} aria-label={rail ? label : undefined} title={rail ? (item.badge ? `${label} (${item.badge})` : label) : undefined}>
               <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
               {!rail && <span>{label}</span>}
               {!rail && item.badge && <em className="hx-sub-badge">{item.badge}</em>}
+              {rail && item.badge && <span className="hx-rail-dot" role="img" aria-label={`확인할 일 ${item.badge}건`} />}
             </Link></li>;
           })}</ul>}
           {hq.services.length > 0 && (rail ? <div className="hx-divider" /> : <div className="hx-section-label">서비스</div>)}
