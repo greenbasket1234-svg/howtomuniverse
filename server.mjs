@@ -73,7 +73,7 @@ import { createHubApi } from './lib/hub/routes.mjs';
 import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
 import { createChatApi } from './lib/hub/chatRoutes.mjs';
 import { createTaskApi } from './lib/hub/taskRoutes.mjs';
-import { requestChatAlert, expenseChatAlert, expenseResultChatAlert, rentcarChatAlert } from './lib/hub/chatAlerts.mjs';
+import { requestChatAlert, expenseChatAlert, expenseResultChatAlert, leaveChatAlert, rentcarChatAlert } from './lib/hub/chatAlerts.mjs';
 import { createDashboardApi } from './lib/hub/dashboard/routes.mjs';
 import { createUniverseAdapters } from './lib/hub/dashboard/adapters.mjs';
 import { createServiceAdapters } from './lib/hub/dashboard/serviceAdapters.mjs';
@@ -10741,8 +10741,12 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           `INSERT INTO leave_requests (tenant_id, user_key, user_name, kind, start_on, end_on, days, reason) VALUES ($1,$2,$3,$4,$5::date,$6::date,$7,$8) RETURNING *`,
           [tenantId, me, myName, value.kind, value.startOn, value.endOn, value.days, value.reason]);
         await addLog({ action: 'leave_created', requestId: String(r.rows[0].id), userName: myName, kind: value.kind, startOn: value.startOn, endOn: value.endOn, days: value.days, ...actor });
-        userKeysWithPermission(tenantId, 'hr.manage').then(keys => notifyUsers(tenantId, keys, {
-          title: `연차 요청 · ${myName}`, body: `${value.startOn}${value.endOn !== value.startOn ? ` ~ ${value.endOn}` : ''} · ${value.days}일${value.reason ? ` · ${value.reason}` : ''}`, url: '/work/attendance/leave' }, me)).catch(() => {});
+        userKeysWithPermission(tenantId, 'hr.manage').then(keys => {
+          notifyUsers(tenantId, keys, {
+            title: `연차 요청 · ${myName}`, body: `${value.startOn}${value.endOn !== value.startOn ? ` ~ ${value.endOn}` : ''} · ${value.days}일${value.reason ? ` · ${value.reason}` : ''}`, url: '/work/attendance/leave' }, me);
+          // 사내 채팅 경영지원방(대표·조한나 이사)에도 알림 카드. 휴대폰 알림은 위에서 이미 받은 인사 담당에게 또 보내지 않아요.
+          return chatApi.postAlert({ ...leaveChatAlert({ id: String(r.rows[0].id), ...value }, myName), skipPushKeys: keys, room: 'mgmt' });
+        }).catch(() => {});
         return sendJson(res, 201, { item: leaveFromRow(r.rows[0]) });
       }
       const leaveMatch = pathname.match(/^\/api\/hr\/leaves\/([0-9a-f-]{36})$/i);

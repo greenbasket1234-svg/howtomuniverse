@@ -372,8 +372,21 @@ export function LeavePage() {
   const [limit, setLimit] = useState(LEAVE_RECENT);
   const [importing, setImporting] = useState(false);
   const [year, setYear] = useState('');
+  const [params, setParams] = useSearchParams();
+  const openId = params.get('open') || '';
+  const [target, setTarget] = useState('');
   const load = useCallback(async () => { try { setData(await hrApi.leaves(year)); } catch (e) { setError(errorText(e, '불러오지 못했어요.')); } }, [year]);
   useEffect(() => { void load(); }, [load]);
+  // 알림의 '자세히 보기'(?open=요청 id)로 들어오면 그 요청 줄을 보이게 하고 표시해요
+  useEffect(() => {
+    if (!openId || !data) return;
+    const index = data.items.findIndex(l => l.id === openId);
+    setParams(prev => { const next = new URLSearchParams(prev); next.delete('open'); return next; }, { replace: true });
+    if (index < 0) { setNotice('알림의 연차 요청을 찾지 못했어요. 지워졌거나 볼 수 없는 요청이에요.'); return; }
+    if (index >= limit) setLimit(index + 1);
+    setTarget(openId);
+    window.setTimeout(() => document.getElementById(`leave-${openId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+  }, [openId, data, limit, setParams]);
   const act = async (fn: () => Promise<unknown>, message: string) => {
     setError(''); setNotice('');
     try { await fn(); setNotice(message); notifyHrChanged(); await load(); } catch (e) { setError(errorText(e, '처리하지 못했어요.')); }
@@ -414,7 +427,7 @@ export function LeavePage() {
       {!data ? <ControlEmpty>불러오는 중...</ControlEmpty> : !data.items.length ? <ControlEmpty>연차 요청이 없어요.</ControlEmpty> :
         <div className="ctrl-table-wrap" data-no-universal-filter><table className="ctrl-table wide ad-ledger-table">
           <thead><tr><th>상태</th><th>이름</th><th>종류</th><th>날짜</th><th>일수</th><th>사유</th><th>처리</th><th/></tr></thead>
-          <tbody>{data.items.slice(0, shown).map(l => <tr key={l.id}>
+          <tbody>{data.items.slice(0, shown).map(l => <tr key={l.id} id={`leave-${l.id}`} className={l.id === target ? 'hr-target' : undefined}>
             <td><ControlStatus tone={STATUS_TONE[l.status]}>{LEAVE_STATUS_LABEL[l.status]}</ControlStatus></td>
             <td>{l.userName}</td><td>{LEAVE_KIND_LABEL[l.kind]}</td>
             <td>{l.startOn}{l.endOn !== l.startOn ? ` ~ ${l.endOn}` : ''}</td><td>{l.days}일</td><td>{l.reason}</td>

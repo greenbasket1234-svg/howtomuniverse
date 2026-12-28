@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { requestChatAlert, expenseChatAlert, expenseResultChatAlert, rentcarChatAlert } from '../../lib/hub/chatAlerts.mjs';
+import { requestChatAlert, expenseChatAlert, expenseResultChatAlert, leaveChatAlert, rentcarChatAlert } from '../../lib/hub/chatAlerts.mjs';
 import { alertBody, canDeleteMessage, canEditMessage, messageFromRow, normalizeAlertLink } from '../../lib/hub/chat.mjs';
 
 describe('사내 채팅 업무 알림 글', () => {
@@ -21,6 +21,13 @@ describe('사내 채팅 업무 알림 글', () => {
     const r = expenseResultChatAlert({ id: 'e1', title: '사무용품' }, 'rejected', '영수증 필요');
     expect(r.title).toBe('지출요청 반려 · 사무용품');
     expect(r.lines).toEqual(['반려 사유: 영수증 필요']);
+  });
+  it('연차 요청은 종류·날짜·일수·사유와 연차 화면 주소', () => {
+    const a = leaveChatAlert({ id: 'l1', kind: 'full', startOn: '2027-01-05', endOn: '2027-01-06', days: 2, reason: '개인 사정' }, '김직원');
+    expect(a.title).toBe('연차 요청 · 김직원');
+    expect(a.lines).toEqual(['2027-01-05 ~ 2027-01-06 · 2일', '사유: 개인 사정']);
+    expect(a.link).toBe('/work/attendance/leave?open=l1');
+    expect(leaveChatAlert({ id: 'l2', kind: 'am', startOn: '2027-01-05', endOn: '2027-01-05', days: 0.5 }, '박영업').lines).toEqual(['2027-01-05 · 0.5일', '']);
   });
   it('하우투카는 사이트 안 주소로', () => {
     expect(rentcarChatAlert({ title: '하우투카 새 상담 · 홍*동', body: '쏘렌토', url: 'https://app.howtom.co.kr/howtocar/leads' })).toEqual({ title: '하우투카 새 상담 · 홍*동', lines: ['쏘렌토'], link: '/howtocar/leads' });
