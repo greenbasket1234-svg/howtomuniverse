@@ -51,6 +51,7 @@ export function ReportDrivePanel() {
             <li>서비스 계정이 있는 Google Cloud 프로젝트에서 Google Drive API를 사용 설정해요.</li>
             <li>Google Drive에서 공유 드라이브를 만들고, 멤버 관리에 <b>{state.serviceAccountEmail}</b> 을 콘텐츠 관리자로 추가해요.</li>
             <li>아래에서 그 드라이브를 고르고, 새 보고 시트에 쓸 양식 시트를 골라요.</li>
+            <li>회사 계정(@howtom.co.kr)이 가진 보고 시트는 이 드라이브로 옮겨요. 옮겨도 주소가 같아서 다시 연결할 필요가 없어요. 개인 Gmail 계정이 가진 시트는 회사 공유 드라이브로 옮길 수 없으니, 그 자리에 두고 지금처럼 서비스 계정(과 회사 계정)에 편집자로 공유해요.</li>
           </ol>
           <div className="ops-toolbar" style={{ flexWrap: 'wrap' }}>
             {drives ? (
