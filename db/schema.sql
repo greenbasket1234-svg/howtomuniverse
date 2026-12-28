@@ -1759,3 +1759,13 @@ CREATE TABLE IF NOT EXISTS claude_connection_tokens (
   used_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_claude_connection_tokens_conn ON claude_connection_tokens (connection_id);
+
+-- 회사 주소로 보고서·초대 메일 보내기 설정(메일 내용은 저장하지 않음)
+CREATE TABLE IF NOT EXISTS company_mail_settings (
+  tenant_id UUID PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  enabled BOOLEAN NOT NULL DEFAULT false,
+  account_email TEXT NOT NULL,
+  from_email TEXT NOT NULL,
+  from_name TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-28-report-mail',
+    date: '2026-12-29',
+    time: '07:22',
+    type: '추가',
+    area: '보고서',
+    title: '월간 보고서·제안서를 회사 주소로 메일 보내기',
+    details: [
+      '월간 보고서와 다음달 제안서에 "메일로 보내기"가 생겨요. 받는 사람, 내용, PDF를 확인하고 눌러야 나가요.',
+      '답장은 보낸 담당자의 회사 메일로 와요. 초대 메일도 같은 회사 주소로 나가요.',
+      '대표가 설정 > 내 정보에서 켜야 쓸 수 있어요.',
+    ],
+  },
+  {
     id: '2026-12-28-report-drive-move-wording',
     date: '2026-12-28',
     time: '22:20',

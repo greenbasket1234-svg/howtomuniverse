@@ -14,6 +14,7 @@ import { runSave, toastSaved, toastSaveError } from '../utils/saveToast';
 import { KakaoLoginPanel } from '../control/KakaoLoginPanel';
 import { GoogleLoginPanel } from '../control/GoogleLoginPanel';
 import { ReportDrivePanel } from '../control/ReportDrivePanel';
+import { CompanyMailSenderPanel } from '../control/CompanyMailSenderPanel';
 import { ClaudeConnectionPanel } from '../control/ClaudeConnectionPanel';
 import { MyProfilePanel } from '../control/MyProfilePanel';
 import { TeamMembersPanel } from '../control/TeamMembersPanel';
@@ -78,7 +79,7 @@ function renderSection(key:ControlSettingsKey){
 }
 
 function AccountSettings(){
-  return <div className="ctrl-grid-2"><MyProfilePanel/><PasswordChangePanel/><GoogleLoginPanel/><KakaoLoginPanel/><ClaudeConnectionPanel/></div>
+  return <div className="ctrl-grid-2"><MyProfilePanel/><PasswordChangePanel/><GoogleLoginPanel/><CompanyMailSenderPanel/><KakaoLoginPanel/><ClaudeConnectionPanel/></div>
 }
 
 // 설정 > 내 정보: 로그인한 계정이 현재 비밀번호를 확인한 뒤 직접 새 비밀번호로 바꿉니다.

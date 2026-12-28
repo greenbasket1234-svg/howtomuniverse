@@ -3,7 +3,7 @@ import { apiFetch } from '../../hooks/useApi';
 import { Link } from 'react-router-dom';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
-import { FileText, RefreshCw, Download, Save, Trash2, Copy, FolderOpen, Plus, TrendingUp, X, ShieldCheck, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { FileText, RefreshCw, Download, Save, Trash2, Copy, FolderOpen, Plus, TrendingUp, X, ShieldCheck, AlertTriangle, CheckCircle2, Mail } from 'lucide-react';
 import { BASE_ADVERTISERS, REPORT_TYPE_LABEL, defaultProfileFor, loadExtraAdvertisers, loadProfiles, loadAllGeneratedReports, type ReportType, type GeneratedReport } from '../../features/reports/reportCore';
 import { buildMonthlyReportData, generateMonthlyInsights, type MonthlyReportData } from '../../utils/monthlyReportData';
 import { loadSavedMonthlyReports, saveMonthlyReport, deleteMonthlyReport, duplicateMonthlyReport, type SavedMonthlyReport } from '../../utils/monthlyReportStore';
@@ -16,7 +16,13 @@ import { ProposalCoverPage, ProposalKpiPage, ProposalMediaRolesPage, ProposalMed
 import { useAdvertiserFilter } from '../../context/AdvertiserFilterContext';
 import { useAuth } from '../../context/AuthContext';
 import { useAdvertisers } from '../../hooks/useAdvertisers';
+import { ReportMailDialog, type ReportMailDraft } from './ReportMailDialog';
 import { matchesAdvertiserFilter } from '../../utils/advertiserMatch';
+
+/** '2026-12' → '2026년 12월' */
+function monthLabel(month: string) {
+  return month.replace(/^(\d{4})-0?(\d{1,2})$/, '$1년 $2월');
+}
 
 function compactInsightText(value: string) {
   return value.replace(/\s+/g, ' ').trim();
@@ -124,6 +130,10 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
   const [aiProposalLoading, setAiProposalLoading] = useState(false);
   const [viewMode, setViewMode] = useState<'report' | 'proposal'>(focusMode === 'proposal' ? 'proposal' : 'report');
   const [pdfStatus, setPdfStatus] = useState('');
+  // 회사 주소로 메일 보내기: 대표가 켰고 회사 직원일 때만 버튼을 보여줍니다(광고주 계정은 서버가 거절).
+  const [mailEnabled, setMailEnabled] = useState(false);
+  const [mailDraft, setMailDraft] = useState<ReportMailDraft | null>(null);
+  useEffect(() => { apiFetch<{ enabled: boolean }>('/report-mail').then(r => setMailEnabled(r.enabled)).catch(() => {}); }, []);
   const [showValidation, setShowValidation] = useState(false);
   // "보고서 관리"에서 저장한 원본 보고서(GeneratedReport)를 이 화면에서도 확인할 수 있도록,
   // 지금 고른 광고주·월에 해당하는 것만 모읍니다. 월간 보고서를 만들 때 이 원본이 실제로
@@ -320,6 +330,7 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
     footerTexts,
     isSample,
     titleMonth,
+    mail,
   }: {
     container: HTMLDivElement | null;
     filename: string;
@@ -327,6 +338,8 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
     footerTexts: string[];
     isSample: boolean;
     titleMonth: string;
+    /** 있으면 파일로 저장하지 않고 메일 확인 창을 엽니다. */
+    mail?: Omit<ReportMailDraft, 'blob' | 'filename'>;
   }) => {
     if (!container || saving) return;
     setSaving(true);
@@ -459,6 +472,7 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
       if (blob.size < 1000) throw new Error('PDF 내용 생성에 실패했습니다.');
       const headerBytes = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
       if (String.fromCharCode(...headerBytes) !== '%PDF-') throw new Error('생성된 PDF 파일 형식이 올바르지 않습니다. 잠시 후 다시 시도해 주세요.');
+      if (mail) { setMailDraft({ ...mail, filename, blob }); setPdfStatus(''); return; }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = filename; a.style.display = 'none';
@@ -473,14 +487,27 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
     }
   };
 
-  const savePdf = async () => {
+  /** 메일로 보낼 광고주와 기본 문구. 광고주 목록에 없는 이름이거나 샘플이면 보내지 않습니다. */
+  const mailFor = (name: string, isSample: boolean, title: string): Omit<ReportMailDraft, 'blob' | 'filename'> | null => {
+    const advertiser = apiAdvertisers.find(a => a.name === name);
+    if (isSample || !advertiser) {
+      setPdfStatus(isSample ? '테스트 샘플은 메일로 보낼 수 없습니다.' : `광고주 목록에 "${name}"이(가) 없어 메일로 보낼 수 없습니다.`);
+      setTimeout(() => setPdfStatus(''), 4200);
+      return null;
+    }
+    return { advertiserId: advertiser.id, advertiserName: name, subject: `[HOWTOM] ${name} ${title}`, text: `안녕하세요. HOWTOM입니다.\n\n${name} ${title}를 첨부해 드립니다.\n확인하시고 궁금한 점은 이 메일에 답장해 주세요.\n\n감사합니다.` };
+  };
+
+  const savePdf = async (byMail = false) => {
     if (!data || !pagesRef.current) return;
     if (data.currentOrigin === 'demo') { setPdfStatus('이번 달 실제 데이터가 없어 PDF를 저장할 수 없습니다.'); setTimeout(() => setPdfStatus(''), 4200); return; }
     if (data.previousOrigin === 'demo' && !window.confirm('전월 데이터가 없어 증감 비교가 제외된 상태입니다. 그래도 PDF를 저장하시겠습니까?')) return;
-    await savePagesPdf({ container: pagesRef.current, filename: `${data.isSample ? '[샘플]_' : ''}${data.advertiserName}_${data.month}_월간보고서.pdf`, footerTitle: '퍼포먼스 마케터 Insight', footerTexts: insights, isSample: Boolean(data.isSample), titleMonth: data.month });
+    const mail = byMail ? mailFor(data.advertiserName, Boolean(data.isSample), `${monthLabel(data.month)} 월간 보고서`) : undefined;
+    if (mail === null) return;
+    await savePagesPdf({ container: pagesRef.current, filename: `${data.isSample ? '[샘플]_' : ''}${data.advertiserName}_${data.month}_월간보고서.pdf`, footerTitle: '퍼포먼스 마케터 Insight', footerTexts: insights, isSample: Boolean(data.isSample), titleMonth: data.month, mail });
   };
 
-  const saveProposalPdf = async () => {
+  const saveProposalPdf = async (byMail = false) => {
     if (!proposal || !proposalPagesRef.current) return;
     // 저장 직전에 자동으로 최종 검증을 실행합니다. 심각한 오류(숫자 불일치 등)가 있으면
     // 저장을 진행하지 않고 검증 결과 창을 띄워서, 사용자가 "최종 검증" 버튼을 따로
@@ -492,7 +519,9 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
       setTimeout(() => setPdfStatus(''), 4200);
       return;
     }
-    await savePagesPdf({ container: proposalPagesRef.current, filename: `${proposal.isSample ? '[샘플]_' : ''}${proposal.advertiserName}_${proposal.targetMonth}_다음달_제안서.pdf`, footerTitle: '퍼포먼스 마케터 다음달 제안', footerTexts: proposalInsights, isSample: Boolean(proposal.isSample), titleMonth: proposal.targetMonth });
+    const mail = byMail ? mailFor(proposal.advertiserName, Boolean(proposal.isSample), `${monthLabel(proposal.targetMonth)} 제안서`) : undefined;
+    if (mail === null) return;
+    await savePagesPdf({ container: proposalPagesRef.current, filename: `${proposal.isSample ? '[샘플]_' : ''}${proposal.advertiserName}_${proposal.targetMonth}_다음달_제안서.pdf`, footerTitle: '퍼포먼스 마케터 다음달 제안', footerTexts: proposalInsights, isSample: Boolean(proposal.isSample), titleMonth: proposal.targetMonth, mail });
   };
 
   return (
@@ -542,12 +571,15 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
         {data && <button className="btn secondary" onClick={saveReport}><Save size={15} /> {savedReportId ? '수정 저장' : '보고서 저장'}</button>}
         <button className="btn secondary" onClick={() => { setSavedList(loadSavedMonthlyReports()); setShowList(v => !v); }}><FolderOpen size={15} /> 저장된 월간 보고서 ({savedList.length})</button>
         {data && <button className="btn secondary" onClick={() => setShowBrand(v => !v)}>표지 · 브랜드 설정</button>}
-        {data && viewMode === 'report' && <button className="btn secondary" onClick={savePdf} disabled={saving}><Download size={15} /> {saving ? 'PDF 생성 중...' : '월간 보고서 PDF 저장'}</button>}
-        {proposal && viewMode === 'proposal' && <button className="btn secondary" onClick={saveProposalPdf} disabled={saving}><Download size={15} /> {saving ? 'PDF 생성 중...' : '다음달 제안서 PDF 저장'}</button>}
+        {data && viewMode === 'report' && <button className="btn secondary" onClick={() => savePdf()} disabled={saving}><Download size={15} /> {saving ? 'PDF 생성 중...' : '월간 보고서 PDF 저장'}</button>}
+        {data && viewMode === 'report' && mailEnabled && <button className="btn secondary" onClick={() => savePdf(true)} disabled={saving}><Mail size={15} /> 메일로 보내기</button>}
+        {proposal && viewMode === 'proposal' && <button className="btn secondary" onClick={() => saveProposalPdf()} disabled={saving}><Download size={15} /> {saving ? 'PDF 생성 중...' : '다음달 제안서 PDF 저장'}</button>}
+        {proposal && viewMode === 'proposal' && mailEnabled && <button className="btn secondary" onClick={() => saveProposalPdf(true)} disabled={saving}><Mail size={15} /> 메일로 보내기</button>}
         {proposal && viewMode === 'proposal' && <button className="btn secondary" onClick={() => setShowValidation(true)}><ShieldCheck size={15} /> 보고서 최종 검증</button>}
         {proposal && viewMode === 'proposal' && <button className="btn secondary" onClick={saveProposalToList}><Save size={15} /> 제안서 저장</button>}
         <button className="btn secondary" onClick={() => { setSavedProposalList(loadSavedProposals()); setShowProposalList(v => !v); }}><FolderOpen size={15} /> 저장된 다음달 제안서 ({savedProposalList.length})</button>
       </div>
+      {mailDraft && <ReportMailDialog draft={mailDraft} onClose={() => setMailDraft(null)} onSent={count => { setMailDraft(null); setPdfStatus(`${count}명에게 메일을 보냈습니다.`); setTimeout(() => setPdfStatus(''), 5000); }} />}
       {pdfStatus && <div className="daily-report-notice"><FileText size={16} />{pdfStatus}</div>}
 
       {showValidation && proposal && (() => {
