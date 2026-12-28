@@ -15,8 +15,8 @@ function fakeGoogle() {
     if (init.headers?.Authorization !== 'Bearer tok') return json(401, { error: { message: 'no token' } });
     if (url.includes(`/drives/${DRIVE}`)) return json(200, { id: DRIVE, name: '사내 채팅 첨부' });
     if (url.includes('/drives/')) return json(404, { error: { message: 'Shared drive not found' } });
-    if (init.method === 'GET' && url.includes('/files?q=')) return json(200, { files: folderMade ? [{ id: 'folder1' }] : [] });
-    if (init.method === 'POST' && url.includes('/drive/v3/files?supportsAllDrives')) { folderMade += 1; return json(200, { id: 'folder1' }); }
+    if (init.method === 'GET' && url.includes('/files?') && url.includes('&q=')) return json(200, { files: folderMade ? [{ id: 'folder1' }] : [] });
+    if (init.method === 'POST' && url.startsWith('https://www.googleapis.com/drive/v3/files?')) { folderMade += 1; return json(200, { id: 'folder1' }); }
     if (init.method === 'POST' && url.includes('/upload/drive/v3/files')) {
       const id = `file${++seq}`;
       const raw = init.body as Buffer;
@@ -26,7 +26,7 @@ function fakeGoogle() {
       files.set(id, raw.subarray(start, end));
       return json(200, { id });
     }
-    const m = url.match(/\/files\/([^?]+)\?alt=media/);
+    const m = url.match(/\/files\/([^?]+)\?.*alt=media/);
     if (m) { const b = files.get(m[1]); return b ? new Response(b, { status: 200 }) : json(404, { error: { message: 'File not found' } }); }
     if (init.method === 'PATCH') return json(200, { id: 'x' });
     return json(500, { error: { message: 'unexpected' } });
@@ -108,5 +108,23 @@ describe('채팅 첨부 드라이브 보관', () => {
     expect(r).toMatchObject({ ok: false, status: 404 });
     expect(driveProblemText(r)).toContain('콘텐츠 관리자');
     expect(driveProblemText({ status: 403, reason: 'Google Drive API has not been used in project 1 before or it is disabled' })).toContain('Drive API');
+  });
+});
+
+describe('드라이브 공용 도구', () => {
+  it('검색식 글자를 안전하게 바꿈', async () => {
+    const { driveQueryText } = await import('../../lib/googleDrive.mjs');
+    expect(driveQueryText("a'b\\c")).toBe("a\\'b\\\\c");
+  });
+  it('모든 호출에 공유 드라이브 옵션을 붙이고 실패하면 상태를 담음', async () => {
+    const { createDriveClient } = await import('../../lib/googleDrive.mjs');
+    const urls: string[] = [];
+    const fetch = async (url: string) => { urls.push(url); return new Response(JSON.stringify({ error: { message: 'nope' } }), { status: 403 }); };
+    const c = createDriveClient({ getToken: async () => 't', fetch: fetch as unknown as typeof globalThis.fetch });
+    await expect(c.list('0Aaaaaaaaaaaaaaaa', "trashed = false")).rejects.toMatchObject({ status: 403 });
+    await expect(c.download('f1')).rejects.toMatchObject({ status: 403 });
+    await expect(c.trash('f1')).rejects.toMatchObject({ status: 403 });
+    expect(urls.every(u => u.includes('supportsAllDrives=true'))).toBe(true);
+    expect(urls[0]).toContain('corpora=drive');
   });
 });
