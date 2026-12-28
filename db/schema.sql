@@ -1769,3 +1769,17 @@ CREATE TABLE IF NOT EXISTS company_mail_settings (
   from_name TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 정산 엑셀·보고서 PDF를 자동 보관할 공유 드라이브(파일 내용은 저장하지 않음)
+CREATE TABLE IF NOT EXISTS drive_archive_settings (
+  tenant_id UUID PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+  settlement_drive_id TEXT,
+  settlement_drive_name TEXT,
+  report_drive_id TEXT,
+  report_drive_name TEXT,
+  last_saved_name TEXT,
+  last_saved_at TIMESTAMPTZ,
+  last_error TEXT,
+  last_error_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

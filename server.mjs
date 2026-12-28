@@ -31,7 +31,7 @@ import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KE
 import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate, KAKAO_MESSAGE_ROW_PREFIX, KAKAO_MESSAGE_REST_PREFIX, kakaoMessageCampaignId, splitMessageCost, assignMessagesToRows, KAKAO_MESSAGE_REPORTS_PATH, buildMessageReportRequests, parseMessageConversions, attachMessageConversions } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
 import { NAVER_KEYWORDS_COLLECTED_TODAY_SQL, TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
-import { GMAIL_SEND_SCOPE, GMAIL_SEND_URL, COMPANY_MAIL_TABLE_SQL, REPORT_MAIL_BODY_LIMIT, normalizeSenderInput, normalizeReportMail, canSendAs, buildMime, sendErrorText } from './lib/companyMailSend.mjs';
+import { GMAIL_SEND_SCOPE, GMAIL_SEND_URL, COMPANY_MAIL_TABLE_SQL, REPORT_MAIL_BODY_LIMIT, normalizeSenderInput, normalizeReportMail, normalizeReportPdf, canSendAs, buildMime, sendErrorText } from './lib/companyMailSend.mjs';
 import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteEmailContent, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
 import { ONBOARDING_INVITED, ONBOARDING_ACTIVE, normalizeEmail, validateAdvertiserOnboarding, draftAdvertiserName } from './lib/advertiserInvites.mjs';
 import { planStaffApprovalScope, cleanRoleIds, advertiserIdForApproval, isReusableRejectedSignup, ROLE_REQUIRED_ERROR, ADVERTISER_REQUIRED_ERROR, PENDING_SIGNUP_FOR_ADVERTISER_MSG } from './lib/signupApproval.mjs';
@@ -46,6 +46,7 @@ import {
 } from './lib/googleLogin.mjs';
 import { GMAIL_BASE, GMAIL_SCOPE, isAttachmentId, isMessageId, mailDetail, mailErrorInfo, mailListQuery, mailSummary, resolveMailbox } from './lib/companyMail.mjs';
 import { DRIVE_SCOPE, DRIVE_API, createDriveClient, SHEET_MIME, REPORT_DRIVE_TABLE_SQL, driveParams, driveSheetListParams, driveSheetView, driveErrorMessage, parseDriveId, isDriveId, newReportSheetName } from './lib/googleDrive.mjs';
+import { DRIVE_ARCHIVE_TABLE_SQL, XLSX_MIME, archiveDriveConflict, reportPlace, saveToDrive, settlementPlace } from './lib/driveArchive.mjs';
 import { CALENDAR_SCOPE, LEAVE_CALENDAR_TABLE_SQL, calendarErrorText, normalizeCalendarId, planLeaveCalendar, runLeaveCalendarPlan } from './lib/leaveCalendar.mjs';
 import {
   CONNECTOR_TABLE_SQL, CONNECTOR_MCP_PATH, CONNECTOR_SCOPE, CONNECTOR_CODE_SECONDS, CONNECTOR_ACCESS_SECONDS, CONNECTOR_REFRESH_SECONDS, CONNECTOR_MAX_SECONDS, CONNECTOR_REFRESH_GRACE_SECONDS,
@@ -2208,6 +2209,111 @@ async function driveApi(method, path, { params = null, body = null } = {}) {
     const data = error?.google ? { error: error.google } : { error: { message: error?.message || String(error) } };
     throw Object.assign(new Error(driveErrorMessage(status, data, sa.clientEmail)), { status });
   }
+}
+
+/* ── 정산 엑셀·보고서 PDF를 공유 드라이브에 보관 ───────────────────────
+   규칙은 lib/driveArchive.mjs에 있습니다. */
+let driveArchiveTableReady = null;
+async function driveArchiveSettings(tenantId) {
+  driveArchiveTableReady ??= pgPool.query(DRIVE_ARCHIVE_TABLE_SQL).catch(error => { driveArchiveTableReady = null; throw error; });
+  await driveArchiveTableReady;
+  return (await pgPool.query('SELECT * FROM drive_archive_settings WHERE tenant_id=$1', [tenantId])).rows[0] || null;
+}
+// 한 번에 하나씩 올립니다(같은 폴더가 두 개 생기지 않게). 실패해도 던지지 않습니다.
+let driveArchiveRun = Promise.resolve();
+/** kind: 'settlement' | 'report'. makeFile은 보관이 켜져 있을 때만 부릅니다. */
+function archiveToDrive(kind, tenantId, actor, makeFile) {
+  driveArchiveRun = driveArchiveRun.then(async () => {
+    const settings = await driveArchiveSettings(tenantId);
+    const driveId = settings?.[`${kind}_drive_id`];
+    if (!driveId || !googleServiceAccount()) return;
+    const file = makeFile();
+    try {
+      await saveToDrive(reportDriveClient, { driveId, ...file });
+      await pgPool.query('UPDATE drive_archive_settings SET last_saved_name=$2, last_saved_at=now(), last_error=NULL, last_error_at=NULL WHERE tenant_id=$1', [tenantId, file.name]);
+      await addLog({ action: 'drive_archive_saved', filename: file.name, ...actor, result: 'success' });
+    } catch (error) {
+      const message = driveErrorMessage(Number(error?.status) || 0, { error: error?.google || { message: error?.message || String(error) } }, googleServiceAccount()?.clientEmail);
+      console.error('[드라이브 보관] 실패:', file.name, error?.message || error);
+      await pgPool.query('UPDATE drive_archive_settings SET last_error=$2, last_error_at=now() WHERE tenant_id=$1', [tenantId, `${file.name}: ${message}`.slice(0, 500)]);
+      await addLog({ action: 'drive_archive_failed', filename: file.name, ...actor, result: 'failed', error: message });
+    }
+  }).catch(error => { console.error('[드라이브 보관] 처리 실패:', error?.message || error); });
+  return driveArchiveRun;
+}
+const archiveReportPdf = (tenantId, actor, advertiserName, attachment) => archiveToDrive('report', tenantId, actor,
+  () => ({ ...reportPlace(advertiserName, attachment.filename), mime: 'application/pdf', buffer: attachment.content, replace: true }));
+function settlementWorkbook(month, computed) {
+  const book = XLSX.utils.book_new();
+  for (const [name, rows] of settlementSheets(month, computed)) {
+    const sheet = XLSX.utils.aoa_to_sheet(rows);
+    sheet['!cols'] = (rows[2] || rows[0] || []).map(() => ({ wch: 16 }));
+    XLSX.utils.book_append_sheet(book, sheet, name);
+  }
+  return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+}
+
+async function handleDriveArchive(req, res, pathname) {
+  if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+  const requester = req.requester;
+  if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+  if (!isCompanyStaff(requester)) return sendJson(res, 403, { error: '회사 직원만 쓸 수 있어요.' });
+  const tenantId = await getCurrentTenantId();
+  const actor = { actorId: requester.id, actorName: actorNameOf(requester) };
+
+  // 화면에서 PDF로 저장한 보고서를 함께 보관합니다. 보관이 꺼져 있으면 화면이 파일을 보내지 않도록 GET으로 먼저 알려 줍니다.
+  if (pathname === '/api/drive-archive/report' && req.method === 'GET') {
+    return sendJson(res, 200, { enabled: Boolean(googleServiceAccount() && (await driveArchiveSettings(tenantId))?.report_drive_id) });
+  }
+  if (pathname === '/api/drive-archive/report' && req.method === 'POST') {
+    const body = await readJson(req, REPORT_MAIL_BODY_LIMIT);
+    const advertiserId = String(body?.advertiserId || '');
+    if (!advertiserId || !canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+    const advertiser = (await pgPool.query('SELECT name FROM advertisers WHERE tenant_id=$1 AND id::text=$2', [tenantId, advertiserId])).rows[0];
+    if (!advertiser) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+    const { value, error } = normalizeReportPdf(body);
+    if (error) return sendJson(res, 400, { error });
+    void archiveReportPdf(tenantId, { ...actor, advertiserId }, advertiser.name, value);
+    return sendJson(res, 202, { ok: true });
+  }
+
+  if (pathname !== '/api/drive-archive' || (req.method !== 'GET' && req.method !== 'PUT')) return sendJson(res, 404, { error: '없는 주소예요.' });
+  if (!requester.isOwner) return sendJson(res, 403, { error: '대표 계정만 바꿀 수 있는 설정이에요.' });
+  const sa = googleServiceAccount();
+  if (req.method === 'PUT') {
+    if (!sa) return sendJson(res, 400, { error: '서버에 구글 서비스 계정(GOOGLE_SERVICE_ACCOUNT_JSON)이 아직 설정되지 않았어요.' });
+    const body = await readJson(req);
+    const settlementId = parseDriveId(body?.settlementId);
+    const reportId = parseDriveId(body?.reportId);
+    reportDriveTableReady ??= pgPool.query(REPORT_DRIVE_TABLE_SQL).catch(error => { reportDriveTableReady = null; throw error; });
+    await reportDriveTableReady;
+    const sheetDrive = (await pgPool.query('SELECT drive_id FROM report_drive_settings WHERE tenant_id=$1', [tenantId])).rows[0]?.drive_id;
+    const conflict = archiveDriveConflict({ settlementId, reportId, otherDriveIds: [sheetDrive, parseDriveId(process.env.CHAT_DRIVE_ID)].filter(Boolean) });
+    if (conflict) return sendJson(res, 400, { error: conflict });
+    // 고른 드라이브마다 이름과 파일을 올릴 권한을 확인합니다.
+    const names = {};
+    for (const id of [settlementId, reportId].filter(Boolean)) {
+      try {
+        const d = await driveApi('GET', `drives/${encodeURIComponent(id)}`, { params: driveParams({ fields: 'id,name,capabilities(canAddChildren)' }) });
+        if (d?.capabilities?.canAddChildren === false) return sendJson(res, 400, { error: `'${d.name}' 드라이브에서 ${sa.clientEmail}을 콘텐츠 관리자로 바꿔 주세요. 지금은 파일을 올릴 수 없어요.` });
+        names[id] = String(d?.name || '');
+      } catch (error) { return sendJson(res, 502, { error: error?.message || '공유 드라이브를 열지 못했어요.' }); }
+    }
+    await driveArchiveSettings(tenantId);
+    await pgPool.query(`INSERT INTO drive_archive_settings (tenant_id, settlement_drive_id, settlement_drive_name, report_drive_id, report_drive_name) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (tenant_id) DO UPDATE SET settlement_drive_id=EXCLUDED.settlement_drive_id, settlement_drive_name=EXCLUDED.settlement_drive_name,
+        report_drive_id=EXCLUDED.report_drive_id, report_drive_name=EXCLUDED.report_drive_name, last_error=NULL, last_error_at=NULL, updated_at=now()`,
+      [tenantId, settlementId || null, names[settlementId] || null, reportId || null, names[reportId] || null]);
+    await addLog({ action: 'drive_archive_settings', settlementDrive: names[settlementId] || '', reportDrive: names[reportId] || '', ...actor });
+  }
+  const s = await driveArchiveSettings(tenantId);
+  return sendJson(res, 200, {
+    configured: Boolean(sa), serviceAccountEmail: sa?.clientEmail || '',
+    settlement: s?.settlement_drive_id ? { id: s.settlement_drive_id, name: s.settlement_drive_name || '' } : null,
+    report: s?.report_drive_id ? { id: s.report_drive_id, name: s.report_drive_name || '' } : null,
+    lastSaved: s?.last_saved_at ? { name: s.last_saved_name || '', at: s.last_saved_at } : null,
+    lastError: s?.last_error ? { message: s.last_error, at: s.last_error_at } : null,
+  });
 }
 
 /** 시트 제목과 탭 목록 */
@@ -5672,6 +5778,7 @@ async function handleReportMail(req, res, pathname) {
       return sendJson(res, 502, { error: error?.send || '메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요.' });
     }
     await addLog({ action: 'report_mail_sent', ...log, result: 'success' });
+    void archiveReportPdf(tenantId, { ...actor, advertiserId }, advertiser.name, value.attachment);
     return sendJson(res, 200, { ok: true });
   }
   return sendJson(res, 404, { error: '없는 주소예요.' });
@@ -11103,6 +11210,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
 
     // ── HOWTOM HQ > 메일(회사 Gmail 읽기 전용, 저장 안 함) ─────────────────
+    if (pathname === '/api/drive-archive' || pathname === '/api/drive-archive/report') return await handleDriveArchive(req, res, pathname);
     if (pathname === '/api/report-mail' || pathname === '/api/report-mail/settings') return await handleReportMail(req, res, pathname);
     if (pathname.startsWith('/api/mail/')) return await handleCompanyMail(req, res, pathname);
 
@@ -11542,13 +11650,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method === 'GET' && monthMatch && monthMatch[2] === 'export') {
         const v = await view(monthMatch[1]);
         if (!v) return sendJson(res, 404, { error: '이 달의 정산이 아직 없어요.' });
-        const book = XLSX.utils.book_new();
-        for (const [name, rows] of settlementSheets(v.month, v.computed)) {
-          const sheet = XLSX.utils.aoa_to_sheet(rows);
-          sheet['!cols'] = (rows[2] || rows[0] || []).map(() => ({ wch: 16 }));
-          XLSX.utils.book_append_sheet(book, sheet, name);
-        }
-        const out = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+        const out = settlementWorkbook(v.month, v.computed);
         const fileName = `정산_${monthMatch[1]}.xlsx`;
         res.writeHead(200, {
           ...SECURITY_HEADERS, 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control': 'no-store',
@@ -11640,7 +11742,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           [m.id, JSON.stringify(computed), actor.actorName]);
         await addLog({ action: 'settlement_closed', month, ...actor });
         await financeApi.syncSettlementMonth(month, computed, { actorName: actor.actorName });
-        return sendJson(res, 200, await view(month));
+        const closed = await view(month);
+        void archiveToDrive('settlement', tenantId, actor, () => ({ ...settlementPlace(month), mime: XLSX_MIME, buffer: settlementWorkbook(closed.month, closed.computed) }));
+        return sendJson(res, 200, closed);
       }
       // 애드이피션시 통합 정산내역서(구글·크리테오): 엑셀의 시트들을 받아 "계정상세"를 읽고, 이 달의 애드이피션시 줄을 새로 바꿈
       if (sub === 'upload-adefficiency' && req.method === 'POST') {

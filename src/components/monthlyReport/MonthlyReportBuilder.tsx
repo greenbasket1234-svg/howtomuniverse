@@ -17,6 +17,7 @@ import { useAdvertiserFilter } from '../../context/AdvertiserFilterContext';
 import { useAuth } from '../../context/AuthContext';
 import { useAdvertisers } from '../../hooks/useAdvertisers';
 import { ReportMailDialog, type ReportMailDraft } from './ReportMailDialog';
+import { blobToBase64 } from '../../utils/blobToBase64';
 import { matchesAdvertiserFilter } from '../../utils/advertiserMatch';
 
 /** '2026-12' → '2026년 12월' */
@@ -323,6 +324,17 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
     setTimeout(() => setPdfStatus(''), ok ? 2000 : 3600);
   };
 
+  /** 저장한 PDF를 회사 공유 드라이브에도 보관합니다(대표가 켰을 때만). 실패해도 PDF 저장에는 영향이 없고, 이유는 설정 화면에 남습니다. */
+  const archivePdf = async (filename: string, blob: Blob) => {
+    const reportAdvertiser = viewMode === 'proposal' ? proposal?.advertiserName : data?.advertiserName;
+    const advertiser = apiAdvertisers.find(a => a.name === reportAdvertiser);
+    if (!advertiser) return;
+    try {
+      if (!(await apiFetch<{ enabled: boolean }>('/drive-archive/report')).enabled) return;
+      await apiFetch('/drive-archive/report', { method: 'POST', body: JSON.stringify({ advertiserId: advertiser.id, filename, pdf: await blobToBase64(blob) }) });
+    } catch (error) { console.warn('[드라이브 보관]', error); }
+  };
+
   const savePagesPdf = async ({
     container,
     filename,
@@ -480,6 +492,7 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
       // 다운로드가 실제로 시작되기 전에 Object URL이 해제되는 브라우저가 있어 충분히 늦게 정리합니다.
       setTimeout(() => URL.revokeObjectURL(url), 30000);
       setPdfStatus('PDF 파일로 저장했습니다.');
+      if (!isSample) void archivePdf(filename, blob);
     } catch (error) {
       setPdfStatus(`PDF 생성 중 문제가 발생했습니다: ${error instanceof Error ? error.message : '알 수 없는 오류'}`);
     } finally {

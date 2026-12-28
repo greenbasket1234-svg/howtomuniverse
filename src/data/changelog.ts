@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-drive-archive',
+    date: '2026-12-29',
+    time: '07:45',
+    type: '추가',
+    area: '설정 · 정산 · 보고서',
+    title: '정산 엑셀과 보고서 PDF를 공유 드라이브에 자동 보관',
+    details: [
+      '정산을 마감하면 엑셀이 정산 드라이브에 들어가요. 마감을 풀었다가 다시 마감하면 새 파일로 쌓여요.',
+      '월간 보고서·제안서를 PDF로 저장하거나 메일로 보내면 보고서 드라이브의 광고주 폴더에도 들어가요.',
+      '대표가 설정 > 연동 > 구글 시트·GA4에서 드라이브를 골라야 시작돼요. 정산과 보고서는 서로 다른 드라이브여야 해요.',
+    ],
+  },
+  {
     id: '2026-12-28-report-mail',
     date: '2026-12-29',
     time: '07:22',

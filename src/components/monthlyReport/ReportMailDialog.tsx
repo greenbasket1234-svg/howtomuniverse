@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import { apiFetch } from '../../hooks/useApi';
+import { blobToBase64 } from '../../utils/blobToBase64';
 import { ModalPortal } from '../ModalPortal';
 
 export type ReportMailDraft = { advertiserId: string; advertiserName: string; filename: string; blob: Blob; subject: string; text: string };
@@ -10,12 +11,6 @@ type Info = {
   recent: { at: string; by: string; to: string[]; filename: string }[];
 };
 
-const toBase64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-  reader.onerror = () => reject(new Error('PDF를 읽지 못했어요.'));
-  reader.readAsDataURL(blob);
-});
 const kst = (v: string) => new Date(v).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
 
 /** 보고서 PDF를 광고주에게 메일로 보내기 전에 받는 사람·내용·파일을 확인하는 창. 여기서 누를 때만 나갑니다. */
@@ -44,7 +39,7 @@ export function ReportMailDialog({ draft, onClose, onSent }: { draft: ReportMail
     if (busy) return;
     setBusy(true); setError('');
     try {
-      await apiFetch('/report-mail', { method: 'POST', body: JSON.stringify({ advertiserId: draft.advertiserId, to, subject, text, filename: draft.filename, pdf: await toBase64(draft.blob) }) });
+      await apiFetch('/report-mail', { method: 'POST', body: JSON.stringify({ advertiserId: draft.advertiserId, to, subject, text, filename: draft.filename, pdf: await blobToBase64(draft.blob) }) });
       onSent(to.length);
     } catch (err) { setError(err instanceof Error ? err.message : '메일을 보내지 못했어요.'); setBusy(false); }
   };
