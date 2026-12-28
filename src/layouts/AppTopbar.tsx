@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ExternalLink, Search } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { findUniverseMenuLocation, HQ_GROUP_KEY, HQ_NAME } from '../data/universeMenu';
+import { findUniverseMenuLocation, HQ_GROUP_KEY, HQ_NAME, isHqGroupKey } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { OptionalTopFilterBar } from './OptionalTopFilterBar';
 import { AppSwitcher } from './AppSwitcher';
@@ -25,7 +25,8 @@ function MenuSearch() {
     const seen = new Set<string>();
     for (const group of groups) {
       // HQ 화면은 새 이름으로도, 예전 이름(회사 업무)으로도 찾을 수 있게 둘 다 적어요.
-      const groupLabel = group.key === HQ_GROUP_KEY ? `${HQ_NAME} · ${group.label}` : group.label;
+      // 서비스(하우투카·HOWTO PLAY·그린바스켓)도 HQ 아래에 있어서 'HOWTOM HQ · 하우투카'처럼 적어요.
+      const groupLabel = isHqGroupKey(group.key) ? `${HQ_NAME} · ${group.label}` : group.label;
       for (const item of group.items) {
         const itemLabel = cleanLabel(item.label);
         if (!seen.has(item.path)) {

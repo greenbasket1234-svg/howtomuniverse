@@ -76,6 +76,26 @@ export type UniverseMenuGroup = {
 export const HQ_GROUP_KEY = 'work';
 export const HQ_NAME = 'HOWTOM HQ';
 
+/**
+ * 2026-12-28: 하우투카·HOWTO PLAY·그린바스켓(서비스)도 유니버스 왼쪽 메뉴에서 빼고 HOWTOM HQ 메뉴의 "서비스" 묶음으로 옮겼습니다.
+ * 보는 사람(직원·사업 권한)과 화면 주소는 그대로입니다.
+ */
+export const HQ_SERVICE_GROUP_KEYS: ReadonlyArray<UniverseMenuGroup['key']> = ['howtocar', 'howtoplay', 'greenbasket'];
+/** HQ 화면(회사 업무 또는 서비스)인지 */
+export function isHqGroupKey(key: string): boolean {
+  return key === HQ_GROUP_KEY || (HQ_SERVICE_GROUP_KEYS as readonly string[]).includes(key);
+}
+/**
+ * 지금 계정이 볼 수 있는 메뉴에서 HQ 메뉴를 만듭니다: 회사 업무 항목 + 서비스 묶음, 그리고 HQ로 들어갈 첫 화면.
+ * 들어갈 화면이 없으면(entryPath null) HQ를 열지 않고, 서비스는 예전처럼 유니버스 메뉴에 남습니다.
+ */
+export function hqMenu(groups: UniverseMenuGroup[]): { items: UniverseMenuItem[]; services: UniverseMenuGroup[]; entryPath: string | null } {
+  const items = groups.find(group => group.key === HQ_GROUP_KEY)?.items ?? [];
+  const services = groups.filter(group => (HQ_SERVICE_GROUP_KEYS as readonly string[]).includes(group.key) && group.items.length > 0);
+  const firstService = services.flatMap(group => group.items).find(item => !item.external);
+  return { items, services, entryPath: items[0]?.path ?? firstService?.path ?? null };
+}
+
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
 export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '회사 업무', '설정', '하우투카', 'HOWTO PLAY', '그린바스켓'] as const;
 

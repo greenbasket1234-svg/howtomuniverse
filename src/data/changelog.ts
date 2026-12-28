@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-28-services-under-hq',
+    date: '2026-12-28',
+    time: '10:40',
+    type: '변경',
+    area: 'HOWTOM HQ · 서비스',
+    title: '하우투카·HOWTO PLAY·그린바스켓을 HOWTOM HQ 메뉴로 옮김',
+    details: [
+      '유니버스 왼쪽 메뉴의 "서비스" 묶음(하우투카, HOWTO PLAY, 그린바스켓)을 HOWTOM HQ 메뉴 아래 "서비스" 묶음으로 옮겼어요. 왼쪽 위 앱 전환에서 HOWTOM HQ를 고르면 보여요.',
+      '보는 사람(직원, 사업 권한)과 화면 주소는 그대로예요. 메뉴 검색에서는 "HOWTOM HQ · 하우투카"처럼 보여요.',
+    ],
+  },
+  {
     id: '2026-12-28-dashboard-money-hidden',
     date: '2026-12-28',
     time: '10:10',

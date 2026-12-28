@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { activeUniverseGroup, HQ_GROUP_KEY, HQ_NAME, isUniverseItemActive, type UniverseMenuGroup } from '../data/universeMenu';
+import { activeUniverseGroup, HQ_GROUP_KEY, HQ_NAME, hqMenu, isHqGroupKey, isUniverseItemActive, type UniverseMenuGroup } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { PaidPlanModal } from '../features/paidPlan/PaidPlanNotice';
 import { MediaLogo } from '../components/MediaLogo';
@@ -233,12 +233,13 @@ export function Sidebar() {
   const [paidNotice, setPaidNotice] = useState<{ label: string; notice?: { title: string; body: string } } | null>(null);
 
   const rail = collapsed && !mobileOpen;
-  // HOWTOM HQ(회사 업무)에 있을 때는 HQ 메뉴만, 유니버스에 있을 때는 HQ를 뺀 메뉴만 보여 줍니다(왼쪽 위 앱 전환 메뉴로 오감).
-  const hqGroup = groups.find(group => group.key === HQ_GROUP_KEY);
-  const hq = currentGroup === HQ_GROUP_KEY && hqGroup?.items.length ? hqGroup : null;
-  const homePath = hq ? hq.items[0].path : '/home';
+  // HOWTOM HQ(회사 업무·서비스)에 있을 때는 HQ 메뉴만, 유니버스에 있을 때는 HQ를 뺀 메뉴만 보여 줍니다(왼쪽 위 앱 전환 메뉴로 오감).
+  const hqData = hqMenu(groups);
+  const hqOn = Boolean(hqData.entryPath);
+  const hq = hqOn && isHqGroupKey(currentGroup) ? hqData : null;
+  const homePath = hq?.entryPath || '/home';
   const homeLabel = hq ? `${HQ_NAME} 첫 화면` : 'HOWTOM 유니버스 홈';
-  const universeGroups = groups.filter(group => group.key !== HQ_GROUP_KEY);
+  const universeGroups = groups.filter(group => group.key !== HQ_GROUP_KEY && !(hqOn && isHqGroupKey(group.key)));
   const operateGroups = universeGroups.filter(group => !MANAGE_GROUP_KEYS.has(group.key) && !SERVICE_GROUP_KEYS.has(group.key));
   const manageGroups = universeGroups.filter(group => MANAGE_GROUP_KEYS.has(group.key));
   const serviceGroups = universeGroups.filter(group => SERVICE_GROUP_KEYS.has(group.key));
@@ -349,7 +350,7 @@ export function Sidebar() {
         </div>
 
         <nav className="hx-nav">
-          {hq ? <ul className="hx-sub hx-hq-list">{hq.items.map(item => {
+          {hq ? <>{hq.items.length > 0 && <ul className="hx-sub hx-hq-list">{hq.items.map(item => {
             const active = isUniverseItemActive(pathname, item, hq.items);
             const label = cleanLabel(item.label);
             return <li key={item.key}><Link to={item.path} className={`hx-sub-item ${active ? 'is-active' : ''}`} aria-current={active ? 'page' : undefined} aria-label={rail ? label : undefined} title={rail ? label : undefined}>
@@ -357,7 +358,10 @@ export function Sidebar() {
               {!rail && <span>{label}</span>}
               {!rail && item.badge && <em className="hx-sub-badge">{item.badge}</em>}
             </Link></li>;
-          })}</ul> : <>
+          })}</ul>}
+          {hq.services.length > 0 && (rail ? <div className="hx-divider" /> : <div className="hx-section-label">서비스</div>)}
+          {hq.services.map(renderGroup)}
+          </> : <>
           {operateGroups.length > 0 && !rail && <div className="hx-section-label">운영</div>}
           {operateGroups.map(renderGroup)}
           {manageGroups.length > 0 && (rail ? <div className="hx-divider" /> : <div className="hx-section-label">관리</div>)}

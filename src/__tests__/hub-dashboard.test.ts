@@ -264,3 +264,27 @@ describe('통합 대시보드·원장·손익에는 상단 광고주 선택이 �
     }
   });
 });
+
+describe('서비스 메뉴는 HOWTOM HQ 아래로', async () => {
+  const { hqMenu, isHqGroupKey } = await import('../data/universeMenu');
+  const pick = (keys: string[]) => universeMenuGroups.filter(g => keys.includes(g.key));
+  it('회사 업무와 서비스가 HQ 메뉴에 함께 들어간다', () => {
+    const hq = hqMenu(universeMenuGroups);
+    expect(hq.items.map(i => i.key)[0]).toBe('company-dashboard');
+    expect(hq.services.map(g => g.label)).toEqual(['하우투카', 'HOWTO PLAY', '그린바스켓']);
+    expect(hq.entryPath).toBe('/company/dashboard');
+    for (const p of ['/howtocar/leads', '/howtocar/referral', '/howtoplay/inquiries', '/work/ledger', '/company/finance']) expect(isHqGroupKey(activeUniverseGroup(p))).toBe(true);
+    for (const p of ['/home', '/dashboard', '/advertisers', '/settings']) expect(isHqGroupKey(activeUniverseGroup(p))).toBe(false);
+  });
+  it('보는 메뉴는 그대로: 그룹이 안 보이는 계정에는 HQ에도 안 생긴다', () => {
+    // 하우투카 권한이 없는 직원: 넘겨받은 메뉴에 하우투카가 없으면 HQ에도 없음
+    const hq = hqMenu(pick(['work', 'howtoplay']));
+    expect(hq.services.map(g => g.key)).toEqual(['howtoplay']);
+    // 회사 업무가 안 보이고 서비스만 보이면 첫 서비스 화면으로 들어감
+    expect(hqMenu(pick(['howtocar', 'greenbasket'])).entryPath).toBe('/howtocar/leads');
+    // 들어갈 내부 화면이 없으면(그린바스켓 새 탭 링크만) HQ를 열지 않음 → 서비스는 유니버스 메뉴에 남음
+    expect(hqMenu(pick(['greenbasket'])).entryPath).toBeNull();
+    // 광고주 계정처럼 아무것도 없으면 HQ 없음
+    expect(hqMenu(pick(['insights'])).entryPath).toBeNull();
+  });
+});
