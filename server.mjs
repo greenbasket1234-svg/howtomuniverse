@@ -78,6 +78,7 @@ import { runHubMigrations } from './lib/hub/migrate.mjs';
 import { createHubApi } from './lib/hub/routes.mjs';
 import { createFinanceApi } from './lib/hub/financeRoutes.mjs';
 import { createChatApi } from './lib/hub/chatRoutes.mjs';
+import { createChatDrive, CHAT_DRIVE_SCOPE } from './lib/hub/chatDrive.mjs';
 import { createTaskApi } from './lib/hub/taskRoutes.mjs';
 import { requestChatAlert, expenseChatAlert, expenseResultChatAlert, leaveChatAlert, rentcarChatAlert } from './lib/hub/chatAlerts.mjs';
 import { createDashboardApi } from './lib/hub/dashboard/routes.mjs';
@@ -446,6 +447,8 @@ const chatApi = createChatApi({
   securityHeaders: SECURITY_HEADERS,
   ownerProfile: () => ({ name: ADMIN_USER.name }),
   notifyUsers: async (keys, message) => notifyUsers(await getCurrentTenantId(), keys, message),
+  // 첨부 보관: CHAT_DRIVE_ID(구글 공유 드라이브 '사내 채팅 첨부' ID나 주소)가 있으면 드라이브, 없으면 DB.
+  drive: createChatDrive({ driveId: process.env.CHAT_DRIVE_ID, getToken: () => googleServiceToken(CHAT_DRIVE_SCOPE) }),
   // 업무 알림방에 자동으로 들어갈 사람: 인사 담당 역할(지출요청 처리)이 있는 직원 + 대표
   alertRoomKeys: async () => userKeysWithPermission(await getCurrentTenantId(), 'hr.manage'),
   // 새 메시지 신호(LISTEN)용 연결은 풀(최대 5개)과 따로 하나 맺습니다.

@@ -14,7 +14,7 @@ import { pushState, turnOnPush, type PushState } from '../utils/webPush';
 import { useChat } from '../features/chat/ChatProvider';
 import {
   CHAT_REASON_TEXT, chatApi, fetchChatFile, newClientId,
-  type AdminGroup, type AuditMessage, type AuditRoom, type ChatFile, type ChatMessage, type ChatPerson, type ChatRoom,
+  type AdminGroup, type AuditMessage, type AuditRoom, type ChatFile, type ChatMessage, type ChatPerson, type ChatRoom, type ChatStorageStatus
 } from '../features/chat/chatApi';
 import { calendarApi, dueLabel, parseSlashTask, STATE_LABEL, type CalPerson } from '../features/calendar/calendarApi';
 import { TaskCreateModal, TaskDetailModal } from '../features/calendar/TaskModals';
@@ -235,6 +235,7 @@ function RoomSettings({ room, me, isOwner, people, onClose, onChanged, onLeft }:
 function OwnerAdmin({ onClose, onJoined, onClosed }: { onClose: () => void; onJoined: (r: ChatRoom) => void; onClosed: (roomId: string) => void }) {
   const [tab, setTab] = useState<'access' | 'groups' | 'audit'>('access');
   const [access, setAccess] = useState<Array<{ key: string; name: string; title: string; enabled: boolean }> | null>(null);
+  const [storage, setStorage] = useState<ChatStorageStatus | null>(null);
   const [groups, setGroups] = useState<AdminGroup[] | null>(null);
   const [reason, setReason] = useState('');
   const [auditRooms, setAuditRooms] = useState<AuditRoom[] | null>(null);
@@ -243,7 +244,7 @@ function OwnerAdmin({ onClose, onJoined, onClosed }: { onClose: () => void; onJo
   const [error, setError] = useState('');
   useEffect(() => {
     setError('');
-    if (tab === 'access' && !access) chatApi.accessList().then(r => setAccess(r.items)).catch(e => setError(errorText(e, '불러오지 못했어요.')));
+    if (tab === 'access' && !access) chatApi.accessList().then(r => { setAccess(r.items); setStorage(r.storage || null); }).catch(e => setError(errorText(e, '불러오지 못했어요.')));
     if (tab === 'groups' && !groups) chatApi.groups().then(r => setGroups(r.items)).catch(e => setError(errorText(e, '불러오지 못했어요.')));
   }, [tab, access, groups]);
   const openAudit = async () => {
@@ -267,6 +268,13 @@ function OwnerAdmin({ onClose, onJoined, onClosed }: { onClose: () => void; onJo
         {tab === 'access' && (
           <div>
             <p className="hchat-muted">전체 광고주를 맡은 직원은 자동으로 쓸 수 있어요. 아래는 광고주 일부만 맡은 직원 계정이에요. 켜 준 사람만 사내 채팅을 써요.</p>
+            {storage && (
+              <p className={storage.problem ? 'hchat-error' : 'hchat-muted'}>
+                {storage.mode === 'db' ? '첨부 보관: 유니버스 DB(구글 공유 드라이브 연결 전)'
+                  : storage.problem ? `첨부 보관: 구글 공유 드라이브 연결 안 됨, 지금은 DB에 저장 중. ${storage.problem}`
+                  : `첨부 보관: 구글 공유 드라이브${storage.driveName ? ` '${storage.driveName}'` : ''}`}
+              </p>
+            )}
             {!access ? <p className="hchat-muted">불러오는 중…</p> : access.length === 0 ? <p className="hchat-muted">해당하는 직원이 없어요.</p> : (
               <ul className="hchat-members">
                 {access.map(a => (

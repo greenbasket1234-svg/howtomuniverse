@@ -47,6 +47,9 @@ const q = (params: Record<string, string | undefined>) => {
   return t ? `?${t}` : '';
 };
 
+/** 첨부 보관 위치(대표 관리 화면에 표시) */
+export type ChatStorageStatus = { mode: 'drive' | 'db'; driveName?: string; problem?: string };
+
 export const chatApi = {
   me: () => apiFetch<ChatMe>('/chat/me'),
   ackNotice: () => apiFetch<{ ok: true }>('/chat/notice-ack', { method: 'POST', body: '{}' }),
@@ -73,7 +76,7 @@ export const chatApi = {
   remove: (messageId: string) => apiFetch<{ message: ChatMessage }>(`/chat/messages/${messageId}`, { method: 'DELETE' }),
   presence: (connId: string, roomId: string | null, visible: boolean) => apiFetch<{ ok: boolean }>('/chat/presence', { method: 'POST', body: j({ connId, roomId, visible }) }),
   // 대표 전용
-  accessList: () => apiFetch<{ items: Array<{ key: string; name: string; title: string; enabled: boolean }> }>('/chat/admin/access'),
+  accessList: () => apiFetch<{ items: Array<{ key: string; name: string; title: string; enabled: boolean }>; storage?: ChatStorageStatus }>('/chat/admin/access'),
   setAccess: (userKey: string, enabled: boolean) => apiFetch<{ ok: true }>('/chat/admin/access', { method: 'POST', body: j({ userKey, enabled }) }),
   groups: () => apiFetch<{ items: AdminGroup[] }>('/chat/admin/groups'),
   closeGroup: (id: string) => apiFetch<{ ok: true }>(`/chat/admin/groups/${id}/close`, { method: 'POST', body: '{}' }),
