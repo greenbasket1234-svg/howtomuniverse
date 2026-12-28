@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-28-hq-mail',
+    date: '2026-12-28',
+    time: '18:19',
+    type: '추가',
+    area: 'HOWTOM HQ · 메일',
+    title: 'HQ에서 회사 메일 보기(읽기 전용)',
+    details: [
+      '직원은 본인 회사 메일을, 대표는 전 직원 메일을 볼 수 있어요. 검색과 첨부 받기도 돼요.',
+      '메일은 서버에 저장하지 않고 열 때마다 Gmail에서 불러와요. 보내기·삭제는 할 수 없고, 열어도 Gmail의 안 읽음 표시는 그대로예요.',
+      '대표가 직원 메일을 보면 접속 보안 기록에 남고, 직원도 본인 메일함의 열람 기록을 볼 수 있어요.',
+      '보낸 사람이 열람 사실을 알 수 없게 외부 이미지는 기본으로 막아요.',
+    ],
+  },
+  {
     id: '2026-12-28-google-login',
     date: '2026-12-28',
     time: '18:04',

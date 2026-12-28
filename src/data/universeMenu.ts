@@ -293,6 +293,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'work-chat', label: '사내 채팅', path: '/work/chat', icon: 'chat' },
       // 2026-12-28 일정·할 일(직원 전원): 할 일 마감일·승인된 연차·회사 일정 캘린더, 채팅방에서 올린 할 일
       { key: 'work-calendar', label: '일정·할 일', path: '/work/calendar', icon: 'tasks' },
+      // 2026-12-28 회사 Gmail 읽기 전용(직원은 본인 메일, 대표는 전 직원). 메일은 저장하지 않아요.
+      { key: 'work-mail', label: '메일', path: '/work/mail', icon: 'mail' },
       { key: 'ad-ledger', label: '광고계정 장부', path: '/work/ledger', icon: 'ad-accounts', tabs: [
         { key: 'ad-ledger', label: '장부', path: '/work/ledger' },
         { key: 'ad-ledger-partners', label: '영업 경로', path: '/work/ledger/partners' },

@@ -5,6 +5,7 @@ import {
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
   Receipt, Settings, ShieldCheck, ShoppingBasket, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
   MessageCircle, ListTodo,
+  Mail,
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -58,6 +59,7 @@ const ITEM_ICONS: Record<string, LucideIcon> = {
   approval: ShieldCheck,
   requests: Inbox,
   chat: MessageCircle,
+  mail: Mail,
   expense: Wallet,
   ledger: BookOpen,
   calendar: CalendarCheck,

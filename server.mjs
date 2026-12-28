@@ -43,6 +43,7 @@ import {
   GOOGLE_LOGIN_CALLBACK_PATH, GOOGLE_LOGIN_STATE_COOKIE, GOOGLE_LOGIN_TICKET_COOKIE, GOOGLE_LOGIN_PENDING_COOKIE, GOOGLE_LOGIN_TABLE_SQL,
   STAFF_GOOGLE_ONLY_MESSAGE, googleLoginSecret, parseGoogleLoginDomains, buildGoogleLoginUrl, checkGoogleIdToken, googleLoginCookie,
 } from './lib/googleLogin.mjs';
+import { GMAIL_BASE, GMAIL_SCOPE, isAttachmentId, isMessageId, mailDetail, mailErrorInfo, mailListQuery, mailSummary, resolveMailbox } from './lib/companyMail.mjs';
 import {
   CONNECTOR_TABLE_SQL, CONNECTOR_MCP_PATH, CONNECTOR_SCOPE, CONNECTOR_CODE_SECONDS, CONNECTOR_ACCESS_SECONDS, CONNECTOR_REFRESH_SECONDS, CONNECTOR_MAX_SECONDS, CONNECTOR_REFRESH_GRACE_SECONDS,
   CONNECTOR_REDIRECT_URIS, CONNECTOR_PAGE_HEADERS, MCP_VERSIONS, newConnectorToken, hashConnectorToken, ownerPasswordTag, tagMatches, connectorMetadata, connectorChallenge, registerConnectorClient,
@@ -5478,6 +5479,103 @@ async function handleGoogleLogin(req, res, pathname) {
   return true;
 }
 
+/* ── HOWTOM HQ > 메일 ─────────────────────────────────────────────────
+   규칙은 lib/companyMail.mjs에 있습니다. 메일 내용은 DB·디스크·로그 어디에도 남기지 않습니다. */
+const gmailTokens = new Map(); // 메일함 주소 → { token, expiresAt } (메모리에만)
+async function gmailToken(mailbox) {
+  const cached = gmailTokens.get(mailbox);
+  if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
+  const sa = googleServiceAccount();
+  if (!sa) throw Object.assign(new Error('mail'), { mail: { status: 409, code: 'MAIL_NO_KEY', error: '서버에 구글 서비스 계정이 설정되지 않았어요.' } });
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: serviceAccountJwt(sa, undefined, GMAIL_SCOPE, mailbox) }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.access_token) throw Object.assign(new Error(`Gmail 인증 실패 ${r.status} ${data.error || ''}`), { mail: mailErrorInfo(r.status, data) });
+  gmailTokens.set(mailbox, { token: data.access_token, expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 });
+  return data.access_token;
+}
+async function gmailGet(mailbox, path) {
+  const r = await fetch(`${GMAIL_BASE}${path}`, { headers: { Authorization: `Bearer ${await gmailToken(mailbox)}` }, signal: AbortSignal.timeout(30_000) });
+  const data = await r.json().catch(() => ({}));
+  if (r.ok) return data;
+  if (r.status === 401) gmailTokens.delete(mailbox);
+  throw Object.assign(new Error(`Gmail 조회 실패 ${r.status}`), { mail: mailErrorInfo(r.status, data) });
+}
+
+async function handleCompanyMail(req, res, pathname) {
+  if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+  const requester = req.requester;
+  if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+  if (!isCompanyStaff(requester)) return sendJson(res, 403, { error: '회사 직원만 쓸 수 있어요.' });
+  if (req.method !== 'GET') return sendJson(res, 405, { error: '메일은 읽기만 할 수 있어요.' });
+  const tenantId = await getCurrentTenantId();
+  await ensureGoogleLoginTable();
+  const own = (await pgPool.query('SELECT google_email FROM app_user_google_logins WHERE tenant_id=$1 AND user_key=$2', [tenantId, userKeyOf(requester)])).rows[0]?.google_email || null;
+  const isOwner = Boolean(requester.isOwner);
+  const sa = googleServiceAccount();
+  const q = new URL(req.url, 'http://x').searchParams;
+
+  if (pathname === '/api/mail/config') {
+    const base = { ready: Boolean(sa), isOwner, own, domains: GOOGLE_LOGIN_DOMAINS };
+    if (!isOwner) return sendJson(res, 200, base);
+    const staff = (await pgPool.query(
+      `SELECT u.name, lower(coalesce(g.google_email, u.email)) AS address FROM app_users u LEFT JOIN app_user_google_logins g ON g.tenant_id=u.tenant_id AND g.user_key=u.id::text
+        WHERE u.tenant_id=$1 AND u.status='active' AND ${STAFF_ROW_SQL} ORDER BY u.name`, [tenantId])).rows;
+    const mailboxes = staff.filter(s => s.address !== own && GOOGLE_LOGIN_DOMAINS.includes(s.address.split('@')[1])).map(s => ({ name: s.name, address: s.address }));
+    if (own) mailboxes.unshift({ name: '내 메일', address: own });
+    return sendJson(res, 200, { ...base, mailboxes, setup: { clientId: sa?.clientId || null, clientEmail: sa?.clientEmail || null, scope: GMAIL_SCOPE } });
+  }
+  // 직원 본인: 대표가 내 메일함을 언제 봤는지
+  if (pathname === '/api/mail/views') {
+    if (!own) return sendJson(res, 200, { views: [] });
+    const kinds = { list: '목록', message: '메일 한 통', attachment: '첨부 파일' };
+    const rows = (await pgPool.query(`SELECT created_at, data->>'kind' AS kind FROM activity_logs WHERE tenant_id=$1 AND action='mail_viewed' AND data->>'targetName'=$2 ORDER BY id DESC LIMIT 30`, [tenantId, own])).rows;
+    return sendJson(res, 200, { views: rows.map(r => ({ at: r.created_at, kind: kinds[r.kind] || '' })) });
+  }
+
+  const box = resolveMailbox({ isOwner, ownMailbox: own, requested: q.get('mailbox'), domains: GOOGLE_LOGIN_DOMAINS });
+  if (box.error) {
+    const messages = { not_linked: [409, 'Google 로그인으로 들어오면 내 회사 메일을 볼 수 있어요.'], forbidden: [403, '내 메일함만 볼 수 있어요.'], bad_address: [400, `회사 메일 주소(@${GOOGLE_LOGIN_DOMAINS[0]})만 볼 수 있어요.`] };
+    return sendJson(res, messages[box.error][0], { error: messages[box.error][1] });
+  }
+  // 다른 사람 메일함은 기록을 먼저 남깁니다. addLog는 실패를 삼키므로 직접 넣고, 기록하지 못하면 보여주지 않습니다.
+  const record = kind => (box.other
+    ? pgPool.query(`INSERT INTO activity_logs (tenant_id, action, data) VALUES ($1,'mail_viewed',$2)`, [tenantId, JSON.stringify({ action: 'mail_viewed', kind, targetName: box.mailbox, actorId: requester.id, actorName: actorNameOf(requester), ip: getClientIp(req), result: 'success' })])
+    : null);
+
+  try {
+    if (pathname === '/api/mail/messages') {
+      const params = mailListQuery({ folder: q.get('folder'), q: q.get('q'), pageToken: q.get('pageToken') });
+      await gmailToken(box.mailbox); // 열 수 없는 주소는 기록하지 않습니다.
+      if (!params.has('pageToken')) await record('list');
+      const list = await gmailGet(box.mailbox, `/messages?${params}`);
+      const fields = 'format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject';
+      const messages = await Promise.all((list.messages || []).map(m => gmailGet(box.mailbox, `/messages/${m.id}?${fields}`)));
+      return sendJson(res, 200, { messages: messages.map(mailSummary), nextPageToken: list.nextPageToken || null });
+    }
+    const m = /^\/api\/mail\/messages\/([^/]+)(?:\/attachments\/([^/]+))?$/.exec(pathname);
+    if (m && isMessageId(m[1]) && m[2] === undefined) {
+      await record('message');
+      return sendJson(res, 200, mailDetail(await gmailGet(box.mailbox, `/messages/${m[1]}?format=full`)));
+    }
+    if (m && isMessageId(m[1]) && isAttachmentId(m[2])) {
+      await record('attachment');
+      const file = await gmailGet(box.mailbox, `/messages/${m[1]}/attachments/${m[2]}`);
+      res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment', 'Cache-Control': 'no-store' });
+      return res.end(Buffer.from(String(file.data || ''), 'base64url'));
+    }
+    return sendJson(res, 404, { error: '없는 주소예요.' });
+  } catch (error) {
+    if (!error?.mail) { console.error('[회사 메일] 처리 실패:', error?.message || error); return sendJson(res, 502, { error: '메일을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.' }); }
+    const { status, ...body } = error.mail;
+    return sendJson(res, status, body);
+  }
+}
+
 /**
  * 아이디·비밀번호가 맞는 계정을 찾습니다(화면 로그인과 Claude 연결이 같이 씁니다).
  * @returns {Promise<{owner:true}|{row:object}|null>} row.status가 active인지는 부르는 쪽에서 확인합니다.
@@ -10661,6 +10759,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       }
       return sendJson(res, 404, { error: '없는 주소예요.' });
     }
+
+    // ── HOWTOM HQ > 메일(회사 Gmail 읽기 전용, 저장 안 함) ─────────────────
+    if (pathname.startsWith('/api/mail/')) return await handleCompanyMail(req, res, pathname);
 
     // ── 업무 > 지출요청 · 근태관리(연차·출퇴근) ─────────────────────────
     if (pathname.startsWith('/api/hr/')) {
