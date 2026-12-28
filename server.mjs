@@ -44,7 +44,7 @@ import {
   CONNECTOR_REDIRECT_URIS, CONNECTOR_PAGE_HEADERS, MCP_VERSIONS, newConnectorToken, hashConnectorToken, ownerPasswordTag, tagMatches, connectorMetadata, connectorChallenge, registerConnectorClient,
   checkAuthorizeRequest, authorizeRedirect, sameResource, pkceMatches, connectorLoginPage, handleMcpMessage, runConnectorTool,
 } from './lib/claudeConnector.mjs';
-import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS } from './lib/sessionPolicy.mjs';
+import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSession, sessionInfo, INTERNAL_TOKEN_SECONDS, idleSecondsFor, withStaffMark, isStaffAccount } from './lib/sessionPolicy.mjs';
 import { buildMyProfile } from './lib/myProfile.mjs';
 import { planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarLeadView, rentcarPartnerCanCall, rentcarPartnerLeadView } from './lib/rentcarLeads.mjs';
 // 부업(추천 파트너) 순수 로직은 견적 사이트와 같은 파일을 씁니다.
@@ -681,6 +681,14 @@ const ADMIN_EMAIL = process.env.HOWTOM_ADMIN_EMAIL || '';
 const ADMIN_PASSWORD = process.env.HOWTOM_ADMIN_PASSWORD || '';
 // 미사용 자동 로그아웃 시간(분). Railway 환경변수 SESSION_IDLE_MINUTES로 바꿀 수 있습니다(기본 30분).
 const SESSION_IDLE_SECONDS = resolveIdleSeconds(process.env.SESSION_IDLE_MINUTES);
+/**
+ * 로그인·연장 때 내려 줄 토큰과 세션 설정. 회사 직원(대표 포함)은 로그인한 뒤 7일 동안 유지(st:1),
+ * 광고주·하우투카 업체 계정은 SESSION_IDLE_MINUTES(기본 30분) 미사용 시 로그아웃됩니다.
+ */
+function issueSessionToken(base, user, now, authTime = now) {
+  const idle = idleSecondsFor(user, SESSION_IDLE_SECONDS);
+  return { token: signToken(sessionClaims(withStaffMark(base, user), now, idle, authTime)), session: sessionInfo(idle) };
+}
 
 /* ========================================================================
    Meta(Facebook/Instagram) 광고 API 연동
@@ -4618,6 +4626,8 @@ async function resolveRequestUser(req) {
   // 로그아웃한 로그인(sid)의 토큰은 남아 있어도 받지 않습니다.
   if (typeof payload.sid === 'string' && await hubApi.sessionEnded(payload.sid)) return null;
   const user = await resolveUserFromClaims(payload);
+  // 7일짜리 직원 토큰(st:1)은 지금도 직원 계정일 때만 받습니다(광고주 계정으로 바뀌었으면 거부).
+  if (user && payload.st === 1 && !isStaffAccount(user)) return null;
   if (user && typeof payload.sid === 'string') user.sessionId = payload.sid;
   return user;
 }
@@ -5040,9 +5050,11 @@ function inactiveAccountMessage(status) {
 /** 본인 확인이 끝난 팀원·광고주 계정의 로그인 응답(비밀번호 로그인과 카카오 로그인이 같이 씁니다). */
 async function issueMemberLogin(row, now) {
   await pgPool.query('UPDATE app_users SET last_login_at = now() WHERE id = $1', [row.id]);
-  const token = signToken(sessionClaims({ sub: row.id, email: row.email }, now, SESSION_IDLE_SECONDS));
-  const resolvedUser = await resolveRequestUser({ headers: { authorization: 'Bearer ' + token } });
-  return { token, session: sessionInfo(SESSION_IDLE_SECONDS), user: { id: row.id, email: row.email, name: row.name, role: resolvedUser?.permissionKeys?.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: resolvedUser?.permissionKeys || [], advertiserIds: resolvedUser?.advertiserIds ?? null, isOwner: false, isAdvertiserAccount: resolvedUser?.isAdvertiserAccount || false, tier: resolvedUser?.tier ?? null, tierLabel: resolvedUser?.tier != null ? PORTAL_TIER_LABEL[resolvedUser.tier] : null, rentcarPartnerId: resolvedUser?.rentcarPartnerId ?? null } };
+  // 계정 종류(직원/광고주)를 먼저 읽고, 그에 맞는 길이의 토큰을 새로 만듭니다.
+  const probe = signToken(sessionClaims({ sub: row.id, email: row.email }, now, SESSION_IDLE_SECONDS));
+  const resolvedUser = await resolveRequestUser({ headers: { authorization: 'Bearer ' + probe } });
+  const { token, session } = issueSessionToken({ sub: row.id, email: row.email }, resolvedUser, now);
+  return { token, session, user: { id: row.id, email: row.email, name: row.name, role: resolvedUser?.permissionKeys?.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: resolvedUser?.permissionKeys || [], advertiserIds: resolvedUser?.advertiserIds ?? null, isOwner: false, isAdvertiserAccount: resolvedUser?.isAdvertiserAccount || false, tier: resolvedUser?.tier ?? null, tierLabel: resolvedUser?.tier != null ? PORTAL_TIER_LABEL[resolvedUser.tier] : null, rentcarPartnerId: resolvedUser?.rentcarPartnerId ?? null } };
 }
 
 /* ── 카카오 로그인 ─────────────────────────────────────────────────────
@@ -5190,9 +5202,9 @@ async function handleKakaoLogin(req, res, pathname) {
     if (!link) { sendJson(res, 401, { error: '카카오 연결이 해제된 계정입니다. 아이디와 비밀번호로 로그인해 주세요.' }); return true; }
     const now = Math.floor(Date.now() / 1000);
     if (link.user_key === 'owner') {
-      const token = signToken(sessionClaims({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, now, SESSION_IDLE_SECONDS));
+      const { token, session } = issueSessionToken({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, ADMIN_USER, now);
       addLog({ action: 'login_success', email: ADMIN_USER.email, ip, method: 'kakao', result: 'success' });
-      sendJson(res, 200, { token, user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) });
+      sendJson(res, 200, { token, user: ADMIN_USER, session });
       return true;
     }
     const row = (await pgPool.query('SELECT id, email, name, status FROM app_users WHERE id=$1 AND tenant_id=$2', [link.user_key, tenantId])).rows[0];
@@ -5498,9 +5510,9 @@ async function handleAuth(req, res, pathname) {
 
     const found = await findLoginAccount(email, password);
     if (found?.owner) {
-      const token = signToken(sessionClaims({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, now, SESSION_IDLE_SECONDS));
+      const { token, session } = issueSessionToken({ sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }, ADMIN_USER, now);
       addLog({ action: 'login_success', email, ip, result: 'success' });
-      sendJson(res, 200, await withKakao({ token, user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) }, 'owner', ADMIN_USER.email));
+      sendJson(res, 200, await withKakao({ token, user: ADMIN_USER, session }, 'owner', ADMIN_USER.email));
       return true;
     }
 
@@ -5525,8 +5537,8 @@ async function handleAuth(req, res, pathname) {
   if (req.method === 'GET' && pathname === '/api/auth/me') {
     const user = await resolveRequestUser(req);
     if (!user) { sendJson(res, 401, { error: '인증이 만료되었거나 유효하지 않습니다.' }); return true; }
-    if (user.isOwner) { sendJson(res, 200, { user: ADMIN_USER, session: sessionInfo(SESSION_IDLE_SECONDS) }); return true; }
-    sendJson(res, 200, { session: sessionInfo(SESSION_IDLE_SECONDS), user: { id: user.id, email: user.email, name: user.name, role: user.permissionKeys.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: user.permissionKeys, advertiserIds: user.advertiserIds, isOwner: false, isAdvertiserAccount: user.isAdvertiserAccount || false, tier: user.tier ?? null, tierLabel: user.tier != null ? PORTAL_TIER_LABEL[user.tier] : null, rentcarPartnerId: user.rentcarPartnerId ?? null } });
+    if (user.isOwner) { sendJson(res, 200, { user: ADMIN_USER, session: sessionInfo(idleSecondsFor(user, SESSION_IDLE_SECONDS)) }); return true; }
+    sendJson(res, 200, { session: sessionInfo(idleSecondsFor(user, SESSION_IDLE_SECONDS)), user: { id: user.id, email: user.email, name: user.name, role: user.permissionKeys.includes('admin.system.manage') ? 'admin' : 'member', advertiser_id: null, permissionKeys: user.permissionKeys, advertiserIds: user.advertiserIds, isOwner: false, isAdvertiserAccount: user.isAdvertiserAccount || false, tier: user.tier ?? null, tierLabel: user.tier != null ? PORTAL_TIER_LABEL[user.tier] : null, rentcarPartnerId: user.rentcarPartnerId ?? null } });
     return true;
   }
 
@@ -5570,8 +5582,9 @@ async function handleAuth(req, res, pathname) {
       ? { sub: ADMIN_USER.id, email: ADMIN_USER.email, role: ADMIN_USER.role }
       : { sub: payload.sub, email: payload.email };
     if (typeof payload.sid === 'string') base.sid = payload.sid;
-    const token = signToken(sessionClaims(base, now, SESSION_IDLE_SECONDS, payload.auth_time));
-    sendJson(res, 200, { token, session: sessionInfo(SESSION_IDLE_SECONDS) });
+    // 직원은 연장할 때 7일짜리로 바뀝니다(처음 로그인 시각 기준 7일까지). 광고주는 그대로 미사용 시간만큼.
+    const { token, session } = issueSessionToken(base, user, now, payload.auth_time);
+    sendJson(res, 200, { token, session });
     return true;
   }
 
@@ -5603,9 +5616,9 @@ async function handleAuth(req, res, pathname) {
     // 끊은 시각과 같은 초에 만든 토큰도 거부되므로, 새 토큰은 그 다음 초로 발급합니다.
     const revokedSec = Math.floor(new Date(upd.rows[0].session_revoked_at).getTime() / 1000);
     const issuedAt = Math.max(Math.floor(Date.now() / 1000), revokedSec + 1);
-    const token = signToken(sessionClaims({ sub: row.id, email: row.email, ...(typeof payload.sid === 'string' ? { sid: payload.sid } : {}) }, issuedAt, SESSION_IDLE_SECONDS, payload.auth_time ?? issuedAt));
+    const { token, session } = issueSessionToken({ sub: row.id, email: row.email, ...(typeof payload.sid === 'string' ? { sid: payload.sid } : {}) }, user, issuedAt, payload.auth_time ?? issuedAt);
     addLog({ action: 'password_changed', email: user.email, ip, result: 'success' });
-    sendJson(res, 200, { ok: true, token, session: sessionInfo(SESSION_IDLE_SECONDS) });
+    sendJson(res, 200, { ok: true, token, session });
     return true;
   }
 
