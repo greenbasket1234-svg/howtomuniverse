@@ -31,7 +31,7 @@ export function DashboardPage() {
   useEffect(() => { void load(); }, [load]);
 
   const notConnected = data ? countNotConnected(data) : 0;
-  return <div className="ctrl-page ad-ledger settlement company-dashboard" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger settlement company-dashboard">
     <PageHeader title="통합 대시보드" description="모든 사업을 한 화면에서 봐요. 칸마다 출처와 기준 시각이 있고, 아직 연결하지 않은 원본은 숫자 대신 '연동 전'으로 보여요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {/* 2026-12-28 이번 주 일정·할 일(팀 전체). 전체 화면은 회사 업무 > 일정·할 일 */}

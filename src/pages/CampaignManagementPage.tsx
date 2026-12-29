@@ -336,7 +336,7 @@ export function CampaignManagementPage() {
 
   return <div className="cm-page">
     <PageHeader title="캠페인 관리" description="매체별 캠페인을 한 곳에서 만들고, ON/OFF 및 날짜·시간 예약을 관리합니다. 캠페인을 누르면 세트(광고그룹) 관리로 들어갑니다."
-      action={<div className="toolbar-actions"><button type="button" className="btn btn-primary" data-no-action-modal title="지금은 네이버 파워링크만 만들 수 있어요" onClick={()=>setShowCreate(true)}><Plus size={15}/>캠페인 만들기</button></div>} />
+      action={<div className="toolbar-actions"><button type="button" className="btn btn-primary" title="지금은 네이버 파워링크만 만들 수 있어요" onClick={()=>setShowCreate(true)}><Plus size={15}/>캠페인 만들기</button></div>} />
     <MetricsDateBar/>
 
     {campaignError&&<div className="card" style={{color:'#b91c1c',borderColor:'#fecaca'}}>{campaignError}</div>}
@@ -378,7 +378,7 @@ export function CampaignManagementPage() {
       <div className="cm-mobile-toolbar">
         <div className="campaign-search-box cm-mobile-search"><Search size={15}/><input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="캠페인명 검색" aria-label="캠페인명 검색"/></div>
         <button type="button" className={`btn cm-filter-btn${activeFilterCount?' is-active':''}`} aria-haspopup="dialog" onClick={()=>setFilterSheetOpen(true)}><SlidersHorizontal size={15}/>필터{activeFilterCount>0&&<span className="cm-filter-count">{activeFilterCount}</span>}</button>
-        <button type="button" data-no-action-modal className="btn cm-sync-btn" onClick={syncNow} disabled={campaignsLoading||syncingToday} aria-label="오늘 데이터 동기화" title="지금 보이는 광고주의 오늘 소진·성과를 매체에서 바로 가져옵니다"><RefreshCw size={16}/></button>
+        <button type="button" className="btn cm-sync-btn" onClick={syncNow} disabled={campaignsLoading||syncingToday} aria-label="오늘 데이터 동기화" title="지금 보이는 광고주의 오늘 소진·성과를 매체에서 바로 가져옵니다"><RefreshCw size={16}/></button>
       </div>
       <div className="cm-mobile-summary">{syncingToday?'오늘 데이터 불러오는 중 · ':campaignsLoading?'불러오는 중 · ':''}캠페인 {filtered.length.toLocaleString()}개 · {sortKeyLabel[sortKey]} {sortDirLabel(sortDir)}{showOff?' · 꺼진 캠페인 포함':''}</div>
       <div className="filter-row">

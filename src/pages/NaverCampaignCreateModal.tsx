@@ -124,7 +124,7 @@ export function NaverCampaignCreateModal({ advertisers, defaultAdvertiserId, onC
         </dl>
         {preview.warnings.length > 0 && <ul className="ncc-warnings">{preview.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
         {error && <p className="ncc-error">{error}</p>}
-        <div className="modal-actions"><button type="button" className="btn" onClick={() => setPreview(null)} disabled={busy}>고치기</button><button type="button" className="btn btn-primary" data-no-action-modal onClick={runCreate} disabled={busy}>{busy ? '만드는 중…' : '네이버에 OFF로 만들기'}</button></div>
+        <div className="modal-actions"><button type="button" className="btn" onClick={() => setPreview(null)} disabled={busy}>고치기</button><button type="button" className="btn btn-primary" onClick={runCreate} disabled={busy}>{busy ? '만드는 중…' : '네이버에 OFF로 만들기'}</button></div>
       </div> : <form className="ncc-form" onSubmit={e => { e.preventDefault(); runPreview(); }}>
         <label className="ncc-field"><span>광고주</span><select value={advertiserId} onChange={e => setAdvertiserId(e.target.value)}><option value="">광고주를 골라 주세요</option>{advertisers.map(a => <option key={a.id} value={String(a.id)}>{a.name}</option>)}</select></label>
         {loadingOptions && <p className="muted-text">네이버 계정 정보를 불러오는 중…</p>}

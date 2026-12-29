@@ -3,7 +3,6 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { AppTopbar } from './AppTopbar';
 import { RouteContentErrorBoundary } from './RouteContentErrorBoundary';
-import { GlobalActionModal } from '../components/GlobalActionModal';
 import { GlobalAdvertiserFilterScope } from './GlobalAdvertiserFilterScope';
 import { UniversalTableFilterEnhancer } from '../components/UniversalTableFilterEnhancer';
 import { SectionTabs } from '../components/SectionTabs';
@@ -78,7 +77,6 @@ export function AppLayout() {
         </div>
       </div>
       <UniversalTableFilterEnhancer />
-      <GlobalActionModal />
     </div>
     </CompanyScope.Provider>
     </ChatProvider>

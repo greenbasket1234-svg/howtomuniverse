@@ -73,7 +73,7 @@ function RevenueBasisField({ value, onChange, disabledReason, advertiserName }: 
       {advertiserName ? `매출 기준 · ${advertiserName}` : '매출 기준'}
       <div className="kpi-basis-toggle" role="radiogroup" aria-label="매출 기준">
         {([['media', '매체 전환 매출'], ['store', '자사몰 매출']] as const).map(([key, label]) => (
-          <button key={key} type="button" role="radio" aria-checked={value === key} className={value === key ? 'active' : ''} disabled={Boolean(disabledReason)} onClick={() => onChange(key)} data-no-action-modal>{label}</button>
+          <button key={key} type="button" role="radio" aria-checked={value === key} className={value === key ? 'active' : ''} disabled={Boolean(disabledReason)} onClick={() => onChange(key)}>{label}</button>
         ))}
       </div>
       <small className="kpi-basis-help">

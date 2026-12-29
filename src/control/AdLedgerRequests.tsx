@@ -45,7 +45,7 @@ export function AdLedgerRequestsPage({ kind }: { kind?: RequestKind }) {
     catch (err) { setError(errorText(err, '장부를 불러오지 못했어요.')); }
   }, []);
   useEffect(() => { void loadLedger(); }, [loadLedger]);
-  return <div className="ctrl-page ad-ledger" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger">
     <PageHeader title={kind ? `업무요청 · ${REQUEST_KIND_LABEL[kind]}` : '업무요청'} description={kind === 'tax' ? '네이버웍스 세금계산서 게시판을 옮겼어요. 발행 요청을 모으고, 홈택스나 발행 프로그램에서 발행한 뒤 "발행 완료"를 눌러요. 유니버스가 직접 발행하지는 않아요.' : '네이버웍스 정산 게시판(신규·이관 신청, 내용 변경, 수수료지급, 광고비 입출금, 세금계산서)을 옮겼어요. 처리 완료를 누르면 신규·변경·수수료 요청은 광고계정 장부에 바로 반영돼요.'}/>
     {error && <div className="ctrl-form-error">{error}</div>}
     <AdLedgerRequests kind={kind} entries={entries} partners={partners} canEdit={canEdit} query={params.get('q') || ''} openId={params.get('open') || ''} onOpened={() => setParams(prev => { const next = new URLSearchParams(prev); next.delete('open'); return next; }, { replace: true })} onLedgerChanged={loadLedger}/>
@@ -280,7 +280,7 @@ function RequestForm({ initial, entries, partners, onClose, onSaved }: {
   };
 
   return <ModalPortal onClose={onClose} wide>
-    <form onSubmit={submit} className="ad-ledger-modal" data-no-action-modal>
+    <form onSubmit={submit} className="ad-ledger-modal">
       <div className="modal-head"><div><h3>{initial.id ? '요청 고치기' : '요청 쓰기'}</h3><p>네이버웍스 게시판 서식과 같은 칸이에요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
       {!initial.id && <div className="ctrl-chip-row" role="tablist" aria-label="요청 종류">
@@ -390,7 +390,7 @@ function RequestDetail({ id, onClose }: { id: string; onClose: () => void }) {
     ['금액', item.amount ? `${won(item.amount)} (${p.amountText || ''})` : (p.amountText || '')], ['VAT', p.vat === 'included' ? '포함' : p.vat === 'excluded' ? '별도' : '-'], ['은행·계좌', p.bank || ''],
   ];
   return <ModalPortal onClose={onClose} wide>
-    <div className="ad-ledger-modal" data-no-action-modal>
+    <div className="ad-ledger-modal">
       <div className="modal-head"><div><h3>{item?.title || '요청'}</h3>{item && <p>{REQUEST_KIND_LABEL[item.kind]} · {REQUEST_STATUS_LABEL[item.status]} · {item.requestedOn} {item.requestedBy}</p>}</div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
       {!item && !error && <ControlEmpty>불러오는 중...</ControlEmpty>}
@@ -433,7 +433,7 @@ function CompleteRequestModal({ request, plan, busy, onClose, onConfirm }: { req
   const [setup, setSetup] = useState<PartnerSetup>({ kind: 'unknown', payMode: '', rate: '', feeRate: '' });
   const col = card?.field === 'feeRate' ? '수수료 계정' : '일반 계정';
   return <ModalPortal onClose={onClose}>
-    <div className="ad-ledger-modal" data-no-action-modal>
+    <div className="ad-ledger-modal">
       <div className="modal-head"><div><h3>처리 완료</h3><p>{request.title}</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       <p>{request.kind === 'new' ? '장부에 새 줄이 생겨요.' : '고른 장부 계정에 반영돼요.'}</p>
       {card && <div className="ad-req-rate-box">
@@ -496,7 +496,7 @@ function RequestImportModal({ onClose, onDone }: { onClose: () => void; onDone: 
   const fresh = preview ? Object.values(preview.byKind).reduce((a, b) => a + b, 0) : 0;
 
   return <ModalPortal onClose={onClose} wide>
-    <div className="ad-ledger-modal" data-no-action-modal>
+    <div className="ad-ledger-modal">
       <div className="modal-head"><div><h3>게시판 백업에서 요청 가져오기</h3><p>네이버웍스 정산 게시판 백업 zip을 올려 주세요. 여러 개를 한 번에 골라도 돼요. 옛 글은 모두 "처리 완료"로 들어가고 장부는 바뀌지 않아요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
       <label className="ad-ledger-zip"><FileArchive size={16}/> zip 고르기<input type="file" accept=".zip,application/zip" multiple disabled={Boolean(busy)} onChange={e => void pick(e.target.files)}/></label>

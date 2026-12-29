@@ -116,7 +116,7 @@ export function AdvertiserApprovalsPanel() {
           </>}</div>
           {revisionFor === a.approvalId && <form className="ctrl-inline-form ctrl-approval-revision" onSubmit={e => { e.preventDefault(); void decide(a, 'revision_requested', revisionNote); }}>
             <input value={revisionNote} onChange={e => setRevisionNote(e.target.value)} placeholder="고칠 점 (선택)" maxLength={1000} autoFocus aria-label="고칠 점" />
-            <button type="button" className="btn secondary" data-no-action-modal onClick={() => setRevisionFor('')}>취소</button>
+            <button type="button" className="btn secondary" onClick={() => setRevisionFor('')}>취소</button>
             <button type="submit" className="btn primary" disabled={busyId === a.approvalId}>수정 요청 보내기</button>
           </form>}
         </div>)}

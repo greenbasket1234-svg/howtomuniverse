@@ -93,7 +93,7 @@ export function AdvertiserActivityPanel() {
     </div>
     <ControlPanel title="광고주 활동 타임라인">
       <div className="ctrl-chip-row ctrl-activity-filters" role="group" aria-label="기록 종류">
-        {FILTERS.map(f => <button type="button" key={f.key} data-no-action-modal className={`ctrl-chip${category === f.key ? ' active' : ''}`} onClick={() => setCategory(f.key)}>{f.label}</button>)}
+        {FILTERS.map(f => <button type="button" key={f.key} className={`ctrl-chip${category === f.key ? ' active' : ''}`} onClick={() => setCategory(f.key)}>{f.label}</button>)}
       </div>
       {error && <div className="ctrl-form-error">{error}</div>}
       <div className="ctrl-timeline ctrl-activity-timeline">
@@ -112,7 +112,7 @@ export function AdvertiserActivityPanel() {
       </div>
       {loading && <ControlEmpty>불러오는 중...</ControlEmpty>}
       {!loading && !error && !shown.length && <ControlEmpty>{items.length ? '이 종류의 기록이 없어요.' : '아직 기록된 활동이 없어요. 권한·담당자·계약·연동을 바꾸면 여기에 쌓여요.'}</ControlEmpty>}
-      {nextBefore && !loading && <div className="ctrl-action-line"><button type="button" data-no-action-modal className="btn secondary" disabled={loadingMore} onClick={loadMore}>{loadingMore ? '불러오는 중...' : '더 보기'}</button></div>}
+      {nextBefore && !loading && <div className="ctrl-action-line"><button type="button" className="btn secondary" disabled={loadingMore} onClick={loadMore}>{loadingMore ? '불러오는 중...' : '더 보기'}</button></div>}
     </ControlPanel>
   </div>;
 }

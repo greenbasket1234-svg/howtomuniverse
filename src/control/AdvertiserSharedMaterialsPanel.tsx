@@ -99,7 +99,7 @@ export function AdvertiserSharedMaterialsPanel() {
       </div>
       {s.missing && <ControlStatus tone="warning">보관함에서 지워짐</ControlStatus>}
       <div className="ctrl-row-actions">
-        {s.hasFile && !s.missing && <button type="button" className="btn secondary" data-no-action-modal disabled={busy === s.shareId} onClick={() => void download(s)}><Download size={14} /> 받기</button>}
+        {s.hasFile && !s.missing && <button type="button" className="btn secondary" disabled={busy === s.shareId} onClick={() => void download(s)}><Download size={14} /> 받기</button>}
         {canManage && <button type="button" className="icon-btn danger" aria-label="공유 해제" disabled={busy === s.shareId} onClick={() => void unshare(s)}><X size={15} /></button>}
       </div>
     </div>)}
@@ -126,7 +126,7 @@ export function AdvertiserSharedMaterialsPanel() {
           <div className="ctrl-list ctrl-scroll-list">
             {candidates.map(a => <div className="ctrl-list-row" key={a.assetId}>
               <div><b>{a.name}</b><small>{TYPE_LABEL[a.assetType] || a.assetType} · {a.advertiserName || '공통'}</small></div>
-              <button type="button" className="btn secondary" data-no-action-modal disabled={!libraryReady || sharedIds.has(a.assetId) || busy === a.assetId} onClick={() => void share(a)}>{sharedIds.has(a.assetId) ? '공유 중' : '공유'}</button>
+              <button type="button" className="btn secondary" disabled={!libraryReady || sharedIds.has(a.assetId) || busy === a.assetId} onClick={() => void share(a)}>{sharedIds.has(a.assetId) ? '공유 중' : '공유'}</button>
             </div>)}
             {!candidates.length && <ControlEmpty>{libraryReady ? '공유할 수 있는 자료가 없습니다.' : '자산 보관함을 서버에서 불러오는 중이에요.'}</ControlEmpty>}
           </div>

@@ -122,7 +122,7 @@ export function AdLedgerPanel({ view = 'entries' }: { view?: LedgerView }) {
   const moreActive = [filters.tax, filters.commission, filters.recipient, filters.duplicate, filters.bonus].filter(Boolean).length;
   const showMore = moreFilters || moreActive > 0;
 
-  return <div className="ctrl-page ad-ledger" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger">
     <PageHeader title="광고계정 장부" description="네이버웍스 게시판에 올리던 광고계정 등록을 여기서 관리해요. 유니버스에 등록한 광고주와는 따로예요. 유니버스를 쓰는 광고주만 연결해 두면 돼요."/>
     {loadError && <div className="ctrl-form-error">{loadError}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
@@ -227,7 +227,7 @@ function EntryModal({ initial, isNew, partners, advertisers, canSettle, onClose,
   };
 
   return <ModalPortal onClose={onClose} wide>
-    <form onSubmit={submit} className="ad-ledger-modal" data-no-action-modal>
+    <form onSubmit={submit} className="ad-ledger-modal">
       <div className="modal-head"><div><h3>{isNew ? '광고계정 추가' : '광고계정 고치기'}</h3><p>네이버웍스 게시판 한 줄과 같은 내용이에요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
       <div className="ctrl-form-grid">
@@ -312,7 +312,7 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (messag
   };
 
   return <ModalPortal onClose={onClose} wide>
-    <div data-no-action-modal>
+    <div>
       <div className="modal-head"><div><h3>게시판에서 가져오기</h3><p>네이버웍스 게시판 백업 파일(zip)을 올리거나, "광고관리" 게시판 제목을 줄마다 붙여 넣어 주세요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
       <div className="ad-ledger-zip">
@@ -381,7 +381,7 @@ function CleanupModal({ onClose, onDone }: { onClose: () => void; onDone: (messa
   };
   const nothing = plan && !plan.updated;
   return <ModalPortal onClose={onClose} wide>
-    <div data-no-action-modal>
+    <div>
       <div className="modal-head"><div><h3>장부 정리</h3><p>게시판에서 가져온 줄을 지금 방식으로 다시 읽고, 매체 이름을 맞추고, 같은 매체·계정 아이디 줄을 하나로 합쳐요. 가져온 뒤 직접 고친 줄은 그대로 둬요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
       {busy && !plan && <ControlEmpty>정리할 내용을 살펴보는 중...</ControlEmpty>}

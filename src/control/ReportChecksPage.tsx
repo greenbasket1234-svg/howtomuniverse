@@ -77,7 +77,7 @@ export function ReportChecksPage() {
     } catch (err) { setError(errorText(err, '비고를 저장하지 못했어요.')); }
   };
 
-  return <div className="ctrl-page report-checks" data-no-action-modal>
+  return <div className="ctrl-page report-checks">
     <PageHeader title="보고 체크" description="광고주별 일일 보고를 날짜마다 체크해요. 데일리 보고에서 '보고 완료'를 누르거나 시트 데일리 보고를 보내면 오늘 칸이 자동으로 체크되고, 다른 방법으로 보고한 광고주는 칸을 눌러 체크해요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {view && <div className="report-checks-today card">
@@ -163,7 +163,7 @@ function ChooseAdvertisers({ view, onClose, onSaved }: { view: ReportCheckView; 
     catch (err) { setError(errorText(err, '저장하지 못했어요.')); setSaving(false); }
   };
   return <ModalPortal onClose={onClose}>
-    <div data-no-action-modal>
+    <div>
       <div className="modal-head"><div><h3>체크표에 넣을 광고주</h3><p>매일 보고하는 광고주를 골라 주세요. 빼도 이미 체크한 기록은 그 달 표에 남아요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
       <div className="ad-ledger-filters"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="광고주 찾기"/><span className="ctrl-muted">{picked.size}곳 골랐어요</span></div>

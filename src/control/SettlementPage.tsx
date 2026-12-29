@@ -44,7 +44,7 @@ export function SettlementPage() {
     catch (err) { setError(errorText(err, '정산을 열지 못했어요.')); }
   };
 
-  return <div className="ctrl-page ad-ledger settlement" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger settlement">
     <PageHeader title="정산" description="상위 대행사(프로텔컴·애드이피션시)에서 받은 월 정산 파일을 올리면 광고계정 장부의 영업 경로·담당·수수료율로 매출보고, 수수료정산, 영업수당, 세금계산서 발행 목록을 만들어요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     <div className="settle-months">
@@ -357,7 +357,7 @@ export function SettlementRatesPage() {
       setNotice(`${p.name} 수수료율을 저장했어요.`);
     } catch (err) { setError(errorText(err, '저장하지 못했어요.')); }
   };
-  return <div className="ctrl-page ad-ledger settlement" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger settlement">
     <PageHeader title="수수료율" description="재대행사·프리랜서에게 주는 매체별 수수료율이에요. '수수료 계정'은 장부 수수료 칸이 있는 계정(예: 아토모스/수)에 쓰는 율이에요. 계정 하나만 다르면 광고계정 장부에서 그 계정의 '영업 경로 수수료율(예외)'에 적어 주세요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}

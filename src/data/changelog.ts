@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-remove-fake-dialog',
+    date: '2026-12-29',
+    time: '12:05',
+    type: '수정',
+    area: '전체 화면',
+    title: "버튼을 누를 때 뜨던 옛 확인 창 없앰",
+    details: [
+      "버튼 글자에 '저장', '삭제', '동기화' 같은 말이 있으면 자동으로 뜨던 '실행 전 확인'·'정상적으로 처리되었습니다' 창을 모든 화면에서 없앴어요.",
+      '이 창은 안내만 띄우고 실제로는 아무 일도 하지 않았어요. 버튼의 원래 동작과 화면마다 따로 묻는 확인은 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-29-mail-open-dialog',
     date: '2026-12-29',
     time: '11:55',

@@ -44,7 +44,7 @@ export function HubOrgPage() {
   if (!canManage) {
     return <div className="ctrl-page"><PageHeader title="조직·사업 권한" description=""/><ControlEmpty>'팀원 관리' 권한이 있는 사람만 볼 수 있어요.</ControlEmpty></div>;
   }
-  return <div className="ctrl-page ad-ledger hub-org" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger hub-org">
     <PageHeader title="조직·사업 권한" description="유니버스 한 번 로그인으로 콘텐츠제작소·그린바스켓 관리자까지 들어가요. 직원마다 쓸 수 있는 사업을 여기서 정해요. 권한이 없는 사업은 메뉴에 보이지 않아요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}

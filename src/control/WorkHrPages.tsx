@@ -83,7 +83,7 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
     const memo = window.prompt(`"${x.title}"을(를) 완료로 할게요. 남길 말이 있으면 적어 주세요(없으면 비워 두세요).`, '');
     if (memo !== null) void act(() => hrApi.handleExpense(x.id, 'done', { memo }), '완료로 했어요.');
   };
-  return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger hr">
     <PageHeader title="지출요청" description={canManage ? '직원이 올린 지출요청을 완료하거나 반려해요. 처리를 기다리는 요청이 위에 와요.' : '회사 돈이 나가야 할 일을 올리면 인사 담당이 완료하거나 반려해요. 내가 올린 요청만 보여요.'}/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
@@ -156,7 +156,7 @@ function ExpenseModal({ initial, onClose, onSaved }: { initial: ExpenseInput; on
     try { await hrApi.createExpense({ ...v, attachments: await Promise.all(files.map(fileToAttachment)) }); await onSaved(); }
     catch (e) { setError(errorText(e, '올리지 못했어요.')); setBusy(false); }
   };
-  return <ModalPortal onClose={onClose} wide><form className="ad-ledger-modal" onSubmit={submit} data-no-action-modal>
+  return <ModalPortal onClose={onClose} wide><form className="ad-ledger-modal" onSubmit={submit}>
     <div className="modal-head"><div><h3>지출요청 올리기</h3><p>인사 담당이 확인하고 완료하거나 반려해요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
     {error && <div className="ctrl-form-error">{error}</div>}
     <div className="ctrl-form-grid">
@@ -220,7 +220,7 @@ export function AttendancePage() {
   const people = useMemo(() => [...new Map((items ?? []).map(a => [a.userKey, a.userName])).entries()], [items]);
   const shown = (items ?? []).filter(a => !person || a.userKey === person);
   const { from, to } = monthRange(month);
-  return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger hr">
     <PageHeader title="출퇴근" description="사무실 IP에서 그날 처음 유니버스를 쓴 시각이 출근, 퇴근 버튼을 누른 시각이 퇴근이에요. 퇴근 버튼을 안 누른 날은 '퇴근 미기록'과 마지막으로 쓴 시각을 보여줘요. 기록은 고칠 수 없어요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {me && <PushToggle manager={me.canManage}/>}
@@ -337,7 +337,7 @@ function HrImportModal({ onClose, onDone }: { onClose: () => void; onDone: (mess
   };
   const fresh = preview ? preview.expenses + preview.leaves : 0;
   return <ModalPortal onClose={onClose} wide>
-    <div className="ad-ledger-modal" data-no-action-modal>
+    <div className="ad-ledger-modal">
       <div className="modal-head"><div><h3>네이버웍스 게시판에서 가져오기</h3><p>지출요청(하우투엠·그린바스켓)과 근태관리(연차) 게시판 백업 zip을 올려 주세요. 여러 개를 한 번에 골라도 돼요. 백업에는 댓글이 없어서 옛 글은 "완료"·"승인"으로 들어가요.</p></div><button type="button" className="icon-btn" aria-label="닫기" onClick={onClose}><X size={16}/></button></div>
       {error && <div className="ctrl-form-error">{error}</div>}
       <label className="ad-ledger-zip"><FileArchive size={16}/> zip 고르기<input type="file" accept=".zip,application/zip" multiple disabled={Boolean(busy)} onChange={e => void pick(e.target.files)}/></label>
@@ -403,7 +403,7 @@ export function LeavePage() {
   };
   // 승인 대기 요청은 서버가 맨 위로 보내요. 10개가 넘어도 모두 보여요.
   const shown = Math.max(limit, data?.items.filter(l => l.status === 'requested').length ?? 0);
-  return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger hr">
     <PageHeader title="연차" description={data?.canManage ? '직원 연차 요청을 승인하거나 반려해요. 올해 승인된 연차가 사람마다 쌓여 보여요.' : '연차를 요청하면 인사 담당이 승인하거나 반려해요. 내 요청만 보여요.'}/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
@@ -464,7 +464,7 @@ export function HrSettingsPage() {
     catch (e) { setError(errorText(e, '저장하지 못했어요.')); }
   };
   const list = ips.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
-  return <div className="ctrl-page ad-ledger hr" data-no-action-modal>
+  return <div className="ctrl-page ad-ledger hr">
     <PageHeader title="사무실 IP" description="여기 적힌 IP에서 들어온 것만 출근으로 쳐요. 사무실에서 이 화면을 열고 '지금 IP 넣기'를 누르면 가장 쉬워요."/>
     {error && <div className="ctrl-form-error">{error}</div>}
     {notice && <div className="ctrl-notice">{notice}</div>}
