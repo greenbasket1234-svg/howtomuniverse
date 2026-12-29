@@ -125,7 +125,7 @@
 .hchat-audit-body{white-space:pre-wrap;font-size:13.5px;margin-top:3px}
 .hchat-audit-rev{font-size:12px;color:var(--warning);margin-top:4px;white-space:pre-wrap}
 .hchat-viewer{display:flex;flex-direction:column;gap:10px;align-items:center}
-.hchat-viewer img{max-width:min(86vw,900px);max-height:76vh;object-fit:contain}
+.hchat-viewer img{max-width:100%;max-height:76vh;object-fit:contain}
 /* 상단 말풍선 */
 .hchat-topbtn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9px;color:var(--text-secondary);border:1px solid var(--border);background:var(--card-bg)}
 .hchat-topbtn:hover{color:var(--accent);border-color:var(--accent)}
@@ -200,3 +200,8 @@
 .hchat-msg.mine .hchat-quote{background:rgba(255,255,255,.18);border-left-color:#fff}
 .hchat-replying{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;margin-bottom:6px;border-left:3px solid var(--accent);background:var(--neutral-bg,#f1f5f9);border-radius:6px;font-size:12.5px}
 .hchat-replying span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.hchat-emoji{line-height:1;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+.hchat-react-pick{display:flex;gap:2px;padding-bottom:4px;margin-bottom:4px;border-bottom:1px solid var(--border)}
+.hchat-react-pick button{flex:1;justify-content:center;min-width:36px;height:34px;padding:0}
+.hchat-react-pick button.is-on{background:var(--accent-bg);color:var(--accent)}

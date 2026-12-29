@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-chat-image-viewer',
+    date: '2026-12-29',
+    time: '11:50',
+    type: '수정',
+    area: 'HOWTOM HQ > 사내 채팅',
+    title: '첨부 사진 왼쪽 잘림 수정, 엄지척·하트 반응 추가',
+    details: [
+      '가로로 긴 사진을 눌러도 창 너비에 맞게 줄어들어 전체가 한눈에 보여요. 가로 스크롤 막대도 생기지 않아요.',
+      '메시지의 … 메뉴 맨 위에서 체크, OK, 엄지척, 하트를 바로 골라요. 다시 누르면 빠져요.',
+    ],
+  },
+  {
     id: '2026-12-29-mention-to-task',
     date: '2026-12-29',
     time: '11:20',

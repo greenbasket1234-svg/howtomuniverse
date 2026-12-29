@@ -14,7 +14,7 @@ import { pushState, turnOnPush, type PushState } from '../utils/webPush';
 import { useChat } from '../features/chat/ChatProvider';
 import {
   CHAT_REASON_TEXT, chatApi, fetchChatFile, newClientId,
-  type AdminGroup, type AuditMessage, type AuditRoom, type ChatFile, type ChatMessage, type ChatPerson, type ChatRoom, type ChatStorageStatus
+  type AdminGroup, type AuditMessage, type AuditRoom, type ChatFile, type ChatMessage, type ChatPerson, type ChatRoom, type ChatStorageStatus, type ReactionKind,
 } from '../features/chat/chatApi';
 import { calendarApi, dueLabel, parseSlashTask, STATE_LABEL, type CalPerson } from '../features/calendar/calendarApi';
 import { TaskCreateModal, TaskDetailModal } from '../features/calendar/TaskModals';
@@ -87,6 +87,18 @@ function mergeMessages(list: ChatMessage[], incoming: ChatMessage[]) {
   const real = [...map.values()].filter(m => !m.pending && !m.failed).sort(byId);
   const local = [...map.values()].filter(m => m.pending || m.failed);
   return [...real, ...local];
+}
+
+// ───────────────────────── 반응 ─────────────────────────
+const REACTIONS: Array<{ kind: ReactionKind; label: string }> = [
+  { kind: 'check', label: '체크' }, { kind: 'ok', label: 'OK' }, { kind: 'best', label: '최고' }, { kind: 'heart', label: '하트' },
+];
+/** 맨 아래 메시지에서 연 메뉴가 입력창에 가리지 않게 목록을 그만큼 올려요. */
+const showWhole = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
+function ReactionMark({ kind, size }: { kind: ReactionKind; size: number }) {
+  if (kind === 'check') return <Check size={size} aria-hidden="true" />;
+  if (kind === 'ok') return <span className="hchat-ok-mark" aria-hidden="true">OK</span>;
+  return <span className="hchat-emoji" style={{ fontSize: size }} aria-hidden="true">{kind === 'best' ? '👍' : '❤️'}</span>;
 }
 
 // ───────────────────────── 사진·파일 ─────────────────────────
@@ -679,7 +691,7 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
     try { const r = await chatApi.search(room.id, searchText.trim()); setSearchResults(r.items); } catch (e) { setError(errorText(e, '찾지 못했어요.')); }
   };
   // 체크·OK 표시: 누르면 붙고 다시 누르면 빠져요
-  const react = async (m: ChatMessage, kind: 'check' | 'ok') => {
+  const react = async (m: ChatMessage, kind: ReactionKind) => {
     setMenuFor('');
     try { const r = await chatApi.react(m.id, kind); setMessages(list => (list ? mergeMessages(list, [r.message]) : list)); } catch (e) { setError(errorText(e, '표시하지 못했어요.')); }
   };
@@ -807,9 +819,13 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
                         <div className={`hchat-pop-wrap hchat-msg-more${mine ? '' : ' other'}`}>
                           <button type="button" className="hchat-icon-btn small" aria-label="메시지 메뉴" onClick={e => { e.stopPropagation(); setMenuFor(v => (v === m.id ? '' : m.id)); }}><MoreHorizontal size={15} /></button>
                           {menuFor === m.id && (
-                            <div className="hchat-pop" role="menu" onClick={e => e.stopPropagation()}>
-                              <button type="button" role="menuitem" onClick={() => void react(m, 'check')}><Check size={14} /> {m.reactions?.check.includes(meKey) ? '체크 빼기' : '체크'}</button>
-                              <button type="button" role="menuitem" onClick={() => void react(m, 'ok')}><span className="hchat-ok-mark" aria-hidden="true">OK</span> {m.reactions?.ok.includes(meKey) ? 'OK 빼기' : 'OK 표시'}</button>
+                            <div className="hchat-pop" role="menu" ref={showWhole} onClick={e => e.stopPropagation()}>
+                              <div className="hchat-react-pick" role="group" aria-label="반응 남기기">
+                                {REACTIONS.map(({ kind, label }) => {
+                                  const on = Boolean(m.reactions?.[kind]?.includes(meKey));
+                                  return <button key={kind} type="button" role="menuitemcheckbox" aria-checked={on} className={on ? 'is-on' : ''} title={on ? `${label} 빼기` : label} aria-label={label} onClick={() => void react(m, kind)}><ReactionMark kind={kind} size={16} /></button>;
+                                })}
+                              </div>
                               <button type="button" role="menuitem" onClick={() => startReply(m)}><Reply size={14} /> 답장</button>
                               {m.kind !== 'task' && !(mine && m.kind === 'alert') && <button type="button" role="menuitem" onClick={() => { setMenuFor(''); setTaskDraft({ title: (m.body.split('\n')[0] || m.files[0]?.name || '').slice(0, 200), sourceMessageId: m.id }); }}><ListTodo size={14} /> 할 일로 만들기</button>}
                               {mine && canEdit && m.body && m.kind !== 'alert' && m.kind !== 'task' && <button type="button" role="menuitem" onClick={() => { setEditing(m); setText(m.body); setMenuFor(''); textRef.current?.focus(); }}><Pencil size={14} /> 고치기</button>}
@@ -819,16 +835,17 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
                         </div>
                       )}
                     </div>
-                    {!m.deleted && m.reactions && (m.reactions.check.length > 0 || m.reactions.ok.length > 0) && (
+                    {!m.deleted && REACTIONS.some(({ kind }) => m.reactions?.[kind]?.length) && (
                       <div className="hchat-reacts">
-                        {(['check', 'ok'] as const).filter(k => m.reactions![k].length > 0).map(k => {
-                          const keys = m.reactions![k];
+                        {REACTIONS.map(({ kind, label }) => {
+                          const keys = m.reactions?.[kind] || [];
+                          if (!keys.length) return null;
                           const minePressed = keys.includes(meKey);
                           const names = keys.map(nameOf).join(', ');
                           return (
-                            <button key={k} type="button" className={`hchat-react${minePressed ? ' is-mine' : ''}`} onClick={() => { if (!room.readOnly) void react(m, k); }}
-                              title={`${k === 'check' ? '체크' : 'OK'}: ${names}`} aria-label={`${k === 'check' ? '체크' : 'OK'} ${keys.length}명: ${names}${minePressed ? ', 나도 누름' : ''}`}>
-                              {k === 'check' ? <Check size={12} aria-hidden="true" /> : <span className="hchat-ok-mark" aria-hidden="true">OK</span>} {keys.length}
+                            <button key={kind} type="button" className={`hchat-react${minePressed ? ' is-mine' : ''}`} onClick={() => { if (!room.readOnly) void react(m, kind); }}
+                              title={`${label}: ${names}`} aria-label={`${label} ${keys.length}명: ${names}${minePressed ? ', 나도 누름' : ''}`}>
+                              <ReactionMark kind={kind} size={12} /> {keys.length}
                             </button>
                           );
                         })}
