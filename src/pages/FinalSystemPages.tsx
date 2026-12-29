@@ -13,6 +13,7 @@ import { apiFetch } from '../hooks/useApi';
 import { linkView } from '../utils/linkStatus';
 import { MediaLogo } from '../components/MediaLogo';
 import { advertiserInviteApi, fullInviteUrl, type InviteResult } from '../control/teamApi';
+import { LedgerPager } from '../control/LedgerPager';
 import { ADVERTISER_INDUSTRIES } from '../data/industries';
 import { Copy, Mail, RefreshCw } from 'lucide-react';
 
@@ -211,6 +212,7 @@ function inviteExpired(a:Advertiser){
  return Boolean(a.inviteExpiresAt&&new Date(a.inviteExpiresAt).getTime()<=Date.now());
 }
 
+const ADVERTISERS_PER_PAGE=10;
 export function AdvertiserManagementPage(){
  const [advertisers,setAdvertisers,reloadAdvertisers]=useAdvertisers();
  // 광고주 이메일 초대: 직원은 이메일(과 가칭)만 넣고, 광고주가 링크에서 자기 정보를 넣습니다.
@@ -271,7 +273,23 @@ export function AdvertiserManagementPage(){
  };
  // 광고주 목록은 등록된 광고주를 항상 전부 보여줍니다. 상단 광고주 선택(전역 필터)은
  // 대시보드·보고서용이라 여기서는 쓰지 않고, 이 화면의 검색창으로만 좁힙니다.
- const filtered=advertisers.filter(r=>r.name.includes(query.trim()));
+ const [industry,setIndustry]=useState('');
+ const [sort,setSort]=useState<'default'|'name'|'budget'>('default');
+ const [page,setPage]=useState(1);
+ useEffect(()=>{setPage(1);},[query,industry,sort]);
+ const industries=useMemo(()=>[...new Set(advertisers.map(a=>a.industry).filter((v):v is string=>Boolean(v)))].sort((a,b)=>a.localeCompare(b,'ko')),[advertisers]);
+ const filtered=useMemo(()=>{
+   const q=query.trim().toLocaleLowerCase('ko');
+   const rows=advertisers.filter(a=>(!industry||a.industry===industry)&&(!q||[a.name,a.industry,a.inviteEmail].some(v=>v?.toLocaleLowerCase('ko').includes(q))));
+   if(sort==='name')rows.sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}));
+   if(sort==='budget')rows.sort((a,b)=>b.monthlyBudget-a.monthlyBudget);
+   return rows;
+ },[advertisers,query,industry,sort]);
+ // 광고주가 늘어도 화면이 계속 길어지지 않게 10곳씩 쪽으로 나눕니다. 표를 직접 옮기는 공통 표 필터와
+ // 같이 쓰면 줄이 섞이므로 이 표에는 붙이지 않습니다(data-no-universal-filter).
+ const pageCount=Math.max(1,Math.ceil(filtered.length/ADVERTISERS_PER_PAGE));
+ const safePage=Math.min(page,pageCount);
+ const pageRows=filtered.slice((safePage-1)*ADVERTISERS_PER_PAGE,safePage*ADVERTISERS_PER_PAGE);
  const [channelTarget,setChannelTarget]=useState<Advertiser|null>(null);
  const createBlank=():Advertiser=>({id:'',name:'',monthlyBudget:0,color:'#2563eb',initial:'',industry:'',website:'',phone:'',address:'',businessRegNo:'',autopostProIndustry:'',links:CHANNELS.map(channel=>({channel,status:'미연동',keyRegistered:false})),storeLinks:[]});
  const loadMetaAccounts=async()=>{
@@ -311,11 +329,14 @@ export function AdvertiserManagementPage(){
  };
  return <>
    <PageHeader title="광고주 관리" description="광고주 이메일로 초대하면 광고주가 링크에서 사업자 정보를 직접 넣어요. 월 예산·브랜드 색상·매체 연동은 직원이 정해요." action={<div className="action-row compact"><button type="button" className="btn secondary" onClick={()=>setEditing(createBlank())}><Edit3 size={14}/> 직접 입력해서 등록</button><Btn onClick={openInvite}><Plus size={15}/> 광고주 등록</Btn></div>}/>
-   <Toolbar query={query} setQuery={setQuery}><span className="status-pill success">등록 광고주 {advertisers.length}개</span></Toolbar>
+   <Toolbar query={query} setQuery={setQuery}>
+     <select className="select-control" value={industry} onChange={e=>setIndustry(e.target.value)} aria-label="업종"><option value="">업종 전체</option>{industries.map(v=><option key={v}>{v}</option>)}</select>
+     <select className="select-control" value={sort} onChange={e=>setSort(e.target.value as typeof sort)} aria-label="정렬"><option value="default">기본 순서</option><option value="name">이름순</option><option value="budget">월 예산 높은 순</option></select>
+     <span className="status-pill success">등록 광고주 {advertisers.length}개</span></Toolbar>
    {toast&&<div className="save-toast"><CheckCircle2 size={16}/>{toast}</div>}
    <section className="card ops-card">
-     <div className="table-scroll"><table className="ops-table"><thead><tr><th>광고주</th><th>업종</th><th>월 예산</th><th>연동 채널</th><th>브랜드 색상</th><th>관리</th></tr></thead><tbody>
-       {filtered.map(r=><tr key={r.id}>
+     <div className="table-scroll" data-no-universal-filter><table className="ops-table"><thead><tr><th>광고주</th><th>업종</th><th>월 예산</th><th>연동 채널</th><th>브랜드 색상</th><th>관리</th></tr></thead><tbody>
+       {pageRows.map(r=><tr key={r.id}>
          <td><div className="advertiser-name-cell"><span style={{background:r.color}}>{r.initial}</span><b>{r.name}</b>{r.onboardingStatus==='invited'&&<span className={`status-pill ${inviteExpired(r)?'danger':'warning'}`} title={r.inviteEmail?`${r.inviteEmail}로 초대함`:undefined}>{inviteExpired(r)?'초대 만료':'정보 입력 대기'}</span>}</div>{r.onboardingStatus==='invited'&&r.inviteEmail&&r.inviteEmail!==r.name&&<small className="muted">{r.inviteEmail}</small>}</td>
          <td>{r.industry||'-'}</td><td>{`₩${r.monthlyBudget.toLocaleString()}`}</td>
          <td><button type="button" className="btn secondary sm" onClick={()=>setChannelTarget(r)} title="매체별 연동 상태 보기">{r.links.filter(link=>link.status==='연결됨').length}개 / {CHANNELS.length}개</button></td>
@@ -324,6 +345,7 @@ export function AdvertiserManagementPage(){
        </tr>)}
        {!filtered.length&&<tr><td colSpan={6}><div className="empty-panel">검색 결과가 없습니다.</div></td></tr>}
      </tbody></table></div>
+     {filtered.length>0&&<LedgerPager page={safePage} pageCount={pageCount} total={filtered.length} unit="개" label="광고주" onGo={setPage}/>}
    </section>
    {channelTarget&&(()=>{const current=advertisers.find(a=>a.id===channelTarget.id)??channelTarget;return <Modal title={`${current.name} 연동 채널`} onClose={()=>setChannelTarget(null)}>
      <div className="table-scroll" data-no-universal-filter><table className="ops-table"><thead><tr><th>매체</th><th>상태</th><th>계정</th><th>마지막 수집</th><th></th></tr></thead><tbody>

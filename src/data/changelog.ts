@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-advertiser-list-paging',
+    date: '2026-12-29',
+    time: '10:55',
+    type: '개선',
+    area: '광고주 > 광고주 목록',
+    title: '광고주 목록을 10곳씩 쪽으로 나눠 보기',
+    details: [
+      '광고주가 늘어도 화면이 아래로 계속 길어지지 않게 10곳씩 보여주고, 표 아래 번호로 넘겨요. 검색·업종·정렬을 바꾸면 1쪽으로 돌아가요.',
+      '두 개였던 검색칸을 하나로 합쳤어요. 광고주 이름, 업종, 초대 이메일로 찾고, 업종 필터와 이름순·월 예산순 정렬을 옆에 뒀어요.',
+      '위쪽 탭 줄 오른쪽 끝에 작은 세로 스크롤 막대가 보이던 문제를 고쳤어요.',
+    ],
+  },
+  {
     id: '2026-12-29-work-google-calendar',
     date: '2026-12-29',
     time: '10:30',

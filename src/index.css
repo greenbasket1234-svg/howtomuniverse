@@ -424,7 +424,7 @@ table.data-table.campaign-table th,table.data-table.campaign-table td{padding:6p
 
 /* Consolidated navigation and section tabs */
 .sidebar-group + .sidebar-group{margin-top:4px}
-.section-tabs{display:flex;align-items:center;gap:6px;margin:-4px 0 18px;padding:4px;background:#eef1f6;border-radius:10px;width:max-content;max-width:100%;overflow:auto}
+.section-tabs{display:flex;align-items:center;gap:6px;margin:-4px 0 18px;padding:4px;background:#eef1f6;border-radius:10px;width:max-content;max-width:100%;overflow-x:auto;overflow-y:hidden}
 .section-tab{white-space:nowrap;padding:8px 12px;border-radius:7px;color:var(--text-secondary);font-size: 14px;font-weight:600;text-decoration:none}
 .section-tab:hover{color:var(--accent);background:rgba(255,255,255,.55)}
 .section-tab.active{background:#fff;color:var(--accent);box-shadow:0 1px 4px rgba(20,30,60,.08)}
