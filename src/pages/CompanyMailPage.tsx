@@ -26,7 +26,7 @@ const SETUP_CODES = ['MAIL_NOT_AUTHORIZED', 'GMAIL_API_OFF', 'MAIL_NO_KEY'];
 
 /**
  * 메일 본문을 격리된 틀(iframe)에 넣을 문서로 만듭니다. 스크립트는 거르고(DOMPurify) 틀에서도 막습니다(sandbox + CSP).
- * 외부 이미지는 기본으로 막아요. 불러오면 보낸 사람이 메일을 열어 본 사실을 알 수 있기 때문입니다.
+ * 외부 이미지는 본인 메일함에서만 바로 보여요. 불러오면 보낸 쪽이 열어 본 사실을 알 수 있어, 대표가 직원 메일을 볼 때는 막아 둡니다.
  */
 export function mailFrameHtml(html: string, showImages: boolean): string {
   const clean = DOMPurify.sanitize(html, { FORBID_TAGS: ['form', 'input', 'button', 'meta', 'base', 'link', 'iframe', 'object', 'embed'], ALLOW_DATA_ATTR: false });
@@ -82,7 +82,7 @@ export function CompanyMailPage() {
 
   const open = async (id: string) => {
     const run = ++openRun.current;
-    setOpenId(id); setDetail(null); setDetailError(''); setImages(false);
+    setOpenId(id); setDetail(null); setDetailError(''); setImages(Boolean(config?.own) && mailbox.toLowerCase() === config?.own?.toLowerCase());
     try {
       const d = await apiFetch<Detail>(`/mail/messages/${id}?${new URLSearchParams({ mailbox })}`);
       if (run === openRun.current) setDetail(d);
@@ -181,7 +181,7 @@ export function CompanyMailPage() {
                 {detail.attachments.length > 0 && <div className="hq-mail-files">{detail.attachments.map(f => <button key={f.id} type="button" className="btn secondary" onClick={() => void download(f)}><Paperclip size={14}/> {f.name} ({fileSize(f.size)}) <Download size={14}/></button>)}</div>}
                 {detail.html
                   ? <>
-                      {!images && /<img|background/i.test(detail.html) && <p className="hq-mail-img">외부 이미지를 막았어요. <button type="button" className="co-more" onClick={() => setImages(true)}>이미지 보기</button></p>}
+                      {!images && /<img|background/i.test(detail.html) && <p className="hq-mail-img">다른 직원의 메일이라 외부 이미지를 막았어요. 불러오면 보낸 쪽에 읽은 것으로 표시될 수 있어요. <button type="button" className="co-more" onClick={() => setImages(true)}>이미지 보기</button></p>}
                       <iframe title="메일 본문" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={frame}/>
                     </>
                   : <pre>{detail.text || '(내용 없음)'}</pre>}

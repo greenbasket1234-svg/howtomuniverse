@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-mail-images-own',
+    date: '2026-12-29',
+    time: '15:20',
+    type: '개선',
+    area: 'HOWTOM HQ > 메일',
+    title: '내 메일은 이미지를 바로 표시',
+    details: [
+      "내 메일함에서는 '이미지 보기'를 누르지 않아도 메일 속 이미지가 바로 보여요.",
+      '대표가 다른 직원의 메일을 볼 때는 지금처럼 막아 둬요. 이미지를 불러오면 보낸 쪽에 읽은 것으로 표시될 수 있기 때문이에요.',
+    ],
+  },
+  {
     id: '2026-12-29-remove-fake-dialog',
     date: '2026-12-29',
     time: '12:05',
