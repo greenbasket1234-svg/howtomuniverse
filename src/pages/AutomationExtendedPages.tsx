@@ -192,7 +192,7 @@ export function NotificationAutomationPage() {
           <div className="auto28-actions"><Pill tone={r.enabled ? 'green' : 'gray'}>{r.enabled ? 'ON' : '중지'}</Pill><button className="btn secondary mini" onClick={() => setEditing(r)}>수정</button><button className="btn secondary mini" onClick={() => { if (confirm('삭제할까요?')) automationApi.rules.remove(r.id).then(reload); }}>삭제</button></div></div>
         ))}
       </section>
-      <section className="card auto28-card"><div className="auto28-cardhead"><div><h3>알림함</h3><p>네이버웍스·이메일은 서버 연동 전까지 실제 발송하지 않습니다.</p></div></div>
+      <section className="card auto28-card"><div className="auto28-cardhead"><div><h3>알림함</h3><p>이메일은 서버 연동 전까지 실제 발송하지 않습니다.</p></div></div>
         {notices.length === 0 ? <div className="auto28-empty">생성된 알림이 없습니다.</div> : notices.slice(0, 8).map(n => (
           <div className={`auto28-notice ${n.read_at ? 'read' : ''}`} key={n.id}><div><b>{n.title}</b><small>{n.message}</small><time>{fmt(n.created_at)}</time></div>
           {!n.read_at && <button className="btn secondary mini" onClick={() => automationApi.notifications.markRead(n.id).then(reloadNotices)}>읽음</button>}</div>

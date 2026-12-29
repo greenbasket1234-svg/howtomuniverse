@@ -67,9 +67,8 @@ import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
 import { canManageHr, isCompanyStaff, userKeyOf, kstDate as hrKstDate, normalizeExpenseInput, normalizeLeaveInput, normalizeOfficeIps, ipInOffice, plainIp, attendanceFromRow, workedMinutes, expenseFromRow, leaveFromRow, leaveTotals, normalizeAllotmentInput, leavePersonKey, visibleLeaves, normalizeLeaveHideInput, visibleHrLogs, normalizeAttachments, describeHrHistory, HR_HISTORY_ACTIONS, EXPENSE_COMPANIES, EXPENSE_COMPANY_LABEL, EXPENSE_STATUS_LABEL, LEAVE_KIND_LABEL, LEAVE_STATUS_LABEL, ATTENDANCE_STATUS_LABEL } from './lib/hr.mjs';
 import { SETTLEMENT_MEDIA, mediaKeyOf, DEFAULT_ALLOWANCE_RULES, TAX_STATUSES, computeSettlement, parseProtelcomTable, parseAdEfficiencyWorkbook, settlementSheets, normalizePartnerRates, normalizeManualItem, validMonth } from './lib/settlement.mjs';
-import { sendNaverWorksText, requestAlertText, expenseAlertText, naverWorksConfig } from './lib/naverWorksBot.mjs';
 import { HOWTO_PLAY_KINDS, howtoPlayKind, howtoPlayView, planHowtoPlayUpdate } from './lib/howtoPlayInquiries.mjs';
-import { rentcarAlert, rentcarAlertMode, rentcarAlertText } from './lib/rentcarAlert.mjs';
+import { rentcarAlert, rentcarAlertMode } from './lib/rentcarAlert.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
@@ -10748,17 +10747,6 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           return sendJson(res, 200, { saved, already: reqs.length - saved });
         }
 
-        // 네이버웍스 알림 상태·시험(설정값 이름만 보여 줘요)
-        if (pathname === '/api/ad-ledger/requests/naverworks') {
-          const cfg = naverWorksConfig();
-          if (req.method === 'GET') return sendJson(res, 200, { ready: cfg.ready, missing: cfg.missing });
-          if (req.method === 'POST') {
-            try {
-              const r = await sendNaverWorksText(`[유니버스] 네이버웍스 알림 시험이에요. 보낸 사람: ${actor.actorName || ''}`);
-              return sendJson(res, 200, r.skipped ? { ok: false, missing: r.missing } : { ok: true });
-            } catch (err) { return sendJson(res, 502, { error: err.message }); }
-          }
-        }
         if (req.method === 'POST' && pathname === '/api/ad-ledger/requests') {
           const { value, error } = normalizeRequestInput(await readJson(req));
           if (error) return sendJson(res, 400, { error });
@@ -10769,11 +10757,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             [tenantId, value.kind, value.entryId, JSON.stringify(value.payload), value.title, value.memo, value.amount, actor.actorName]);
           const item = await loadRequest(String(ins.rows[0].id));
           await addLog({ action: 'ad_ledger_request_created', requestId: item.id, kind: item.kind, title: item.title, ...actor });
-          // 네이버웍스 메시지 봇 알림(설정값이 없으면 아무것도 안 해요). 실패해도 요청은 저장돼요.
-          sendNaverWorksText(requestAlertText(item, actor.actorName, process.env.APP_PUBLIC_URL))
-            .then(r => { if (r.sent) console.log('[네이버웍스] 업무요청 알림 보냄'); })
-            .catch(err => console.warn('[네이버웍스] 업무요청 알림 실패:', err.message));
-          // 사내 채팅 업무 알림방에도 같은 알림(채팅이 꺼져 있으면 아무것도 안 해요)
+          // 사내 채팅 업무 알림방에 알림(채팅이 꺼져 있으면 아무것도 안 해요)
           chatApi.postAlert(requestChatAlert(item, actor.actorName)).catch(() => {});
           return sendJson(res, 201, item);
         }
@@ -11413,16 +11397,6 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const r = await pgPool.query(`${EXP_SELECT} WHERE ${where} ORDER BY (e.status = 'requested') DESC, COALESCE(e.requested_on, e.created_at::date) DESC, e.created_at DESC LIMIT 3000`, params);
         return sendJsonCompressed(req, res, 200, { items: r.rows.map(expenseFromRow), canManage, me });
       }
-      // 네이버웍스 지출요청 알림 상태·시험(인사 담당만, 설정값 이름만 보여 줘요)
-      if (pathname === '/api/hr/expenses/naverworks' && (req.method === 'GET' || req.method === 'POST')) {
-        if (!canManage) return sendJson(res, 403, { error: '인사 담당만 쓸 수 있어요.' });
-        const cfg = naverWorksConfig(process.env, 'expense');
-        if (req.method === 'GET') return sendJson(res, 200, { ready: cfg.ready, missing: cfg.missing });
-        try {
-          const r = await sendNaverWorksText(`[유니버스] 지출요청 알림 시험이에요. 보낸 사람: ${myName || ''}`, { channel: 'expense' });
-          return sendJson(res, 200, r.skipped ? { ok: false, missing: r.missing } : { ok: true });
-        } catch (err) { return sendJson(res, 502, { error: err.message }); }
-      }
       if (req.method === 'POST' && pathname === '/api/hr/expenses') {
         const body = await readJson(req);
         const { value, error } = normalizeExpenseInput(body);
@@ -11450,10 +11424,6 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           // 사내 채팅 업무 알림방에도 남겨요. 휴대폰 알림은 위에서 이미 받은 사람에게는 또 보내지 않아요.
           return chatApi.postAlert({ ...expenseChatAlert({ id: String(id), ...value }, myName), skipPushKeys: keys });
         }).catch(() => {});
-        // 네이버웍스 지출요청 대화방 알림(NAVERWORKS_EXPENSE_CHANNEL_ID가 없으면 아무것도 안 해요)
-        sendNaverWorksText(expenseAlertText({ id: String(id), ...value }, myName, process.env.APP_PUBLIC_URL), { channel: 'expense' })
-          .then(r => { if (r.sent) console.log('[네이버웍스] 지출요청 알림 보냄'); })
-          .catch(err => console.warn('[네이버웍스] 지출요청 알림 실패:', err.message));
         return sendJson(res, 201, { item: await loadExpense(String(id)) });
       }
       const attMatch = pathname.match(/^\/api\/hr\/expenses\/([0-9a-f-]{36})\/attachments\/([0-9a-f-]{36})$/i);
@@ -16703,7 +16673,7 @@ function scheduleGoogleBudgetCheck() {
  */
 async function sendRentcarAlerts() {
   const mode = rentcarAlertMode();
-  if (!mode.works && !mode.push && !mode.chat) return;
+  if (!mode.push && !mode.chat) return;
   await ensureRentcarTables();
   const r = await pgPool.query(
     `UPDATE rentcar_leads l SET notified_at = now()
@@ -16715,7 +16685,6 @@ async function sendRentcarAlerts() {
   const keys = tenantId ? await userKeysWithPermission(tenantId, 'settings.manage') : [];
   for (const lead of r.rows) {
     const alert = rentcarAlert(lead, process.env.APP_PUBLIC_URL);
-    if (mode.works) await sendNaverWorksText(rentcarAlertText(alert), { channel: 'rentcar' }).catch(err => console.warn('[하우투카 알림] 네이버웍스 실패:', err?.message || err));
     if (tenantId) await notifyUsers(tenantId, keys, alert);
     // 사내 채팅 업무 알림방(휴대폰 알림은 위에서 받은 사람에게는 또 보내지 않아요)
     if (mode.chat) await chatApi.postAlert({ ...rentcarChatAlert(alert), skipPushKeys: keys }).catch(() => {});

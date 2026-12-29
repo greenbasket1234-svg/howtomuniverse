@@ -27,7 +27,7 @@ export function sendInternalNotification(input: Omit<InternalNotification, 'noti
 
 export function testNotificationRule(rule: NotificationRule) {
   const run = createRun({ jobId: `notification-rule-${rule.ruleId}`, jobName: `${rule.name} 테스트`, advertiserId: rule.advertiserId, advertiserName: rule.advertiserName, type: 'notification', trigger: 'manual', status: 'running' });
-  if (!rule.channels.includes('internal')) return finishRun(run.runId, { status: 'blocked', error: { code: 'NOTIFICATION_CHANNEL_NOT_CONNECTED', message: '네이버웍스/이메일 채널은 서버 연동 후 사용할 수 있습니다. 현재 내부 알림을 선택해 테스트하세요.' } });
+  if (!rule.channels.includes('internal')) return finishRun(run.runId, { status: 'blocked', error: { code: 'NOTIFICATION_CHANNEL_NOT_CONNECTED', message: '이메일 채널은 서버 연동 후 사용할 수 있습니다. 현재 내부 알림을 선택해 테스트하세요.' } });
   const notice = sendInternalNotification({ ruleId: rule.ruleId, advertiserId: rule.advertiserId, advertiserName: rule.advertiserName, title: `[테스트] ${rule.name}`, message: `알림 규칙이 정상적으로 내부 알림을 생성했습니다. 트리거: ${rule.triggerType}`, severity: 'info', dedupeKey: `test:${rule.ruleId}:${new Date().toISOString().slice(0,13)}` }, 1);
   return finishRun(run.runId, { status: 'success', outputSummary: { notificationId: notice?.notificationId ?? 'deduped' } });
 }

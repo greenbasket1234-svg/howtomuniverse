@@ -151,7 +151,6 @@ export function AdLedgerRequests({ kind, entries, partners, canEdit, query, open
     actions={<>
       <button type="button" className="btn secondary" disabled={exporting || !shown.length} onClick={() => void exportShown()}><FileSpreadsheet size={15}/> {exporting ? '만드는 중…' : `엑셀 (${shown.length}건)`}</button>
       {canEdit && <button type="button" className="btn secondary" onClick={() => setImportOpen(true)}><FileArchive size={15}/> 게시판 백업에서 가져오기</button>}
-      {canEdit && <NaverWorksAlert onMessage={setNotice}/>}
       {canEdit && <button type="button" className="btn primary" onClick={() => setForm({ id: '', kind: kind || 'funds', entryId: '', payload: defaultPayload(kind || 'funds'), memo: '' })}><Plus size={15}/> 요청 쓰기</button>}
     </>}>
     {loadError && <div className="ctrl-form-error">{loadError}</div>}
@@ -404,23 +403,6 @@ function RequestDetail({ id, onClose }: { id: string; onClose: () => void }) {
       <div className="modal-actions"><button type="button" className="btn secondary" onClick={onClose}>닫기</button></div>
     </div>
   </ModalPortal>;
-}
-
-/** 새 요청 네이버웍스 알림: 설정이 되어 있으면 시험 보내기 */
-function NaverWorksAlert({ onMessage }: { onMessage: (m: string) => void }) {
-  const [state, setState] = useState<{ ready: boolean; missing: string[] } | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { adRequestsApi.naverWorks().then(setState).catch(() => setState(null)); }, []);
-  if (!state) return null;
-  const test = async () => {
-    setBusy(true);
-    try {
-      const r = await adRequestsApi.naverWorksTest();
-      onMessage(r.ok ? '네이버웍스 대화방에 시험 알림을 보냈어요.' : `네이버웍스 설정값이 아직 없어요: ${(r.missing || []).join(', ')}`);
-    } catch (e) { window.alert(errorText(e, '보내지 못했어요.')); } finally { setBusy(false); }
-  };
-  return <button type="button" className="btn secondary" disabled={busy} title={state.ready ? '새 요청이 올라오면 네이버웍스 대화방에 알려요' : `설정값 필요: ${state.missing.join(', ')}`} onClick={() => void test()}>
-    {state.ready ? '네이버웍스 알림 시험' : '네이버웍스 알림 꺼짐'}</button>;
 }
 
 const PARTNER_KIND_NAME: Record<PartnerSetup['kind'], string> = { agency: '재대행사', freelancer: '프리랜서', internal: '내부 영업자', unknown: '미분류(나중에 정하기)' };

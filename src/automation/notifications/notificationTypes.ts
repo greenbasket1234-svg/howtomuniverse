@@ -8,7 +8,7 @@ export type NotificationRule = {
   threshold?: number;
   consecutiveCount?: number;
   recipient: 'advertiser_manager' | 'admin' | 'content_manager' | 'all';
-  channels: ('internal' | 'naverworks' | 'email')[];
+  channels: ('internal' | 'email')[];
   dedupeHours: number;
   reminderHours?: number;
   enabled: boolean;

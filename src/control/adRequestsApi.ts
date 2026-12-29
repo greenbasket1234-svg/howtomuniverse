@@ -63,8 +63,6 @@ export const adRequestsApi = {
   update: (id: string, input: RequestInput) => apiFetch<LedgerRequest>(`/ad-ledger/requests/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(input) }),
   remove: (id: string) => apiFetch<{ ok: boolean }>(`/ad-ledger/requests/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   complete: (id: string, body: CompleteOptions = {}) => apiFetch<LedgerRequest & { applied: string }>(`/ad-ledger/requests/${encodeURIComponent(id)}/complete`, { method: 'POST', ...json(body) }),
-  naverWorks: () => apiFetch<{ ready: boolean; missing: string[] }>('/ad-ledger/requests/naverworks'),
-  naverWorksTest: () => apiFetch<{ ok: boolean; missing?: string[] }>('/ad-ledger/requests/naverworks', { method: 'POST', ...json({}) }),
   completePlan: (id: string) => apiFetch<CompletePlan>(`/ad-ledger/requests/${encodeURIComponent(id)}/complete-plan`),
   reject: (id: string, reason: string) => apiFetch<LedgerRequest>(`/ad-ledger/requests/${encodeURIComponent(id)}/reject`, { method: 'POST', ...json({ reason }) }),
   importPreview: (posts: BoardPost[]) => apiFetch<RequestImportPreview>('/ad-ledger/requests/import/preview', { method: 'POST', ...json({ posts }) }),

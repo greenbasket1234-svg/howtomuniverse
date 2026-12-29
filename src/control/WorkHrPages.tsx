@@ -37,7 +37,7 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
   const [limit, setLimit] = useState(PAGE);
   const [importing, setImporting] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
-  // 네이버웍스 알림 링크(?open=요청 id)로 들어오면 그 요청을 펼치고 그 줄로 옮겨요
+  // 알림 링크(?open=요청 id)로 들어오면 그 요청을 펼치고 그 줄로 옮겨요
   const [params, setParams] = useSearchParams();
   const openId = params.get('open') || '';
   const [target, setTarget] = useState('');
@@ -98,7 +98,6 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
       <select value={status} onChange={e => setStatus(e.target.value as typeof status)} aria-label="상태"><option value="">모든 상태</option>{Object.entries(EXPENSE_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
       <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="제목·받는 곳·올린 사람 찾기" aria-label="찾기"/>
       {canManage && <button type="button" className="btn secondary" onClick={() => setImporting(true)}><FileArchive size={15}/> 네이버웍스에서 가져오기</button>}
-      {canManage && <ExpenseNaverWorksAlert onMessage={m => { setError(''); setNotice(m); }} onError={setError}/>}
       {items !== null && <span className="ctrl-muted">{filtered.length.toLocaleString('ko-KR')}건</span>}
     </div>
     {items === null ? <ControlEmpty>불러오는 중...</ControlEmpty> : !shown.length ? <ControlEmpty>지출요청이 없어요.</ControlEmpty> :
@@ -122,24 +121,6 @@ export function ExpensesPage({ company }: { company?: ExpenseCompany }) {
     {importing && <HrImportModal onClose={() => setImporting(false)} onDone={async message => { setImporting(false); setNotice(message); notifyHrChanged(); await load(); }}/>}
     {form && <ExpenseModal initial={form} onClose={() => setForm(null)} onSaved={async () => { setForm(null); setNotice('지출요청을 올렸어요.'); notifyHrChanged(); await load(); }}/>}
   </div>;
-}
-
-/** 지출요청 네이버웍스 대화방 알림: 설정 상태 + 시험 보내기(인사 담당) */
-function ExpenseNaverWorksAlert({ onMessage, onError }: { onMessage: (m: string) => void; onError: (m: string) => void }) {
-  const [state, setState] = useState<{ ready: boolean; missing: string[] } | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { hrApi.naverWorks().then(setState).catch(() => setState(null)); }, []);
-  if (!state) return null;
-  const test = async () => {
-    setBusy(true);
-    try {
-      const r = await hrApi.naverWorksTest();
-      if (r.ok) onMessage('네이버웍스 지출요청 대화방에 시험 알림을 보냈어요.');
-      else onError(`네이버웍스 설정값이 아직 없어요: ${(r.missing || []).join(', ')}`);
-    } catch (e) { onError(errorText(e, '보내지 못했어요.')); } finally { setBusy(false); }
-  };
-  return <button type="button" className="btn secondary" disabled={busy} title={state.ready ? '새 지출요청이 올라오면 네이버웍스 대화방에 알려요' : `설정값 필요: ${state.missing.join(', ')}`} onClick={() => void test()}>
-    {state.ready ? '네이버웍스 알림 시험' : '네이버웍스 알림 꺼짐'}</button>;
 }
 
 function ExpenseModal({ initial, onClose, onSaved }: { initial: ExpenseInput; onClose: () => void; onSaved: () => Promise<void> }) {

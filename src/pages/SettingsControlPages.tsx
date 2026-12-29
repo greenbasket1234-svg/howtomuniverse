@@ -4,7 +4,7 @@ import { apiFetch } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_CAMPAIGN_TYPE_RULES, isUncustomizedCampaignTypeRules, missingDefaultCampaignTypeRules, resolveCampaignTypeRules } from '../ai/campaignTypeRules';
 import {
-  BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, HardDrive, KeyRound, MessageSquare, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
+  BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, HardDrive, KeyRound, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { MediaLogo } from '../components/MediaLogo';
@@ -206,7 +206,6 @@ function IntegrationSettings(){
     <div style={{gridColumn:'1 / -1'}}><ControlPanel title="준비 중인 연동">
       <div className="ctrl-work-integration-list">
         <div className="ctrl-work-integration-row"><Database size={18}/><div><b>네이버 GFA · 당근 · TikTok</b><span>매체 API 연동을 준비하고 있어요. 그동안은 보고 시트에 직접 입력해요.</span></div><ControlStatus>준비 중</ControlStatus></div>
-        <div className="ctrl-work-integration-row"><MessageSquare size={18}/><div><b>네이버웍스 알림</b><span>예산·이상 징후 알림을 사내 메신저로 보내요</span></div><ControlStatus>준비 중</ControlStatus></div>
       </div>
     </ControlPanel></div>
   </div>;

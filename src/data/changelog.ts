@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-remove-naverworks-alerts',
+    date: '2026-12-29',
+    time: '16:20',
+    type: '변경',
+    area: 'HOWTOM HQ > 요청 · 지출요청',
+    title: '네이버웍스 알림 빼기',
+    details: [
+      '새 업무요청·지출요청·하우투카 상담을 네이버웍스 대화방으로 보내지 않아요. "네이버웍스 알림 시험" 버튼도 없앴어요.',
+      '알림은 사내 채팅 업무 알림방으로 계속 와요. 네이버웍스 게시판 백업 가져오기는 그대로예요.',
+    ],
+  },
+  {
     id: '2026-12-29-tab-unread-dot',
     date: '2026-12-29',
     time: '15:40',
