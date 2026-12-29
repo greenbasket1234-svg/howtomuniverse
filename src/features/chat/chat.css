@@ -205,3 +205,29 @@
 .hchat-react-pick{display:flex;gap:2px;padding-bottom:4px;margin-bottom:4px;border-bottom:1px solid var(--border)}
 .hchat-react-pick button{flex:1;justify-content:center;min-width:36px;height:34px;padding:0}
 .hchat-react-pick button.is-on{background:var(--accent-bg);color:var(--accent)}
+
+/* 안 읽은 알림 팝업(HQ 모든 화면 오른쪽 아래). 확인할 때까지 남아 있어요. 창(모달)보다는 아래에 둬요. */
+.hchat-popup{position:fixed;right:24px;bottom:24px;z-index:90;width:380px;max-width:calc(100vw - 24px);max-height:calc(100vh - 100px);overflow-y:auto;background:var(--card-bg);border:2px solid var(--accent);border-radius:14px;box-shadow:0 16px 44px rgba(15,23,42,.26);animation:hchat-popup-in .2s ease-out}
+.hchat-popup.on-chat{bottom:120px}
+.hchat-popup header{display:flex;align-items:center;gap:8px;padding:13px 16px;background:var(--accent);color:#fff;font-size:15.5px}
+.hchat-popup header .hchat-count{margin-left:auto}
+.hchat-popup ul{list-style:none;margin:0;padding:0}
+.hchat-popup li+li{border-top:1px solid var(--border)}
+.hchat-popup li a{display:flex;flex-direction:column;gap:5px;padding:14px 16px;color:var(--text-primary);text-decoration:none}
+.hchat-popup li a:hover,.hchat-popup li a:focus-visible{background:var(--accent-bg)}
+.hchat-popup-top{display:flex;align-items:center;gap:6px;min-width:0}
+.hchat-popup-top b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hchat-popup-top em{flex-shrink:0;font-style:normal;font-size:11.5px;font-weight:700;color:#92400e;background:#fef3c7;border-radius:6px;padding:2px 6px}
+.hchat-popup-top time{margin-left:auto;flex-shrink:0;font-size:12px;color:var(--text-muted)}
+.hchat-popup-text{font-size:14.5px;line-height:1.5;color:var(--text-secondary);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hchat-popup-go{font-size:13.5px;font-weight:700;color:var(--accent)}
+.hchat-popup-more{display:block;padding:11px 16px;border-top:1px solid var(--border);text-align:center;font-size:13.5px;color:var(--text-secondary);text-decoration:none}
+.hchat-popup-more:hover{color:var(--accent)}
+/* 팝업에 가린 맨 아래 내용도 끝까지 내려서 볼 수 있게 여백을 둬요 */
+.app-shell:has(.hchat-popup:not(.on-chat)) .page-content{padding-bottom:460px}
+@keyframes hchat-popup-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.hchat-popup{animation:none}}
+@media (max-width:860px){
+  .hchat-popup{right:12px;bottom:12px;width:auto;left:12px}
+  .hchat-popup li:nth-child(n+2){display:none}
+}

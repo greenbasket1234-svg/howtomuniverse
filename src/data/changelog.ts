@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-unread-popup',
+    date: '2026-12-29',
+    time: '18:40',
+    type: '추가',
+    area: 'HOWTOM HQ',
+    title: '확인하지 않은 알림을 오른쪽 아래에 크게 표시',
+    details: [
+      '읽지 않은 업무 알림이나 채팅이 있으면 HOWTOM HQ 모든 화면의 오른쪽 아래에 네모 팝업이 떠요. 시간이 지나도 저절로 사라지지 않아요.',
+      '누르면 그 대화방이 열리면서 없어져요. 채팅에서 먼저 읽어도 없어지고, 새 메시지가 오면 다시 떠요.',
+      '알림을 끈 대화방은 나를 부른 메시지가 있을 때만 떠요.',
+    ],
+  },
+  {
     id: '2026-12-29-remove-naverworks-alerts',
     date: '2026-12-29',
     time: '16:20',
