@@ -48,6 +48,7 @@ import { GMAIL_BASE, GMAIL_SCOPE, isAttachmentId, isMessageId, mailDetail, mailE
 import { DRIVE_SCOPE, DRIVE_API, createDriveClient, SHEET_MIME, REPORT_DRIVE_TABLE_SQL, driveParams, driveSheetListParams, driveSheetView, driveErrorMessage, parseDriveId, isDriveId, newReportSheetName } from './lib/googleDrive.mjs';
 import { DRIVE_ARCHIVE_TABLE_SQL, XLSX_MIME, archiveDriveConflict, reportPlace, saveToDrive, settlementPlace } from './lib/driveArchive.mjs';
 import { CALENDAR_SCOPE, LEAVE_CALENDAR_TABLE_SQL, calendarErrorText, normalizeCalendarId, planLeaveCalendar, runLeaveCalendarPlan } from './lib/leaveCalendar.mjs';
+import { WORK_CALENDAR_TABLE_SQL, planWorkCalendar } from './lib/workCalendar.mjs';
 import {
   CONNECTOR_TABLE_SQL, CONNECTOR_MCP_PATH, CONNECTOR_SCOPE, CONNECTOR_CODE_SECONDS, CONNECTOR_ACCESS_SECONDS, CONNECTOR_REFRESH_SECONDS, CONNECTOR_MAX_SECONDS, CONNECTOR_REFRESH_GRACE_SECONDS,
   CONNECTOR_REDIRECT_URIS, CONNECTOR_PAGE_HEADERS, MCP_VERSIONS, newConnectorToken, hashConnectorToken, ownerPasswordTag, tagMatches, connectorMetadata, connectorChallenge, registerConnectorClient,
@@ -5784,12 +5785,12 @@ async function handleReportMail(req, res, pathname) {
   return sendJson(res, 404, { error: '없는 주소예요.' });
 }
 
-/* ── 승인된 연차 → Google 캘린더 ───────────────────────────────────────
-   규칙은 lib/leaveCalendar.mjs에 있습니다. 5분마다, 그리고 연차가 바뀔 때 바로 맞춥니다. */
+/* ── 승인된 연차, 일정·할 일 → Google 캘린더 ───────────────────────────────────────
+   규칙은 lib/leaveCalendar.mjs와 lib/workCalendar.mjs에 있습니다. 5분마다, 그리고 연차나 일정·할 일이 바뀔 때 바로 맞춥니다. */
 let leaveCalendarTableReady = null;
 let reportDriveTableReady = null; // 보고 시트 공유 드라이브 설정 표(처음 쓸 때 한 번 만듭니다)
 function ensureLeaveCalendarTable() {
-  leaveCalendarTableReady ??= pgPool.query(LEAVE_CALENDAR_TABLE_SQL).catch(error => { leaveCalendarTableReady = null; throw error; });
+  leaveCalendarTableReady ??= pgPool.query(`${LEAVE_CALENDAR_TABLE_SQL}\n${WORK_CALENDAR_TABLE_SQL}`).catch(error => { leaveCalendarTableReady = null; throw error; });
   return leaveCalendarTableReady;
 }
 async function googleCalendarCall(email, method, url, body) {
@@ -5814,8 +5815,9 @@ async function syncLeaveCalendarOnce() {
     pgPool.query(`SELECT g.user_key, g.google_email FROM app_user_google_logins g LEFT JOIN app_users u ON u.id=g.user_id WHERE g.tenant_id=$1 AND (g.user_key='owner' OR u.status='active')`, [tenantId]),
     pgPool.query('SELECT leave_id::text AS "leaveId", calendar_id AS "calendarId", acting_email AS "actingEmail", fingerprint FROM leave_calendar_events WHERE tenant_id=$1', [tenantId]),
   ]);
+  const emails = new Map(links.rows.map(r => [r.user_key, r.google_email]));
   const plan = planLeaveCalendar({
-    approved: approved.rows.map(leaveFromRow), emails: new Map(links.rows.map(r => [r.user_key, r.google_email])), existing: existing.rows,
+    approved: approved.rows.map(leaveFromRow), emails, existing: existing.rows,
     calendarId: settings.calendar_id, actingEmail: settings.acting_email, today: hrKstDate(),
   });
   const result = await runLeaveCalendarPlan(plan, {
@@ -5826,8 +5828,42 @@ async function syncLeaveCalendarOnce() {
       [tenantId, e.leaveId, e.calendarId, e.actingEmail, e.fingerprint]),
     deleteEvent: e => pgPool.query('DELETE FROM leave_calendar_events WHERE tenant_id=$1 AND leave_id=$2 AND calendar_id=$3', [tenantId, e.leaveId, e.calendarId]),
   });
-  await pgPool.query('UPDATE leave_calendar_settings SET last_synced_at=now(), last_error=$2 WHERE tenant_id=$1', [tenantId, result.error]);
+  const work = await syncWorkCalendar(tenantId, settings, emails).catch(error => {
+    console.error('[일정 캘린더] 맞추기 실패:', error?.message || error);
+    return { failed: 0, error: '일정·할 일을 맞추는 중 오류가 났어요. 잠시 후 자동으로 다시 시도해요.' };
+  });
+  await pgPool.query('UPDATE leave_calendar_settings SET last_synced_at=now(), last_error=$2 WHERE tenant_id=$1', [tenantId, result.error || work.error]);
   if (result.failed) console.error(`[연차 캘린더] ${result.failed}건 실패: ${result.error}`);
+  if (work.failed) console.error(`[일정 캘린더] ${work.failed}건 실패: ${work.error}`);
+}
+async function syncWorkCalendar(tenantId, settings, emails) {
+  if (!hubApi.state.ready) return { failed: 0, error: null };
+  const today = hrKstDate();
+  const synced = `SELECT item_id FROM work_calendar_events WHERE tenant_id=$1`;
+  // 표를 먼저 읽고 원본을 나중에 읽습니다. 지난 것은 이미 넣어 둔 것만 봅니다.
+  const existing = (await pgPool.query('SELECT kind, item_id::text AS "itemId", calendar_id AS "calendarId", acting_email AS "actingEmail", fingerprint FROM work_calendar_events WHERE tenant_id=$1', [tenantId])).rows;
+  const [tasks, events] = await Promise.all([
+    pgPool.query(`SELECT id::text AS id, title, status, assignee_key, due_on::text AS day, to_char(due_time,'HH24:MI') AS time FROM hub.tasks
+      WHERE deleted_at IS NULL AND due_on IS NOT NULL AND (due_on >= $2::date OR id IN (${synced} AND kind='task'))`, [tenantId, today]),
+    pgPool.query(`SELECT id::text AS id, title, attendees, starts_on::text AS "startsOn", ends_on::text AS "endsOn", to_char(start_time,'HH24:MI') AS "startTime", to_char(end_time,'HH24:MI') AS "endTime" FROM hub.calendar_events
+      WHERE deleted_at IS NULL AND (ends_on >= $2::date OR id IN (${synced} AND kind='event'))`, [tenantId, today]),
+  ]);
+  const plan = planWorkCalendar({
+    items: [
+      ...tasks.rows.map(r => ({ kind: 'task', id: r.id, title: r.title, startsOn: r.day, endsOn: r.day, startTime: r.time, endTime: null, done: r.status === 'done', people: [r.assignee_key] })),
+      ...events.rows.map(r => ({ ...r, kind: 'event', people: r.attendees || [] })),
+    ],
+    emails, existing, calendarId: settings.calendar_id, actingEmail: settings.acting_email, today,
+    link: `${(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr').replace(/\/+$/, '')}/work/calendar`,
+  });
+  return runLeaveCalendarPlan(plan, {
+    call: googleCalendarCall,
+    saveEvent: e => pgPool.query(
+      `INSERT INTO work_calendar_events (tenant_id, kind, item_id, calendar_id, acting_email, fingerprint) VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (tenant_id, kind, item_id, calendar_id) DO UPDATE SET acting_email=EXCLUDED.acting_email, fingerprint=EXCLUDED.fingerprint, synced_at=now()`,
+      [tenantId, e.kind, e.itemId, e.calendarId, e.actingEmail, e.fingerprint]),
+    deleteEvent: e => pgPool.query('DELETE FROM work_calendar_events WHERE tenant_id=$1 AND kind=$2 AND item_id=$3 AND calendar_id=$4', [tenantId, e.kind, e.itemId, e.calendarId]),
+  });
 }
 // 한 번에 하나씩만 돌리고, 도는 중에 연차가 또 바뀌면 끝난 뒤 한 번 더 맞춥니다.
 let leaveCalendarRun = Promise.resolve();
@@ -6890,7 +6926,10 @@ async function handleApi(req, res, pathname) {
     // 허브: 사업 전환 메뉴, 다른 서비스로 로그인 넘기기, 조직·사업 권한, 감사 기록
     // 사내 직원 채팅: 광고주·업체 계정은 chatApi 안에서 막습니다.
     if ((pathname === '/api/chat' || pathname.startsWith('/api/chat/')) && await chatApi.handle(req, res, pathname, req.requester)) return;
-    if ((pathname === '/api/calendar' || pathname.startsWith('/api/calendar/')) && await taskApi.handle(req, res, pathname, req.requester)) return;
+    if ((pathname === '/api/calendar' || pathname.startsWith('/api/calendar/')) && await taskApi.handle(req, res, pathname, req.requester)) {
+      if (req.method !== 'GET' && res.statusCode < 300) void syncLeaveCalendar();
+      return;
+    }
     if (pathname.startsWith('/api/hub/finance') && await financeApi.handle(req, res, pathname, req.requester)) return;
     if ((pathname === '/api/hub/dashboard' || pathname.startsWith('/api/hub/dashboard/')) && await dashboardApi.handle(req, res, pathname, req.requester)) return;
     if (pathname.startsWith('/api/hub/') && await hubApi.handle(req, res, pathname)) return;

@@ -1572,6 +1572,17 @@ CREATE TABLE IF NOT EXISTS leave_calendar_events (
   synced_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, leave_id, calendar_id)
 );
+-- 12-29 HQ 일정·할 일 → Google 캘린더. lib/workCalendar.mjs와 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS work_calendar_events (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  item_id UUID NOT NULL,
+  calendar_id TEXT NOT NULL,
+  acting_email TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  synced_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, kind, item_id, calendar_id)
+);
 -- 12-28 보고 시트를 두는 회사 공유 드라이브(회사에 하나). lib/googleDrive.mjs REPORT_DRIVE_TABLE_SQL과 같은 내용입니다.
 CREATE TABLE IF NOT EXISTS report_drive_settings (
   tenant_id UUID PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,

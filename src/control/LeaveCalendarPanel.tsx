@@ -8,7 +8,7 @@ type State = {
   setup: { clientId: string | null; clientEmail: string | null; scopes: string }; unlinked: string[];
 };
 
-/** 근태관리 > 연차(대표만): 승인된 연차를 Google 캘린더에 자동으로 넣는 설정 */
+/** 근태관리 > 연차(대표만): 승인된 연차와 일정·할 일을 Google 캘린더에 자동으로 넣는 설정 */
 export function LeaveCalendarPanel() {
   const { user } = useAuth();
   const [state, setState] = useState<State | null>(null);
@@ -27,10 +27,16 @@ export function LeaveCalendarPanel() {
     finally { setBusy(false); }
   };
   return (
-    <ControlPanel title="Google 캘린더 연동" description="승인된 연차가 회사 공용 캘린더와 본인 캘린더에 자동으로 들어가요. 연차 사유는 넣지 않아요.">
+    <ControlPanel title="Google 캘린더 연동" description="연차와 일정·할 일이 Google 캘린더에 자동으로 들어가요. Google에서 고친 내용은 HQ로 돌아오지 않아요.">
       {error && <div className="ctrl-form-error" role="alert">{error}</div>}
       {state && (
         <>
+          <ul className="ctrl-muted" style={{ lineHeight: 1.8, paddingLeft: 20, margin: '0 0 12px' }}>
+            <li>승인된 연차: 공용 캘린더와 본인 캘린더(사유는 넣지 않아요)</li>
+            <li>직원 모두의 회사 일정: 공용 캘린더</li>
+            <li>참석자를 고른 일정: 참석자 본인 캘린더에만</li>
+            <li>마감일이 있는 할 일: 담당자 본인 캘린더에만</li>
+          </ul>
           <div className="ctrl-info-list">
             <div><span>상태</span><b>{state.enabled ? '켜짐' : '꺼짐'}</b></div>
             {state.lastSyncedAt && <div><span>마지막으로 맞춘 때</span><b>{new Date(state.lastSyncedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' })}</b></div>}
@@ -44,7 +50,7 @@ export function LeaveCalendarPanel() {
               {state.enabled && <button type="button" className="btn secondary" disabled={busy} onClick={() => void send(false)}>끄기</button>}
             </div>
           </form>
-          {state.enabled && state.unlinked.length > 0 && <p className="ctrl-muted">아직 Google 로그인을 하지 않아 공용 캘린더에만 들어가는 직원: {state.unlinked.join(', ')}</p>}
+          {state.enabled && state.unlinked.length > 0 && <p className="ctrl-muted">아직 Google 로그인을 하지 않아 본인 캘린더에는 넣지 못하는 직원: {state.unlinked.join(', ')}</p>}
           <details>
             <summary>처음 한 번 필요한 Google 설정</summary>
             <ol style={{ lineHeight: 1.9, paddingLeft: 20 }}>

@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-work-google-calendar',
+    date: '2026-12-29',
+    time: '10:30',
+    type: '추가',
+    area: 'HOWTOM HQ',
+    title: '일정·할 일도 Google 캘린더에 자동으로',
+    details: [
+      '마감일이 있는 할 일은 담당자 본인 캘린더에만 들어가고, 끝내면 제목 앞에 ✓가 붙어요.',
+      '직원 모두의 회사 일정은 공용 캘린더에, 참석자를 고른 일정은 참석자 본인 캘린더에만 들어가요.',
+      '근태관리 > 연차의 Google 캘린더 연동을 켜면 연차와 함께 시작돼요. 메모는 넣지 않고, Google에서 고친 내용은 HQ로 돌아오지 않아요.',
+    ],
+  },
+  {
     id: '2026-12-29-drive-archive',
     date: '2026-12-29',
     time: '07:45',
