@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, RefreshCw, Search } from 'lucide-react';
+import { AdPreviewModal, AdThumb } from '../components/AdPreview';
 import { Badge } from '../components/Badge';
 import { ChannelTag } from '../components/ChannelTag';
 import { MetricsDateBar } from '../components/MetricsDateBar';
@@ -41,7 +42,6 @@ type Props = {
 };
 
 const won = (v: number) => `₩${Math.round(v).toLocaleString()}`;
-const isVideo = (r: CampaignAdRow) => /video/i.test(r.mediaType || '') || !!r.videoUrl;
 
 /** 세트(광고그룹) 하나를 눌러 들어오는 소재 목록. 성과는 동기화된 DB 값만 읽습니다. */
 export function CampaignAdsView({ campaign, adgroupId, kpiMode, onBackToCampaigns, onBack, reloadSignal = 0 }: Props) {
@@ -162,7 +162,7 @@ export function CampaignAdsView({ campaign, adgroupId, kpiMode, onBackToCampaign
             return <tr key={ad.adId}>
               <td>
                 <button type="button" className="cm-ad-cell" onClick={() => setPreview(ad)} title="소재 크게 보기">
-                  {ad.thumbnailUrl ? <img className="cm-ad-thumb" src={ad.thumbnailUrl} alt="" loading="lazy" /> : <span className="cm-ad-thumb cm-ad-thumb-empty">{isVideo(ad) ? '영상' : '없음'}</span>}
+                  <AdThumb ad={ad} channel={campaign.platform} />
                   <span className="cm-ad-text"><b>{ad.adName}</b>{(ad.title || ad.body) && <small>{ad.title || ad.body}</small>}</span>
                 </button>
               </td>
@@ -183,22 +183,11 @@ export function CampaignAdsView({ campaign, adgroupId, kpiMode, onBackToCampaign
     </div>
     <div className="footnote">소재 성과와 상태는 마지막 동기화(자동 9시·18시, 또는 동기화 버튼) 때 받아 둔 값입니다. 이 화면을 열 때는 매체를 부르지 않습니다. 소재를 누르면 이미지·영상과 문구를 크게 볼 수 있습니다.</div>
 
-    {preview && <div className="cm-ad-modal-backdrop" role="dialog" aria-modal="true" onClick={() => setPreview(null)}>
-      <div className="cm-ad-modal" onClick={e => e.stopPropagation()}>
-        <div className="cm-ad-modal-head"><b>{preview.adName}</b><button type="button" className="icon-btn" onClick={() => setPreview(null)} title="닫기"><X size={16} /></button></div>
-        {preview.videoUrl
-          ? <video className="cm-ad-modal-media" src={preview.videoUrl} poster={preview.thumbnailUrl || undefined} controls />
-          : preview.thumbnailUrl ? <img className="cm-ad-modal-media" src={preview.thumbnailUrl} alt="" /> : <div className="cm-ad-modal-media cm-ad-thumb-empty">미리보기 이미지가 없습니다</div>}
-        {preview.title && <div className="cm-ad-modal-title">{preview.title}</div>}
-        {preview.body && <div className="cm-ad-modal-body">{preview.body}</div>}
-        {preview.cta && <div className="cm-muted">버튼: {preview.cta}</div>}
-        <div className="detail-kpi-grid">
-          <div><span>소진 금액</span><b>{won(preview.metrics.spend)}</b></div>
-          <div><span>{kh.result}</span><b>{isDb ? `${preview.metrics.dbCount.toLocaleString()}건` : won(preview.metrics.revenue)}</b></div>
-          <div><span>CTR</span><b>{preview.metrics.impressions ? `${(preview.metrics.clicks / preview.metrics.impressions * 100).toFixed(2)}%` : '-'}</b></div>
-          <div><span>CPC</span><b>{cpcText(preview.metrics.spend, preview.metrics.clicks)}</b></div>
-        </div>
-      </div>
-    </div>}
+    {preview && <AdPreviewModal ad={preview} channel={campaign.platform} onClose={() => setPreview(null)} kpis={[
+      { label: '소진 금액', value: won(preview.metrics.spend) },
+      { label: kh.result, value: isDb ? `${preview.metrics.dbCount.toLocaleString()}건` : won(preview.metrics.revenue) },
+      { label: 'CTR', value: preview.metrics.impressions ? `${(preview.metrics.clicks / preview.metrics.impressions * 100).toFixed(2)}%` : '-' },
+      { label: 'CPC', value: cpcText(preview.metrics.spend, preview.metrics.clicks) },
+    ]} />}
   </div>;
 }

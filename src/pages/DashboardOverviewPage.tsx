@@ -173,12 +173,12 @@ export function DashboardOverviewPage(){
 
   const [modal,setModal]=useState<{title:string;body:React.ReactNode}|null>(null);
   const [mode,setModeState]=useState<'media'|'account'|'period'>('media');
-  // 광고 성과 지표 표 드릴다운: 매체(또는 계정) 행을 누르면 그 아래 캠페인 → 세트로 들어갑니다.
-  // 주소(?pd=media:네이버 / ?pd=account:광고주ID, 캠페인은 ?pc=)에 남겨서 뒤로가기로 한 단계씩 나올 수 있습니다.
+  // 광고 성과 지표 표 드릴다운: 매체(또는 계정) 행을 누르면 그 아래 캠페인 → 세트 → 소재로 들어갑니다.
+  // 주소(?pd=media:네이버 / ?pd=account:광고주ID, 캠페인은 ?pc=, 세트는 ?ps=)에 남겨서 뒤로가기로 한 단계씩 나올 수 있습니다.
   const [drillParams,setDrillParams]=useSearchParams();
   const pd=drillParams.get('pd')||'';
-  const openPerfDrill=(value:string)=>{const next=new URLSearchParams(drillParams);next.set('pd',value);next.delete('pc');setDrillParams(next);};
-  const closePerfDrill=()=>{if(!drillParams.has('pd')&&!drillParams.has('pc'))return;const next=new URLSearchParams(drillParams);next.delete('pd');next.delete('pc');setDrillParams(next);};
+  const openPerfDrill=(value:string)=>{const next=new URLSearchParams(drillParams);next.set('pd',value);next.delete('pc');next.delete('ps');setDrillParams(next);};
+  const closePerfDrill=()=>{if(!drillParams.has('pd')&&!drillParams.has('pc'))return;const next=new URLSearchParams(drillParams);next.delete('pd');next.delete('pc');next.delete('ps');setDrillParams(next);};
   const setMode=(m:'media'|'account'|'period')=>{setModeState(m);closePerfDrill();};
   type PerfSortKey='name'|'spend'|'impressions'|'clicks'|'cpm'|'ctr'|'cpc'|'conversions'|'cvr'|'revenue'|'cpa'|'roas';
   const [perfSortKey,setPerfSortKey]=useState<PerfSortKey>('spend');
@@ -486,7 +486,7 @@ export function DashboardOverviewPage(){
     </section>
 
     <section className="card performance-v2">
-      <div className="card-title-row performance-head-v2"><div><span className="section-kicker">PERFORMANCE</span><h2>광고 성과 지표{!perfDrill&&mode!=='period'&&<span className="perf-drill-hint">행을 누르면 캠페인 → 세트로 들어갑니다</span>}</h2></div><div className="view-mode-tabs"><button className={mode==='media'?'active':''} onClick={()=>setMode('media')}>매체별</button><button className={mode==='account'?'active':''} onClick={()=>setMode('account')}>계정별</button><button className={mode==='period'?'active':''} onClick={()=>setMode('period')}>기간별</button></div></div>
+      <div className="card-title-row performance-head-v2"><div><span className="section-kicker">PERFORMANCE</span><h2>광고 성과 지표{!perfDrill&&mode!=='period'&&<span className="perf-drill-hint">행을 누르면 캠페인 → 세트 → 소재로 들어갑니다</span>}</h2></div><div className="view-mode-tabs"><button className={mode==='media'?'active':''} onClick={()=>setMode('media')}>매체별</button><button className={mode==='account'?'active':''} onClick={()=>setMode('account')}>계정별</button><button className={mode==='period'?'active':''} onClick={()=>setMode('period')}>기간별</button></div></div>
       {perfDrill?<DashboardPerformanceDrilldown target={perfDrill} advertiserIds={drillAdvertiserIds} platformOf={platformName} onBackToTop={closePerfDrill}/>:<>
       <div className="perf-filter-row" style={{display:'flex',flexWrap:'wrap',gap:6,padding:'0 20px 10px',fontSize:12}}>
         <span style={{color:'#94a3b8',alignSelf:'center'}}>필터:</span>

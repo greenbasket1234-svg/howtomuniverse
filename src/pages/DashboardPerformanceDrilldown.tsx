@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AdPreviewModal, AdThumb } from '../components/AdPreview';
 import { Badge } from '../components/Badge';
 import { ChannelTag } from '../components/ChannelTag';
 import { MediaLogo } from '../components/MediaLogo';
@@ -9,19 +10,20 @@ import { apiFetch } from '../hooks/useApi';
 import { metricQuery } from '../hooks/useMetrics';
 import type { CampaignMetricRow } from '../types/metrics';
 import type { AdGroupRow } from '../types/operations';
+import type { CampaignAdRow } from './CampaignAdsView';
 import { ADSET_PLATFORMS, childLevelLabel, statusLabel, statusTone } from './CampaignAdSetsView';
 
 /**
  * 대시보드 "광고 성과 지표" 표에서 행을 눌렀을 때 들어가는 아래 단계 화면입니다.
- *  매체(또는 광고주) → 캠페인 → 세트(광고그룹)
- * 데이터는 매체별 광고 관리(캠페인 관리)와 같은 API(/metrics/campaigns, /campaigns/adgroups)를 그대로 씁니다.
+ *  매체(또는 광고주) → 캠페인 → 세트(광고그룹) → 소재(썸네일)
+ * 데이터는 매체별 광고 관리(캠페인 관리)와 같은 API(/metrics/campaigns, /campaigns/adgroups, /campaigns/ads)를 그대로 씁니다.
  * 대시보드는 "보는" 화면이라 ON/OFF·예산 수정 같은 작업은 넣지 않고, 필요하면 관리 화면으로 바로 넘어가게 합니다.
  * 기간은 대시보드 상단 기간을, 광고주는 대시보드에서 보고 있던 광고주 범위를 그대로 따릅니다.
  */
 export type PerfDrillTarget = { kind: 'media'; name: string } | { kind: 'account'; advertiserId: string; name: string };
 
 type Raw = { spend: number; impressions: number; clicks: number; dbCount: number; purchases: number; revenue: number };
-type Row = { key: string; name: string; sub?: string; channel: string; status?: AdGroupRow['status']; raw: Raw | null; drillable: boolean; onOpen?: () => void };
+type Row = { key: string; name: string; sub?: string; channel: string; status?: AdGroupRow['status']; raw: Raw | null; drillable: boolean; onOpen?: () => void; ad?: CampaignAdRow };
 type SortKey = 'name' | 'spend' | 'impressions' | 'cpm' | 'clicks' | 'ctr' | 'cpc' | 'conversions' | 'cvr' | 'revenue' | 'cpa' | 'roas';
 
 const money = (v: number) => `₩${Math.round(v).toLocaleString()}`;
@@ -84,8 +86,12 @@ export function DashboardPerformanceDrilldown({ target, advertiserIds, platformO
   const pc = searchParams.get('pc') || '';
   const [pcChannel, pcAdvertiser, ...pcRest] = pc.split('~');
   const pcCampaignId = pcRest.join('~');
-  const openCampaign = (r: CampaignMetricRow) => { const next = new URLSearchParams(searchParams); next.set('pc', `${r.channel}~${r.advertiserId}~${r.campaignId}`); setSearchParams(next); };
-  const backToCampaigns = () => { const next = new URLSearchParams(searchParams); next.delete('pc'); setSearchParams(next); };
+  const openCampaign = (r: CampaignMetricRow) => { const next = new URLSearchParams(searchParams); next.set('pc', `${r.channel}~${r.advertiserId}~${r.campaignId}`); next.delete('ps'); setSearchParams(next); };
+  const backToCampaigns = () => { const next = new URLSearchParams(searchParams); next.delete('pc'); next.delete('ps'); setSearchParams(next); };
+  // 세트(광고그룹)를 누르면 그 아래 소재로 들어갑니다(?ps=세트ID).
+  const ps = pc ? searchParams.get('ps') || '' : '';
+  const openSet = (id: string) => { const next = new URLSearchParams(searchParams); next.set('ps', id); setSearchParams(next); };
+  const backToSets = () => { const next = new URLSearchParams(searchParams); next.delete('ps'); setSearchParams(next); };
 
   // ── 캠페인 목록 ──
   const [campaigns, setCampaigns] = useState<CampaignMetricRow[]>([]);
@@ -128,6 +134,26 @@ export function DashboardPerformanceDrilldown({ target, advertiserIds, platformO
     return () => { alive = false; };
   }, [pc, range.from, range.to]);
 
+  // ── 소재 목록 ── 동기화된 DB 값만 읽습니다.
+  const [ads, setAds] = useState<CampaignAdRow[]>([]);
+  const [adsSetName, setAdsSetName] = useState('');
+  const [adLoading, setAdLoading] = useState(false);
+  const [adError, setAdError] = useState('');
+  const [preview, setPreview] = useState<CampaignAdRow | null>(null);
+  useEffect(() => {
+    setPreview(null);
+    if (!ps || !pcCampaignId) return;
+    let alive = true;
+    setAdLoading(true); setAdError(''); setAds([]); setAdsSetName('');
+    const q = new URLSearchParams({ campaignId: pcCampaignId, adgroupId: ps, channel: pcChannel, advertiserId: pcAdvertiser, from: range.from, to: range.to });
+    apiFetch<{ rows: CampaignAdRow[]; adgroupName: string }>(`/campaigns/ads?${q.toString()}`)
+      .then(r => { if (alive) { setAds(r?.rows || []); setAdsSetName(r?.adgroupName || ''); } })
+      .catch(e => { if (alive) setAdError(e instanceof Error ? e.message : '소재 목록을 불러오지 못했습니다.'); })
+      .finally(() => { if (alive) setAdLoading(false); });
+    return () => { alive = false; };
+  }, [pc, ps, range.from, range.to]);
+  const setName = sets.find(s => String(s.id) === ps)?.name || adsSetName || ps;
+
   // ── 정렬(대시보드 표와 같은 방식: 머리글 클릭) ──
   const [sortKey, setSortKey] = useState<SortKey>('spend');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
@@ -138,7 +164,7 @@ export function DashboardPerformanceDrilldown({ target, advertiserIds, platformO
     return sortDir === 'asc' ? d : -d;
   });
 
-  const level: 'campaign' | 'set' = pc ? 'set' : 'campaign';
+  const level: 'campaign' | 'set' | 'ad' = ps ? 'ad' : pc ? 'set' : 'campaign';
   const unit = childLevelLabel(pcChannel);
   const hiddenIdle = sets.filter(s => s.status === 'off' && !(s.metrics && (s.metrics.spend || s.metrics.impressions))).length;
 
@@ -148,14 +174,17 @@ export function DashboardPerformanceDrilldown({ target, advertiserIds, platformO
       return { key: `${r.channel}~${r.advertiserId}~${r.campaignId}`, name: r.campaignName || r.campaignId, sub: multiAdvertiser || target.kind === 'account' ? [multiAdvertiser ? r.advertiserName : '', target.kind === 'account' ? platformOf(r.channel) : ''].filter(Boolean).join(' · ') : undefined, channel: r.channel,
         raw: { spend: r.spend, impressions: r.impressions, clicks: r.clicks, dbCount: r.dbCount, purchases: r.purchases || 0, revenue: r.revenue || 0 }, drillable, onOpen: drillable ? () => openCampaign(r) : undefined };
     })
+    : level === 'ad'
+    ? ads.map(a => ({ key: a.adId, name: a.adName, sub: a.title || a.body || undefined, channel: pcChannel, status: a.status === 'unknown' ? undefined : a.status, raw: a.metrics, drillable: false, onOpen: () => setPreview(a), ad: a }))
     : sets.filter(s => showIdleSets || !(s.status === 'off' && !(s.metrics && (s.metrics.spend || s.metrics.impressions))))
-      .map(s => ({ key: s.id, name: s.name, channel: s.platform, status: s.status, raw: s.metrics ? { ...s.metrics } : null, drillable: false }));
+      .map(s => ({ key: s.id, name: s.name, channel: s.platform, status: s.status, raw: s.metrics ? { ...s.metrics } : null, drillable: !!s.metrics, onOpen: s.metrics ? () => openSet(String(s.id)) : undefined }));
   const sorted = sortRows(rows);
   const total = sumRaw(rows.map(r => r.raw));
-  const loading = level === 'campaign' ? campLoading : setLoading;
-  const error = level === 'campaign' ? campError : setError;
+  const loading = level === 'campaign' ? campLoading : level === 'ad' ? adLoading : setLoading;
+  const error = level === 'campaign' ? campError : level === 'ad' ? adError : setError;
   const topLabel = target.kind === 'media' ? '매체 전체' : '계정 전체';
-  const colCount = level === 'set' ? 13 : 12;
+  const colCount = level === 'campaign' ? 12 : 13;
+  const levelName = level === 'campaign' ? '캠페인' : level === 'ad' ? '소재' : unit;
 
   return <div className="perf-drill">
     <nav className="cm-breadcrumb perf-drill-crumbs" aria-label="경로">
@@ -166,18 +195,27 @@ export function DashboardPerformanceDrilldown({ target, advertiserIds, platformO
         : <>
           <button type="button" className="cm-crumb-link" onClick={backToCampaigns}>{target.kind === 'media' && <MediaLogo name={target.name} size={14} />}{target.name}</button>
           <ChevronRight size={14} className="cm-muted" />
-          <span className="cm-crumb-current"><ChannelTag channel={pcChannel} /> {currentCampaign?.campaignName || pcCampaignId} · {unit}</span>
-          <button type="button" className="btn sm secondary perf-drill-manage" onClick={() => navigate(`/campaigns?campaign=${encodeURIComponent(`${pcChannel}~${pcCampaignId}`)}`)} title="ON/OFF·예산 수정은 매체별 광고 관리 화면에서 합니다"><ExternalLink size={13} />매체별 광고 관리에서 열기</button>
+          {level === 'set'
+            ? <span className="cm-crumb-current"><ChannelTag channel={pcChannel} /> {currentCampaign?.campaignName || pcCampaignId} · {unit}</span>
+            : <>
+              <button type="button" className="cm-crumb-link" onClick={backToSets}><ChannelTag channel={pcChannel} /> {currentCampaign?.campaignName || pcCampaignId}</button>
+              <ChevronRight size={14} className="cm-muted" />
+              <span className="cm-crumb-current">{setName} · 소재</span>
+            </>}
+          <button type="button" className="btn sm secondary perf-drill-manage" onClick={() => navigate(`/campaigns?campaign=${encodeURIComponent(`${pcChannel}~${pcCampaignId}`)}${ps ? `&adset=${encodeURIComponent(ps)}` : ''}`)} title="ON/OFF·예산 수정은 매체별 광고 관리 화면에서 합니다"><ExternalLink size={13} />매체별 광고 관리에서 열기</button>
         </>}
     </nav>
     <div className="perf-drill-note">
       {level === 'campaign'
         ? <>선택한 기간({range.from} ~ {range.to}) 동안 성과가 있는 캠페인입니다. 캠페인을 누르면 {target.kind === 'media' ? childLevelLabel(CHANNEL_OF[target.name] || '') : '세트(광고그룹)'} 단위로 들어갑니다.</>
-        : <>선택한 기간({range.from} ~ {range.to})의 {unit}별 성과입니다. {hiddenIdle > 0 && <button type="button" className={`btn sm ${showIdleSets ? 'primary' : 'secondary'}`} onClick={() => setShowIdleSets(v => !v)}>{showIdleSets ? `성과 없는 꺼진 ${unit} 숨기기` : `성과 없는 꺼진 ${unit} ${hiddenIdle}개 더 보기`}</button>}</>}
+        : level === 'ad'
+        ? <>선택한 기간({range.from} ~ {range.to})에 집행된 소재별 성과입니다. 소재를 누르면 이미지·영상과 문구를 크게 볼 수 있습니다.</>
+        : <>선택한 기간({range.from} ~ {range.to})의 {unit}별 성과입니다. {unit === '광고그룹' ? '광고그룹을' : '광고세트를'} 누르면 소재로 들어갑니다. {hiddenIdle > 0 && <button type="button" className={`btn sm ${showIdleSets ? 'primary' : 'secondary'}`} onClick={() => setShowIdleSets(v => !v)}>{showIdleSets ? `성과 없는 꺼진 ${unit} 숨기기` : `성과 없는 꺼진 ${unit} ${hiddenIdle}개 더 보기`}</button>}</>}
     </div>
-    <div className="capture-table-wrap"><table><thead><tr>
-      <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('name')}>{level === 'campaign' ? '캠페인' : unit}{arrow('name')}</th>
-      {level === 'set' && <th>상태</th>}
+    {/* 단계·기간이 바뀌면 표를 새로 그립니다. 공통 표 검색이 처음 본 행만 기억해서, 같은 표를 다시 쓰면 아래 단계에서 검색이 안 됩니다. */}
+    <div className="capture-table-wrap" key={[level, pc, ps, range.from, range.to, showIdleSets].join('|')}><table><thead><tr>
+      <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('name')}>{levelName}{arrow('name')}</th>
+      {level !== 'campaign' && <th>상태</th>}
       <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('spend')}>광고비{arrow('spend')}</th>
       <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('impressions')}>노출{arrow('impressions')}</th>
       <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('cpm')}>CPM{arrow('cpm')}</th>
@@ -190,21 +228,28 @@ export function DashboardPerformanceDrilldown({ target, advertiserIds, platformO
       <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('cpa')}>CPA{arrow('cpa')}</th>
       <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('roas')}>ROAS{arrow('roas')}</th>
     </tr></thead><tbody>
-      {loading && <tr><td colSpan={colCount} className="cm-empty">{level === 'campaign' ? '캠페인' : unit} 불러오는 중...</td></tr>}
+      {loading && <tr><td colSpan={colCount} className="cm-empty">{levelName} 불러오는 중...</td></tr>}
       {!loading && error && <tr><td colSpan={colCount} className="cm-empty" style={{ color: '#b91c1c' }}>{error}</td></tr>}
-      {!loading && !error && sorted.length === 0 && <tr><td colSpan={colCount} className="cm-empty">{level === 'campaign' ? '이 기간에 성과가 잡힌 캠페인이 없습니다.' : `이 기간에 성과가 잡힌 ${unit}가 없습니다.`}</td></tr>}
-      {!loading && !error && sorted.map(r => <tr key={r.key} className={r.drillable ? 'perf-drill-row' : undefined} onClick={r.onOpen} title={r.drillable ? `눌러서 ${childLevelLabel(r.channel)} 보기` : undefined}>
+      {!loading && !error && sorted.length === 0 && <tr><td colSpan={colCount} className="cm-empty">{level === 'campaign' ? '이 기간에 성과가 잡힌 캠페인이 없습니다.' : level === 'ad' ? `이 ${unit}에는 소재별로 받아 둔 성과가 없습니다. 쇼핑검색처럼 키워드로만 성과가 잡히는 광고는 소재가 나오지 않을 수 있습니다.` : `이 기간에 성과가 잡힌 ${unit}가 없습니다.`}</td></tr>}
+      {!loading && !error && sorted.map(r => <tr key={r.key} className={r.onOpen ? 'perf-drill-row' : undefined} onClick={r.onOpen} title={r.ad ? '눌러서 소재 크게 보기' : r.drillable ? `눌러서 ${level === 'set' ? '소재' : childLevelLabel(r.channel)} 보기` : undefined}>
         <td><span className="media-name-cell perf-drill-name">
           {level === 'campaign' && <ChannelTag channel={r.channel} />}
-          <span><span className="perf-drill-title">{r.name}</span>{r.sub && <small className="cm-muted perf-drill-sub">{r.sub}</small>}</span>
+          {r.ad && <AdThumb ad={r.ad} channel={r.channel} />}
+          <span className={r.ad ? 'perf-drill-ad-text' : undefined}><span className="perf-drill-title">{r.name}</span>{r.sub && <small className="cm-muted perf-drill-sub">{r.sub}</small>}</span>
           {r.drillable && <ChevronRight size={14} className="perf-drill-chevron" />}
         </span></td>
-        {level === 'set' && <td>{r.status ? <Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge> : '-'}</td>}
+        {level !== 'campaign' && <td>{r.status ? <Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge> : '-'}</td>}
         <MetricCells r={r.raw} />
       </tr>)}
-      {!loading && !error && sorted.length > 0 && <tr className="sum"><td>합계</td>{level === 'set' && <td />}<MetricCells r={total} /></tr>}
+      {!loading && !error && sorted.length > 0 && <tr className="sum"><td>합계</td>{level !== 'campaign' && <td />}<MetricCells r={total} /></tr>}
     </tbody></table></div>
     {level === 'campaign' && !loading && rows.some(r => !r.drillable) && <div className="perf-drill-note">당근·카카오·틱톡 캠페인은 아직 세트 단위 데이터를 지원하지 않아 캠페인까지만 볼 수 있습니다.</div>}
+    {preview && <AdPreviewModal ad={preview} channel={pcChannel} onClose={() => setPreview(null)} kpis={[
+      { label: '광고비', value: money(preview.metrics.spend) },
+      { label: '전환', value: conv(preview.metrics).toLocaleString() },
+      { label: 'CTR', value: `${valueOf('ctr', preview.metrics).toFixed(2)}%` },
+      { label: 'ROAS', value: preview.metrics.spend && preview.metrics.revenue ? `${valueOf('roas', preview.metrics).toFixed(0)}%` : '-' },
+    ]} />}
   </div>;
 }
 

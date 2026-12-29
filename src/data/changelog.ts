@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-dashboard-ad-drilldown',
+    date: '2026-12-29',
+    time: '21:40',
+    type: '추가',
+    area: '성과 보기',
+    title: '대시보드에서 광고소재까지 보기',
+    details: [
+      '대시보드 광고 성과 지표에서 캠페인 → 광고세트(광고그룹)를 누르면 그 아래 소재가 썸네일과 함께 나와요. 소재마다 광고비, 노출, CTR, 전환, ROAS를 볼 수 있어요.',
+      '소재를 누르면 이미지·영상과 문구를 크게 볼 수 있어요.',
+      '오래된 메타 소재의 이미지 주소가 만료됐으면 새 주소를 찾아 다시 보여줘요. 매체별 광고 관리의 소재 화면에도 같이 적용돼요.',
+      '아래 단계로 들어간 뒤에도 표 내용 검색이 동작하도록 고쳤어요.',
+    ],
+  },
+  {
     id: '2026-12-29-unread-popup',
     date: '2026-12-29',
     time: '18:40',
