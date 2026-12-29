@@ -26,6 +26,9 @@ describe('전역 확인 창: 펼치기 버튼과 AI 예약 패널에는 뜨지 �
   it('AI 예약 패널 안의 OFF 버튼은 자체 확인이 있어 제외', () => {
     expect(isOpenToggleOrSelfConfirmed(btn([], ['.ai-chat']))).toBe(true);
   });
+  it('HOWTOM HQ 화면(메일 제목에 삭제·승인이 들어가도)은 제외', () => {
+    expect(isOpenToggleOrSelfConfirmed(btn([], ['.is-company']))).toBe(true);
+  });
   it('스마트폰 캠페인 카드처럼 펼치기만 하는 버튼은 제외', () => {
     expect(isOpenToggleOrSelfConfirmed(btn(['aria-expanded']))).toBe(true);
   });

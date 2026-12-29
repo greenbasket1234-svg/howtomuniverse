@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-mail-open-dialog',
+    date: '2026-12-29',
+    time: '11:55',
+    type: '수정',
+    area: 'HOWTOM HQ',
+    title: '메일을 열 때 뜨던 확인 창 없앰',
+    details: [
+      "메일 내용에 '삭제'나 '승인' 같은 말이 있으면 읽기만 해도 '정상적으로 처리되었습니다' 창이 떴어요. 이제 메일만 바로 열려요.",
+      '실제로 실행된 작업은 없었어요. 같은 창이 HOWTOM HQ의 다른 화면에서도 뜨지 않게 했어요.',
+    ],
+  },
+  {
     id: '2026-12-29-chat-image-viewer',
     date: '2026-12-29',
     time: '11:50',

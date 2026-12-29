@@ -25,7 +25,9 @@ export function isNavigationArea(el:Element):boolean{
  */
 export function isOpenToggleOrSelfConfirmed(el:Element):boolean{
   if(el.hasAttribute('aria-expanded')||el.hasAttribute('aria-haspopup'))return true;
-  return Boolean(el.closest('.ai-chat, [data-no-action-modal]'));
+  // HOWTOM HQ(.is-company)는 메일 제목·할 일·채팅처럼 직원이 쓴 글이 버튼 글자가 되고, 확인이 필요한 작업은 화면마다 따로 물어봅니다.
+  // (2026-12-29: 메일 내용에 '삭제'가 들어 있으면 읽기만 해도 '정상적으로 처리되었습니다' 창이 뜨던 문제)
+  return Boolean(el.closest('.ai-chat, .is-company, [data-no-action-modal]'));
 }
 
 export function GlobalActionModal(){
