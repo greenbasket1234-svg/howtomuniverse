@@ -98,6 +98,11 @@ export function browserTabFor(pathname: string): { title: string; icon: string }
   const page = location ? (tab && tab.path !== location.item.path ? `${location.item.label} · ${tab.label}` : location.item.label) : '';
   return { title: page ? `${HQ_NAME} · ${page.replace(/\s*↗\s*$/, '')}` : HQ_NAME, icon: '/favicon-hq.svg' };
 }
+/** 안 읽은 사내 채팅이 있으면 HQ 탭만 빨간 점이 있는 아이콘으로 바꿔요. 유니버스 탭은 그대로입니다. */
+export function tabIconFor(pathname: string, unreadChat: boolean): string {
+  const { icon } = browserTabFor(pathname);
+  return unreadChat && icon === '/favicon-hq.svg' ? '/favicon-hq-unread.svg' : icon;
+}
 
 /**
  * 지금 계정이 볼 수 있는 메뉴에서 HQ 메뉴를 만듭니다: 회사 업무 항목 + 서비스 묶음, 그리고 HQ로 들어갈 첫 화면.

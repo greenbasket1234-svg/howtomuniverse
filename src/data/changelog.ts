@@ -24,6 +24,17 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-29-tab-unread-dot',
+    date: '2026-12-29',
+    time: '15:40',
+    type: '추가',
+    area: 'HOWTOM HQ > 사내 채팅',
+    title: '새 글이 있으면 브라우저 탭 아이콘에 빨간 점',
+    details: [
+      '다른 탭을 보고 있어도 HOWTOM HQ 탭의 H 아이콘에 빨간 점이 떠서 안 읽은 채팅이 있는지 알 수 있어요. 읽으면 사라져요.',
+    ],
+  },
+  {
     id: '2026-12-29-mail-images-own',
     date: '2026-12-29',
     time: '15:20',

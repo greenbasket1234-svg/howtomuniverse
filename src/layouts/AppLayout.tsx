@@ -7,12 +7,12 @@ import { GlobalAdvertiserFilterScope } from './GlobalAdvertiserFilterScope';
 import { UniversalTableFilterEnhancer } from '../components/UniversalTableFilterEnhancer';
 import { SectionTabs } from '../components/SectionTabs';
 import { useAuth } from '../context/AuthContext';
-import { activeUniverseGroup, browserTabFor, HQ_GROUP_KEY, isAdminOnlyPath, isPaidMenuPath, isUniverseItemActive, universeMenuTabsFor } from '../data/universeMenu';
+import { activeUniverseGroup, browserTabFor, tabIconFor, HQ_GROUP_KEY, isAdminOnlyPath, isPaidMenuPath, isUniverseItemActive, universeMenuTabsFor } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { useAutomationPlan } from '../utils/automationPlan';
 import { LEADS_PLAN_NOTICE, PaidPlanLockedPage } from '../features/paidPlan/PaidPlanNotice';
 import { CompanyScope } from '../control/CompanyUi';
-import { ChatProvider } from '../features/chat/ChatProvider';
+import { ChatProvider, useChat } from '../features/chat/ChatProvider';
 
 /** 메뉴 하나로 합쳐진 화면들(universeMenu의 tabs)을 화면 상단 탭으로 오가게 합니다. */
 function MenuSectionTabs({ pathname }: { pathname: string }) {
@@ -48,19 +48,32 @@ function PageOutlet({ pathname }: { pathname: string }) {
   return <Outlet />;
 }
 
+/** 브라우저 탭 아이콘: 안 읽은 사내 채팅이 있으면 HQ 아이콘에 빨간 점. 로그아웃하면 점을 지웁니다. */
+function TabIcon({ pathname }: { pathname: string }) {
+  const { total } = useChat();
+  const unread = total > 0;
+  useEffect(() => {
+    const set = (icon: string) => {
+      const link = document.getElementById('app-favicon');
+      if (link && link.getAttribute('href') !== icon) link.setAttribute('href', icon);
+    };
+    set(tabIconFor(pathname, unread));
+    return () => set(tabIconFor(pathname, false));
+  }, [pathname, unread]);
+  return null;
+}
+
 export function AppLayout() {
   const { pathname } = useLocation();
   // HOWTOM HQ(회사 업무) 화면은 흰 바탕의 간결한 모양을 씁니다(styles/company.css).
   const company = activeUniverseGroup(pathname) === HQ_GROUP_KEY;
   // 브라우저 탭: HQ 화면은 'HOWTOM HQ · 화면 이름'과 다른 아이콘으로, 유니버스는 'HOWTOM 유니버스' 그대로
   useEffect(() => {
-    const { title, icon } = browserTabFor(pathname);
-    document.title = title;
-    const link = document.getElementById('app-favicon') as HTMLLinkElement | null;
-    if (link && link.getAttribute('href') !== icon) link.setAttribute('href', icon);
+    document.title = browserTabFor(pathname).title;
   }, [pathname]);
   return (
     <ChatProvider>
+    <TabIcon pathname={pathname} />
     <CompanyScope.Provider value={company}>
     <div className={`app-shell hx-shell${company ? ' is-company' : ''}`}>
       <Sidebar />
