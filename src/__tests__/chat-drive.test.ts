@@ -120,11 +120,41 @@ describe('드라이브 공용 도구', () => {
     const { createDriveClient } = await import('../../lib/googleDrive.mjs');
     const urls: string[] = [];
     const fetch = async (url: string) => { urls.push(url); return new Response(JSON.stringify({ error: { message: 'nope' } }), { status: 403 }); };
-    const c = createDriveClient({ getToken: async () => 't', fetch: fetch as unknown as typeof globalThis.fetch });
+    const c = createDriveClient({ getToken: async () => 't', fetch: fetch as unknown as typeof globalThis.fetch, sleep: async () => {} });
     await expect(c.list('0Aaaaaaaaaaaaaaaa', "trashed = false")).rejects.toMatchObject({ status: 403 });
     await expect(c.download('f1')).rejects.toMatchObject({ status: 403 });
     await expect(c.trash('f1')).rejects.toMatchObject({ status: 403 });
     expect(urls.every(u => u.includes('supportsAllDrives=true'))).toBe(true);
     expect(urls[0]).toContain('corpora=drive');
+  });
+});
+
+describe('드라이브 읽기 다시 보내기', () => {
+  it('읽기는 연결 끊김·5xx면 다시 보내고, 쓰기는 한 번만', async () => {
+    const { createDriveClient } = await import('../../lib/googleDrive.mjs');
+    let n = 0;
+    const flaky = async (_url: string, init: { method: string }) => {
+      n += 1;
+      if (init.method === 'GET' && n === 1) throw new TypeError('fetch failed');
+      if (init.method === 'GET' && n === 2) return new Response('{}', { status: 503 });
+      if (init.method === 'GET') return new Response(Buffer.from('ok'), { status: 200 });
+      return new Response(JSON.stringify({ error: { message: 'x' } }), { status: 500 });
+    };
+    const waits: number[] = [];
+    const c = createDriveClient({ getToken: async () => 't', fetch: flaky as unknown as typeof globalThis.fetch, sleep: async (ms: number) => { waits.push(ms); } });
+    expect((await c.download('f1')).toString()).toBe('ok');
+    expect(n).toBe(3);
+    expect(waits).toEqual([700, 2000]);
+    n = 10;
+    await expect(c.trash('f1')).rejects.toMatchObject({ status: 500 });
+    expect(n).toBe(11);
+  });
+  it('읽기도 세 번 다 실패하면 오류', async () => {
+    const { createDriveClient } = await import('../../lib/googleDrive.mjs');
+    let n = 0;
+    const down = async () => { n += 1; throw new TypeError('fetch failed'); };
+    const c = createDriveClient({ getToken: async () => 't', fetch: down as unknown as typeof globalThis.fetch, sleep: async () => {} });
+    await expect(c.download('f1')).rejects.toThrow('fetch failed');
+    expect(n).toBe(3);
   });
 });
