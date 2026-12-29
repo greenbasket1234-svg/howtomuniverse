@@ -18,6 +18,7 @@ import {
 } from '../features/chat/chatApi';
 import { calendarApi, dueLabel, parseSlashTask, STATE_LABEL, type CalPerson } from '../features/calendar/calendarApi';
 import { TaskCreateModal, TaskDetailModal } from '../features/calendar/TaskModals';
+import { dismissSuggestion, dismissedSuggestions, mentionTaskFrom, SUGGEST_WINDOW_MS, type MentionTask } from '../features/chat/mentionTask';
 import '../features/chat/chat.css';
 
 const errorText = (e: unknown, f: string) => (e instanceof Error && e.message ? e.message : f);
@@ -402,6 +403,33 @@ export function TaskCard({ message, meKey, isOwner, onOpen, onError }: { message
   );
 }
 
+/** 내가 누군가를 부르며 부탁한 메시지 아래: '할 일로 등록할까요?' (나한테만 보여요) */
+function TaskSuggest({ message, task, members, onEdit, onDismiss, onCreated, onError }: {
+  message: ChatMessage; task: MentionTask; members: Array<{ key: string; name: string }>; onEdit: () => void; onDismiss: () => void; onCreated: () => void; onError: (text: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const names = task.assignees.map(k => members.find(mm => mm.key === k)?.name || '직원').join(', ');
+  const create = async () => {
+    setBusy(true);
+    try {
+      await calendarApi.createTasks({ ...task, roomId: message.roomId, sourceMessageId: message.id });
+      onCreated();
+    } catch (e) { onError(errorText(e, '할 일을 등록하지 못했어요.')); setBusy(false); }
+  };
+  return (
+    <div className="hchat-suggest" role="group" aria-label="할 일로 등록할까요?">
+      <span className="hchat-taskcard-label"><ListTodo size={12} aria-hidden="true" /> 할 일로 등록할까요?</span>
+      <strong>{task.title}</strong>
+      <span className="hchat-taskcard-line">담당 {names}{task.assignees.length > 1 ? ' (각각 등록)' : ''} · {dueLabel(task.dueOn, task.dueTime)}</span>
+      <div className="hchat-row">
+        <button type="button" className="hchat-btn small primary" disabled={busy} onClick={create}><Check size={13} /> {busy ? '등록 중…' : '등록'}</button>
+        <button type="button" className="hchat-btn small" disabled={busy} onClick={onEdit}>고쳐서 등록</button>
+        <button type="button" className="hchat-link" disabled={busy} onClick={onDismiss}>안 할래요</button>
+      </div>
+    </div>
+  );
+}
+
 function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onLeft }: {
   room: ChatRoom; meKey: string; isOwner: boolean; people: ChatPerson[]; onBack: () => void; onRoomChanged: (r: ChatRoom) => void; onLeft: () => void;
 }) {
@@ -450,7 +478,8 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
   const [highlight, setHighlight] = useState('');
   const [viewer, setViewer] = useState('');
   // 할 일: 올리기 창(제목·출처 메시지 미리 채움), 자세히 보기
-  const [taskDraft, setTaskDraft] = useState<{ title: string; sourceMessageId?: string } | null>(null);
+  const [taskDraft, setTaskDraft] = useState<{ title: string; sourceMessageId?: string; suggested?: MentionTask } | null>(null);
+  const [suggestOff, setSuggestOff] = useState<string[]>(dismissedSuggestions);
   const [taskOpen, setTaskOpen] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -678,6 +707,19 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
     return notRead > 0 ? String(notRead) : null;
   };
 
+  /** 할 일 제안: 내가 하루 안에 보낸 멘션 메시지만, 이미 만들었거나 '안 할래요'를 눌렀으면 빼요 */
+  const suggestionFor = (m: ChatMessage) => {
+    if (m.senderKey !== meKey || m.deleted || m.pending || m.failed || m.hasTask || room.readOnly || (m.kind !== 'text' && m.kind !== 'file') || !m.mentions?.length) return null;
+    if (!m.createdAt || Date.now() - new Date(m.createdAt).getTime() > SUGGEST_WINDOW_MS || suggestOff.includes(m.id)) return null;
+    return mentionTaskFrom({ body: m.body, mentions: m.mentions, members: room.members, createdAt: m.createdAt });
+  };
+  /** 할 일을 만든 뒤: 그 메시지의 제안 카드를 지우고 방에 올라간 할 일 카드를 바로 불러와요 */
+  const afterTaskCreated = (sourceMessageId?: string) => {
+    atBottom.current = true;
+    if (sourceMessageId) setMessages(l => (l ? l.map(x => (x.id === sourceMessageId ? { ...x, hasTask: true } : x)) : l));
+    chatApi.messages(room.id, { after: latestId }).then(r => setMessages(l => (l ? mergeMessages(l, r.items) : l))).catch(() => {});
+  };
+
   let lastDay = '';
   return (
     <section className={`hchat-conv${dragging ? ' is-dragging' : ''}`} aria-label={`${room.title} 대화`}
@@ -729,6 +771,7 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
           const showDay = day !== lastDay; lastDay = day;
           const mine = m.senderKey === meKey;
           const badge = unreadFor(m);
+          const suggested = suggestionFor(m);
           const canEdit = mine && !m.deleted && !m.pending && !m.failed && m.kind !== 'system' && m.createdAt && Date.now() - new Date(m.createdAt).getTime() < EDIT_WINDOW_MS;
           return (
             <div key={m.clientId || m.id}>
@@ -791,6 +834,12 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
                         })}
                       </div>
                     )}
+                    {suggested && (
+                      <TaskSuggest message={m} task={suggested} members={room.members} onError={setError}
+                        onEdit={() => setTaskDraft({ title: suggested.title, sourceMessageId: m.id, suggested })}
+                        onDismiss={() => setSuggestOff(dismissSuggestion(m.id))}
+                        onCreated={() => afterTaskCreated(m.id)} />
+                    )}
                   </div>
                 </div>
               )}
@@ -848,9 +897,10 @@ function Conversation({ room, meKey, isOwner, people, onBack, onRoomChanged, onL
       {viewer && <ModalPortal onClose={() => setViewer('')} wide><div className="hchat-viewer"><img src={viewer} alt="첨부 사진" /><button type="button" className="hchat-btn" onClick={() => setViewer('')}>닫기</button></div></ModalPortal>}
       {taskDraft && (
         <TaskCreateModal people={roomPeople} me={meKey} roomId={room.id} roomTitle={room.title} sourceMessageId={taskDraft.sourceMessageId} defaultTitle={taskDraft.title}
-          defaultAssignees={room.kind === 'dm' ? roomPeople.filter(p => p.key !== meKey).map(p => p.key) : []}
+          defaultNote={taskDraft.suggested?.note} defaultDue={taskDraft.suggested?.dueOn || ''} defaultDueTime={taskDraft.suggested?.dueTime || ''}
+          defaultAssignees={taskDraft.suggested ? taskDraft.suggested.assignees : room.kind === 'dm' ? roomPeople.filter(p => p.key !== meKey).map(p => p.key) : []}
           onClose={() => setTaskDraft(null)}
-          onCreated={tasks => { setTaskDraft(null); atBottom.current = true; if (tasks.some(t => t.messageId)) chatApi.messages(room.id, { after: latestId }).then(r => setMessages(l => (l ? mergeMessages(l, r.items) : l))).catch(() => {}); }} />
+          onCreated={() => { const source = taskDraft.sourceMessageId; setTaskDraft(null); afterTaskCreated(source); }} />
       )}
       {taskOpen && <TaskDetailModal taskId={taskOpen} me={meKey} people={roomPeople} onClose={() => setTaskOpen('')} onChanged={() => {}} />}
     </section>

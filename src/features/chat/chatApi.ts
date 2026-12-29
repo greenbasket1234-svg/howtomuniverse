@@ -28,6 +28,8 @@ export type ChatMessage = {
   /** 답장한 원래 메시지 */
   replyTo?: { id: string; senderName: string; preview: string; deleted: boolean } | null;
   createdAt: string | null; editedAt: string | null; deleted: boolean; files: ChatFile[];
+  /** 이 메시지로 이미 할 일을 만들었나 */
+  hasTask?: boolean;
   /** 화면에서만: 보내는 중·실패 */
   pending?: boolean; failed?: boolean; clientId?: string;
 };

@@ -53,15 +53,15 @@ function DueFields({ dueOn, dueTime, onChange }: { dueOn: string; dueTime: strin
 }
 
 /** 할 일 만들기. roomId가 있으면 people은 그 방 사람만 넘겨 주세요(서버도 확인해요). */
-export function TaskCreateModal({ people, me, roomId, roomTitle, sourceMessageId, defaultTitle = '', defaultDue = '', defaultAssignees, onClose, onCreated }: {
-  people: CalPerson[]; me: string; roomId?: string; roomTitle?: string; sourceMessageId?: string; defaultTitle?: string; defaultDue?: string; defaultAssignees?: string[];
+export function TaskCreateModal({ people, me, roomId, roomTitle, sourceMessageId, defaultTitle = '', defaultNote = '', defaultDue = '', defaultDueTime = '', defaultAssignees, onClose, onCreated }: {
+  people: CalPerson[]; me: string; roomId?: string; roomTitle?: string; sourceMessageId?: string; defaultTitle?: string; defaultNote?: string; defaultDue?: string; defaultDueTime?: string; defaultAssignees?: string[];
   onClose: () => void; onCreated: (tasks: CalTask[]) => void;
 }) {
   const [title, setTitle] = useState(defaultTitle);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(defaultNote);
   const [assignees, setAssignees] = useState<string[]>(defaultAssignees ?? (roomId ? [] : [me]));
   const [dueOn, setDueOn] = useState(defaultDue);
-  const [dueTime, setDueTime] = useState('');
+  const [dueTime, setDueTime] = useState(defaultDueTime);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const submit = async () => {
