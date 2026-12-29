@@ -166,7 +166,8 @@
 
 /* 멘션 메시지 아래 '할 일로 등록할까요?' */
 .hchat-suggest{display:flex;flex-direction:column;gap:4px;width:fit-content;max-width:340px;margin-top:5px;padding:9px 12px;border:1px dashed var(--border-strong);border-radius:10px;background:var(--card-bg);color:var(--text-primary);text-align:left}
-.hchat-msg.mine .hchat-suggest{margin-left:auto}
+/* 오른쪽 메뉴 버튼 자리만큼 띄워 말풍선 끝과 맞춰요 */
+.hchat-msg.mine .hchat-suggest{margin-left:auto;margin-right:31px}
 .hchat-suggest strong{font-size:14px;line-height:1.4;word-break:break-word}
 .hchat-suggest .hchat-row{margin-top:3px;flex-wrap:wrap}
 
