@@ -3319,3 +3319,48 @@ body{font-size:15.5px;line-height:1.55}
 .dashboard-ai-recs b { font-size: 13.5px; line-height: 1.35; }
 .dashboard-ai-recs small { grid-column: 2; color: #64748b; font-size: 12px; }
 .dashboard-ai-pro { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
+/* 콘텐츠·인사이트 > 경쟁사 광고 보드 (2026-12-31). 'ad'로 시작하는 클래스는 웨일 광고 차단에 걸려서 cboard-를 씁니다. */
+.cboard-plan,.cboard-recheck{display:flex;align-items:center;gap:10px;padding:12px 16px;font-size:13px;color:#475467;flex-wrap:wrap}
+.cboard-plan span,.cboard-recheck span{flex:1;min-width:220px;line-height:1.5}
+.cboard-plan svg{color:#4f45e4}
+.cboard-recheck{border-color:#fcd34d;background:#fffbeb}
+.cboard-recheck svg{color:#b45309}
+.cboard-close{border:0;background:transparent;cursor:pointer;color:#8a94a6;margin-left:auto}
+.cboard-competitors{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;padding:0 20px 20px}
+.cboard-competitor{border:1px solid #e7ebf1;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.cboard-competitor header{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.cboard-competitor header div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.cboard-competitor header small{color:#8a94a6;font-size:12px}
+.cboard-competitor header em{font-style:normal;font-size:11px;font-weight:700;color:#b42318;background:#fef3f2;border-radius:999px;padding:3px 8px}
+.cboard-links{display:flex;flex-wrap:wrap;gap:6px}
+.cboard-links a{font-size:12px;color:#315efb;border:1px solid #d9e2ff;background:#f5f8ff;border-radius:999px;padding:5px 10px;display:inline-flex;align-items:center;gap:4px;text-decoration:none}
+.cboard-links a:hover{background:#eaf0ff}
+.cboard-competitor footer{display:flex;gap:6px;flex-wrap:wrap}
+.cboard-tip{margin:0;font-size:12px;color:#8a94a6;line-height:1.5}
+.cboard-filters{padding:0 20px 12px;border:0;box-shadow:none}
+.cboard-card .intel-badges .cboard-long{background:#ecfdf3;color:#027a48;font-weight:700}
+.cboard-note{color:#667085}
+.cboard-actions{flex-wrap:wrap;row-gap:6px}
+.cboard-summary{padding:0 20px 20px;font-size:13px;color:#344054;line-height:1.6}
+.cboard-summary p{margin:0 0 10px}
+.cboard-summary h4{margin:12px 0 4px;font-size:13px}
+.cboard-summary ul{margin:0;padding-left:18px}
+.cboard-summary small{display:block;margin-top:10px;color:#8a94a6}
+.cboard-form{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:18px 20px 8px}
+.cboard-form label,.cboard-form>div{display:flex;flex-direction:column;gap:6px;font-size:13px;color:#475467}
+.cboard-form .wide{grid-column:span 2}
+.cboard-form input,.cboard-form select,.cboard-form textarea{border:1px solid #d9e0ea;border-radius:8px;padding:9px 10px;font:inherit;color:#263449}
+.cboard-form input[type=file]{padding:6px}
+.cboard-form label.cboard-check{flex-direction:row;align-items:center;gap:8px;align-self:end;padding-bottom:10px}
+.cboard-label{font-size:13px;color:#475467}
+.cboard-chips{display:flex;flex-wrap:wrap;gap:6px}
+.cboard-chips button{border:1px solid #d9e0ea;background:#fff;border-radius:999px;padding:5px 10px;font-size:12px;cursor:pointer;color:#475467}
+.cboard-chips button.on{background:#315efb;border-color:#315efb;color:#fff}
+.cboard-shot-preview{display:flex;align-items:flex-end;gap:8px}
+.cboard-shot-preview img{max-width:180px;max-height:140px;border-radius:8px;border:1px solid #e7ebf1;object-fit:contain}
+.cboard-shot-preview button{border:0;background:transparent;color:#dc2626;cursor:pointer;font-size:12px}
+.cboard-warn{color:#b42318;font-size:12.5px;margin:4px 20px 0}
+.cboard-form .cboard-warn{margin:0}
+.intel-modal-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 20px}
+@media(max-width:760px){.cboard-form{grid-template-columns:1fr}.cboard-form .wide{grid-column:span 1}.cboard-competitors{grid-template-columns:1fr;padding:0 14px 14px}}

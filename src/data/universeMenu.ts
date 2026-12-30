@@ -259,6 +259,12 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
   {
     key: 'content', label: '콘텐츠·인사이트', path: '/content', planet: 'saturn',
     items: [
+      // 2026-12-31 '시장 인사이트'를 '경쟁사 광고 보드'로 바꾸고 맨 위로 올렸습니다(key·주소는 그대로라 메뉴 권한 설정이 이어집니다).
+      { key: 'market-insights', label: '경쟁사 광고 보드', path: '/insights/competitors', icon: 'trend', tabs: [
+        { key: 'competitor-analysis', label: '광고 보드', path: '/insights/competitors' },
+        { key: 'ad-trends', label: '광고 트렌드', path: '/insights/trends' },
+        { key: 'hook-cta', label: '후킹 CTA 분석', path: '/insights/hook-cta' },
+      ] },
       { key: 'content-image-creation', label: '이미지 제작', path: '/content/image-creation', icon: 'palette' },
       { key: 'assets-home', label: '자산 보관함', path: '/assets', icon: 'folder', tabs: [
         { key: 'assets-home', label: '전체', path: '/assets' },
@@ -272,11 +278,6 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'content-references', label: '레퍼런스·템플릿', path: '/content/references', icon: 'link', tabs: [
         { key: 'content-references', label: '레퍼런스', path: '/content/references' },
         { key: 'content-templates', label: '템플릿', path: '/content/templates' },
-      ] },
-      { key: 'market-insights', label: '시장 인사이트', path: '/insights/competitors', icon: 'trend', tabs: [
-        { key: 'competitor-analysis', label: '경쟁사 분석', path: '/insights/competitors' },
-        { key: 'ad-trends', label: '광고 트렌드', path: '/insights/trends' },
-        { key: 'hook-cta', label: '후킹 CTA 분석', path: '/insights/hook-cta' },
       ] },
     ],
   },

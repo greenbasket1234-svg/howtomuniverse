@@ -13,7 +13,7 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
 
   it('열어준 메뉴만 관리자 메뉴의 대메뉴·메뉴 이름으로 보여준다', () => {
     const groups = advertiserGroupsFromKeys(['dashboard', 'campaigns', 'keywords', 'creatives', 'report-center']);
-    expect(groups.map(g => g.label)).toEqual(['일반 관리', 'AI 광고 관리', '플러스 서비스']);
+    expect(groups.map(g => g.label)).toEqual(['일반 관리', 'AI 광고 관리', '플러스 서비스', '콘텐츠·인사이트']);
     const general = groups[0].items;
     expect(general.map(i => i.label)).toEqual(['대시보드', '보고서', '소재·키워드', '광고 캘린더', '승인·공유 자료']);
     // 대시보드는 전체·캠페인 관리 탭만 (매체별·분석 탭은 빠짐)
@@ -108,7 +108,8 @@ describe('메뉴 간소화(2026-12-17, 2026-12-30 재구성)', () => {
   it('관리자·직원·광고주가 같은 대메뉴를 같은 순서로 쓴다', () => {
     expect(universeMenuGroups.map(g => g.label)).toEqual([...UNIVERSE_MAIN_MENU_LABELS]);
     const advertiserLabels = advertiserGroupsFromKeys(ADVERTISER_MENU_CATALOG.flatMap(g => g.items.map(i => i.key))).map(g => g.label);
-    expect(advertiserLabels).toEqual(['일반 관리', 'AI 광고 관리', '플러스 서비스']);
+    expect(advertiserLabels).toEqual(['일반 관리', 'AI 광고 관리', '플러스 서비스', '콘텐츠·인사이트']);
+    // 2026-12-31: 경쟁사 광고 보드(콘텐츠·인사이트)가 광고주 계정에 항상 보여요.
   });
 
   it('AI 추천의 점검 후보는 무료, 조치·규칙·처리 기록·네이버 순위 입찰은 유료', () => {

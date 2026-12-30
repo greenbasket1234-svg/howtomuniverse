@@ -910,6 +910,37 @@ ALTER TABLE references_store ADD COLUMN IF NOT EXISTS hook_types TEXT[] NOT NULL
 ALTER TABLE references_store ADD COLUMN IF NOT EXISTS first_seen_at TIMESTAMPTZ;
 ALTER TABLE references_store ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
 
+-- 콘텐츠·인사이트 > 경쟁사 광고 보드 (2026-12-31). lib/competitorBoard.mjs의 COMPETITOR_BOARD_SCHEMA_SQL과 같습니다.
+-- 공식 광고 라이브러리 바로 열기용 검색어·메타 페이지 ID·구글 광고주 ID, 광고가 끝난 날, 캡처 이미지, AI 정리, 주간 알림 실행 기록.
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS search_keyword TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS meta_page_id TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS google_advertiser_id TEXT;
+ALTER TABLE references_store ADD COLUMN IF NOT EXISTS ad_stopped_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS competitor_ad_shots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  reference_id UUID NOT NULL REFERENCES references_store(id) ON DELETE CASCADE,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_competitor_ad_shots_ref ON competitor_ad_shots(reference_id);
+CREATE TABLE IF NOT EXISTS competitor_board_summaries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  summary JSONB NOT NULL,
+  ad_count INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_competitor_board_summaries_adv ON competitor_board_summaries(advertiser_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS competitor_board_runs (
+  run_key TEXT PRIMARY KEY,
+  ran_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- ────────────────────────────────────────────────────────────
 -- 메타 잠재고객 → 광고주 구글 시트 누적 (광고 운영 > DB 데이터 > 메타 잠재고객)
 -- 양식마다 시트 하나. 보낸 리드는 리드 ID만 기억해서 다시 보내지 않습니다(리드 내용은 저장하지 않음).

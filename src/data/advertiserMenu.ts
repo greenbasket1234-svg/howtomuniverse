@@ -79,6 +79,15 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'content-studio', label: '콘텐츠 제작소', minTier: 3 },
     ],
   },
+  {
+    // 2026-12-31: 경쟁사 광고 보드. 광고주가 경쟁사 광고를 공식 광고 라이브러리에서 찾아 저장하고 참고해요.
+    // 서버(/api/competitor-board)가 자기 광고주 것만 돌려주고, 회사 공통 경쟁사는 보이지 않아요.
+    // 무료로 경쟁사 3곳·광고 20개까지 쓰고, AI 정리·제작소 보내기·주간 확인 알림은 유료 플랜에서 열려요. 광고주 계정에 항상 보여요.
+    key: 'content', label: '콘텐츠·인사이트',
+    items: [
+      { key: 'competitor-board', label: '경쟁사 광고 보드 (무료 3곳·20개, AI 정리는 유료)', minTier: 1, menuKey: 'competitor-analysis', always: true },
+    ],
+  },
 ];
 
 const CATALOG_ITEMS = ADVERTISER_MENU_CATALOG.flatMap(group => group.items);

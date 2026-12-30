@@ -64,6 +64,7 @@ import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPE
 import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
 import { MESSAGE_CRM_SCHEMA_SQL, CRM_VARIABLES, CRM_SEND_BATCH, CRM_CUSTOMER_PAGE, CRM_PLAN_REQUIRED, adSendAllowedAt, buildOutgoingMessage, recipientStatusFromCode, settingsRowToJson, parseSettingsInput, customerRowToJson, parseCustomerInput, parseCustomerImport, normalizeTags, customersFromLeads, templateRowToJson, parseTemplateInput, audienceWhere, campaignRowToJson, parseCampaignInput, approvalBlocker, recipientRowToJson } from './lib/messageCrm.mjs';
 import { createSolapiProvider } from './lib/messageCrmProvider.mjs';
+import { COMPETITOR_BOARD_SCHEMA_SQL, BOARD_FREE_LIMITS, BOARD_MAX, BOARD_PLAN_REQUIRED, BOARD_SUMMARY_SYSTEM, LONG_RUNNING_DAYS, RECHECK_AFTER_DAYS, boardLimitError, boardItemToJson, buildStudioParams, buildSummaryPrompt, canSeeCompetitorRow, competitorToJson, decodeShot, parseBoardItemInput, parseCompetitorInput, parseSummary } from './lib/competitorBoard.mjs';
 import { ADVERTISER_APPROVALS_TABLE_SQL, APPROVAL_LIST_LIMIT, APPROVAL_TARGET_LABEL, parseApprovalCreate, parseApprovalDecision, approvalRowToJson } from './lib/advertiserApprovals.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
@@ -12382,6 +12383,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     if (pathname.startsWith('/api/backlinks/') && await handleBacklinkApi(req, res, pathname)) return;
     // ── 플러스 서비스 > 카카오 메시지 CRM (유료, 회사 직원 예외) ────────────
     if (pathname.startsWith('/api/message-crm/') && await handleMessageCrmApi(req, res, pathname)) return;
+    // ── 콘텐츠·인사이트 > 경쟁사 광고 보드 (무료 한도 + 유료 기능) ──────────
+    if ((pathname === '/api/competitor-board' || pathname.startsWith('/api/competitor-board/')) && await handleCompetitorBoardApi(req, res, pathname)) return;
     // ── HOWTO PLAY > 문의 확인 (회사 직원 전용) ──────────────────────────
     // 사업 권한(설정 > 조직·사업 권한)이 없는 직원에게는 하우투카·HOWTO PLAY 화면을 열지 않습니다(허브 준비 전에는 예전처럼).
     if (pathname.startsWith('/api/howtoplay/') && !(await hubApi.hasUnit(req.requester, 'play'))) return sendJson(res, 403, { error: 'HOWTO PLAY 사용 권한이 없어요. 관리자에게 요청해 주세요.' });
@@ -12958,6 +12961,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (!requester.isOwner && requester.advertiserIds) {
           params.push(requester.advertiserIds); clauses.push(`(c.advertiser_id = ANY($${params.length}::uuid[]) OR c.advertiser_id IS NULL)`);
         }
+        // 2026-12-31: 회사 공통 경쟁사(advertiser_id NULL)는 광고주 계정에 보이지 않게 합니다.
+        if (requester.isAdvertiserAccount) clauses.push('c.advertiser_id IS NOT NULL');
         const rows = await pgPool.query(
           `SELECT c.*, a.name as advertiser_name,
              (SELECT count(*) FROM references_store r WHERE r.competitor_id = c.id) as observation_count
@@ -12970,6 +12975,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         const body = await readJson(req);
         if (!body.name || !String(body.name).trim()) return sendJson(res, 400, { error: '경쟁사명이 필요합니다.' });
         if (body.advertiserId && !canAccessAdvertiser(req.requester, body.advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+        if (!body.advertiserId && req.requester?.isAdvertiserAccount) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
         const insert = await pgPool.query(
           `INSERT INTO competitors (tenant_id, advertiser_id, name, industry, website_url, channels, priority, status, created_by)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
@@ -12983,11 +12989,15 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method === 'PATCH' && detailMatch) {
         const existing = await pgPool.query(`SELECT advertiser_id FROM competitors WHERE id=$1 AND tenant_id=$2`, [detailMatch[1], tenantId]);
         if (!existing.rows.length) return sendJson(res, 404, { error: '경쟁사를 찾을 수 없습니다.' });
-        if (!canAccessAdvertiser(req.requester, existing.rows[0].advertiser_id)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+        if (!canSeeCompetitorRow(req.requester, existing.rows[0].advertiser_id, canAccessAdvertiser)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
         const body = await readJson(req);
         const sets = []; const params = [detailMatch[1], tenantId];
         const set = (col, val) => { params.push(val); sets.push(`${col} = $${params.length}`); };
-        if (body.advertiserId !== undefined) set('advertiser_id', body.advertiserId || null);
+        if (body.advertiserId !== undefined) {
+          if (!body.advertiserId && req.requester?.isAdvertiserAccount) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+          if (body.advertiserId && !canAccessAdvertiser(req.requester, body.advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+          set('advertiser_id', body.advertiserId || null);
+        }
         if (body.name !== undefined) set('name', cleanText(body.name, 200));
         if (body.industry !== undefined) set('industry', cleanText(body.industry || '', 100) || null);
         if (body.websiteUrl !== undefined) set('website_url', cleanText(body.websiteUrl || '', 500) || null);
@@ -13003,7 +13013,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method === 'DELETE' && detailMatch) {
         const existing = await pgPool.query(`SELECT advertiser_id FROM competitors WHERE id=$1 AND tenant_id=$2`, [detailMatch[1], tenantId]);
         if (!existing.rows.length) return sendJson(res, 404, { error: '경쟁사를 찾을 수 없습니다.' });
-        if (!canAccessAdvertiser(req.requester, existing.rows[0].advertiser_id)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+        if (!canSeeCompetitorRow(req.requester, existing.rows[0].advertiser_id, canAccessAdvertiser)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
         // 경쟁사 추적을 중단해도, 이미 수집·태그·다른 곳에 활용됐을 수 있는 관찰 소재 자체는
         // 지우지 않고 '어느 경쟁사인지'만 연결 해제합니다(SET NULL) - 콘텐츠 유실 방지.
         await pgPool.query(`UPDATE references_store SET competitor_id = NULL WHERE competitor_id = $1`, [detailMatch[1]]);
@@ -13458,6 +13468,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         if (!requester.isOwner && requester.advertiserIds) {
           params.push(requester.advertiserIds); clauses.push(`(r.advertiser_id = ANY($${params.length}::uuid[]) OR r.advertiser_id IS NULL)`);
         }
+        // 2026-12-31: 회사 공통 경쟁사에 연결된 광고(advertiser_id NULL)는 광고주 계정에 보이지 않게 합니다.
+        if (requester.isAdvertiserAccount) clauses.push('(r.advertiser_id IS NOT NULL OR r.competitor_id IS NULL)');
         const sortMap = { latest: 'r.published_at DESC NULLS LAST', views: 'r.views DESC NULLS LAST', likes: 'r.likes DESC NULLS LAST', comments: 'r.comments DESC NULLS LAST' };
         const sort = sortMap[q.get('sort')] || 'r.collected_at DESC';
         const limit = Math.min(Number(q.get('limit')) || 60, 200);
@@ -13506,6 +13518,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         // Task 3: BOLA 방어 — 광고주 범위 검증
         const getUser = req.requester;
         if (!canAccessAdvertiser(getUser, r.rows[0].advertiser_id_text)) return sendJson(res, 404, { error: '레퍼런스를 찾을 수 없습니다.' });
+        if (getUser?.isAdvertiserAccount && !r.rows[0].advertiser_id_text && r.rows[0].competitor_id) return sendJson(res, 404, { error: '레퍼런스를 찾을 수 없습니다.' });
         const collections = await pgPool.query(`SELECT c.id, c.name FROM reference_collections c JOIN reference_collection_items ci ON ci.collection_id=c.id WHERE ci.reference_id=$1`, [detailMatch[1]]);
         return sendJson(res, 200, { ...r.rows[0], collections: collections.rows });
       }
@@ -13513,7 +13526,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       // 수정 (상태/즐겨찾기/광고주/메모/태그)
       if (req.method === 'PATCH' && detailMatch) {
         // Task 3: BOLA 방어 — DB에서 레코드를 불러와 tenant_id와 광고주 범위를 검증합니다.
-        const patchCheck = await pgPool.query(`SELECT advertiser_id::text AS advertiser_id FROM references_store WHERE id=$1 AND tenant_id=$2`, [detailMatch[1], tenantId]);
+        const patchCheck = await pgPool.query(`SELECT advertiser_id::text AS advertiser_id, competitor_id FROM references_store WHERE id=$1 AND tenant_id=$2`, [detailMatch[1], tenantId]);
+        if (patchCheck.rows[0] && req.requester?.isAdvertiserAccount && !patchCheck.rows[0].advertiser_id && patchCheck.rows[0].competitor_id) return sendJson(res, 404, { error: '레퍼런스를 찾을 수 없습니다.' });
         if (!patchCheck.rows[0]) return sendJson(res, 404, { error: '레퍼런스를 찾을 수 없습니다.' });
         const patchUser = req.requester;
         if (!canAccessAdvertiser(patchUser, patchCheck.rows[0].advertiser_id)) return sendJson(res, 404, { error: '레퍼런스를 찾을 수 없습니다.' });
@@ -13549,7 +13563,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       // 삭제
       if (req.method === 'DELETE' && detailMatch) {
         // Task 3: BOLA 방어 — 삭제 전 tenant_id와 광고주 범위를 검증합니다.
-        const delCheck = await pgPool.query(`SELECT advertiser_id::text AS advertiser_id FROM references_store WHERE id=$1 AND tenant_id=$2`, [detailMatch[1], tenantId]);
+        const delCheck = await pgPool.query(`SELECT advertiser_id::text AS advertiser_id, competitor_id FROM references_store WHERE id=$1 AND tenant_id=$2`, [detailMatch[1], tenantId]);
+        if (delCheck.rows[0] && req.requester?.isAdvertiserAccount && !delCheck.rows[0].advertiser_id && delCheck.rows[0].competitor_id) return sendJson(res, 404, { error: '레퍼런스를 찾을 수 없습니다.' });
         if (!delCheck.rows[0]) return sendJson(res, 404, { error: '레퍼런스를 찾을 수 없습니다.' });
         const delUser = req.requester;
         if (!canAccessAdvertiser(delUser, delCheck.rows[0].advertiser_id)) return sendJson(res, 404, { error: '레퍼런스를 찾을 수 없습니다.' });
@@ -16056,6 +16071,310 @@ function scheduleBacklinkWorker() {
   console.log(`[백링크] 작업자 시작 - ${BACKLINK_WORKER_MINUTES}분마다 글 작성·발행·링크 확인을 합니다.`);
 }
 
+// ============================================================
+// 콘텐츠·인사이트 > 경쟁사 광고 보드 (/api/competitor-board/*) — 2026-12-31
+// ------------------------------------------------------------
+// 규칙은 lib/competitorBoard.mjs. 한국 일반 광고는 공식 API가 없어서, 광고주가 공식 광고
+// 라이브러리를 열어 보고 직접 저장합니다. 경쟁사 실제 성과는 알 수 없다고 화면에 그대로 씁니다.
+// - 보기·저장: 그 광고주를 볼 수 있는 계정(광고주 계정은 자기 광고주만). 회사 공통 경쟁사는 보드에 안 나와요.
+// - 무료(광고주 계정·광고주 1곳 팀원, 유료 플랜 없음): 경쟁사 3곳, 광고 20개. AI 정리·제작소 보내기·주간 확인 알림은 유료.
+// - 회사 직원은 한도가 없어요(다른 유료 기능과 같은 예외).
+// ============================================================
+let competitorBoardTablesReady = null;
+async function ensureCompetitorBoardTables() {
+  if (!pgPool) return;
+  if (!competitorBoardTablesReady) competitorBoardTablesReady = pgPool.query(COMPETITOR_BOARD_SCHEMA_SQL).catch(error => { competitorBoardTablesReady = null; throw error; });
+  await competitorBoardTablesReady;
+}
+
+/** 광고주 한 곳의 구독에 유료 기능(자동화)이 켜져 있는지. 주간 알림처럼 요청자가 없을 때 씁니다. */
+async function advertiserHasPro(advertiserId) {
+  try {
+    const sub = await pgPool.query('SELECT entitlements, status FROM advertiser_subscriptions WHERE advertiser_id = $1', [advertiserId]);
+    const row = sub.rows[0];
+    return Boolean(row && row.status !== 'cancelled' && row.status !== 'paused' && automationAllowedFor(row.entitlements));
+  } catch {
+    return false;
+  }
+}
+
+const BOARD_ITEM_SELECT = `SELECT r.*, c.name AS competitor_name, c.advertiser_id AS comp_advertiser_id,
+    (SELECT s.id FROM competitor_ad_shots s WHERE s.reference_id = r.id ORDER BY s.created_at DESC LIMIT 1) AS shot_id
+  FROM references_store r JOIN competitors c ON c.id = r.competitor_id`;
+
+/** /api/competitor-board/* 처리. 처리했으면 true */
+async function handleCompetitorBoardApi(req, res, pathname) {
+  const send = (status, payload) => { sendJson(res, status, payload); return true; };
+  if (!pgPool) return send(400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+  const requester = req.requester;
+  if (!requester) return send(401, { error: '인증이 필요합니다.' });
+  if (requester.status && requester.status !== 'active') return send(403, { error: '비활성 계정입니다.' });
+  await ensureCompetitorBoardTables();
+  const tenantId = await getCurrentTenantId();
+  const method = req.method;
+  const q = new URL(req.url, 'http://x').searchParams;
+  const actor = actorNameOf(requester) || '';
+  const plan = await automationPlanStatus(requester);
+  const pro = plan.allowed; // 회사 직원은 gated=false라서 allowed=true
+  const needPro = () => (pro ? null : send(402, { error: BOARD_PLAN_REQUIRED, code: 'automation_plan_required' }));
+
+  /** 광고주를 확인하고 { id, name }을 돌려줍니다. 안 되면 응답을 보내고 null. */
+  const loadAdvertiser = async (advertiserId) => {
+    const id = cleanText(advertiserId || '', 120);
+    if (!id) { send(400, { error: '광고주를 골라 주세요.' }); return null; }
+    if (!canAccessAdvertiser(requester, id)) { send(403, { error: '이 광고주에 접근할 권한이 없습니다.' }); return null; }
+    const r = await pgPool.query('SELECT id, name FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [id, tenantId]);
+    if (!r.rows[0]) { send(404, { error: '광고주를 찾을 수 없습니다.' }); return null; }
+    return { id: String(r.rows[0].id), name: r.rows[0].name };
+  };
+  const loadCompetitor = async (competitorId) => {
+    const r = await pgPool.query('SELECT * FROM competitors WHERE id::text = $1 AND tenant_id = $2', [cleanText(competitorId || '', 60), tenantId]);
+    const row = r.rows[0];
+    if (!row || !row.advertiser_id || !canSeeCompetitorRow(requester, row.advertiser_id, canAccessAdvertiser)) { send(404, { error: '경쟁사를 찾을 수 없습니다.' }); return null; }
+    return row;
+  };
+  const loadItem = async (itemId) => {
+    const r = await pgPool.query(`${BOARD_ITEM_SELECT} WHERE r.id::text = $1 AND r.tenant_id = $2`, [cleanText(itemId || '', 60), tenantId]);
+    const row = r.rows[0];
+    if (!row || !row.comp_advertiser_id || !canSeeCompetitorRow(requester, row.comp_advertiser_id, canAccessAdvertiser)) { send(404, { error: '저장된 광고를 찾을 수 없습니다.' }); return null; }
+    return row;
+  };
+  const countFor = async (advertiserId) => {
+    const r = await pgPool.query(
+      `SELECT (SELECT count(*) FROM competitors WHERE tenant_id = $1 AND advertiser_id = $2)::int AS competitors,
+              (SELECT count(*) FROM references_store r JOIN competitors c ON c.id = r.competitor_id WHERE r.tenant_id = $1 AND c.advertiser_id = $2)::int AS items`,
+      [tenantId, advertiserId]);
+    return r.rows[0];
+  };
+  const saveShot = async (itemId, dataUrl) => {
+    const shot = decodeShot(dataUrl);
+    if (shot.error) return shot;
+    await pgPool.query('DELETE FROM competitor_ad_shots WHERE reference_id = $1', [itemId]);
+    await pgPool.query('INSERT INTO competitor_ad_shots (tenant_id, reference_id, mime, size, data) VALUES ($1,$2,$3,$4,$5)', [tenantId, itemId, shot.mime, shot.bytes.length, shot.bytes]);
+    return {};
+  };
+  const body = (method === 'POST' || method === 'PATCH' || method === 'PUT') ? await readJson(req, 3_000_000).catch(() => ({})) : {};
+
+  // ── 보드 전체: 경쟁사, 저장한 광고, 최근 AI 정리, 플랜 ──
+  if (pathname === '/api/competitor-board' && method === 'GET') {
+    const adv = await loadAdvertiser(q.get('advertiserId'));
+    if (!adv) return true;
+    const [comps, items, summary, usage] = await Promise.all([
+      pgPool.query(
+        `SELECT c.*, (SELECT count(*) FROM references_store r WHERE r.competitor_id = c.id)::int AS item_count
+           FROM competitors c WHERE c.tenant_id = $1 AND c.advertiser_id = $2
+          ORDER BY CASE c.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, c.created_at`, [tenantId, adv.id]),
+      pgPool.query(`${BOARD_ITEM_SELECT} WHERE r.tenant_id = $1 AND c.advertiser_id = $2 ORDER BY r.collected_at DESC LIMIT ${BOARD_MAX.items}`, [tenantId, adv.id]),
+      pgPool.query('SELECT summary, ad_count, created_by, created_at FROM competitor_board_summaries WHERE tenant_id = $1 AND advertiser_id = $2 ORDER BY created_at DESC LIMIT 1', [tenantId, adv.id]),
+      countFor(adv.id),
+    ]);
+    const now = Date.now();
+    const s = summary.rows[0];
+    return send(200, {
+      advertiser: adv,
+      plan: { gated: plan.gated, pro, limits: plan.gated && !pro ? BOARD_FREE_LIMITS : null, usage, longRunningDays: LONG_RUNNING_DAYS, recheckAfterDays: RECHECK_AFTER_DAYS },
+      competitors: comps.rows.map(competitorToJson),
+      items: items.rows.map(row => boardItemToJson(row, now)),
+      summary: s ? { ...s.summary, adCount: s.ad_count, createdBy: s.created_by || '', createdAt: s.created_at } : null,
+    });
+  }
+
+  // ── 경쟁사 등록 ──
+  if (pathname === '/api/competitor-board/competitors' && method === 'POST') {
+    const adv = await loadAdvertiser(body.advertiserId);
+    if (!adv) return true;
+    const parsed = parseCompetitorInput(body);
+    if (parsed.error) return send(400, { error: parsed.error });
+    const usage = await countFor(adv.id);
+    const limitError = boardLimitError('competitors', { pro, used: usage.competitors });
+    if (limitError) return send(pro ? 400 : 402, { error: limitError, code: pro ? 'board_max' : 'automation_plan_required' });
+    const v = parsed.value;
+    const ins = await pgPool.query(
+      `INSERT INTO competitors (tenant_id, advertiser_id, name, industry, website_url, search_keyword, meta_page_id, google_advertiser_id, priority, status, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active',$10) RETURNING *`,
+      [tenantId, adv.id, v.name, v.industry, v.website_url, v.search_keyword, v.meta_page_id, v.google_advertiser_id, v.priority, actor]);
+    return send(201, competitorToJson(ins.rows[0]));
+  }
+  const compMatch = pathname.match(/^\/api\/competitor-board\/competitors\/([0-9a-fA-F-]{36})$/);
+  if (compMatch && method === 'PATCH') {
+    const comp = await loadCompetitor(compMatch[1]);
+    if (!comp) return true;
+    const parsed = parseCompetitorInput(body, { partial: true });
+    if (parsed.error) return send(400, { error: parsed.error });
+    const entries = Object.entries(parsed.value);
+    if (!entries.length) return send(400, { error: '바꿀 내용이 없어요.' });
+    const params = [comp.id, tenantId];
+    const sets = entries.map(([col, val]) => { params.push(val); return `${col} = $${params.length}`; });
+    const upd = await pgPool.query(`UPDATE competitors SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 AND tenant_id = $2 RETURNING *`, params);
+    return send(200, competitorToJson(upd.rows[0]));
+  }
+  if (compMatch && method === 'DELETE') {
+    const comp = await loadCompetitor(compMatch[1]);
+    if (!comp) return true;
+    // 예전 경쟁사 분석과 같이, 저장된 광고는 지우지 않고 연결만 끊습니다(레퍼런스 라이브러리에는 남아요).
+    await pgPool.query('UPDATE references_store SET competitor_id = NULL WHERE competitor_id = $1', [comp.id]);
+    await pgPool.query('DELETE FROM competitors WHERE id = $1 AND tenant_id = $2', [comp.id, tenantId]);
+    return send(200, { ok: true });
+  }
+
+  // ── 광고 저장 ──
+  if (pathname === '/api/competitor-board/items' && method === 'POST') {
+    const comp = await loadCompetitor(body.competitorId);
+    if (!comp) return true;
+    const parsed = parseBoardItemInput(body);
+    if (parsed.error) return send(400, { error: parsed.error });
+    const v = parsed.value;
+    if (!v.url && !body.shot && !v.headline && !v.body) return send(400, { error: '광고 링크, 캡처, 문구 중 하나는 넣어 주세요.' });
+    const advertiserId = String(comp.advertiser_id);
+    const usage = await countFor(advertiserId);
+    const limitError = boardLimitError('items', { pro, used: usage.items });
+    if (limitError) return send(pro ? 400 : 402, { error: limitError, code: pro ? 'board_max' : 'automation_plan_required' });
+    if (v.url) {
+      const dup = await pgPool.query(
+        `SELECT r.id FROM references_store r JOIN competitors c ON c.id = r.competitor_id WHERE r.tenant_id = $1 AND c.advertiser_id = $2 AND r.url = $3 LIMIT 1`,
+        [tenantId, advertiserId, v.url]);
+      if (dup.rows[0]) return send(409, { error: '이미 보드에 저장한 광고예요.' });
+    }
+    if (body.shot) { const check = decodeShot(body.shot); if (check.error) return send(400, { error: check.error }); }
+    const running = body.stillRunning !== false;
+    const ins = await pgPool.query(
+      `INSERT INTO references_store (tenant_id, advertiser_id, competitor_id, reference_type, platform, source_type, url, headline, body, cta, note,
+         hook_types, content_type, ad_started_at, ad_status, ad_stopped_at, first_seen_at, last_seen_at, status, title, created_by)
+       VALUES ($1,$2,$3,'ADVERTISEMENT',$4,'board',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now(),now(),'saved',$15,$16) RETURNING id`,
+      [tenantId, advertiserId, comp.id, v.platform, v.url, v.headline, v.body, v.cta, v.note, v.hook_types, v.content_type,
+        v.ad_started_at, running ? 'active' : 'inactive', running ? null : new Date(), v.headline || `${comp.name} 광고`, actor]);
+    const id = ins.rows[0].id;
+    if (body.shot) await saveShot(id, body.shot);
+    const row = (await pgPool.query(`${BOARD_ITEM_SELECT} WHERE r.id = $1`, [id])).rows[0];
+    return send(201, boardItemToJson(row));
+  }
+  const itemMatch = pathname.match(/^\/api\/competitor-board\/items\/([0-9a-fA-F-]{36})(?:\/(check|studio))?$/);
+  if (itemMatch && !itemMatch[2] && method === 'PATCH') {
+    const item = await loadItem(itemMatch[1]);
+    if (!item) return true;
+    const parsed = parseBoardItemInput(body, { partial: true });
+    if (parsed.error) return send(400, { error: parsed.error });
+    const entries = Object.entries(parsed.value);
+    if (body.shot) { const shot = await saveShot(item.id, body.shot); if (shot.error) return send(400, { error: shot.error }); }
+    if (body.removeShot) await pgPool.query('DELETE FROM competitor_ad_shots WHERE reference_id = $1', [item.id]);
+    if (entries.length) {
+      const params = [item.id, tenantId];
+      const sets = entries.map(([col, val]) => { params.push(val); return `${col} = $${params.length}`; });
+      await pgPool.query(`UPDATE references_store SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 AND tenant_id = $2`, params);
+    }
+    const row = (await pgPool.query(`${BOARD_ITEM_SELECT} WHERE r.id = $1`, [item.id])).rows[0];
+    return send(200, boardItemToJson(row));
+  }
+  // 아직 켜져 있는지 확인: 켜져 있으면 확인한 날을 오늘로, 끝났으면 끝난 날을 오늘로 남깁니다.
+  if (itemMatch && itemMatch[2] === 'check' && method === 'POST') {
+    const item = await loadItem(itemMatch[1]);
+    if (!item) return true;
+    if (body.running === false) {
+      await pgPool.query(`UPDATE references_store SET ad_status = 'inactive', ad_stopped_at = now(), updated_at = now() WHERE id = $1`, [item.id]);
+    } else {
+      await pgPool.query(`UPDATE references_store SET ad_status = 'active', ad_stopped_at = NULL, last_seen_at = now(), updated_at = now() WHERE id = $1`, [item.id]);
+    }
+    const row = (await pgPool.query(`${BOARD_ITEM_SELECT} WHERE r.id = $1`, [item.id])).rows[0];
+    return send(200, boardItemToJson(row));
+  }
+  if (itemMatch && itemMatch[2] === 'studio' && method === 'POST') {
+    const item = await loadItem(itemMatch[1]);
+    if (!item) return true;
+    if (needPro()) return true;
+    const adv = await pgPool.query('SELECT name FROM advertisers WHERE id = $1', [item.comp_advertiser_id]);
+    const qs = buildStudioParams({ advertiserName: adv.rows[0]?.name || '', competitorName: item.competitor_name, item });
+    await pgPool.query(`UPDATE references_store SET status = 'used_in_production', updated_at = now() WHERE id = $1`, [item.id]);
+    return send(200, { next: `/production/ad?${qs.toString()}` });
+  }
+  if (itemMatch && !itemMatch[2] && method === 'DELETE') {
+    const item = await loadItem(itemMatch[1]);
+    if (!item) return true;
+    await pgPool.query('DELETE FROM references_store WHERE id = $1 AND tenant_id = $2', [item.id, tenantId]);
+    return send(200, { ok: true });
+  }
+
+  // ── 캡처 이미지(로그인한 사람만, 그 광고주를 볼 수 있을 때만) ──
+  const shotMatch = pathname.match(/^\/api\/competitor-board\/shots\/([0-9a-fA-F-]{36})$/);
+  if (shotMatch && method === 'GET') {
+    const r = await pgPool.query(
+      `SELECT s.mime, s.data, c.advertiser_id FROM competitor_ad_shots s
+         JOIN references_store ref ON ref.id = s.reference_id JOIN competitors c ON c.id = ref.competitor_id
+        WHERE s.id::text = $1 AND s.tenant_id = $2`, [shotMatch[1], tenantId]);
+    const row = r.rows[0];
+    if (!row || !row.advertiser_id || !canSeeCompetitorRow(requester, row.advertiser_id, canAccessAdvertiser)) return send(404, { error: '캡처를 찾을 수 없습니다.' });
+    res.writeHead(200, { 'Content-Type': row.mime, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+    res.end(row.data);
+    return true;
+  }
+
+  // ── AI 패턴 정리(유료) ──
+  if (pathname === '/api/competitor-board/summary' && method === 'POST') {
+    const adv = await loadAdvertiser(body.advertiserId);
+    if (!adv) return true;
+    if (needPro()) return true;
+    let aiCtx;
+    try { aiCtx = await aiContextFor(req, 'competitor-board', { advertiserId: adv.id }); } catch (err) { return send(err?.status || 400, { error: err?.message || 'AI 키를 확인하지 못했습니다.' }); }
+    if (!aiReadyFor(aiCtx)) return send(400, { error: 'AI가 아직 연결되지 않았어요. 설정 > AI 사용량에서 키를 연결하거나 회사 AI 키를 넣어 주세요.' });
+    const items = await pgPool.query(`${BOARD_ITEM_SELECT} WHERE r.tenant_id = $1 AND c.advertiser_id = $2 ORDER BY r.collected_at DESC LIMIT 200`, [tenantId, adv.id]);
+    const { prompt, used, skipped } = buildSummaryPrompt({ advertiserName: adv.name, items: items.rows });
+    if (used < 2) return send(400, { error: '문구나 후킹 태그가 들어간 광고를 2개 이상 저장하면 정리할 수 있어요. 캡처만 있는 광고는 AI가 읽지 못해요.' });
+    let parsed;
+    try {
+      const raw = await callAiInsights(BOARD_SUMMARY_SYSTEM, prompt, aiCtx);
+      parsed = parseSummary(raw);
+    } catch (err) {
+      return send(502, { error: err instanceof Error ? err.message : 'AI 정리에 실패했어요.' });
+    }
+    if (!parsed) return send(502, { error: 'AI 답을 읽지 못했어요. 다시 시도해 주세요.' });
+    const ins = await pgPool.query(
+      'INSERT INTO competitor_board_summaries (tenant_id, advertiser_id, summary, ad_count, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING created_at',
+      [tenantId, adv.id, JSON.stringify(parsed), used, actor]);
+    return send(200, { ...parsed, adCount: used, skipped, createdBy: actor, createdAt: ins.rows[0].created_at });
+  }
+
+  return send(404, { error: '알 수 없는 요청입니다.' });
+}
+
+/**
+ * 매주 월요일 10시(한국 시간): 7일 넘게 확인하지 않은 '켜져 있는' 광고가 있으면
+ * 담당 직원에게, 유료 플랜이면 광고주 계정에도 "아직 켜져 있는지 확인할 때"라고 알려요.
+ * 서버가 여러 번 켜지거나 여러 대여도 한 주에 한 번만 보내도록 DB 키(competitor_board_runs)로 막아요.
+ */
+async function runCompetitorRecheckAlerts(dateKey) {
+  await ensureCompetitorBoardTables();
+  const claim = await pgPool.query('INSERT INTO competitor_board_runs (run_key) VALUES ($1) ON CONFLICT DO NOTHING RETURNING run_key', [`recheck-${dateKey}`]);
+  if (!claim.rows[0]) return;
+  const due = await pgPool.query(
+    `SELECT c.tenant_id, c.advertiser_id, a.name AS advertiser_name, count(*)::int AS n
+       FROM references_store r JOIN competitors c ON c.id = r.competitor_id JOIN advertisers a ON a.id = c.advertiser_id
+      WHERE COALESCE(r.ad_status, 'active') <> 'inactive'
+        AND COALESCE(r.last_seen_at, r.created_at) < now() - make_interval(days => $1::int)
+      GROUP BY c.tenant_id, c.advertiser_id, a.name`, [RECHECK_AFTER_DAYS]);
+  let sent = 0;
+  for (const row of due.rows) {
+    const managers = (await pgPool.query('SELECT user_id::text AS key FROM advertiser_managers WHERE tenant_id = $1 AND advertiser_id = $2', [row.tenant_id, row.advertiser_id])).rows.map(x => x.key);
+    const advertiserKeys = await advertiserHasPro(row.advertiser_id) ? await advertiserAccountKeys(row.tenant_id, String(row.advertiser_id)) : [];
+    const keys = [...managers, ...advertiserKeys];
+    if (!keys.length) continue;
+    sent += await notifyUsers(row.tenant_id, keys, {
+      title: '경쟁사 광고 확인할 때예요',
+      body: `${row.advertiser_name} 보드의 경쟁사 광고 ${row.n}개가 아직 켜져 있는지 확인해 주세요.`,
+      url: `/insights/competitors?advertiser=${encodeURIComponent(String(row.advertiser_id))}`,
+    });
+  }
+  console.log(`[경쟁사 광고 보드] 주간 확인 알림: 광고주 ${due.rows.length}곳, 알림 ${sent}건`);
+}
+function scheduleCompetitorRecheck() {
+  let lastKey = '';
+  setInterval(() => {
+    const kst = new Date(Date.now() + 9 * 3600 * 1000);
+    const dateKey = kst.toISOString().slice(0, 10);
+    if (kst.getUTCDay() !== 1 || kst.getUTCHours() !== 10 || lastKey === dateKey) return;
+    lastKey = dateKey;
+    runCompetitorRecheckAlerts(dateKey).catch(error => { console.error('[경쟁사 광고 보드] 주간 확인 알림 실패:', error?.message || error); });
+  }, 60_000).unref?.();
+}
+
 /** /api/backlinks/* 처리. 처리했으면 true */
 // ============================================================
 // 플러스 서비스 > 카카오 메시지 CRM (/api/message-crm/*)
@@ -17239,6 +17558,7 @@ if (pgPool) scheduleMetaLeadSheetSync();
 if (pgPool) scheduleClickGuard();
 if (pgPool) scheduleBacklinkWorker();
 if (pgPool) scheduleMessageCrmWorker();
+if (pgPool) scheduleCompetitorRecheck();
 if (pgPool) scheduleRentcarAlerts();
 // 통합 대시보드 매일 기록: 한국시간 04:30 이후(DB 백업 04:00 뒤) 전날 값을 남깁니다. 서버가 그 시각에 꺼져 있었으면 켜진 뒤 한 번 돌고,
 // 같은 날 두 번 돌지 않게 DB의 날짜 키(hub.job_runs)로 막아요.
