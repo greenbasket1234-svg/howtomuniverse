@@ -90,7 +90,6 @@ function showTeam(d) {
 }
 $('c-value').addEventListener('input', drawSplit);
 $('children').addEventListener('click', e => { const b = e.target.closest('[data-child]'); if (b) void copyText(location.origin + team.list[b.dataset.child].link, '추천 링크를 복사했어요.'); });
-$('child-done').addEventListener('click', e => { const b = e.target.closest('[data-copy]'); if (b) void copyText($(b.dataset.copy).value, '링크를 복사했어요.'); });
 $('child-form').addEventListener('submit', async e => {
   e.preventDefault(); $('c-err').textContent = '';
   if (!$('c-agree').checked) { $('c-err').textContent = '등록할 분의 동의를 받았는지 확인해 주세요.'; return; }
@@ -100,11 +99,10 @@ $('child-form').addEventListener('submit', async e => {
     const v = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(v.error || '등록하지 못했어요. 잠시 후 다시 시도해 주세요.');
     const c = v.child; team.list.push(c); e.target.reset(); drawTeam(); drawSplit();
-    // 버튼마다 링크 주소만 복사합니다(안내 문구를 붙이지 않음).
-    const row = (id, title, note, link) => `<p style="margin:14px 0 6px"><b>${title}</b><br><small>${note}</small></p><div class="more" style="margin:0"><input id="${id}" style="width:100%;min-width:0;min-height:48px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:inherit" readonly aria-label="${title}" value="${esc(location.origin + link)}"><button class="go" type="button" data-copy="${id}">링크 복사</button></div>`;
-    $('child-done').innerHTML = `<div class="guard ok" style="margin-top:16px"><b>${esc(c.name)}님을 등록했어요</b><p>링크 두 개를 하나씩 복사해 ${esc(c.name)}님에게만 보내 주세요.</p>
-      ${row('done-ref', '추천 링크', '고객에게 보내는 링크예요.', c.link)}${row('done-mine', '전용 링크', `${esc(c.name)}님이 자기 현황을 보는 링크예요. 지금 한 번만 보여 드려요.`, c.partnerLink)}</div>`;
+    const msg = `${c.name}님, 하우투카 추천 파트너로 등록됐어요.\n\n고객에게 보낼 추천 링크\n${location.origin + c.link}\n\n내 현황을 보는 전용 링크 (다른 사람에게 보내지 마세요)\n${location.origin + c.partnerLink}`;
+    $('child-done').innerHTML = `<div class="guard ok" style="margin-top:16px"><b>${esc(c.name)}님을 등록했어요</b><p>아래 버튼으로 링크 두 개를 복사해 ${esc(c.name)}님에게만 보내 주세요. 전용 링크는 지금 한 번만 보여 드려요.</p><button class="go" type="button" id="child-copy">보낼 내용 복사</button></div>`;
     $('child-done').hidden = false; $('child-done').focus();
+    $('child-copy').addEventListener('click', () => void copyText(msg, `복사했어요. ${c.name}님에게 보내 주세요.`));
   } catch (err) { $('c-err').textContent = err.message; } finally { $('c-save').disabled = false; }
 });
 
