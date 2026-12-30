@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   canHaveChildren, generatePartnerToken, generateRefCode, isSelfReferral, isValidPhone, isValidRefCode,
-  parseChildRate, parseCommission, parseCompanyCommission, parseIntro, payoutAmount, refCodeFromCookie, refCookieHeader, splitPayout,
+  parseChildValue, parseCommission, parseCompanyCommission, parseIntro, payoutAmount, refCodeFromCookie, refCookieHeader, splitPayout,
 } from './referral.mjs';
 
 test('지급액 계산: 정액은 회사 수수료와 상관없이 고정', () => {
@@ -83,17 +83,21 @@ test('파트너 토큰: 길고 매번 다르다', () => {
 });
 
 test('아래 파트너: 30% 파트너가 20%로 등록하면 20%와 10%로 나뉜다', () => {
-  assert.deepEqual(splitPayout(20, 30, 1000000), { child: 200000, parent: 100000, parentRate: 10 });
-  assert.deepEqual(splitPayout(30, 30, 1000000), { child: 300000, parent: 0, parentRate: 0 });
+  assert.deepEqual(splitPayout('rate', 20, 30, 1000000), { child: 200000, parent: 100000, parentValue: 10 });
+  assert.deepEqual(splitPayout('rate', 30, 30, 1000000), { child: 300000, parent: 0, parentValue: 0 });
+  assert.deepEqual(splitPayout('fixed', 150000, '200000', 0), { child: 150000, parent: 50000, parentValue: 50000 }); // 정액은 회사 수수료와 상관없음
   for (const [a, b, c] of [[20, 30, 1234567], [7.5, 33.33, 999999], [0.5, 12.25, 101]]) {
-    const s = splitPayout(a, b, c); assert.equal(s.child + s.parent, payoutAmount('rate', b, c)); // 합계는 위 파트너 비율 그대로
+    const s = splitPayout('rate', a, b, c); assert.equal(s.child + s.parent, payoutAmount('rate', b, c)); // 합계는 위 파트너 비율 그대로
   }
 });
 
-test('아래 파트너: 위 파트너 비율 이하, 정률, 한 단계까지만', () => {
-  assert.deepEqual(parseChildRate(20, '30'), { type: 'rate', value: 20 });
-  for (const bad of [0, 31, -1, 'x']) assert.ok(parseChildRate(bad, 30).error);
+test('아래 파트너: 위 파트너 몫 이하, 한 단계까지만', () => {
+  assert.deepEqual(parseChildValue('rate', 20, '30'), { type: 'rate', value: 20 });
+  assert.deepEqual(parseChildValue('fixed', 150000, '200000'), { type: 'fixed', value: 150000 });
+  for (const bad of [0, 31, -1, 'x']) assert.ok(parseChildValue('rate', bad, 30).error);
+  for (const bad of [0, 200001, 100.5]) assert.ok(parseChildValue('fixed', bad, 200000).error);
   const p = { active: true, commission_type: 'rate', commission_value: '30', parent_id: null };
   assert.ok(canHaveChildren(p));
-  for (const over of [{ active: false }, { commission_type: 'fixed' }, { parent_id: '4' }, { commission_value: '0' }]) assert.ok(!canHaveChildren({ ...p, ...over }));
+  assert.ok(canHaveChildren({ ...p, commission_type: 'fixed', commission_value: '200000' }));
+  for (const over of [{ active: false }, { parent_id: '4' }, { commission_value: '0' }]) assert.ok(!canHaveChildren({ ...p, ...over }));
 });

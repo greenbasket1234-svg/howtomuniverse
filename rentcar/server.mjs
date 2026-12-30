@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { aiReady, checkQuote, normalizeCheck, recommend } from './ai.mjs';
 import {
   PARTNER_LIST_SQL, canHaveChildren, confirmContract, createPartner, digitsPhone, isSelfReferral, isValidPhone, isValidRefCode,
-  parseIntro, rateGap, refCodeFromCookie, refCookieHeader, setContractStatus, updatePartner,
+  parseIntro, valueGap, refCodeFromCookie, refCookieHeader, setContractStatus, updatePartner,
 } from './referral.mjs';
 import { decodeResult, leadPicks, resultText } from './public/result.js';
 import { FINDER } from './public/match.js';
@@ -334,7 +334,7 @@ async function handlePartner(req, res, url) {
 /** 위 파트너에게 보여 주는 아래 파트너. 전화번호와 전용 링크 토큰은 넣지 않습니다. */
 const childView = (k, parent) => ({
   name: k.name, active: k.active, link: `/?ref=${k.code}`,
-  rate: num(k.commission_value), myRate: rateGap(parent.commission_value, k.commission_value),
+  value: num(k.commission_value), myValue: valueGap(parent.commission_value, k.commission_value),
   clicks: k.clicks ?? 0, leads: k.leads ?? 0, contracts: k.contracts ?? 0, myAmount: num(k.my_amount),
 });
 
@@ -356,7 +356,7 @@ async function handlePartnerChild(req, res) {
   if ((await db.query('SELECT count(*)::int AS n FROM referral_partners WHERE parent_id=$1', [me.id])).rows[0].n >= MAX_CHILDREN) {
     return sendJson(res, 400, { error: `한 분이 ${MAX_CHILDREN}명까지 등록할 수 있어요. 더 필요하면 하우투엠에 문의해 주세요.` });
   }
-  const r = await createPartner(db, { name: clean(d.name, 30), phone: d.phone, commissionType: 'rate', commissionValue: d.rate, parentId: me.id });
+  const r = await createPartner(db, { name: clean(d.name, 30), phone: d.phone, commissionType: me.commission_type, commissionValue: d.value, parentId: me.id });
   if (r.error) return sendJson(res, r.status, { error: r.error });
   return sendJson(res, 201, { child: { ...childView(r.row, me), partnerLink: `/partner?token=${r.row.token}` } });
 }

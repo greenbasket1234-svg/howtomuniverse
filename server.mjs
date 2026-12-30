@@ -15741,7 +15741,7 @@ async function handleRentcarApi(req, res, pathname) {
       `SELECT l.id, l.created_at, l.name, l.car, p.id AS partner_id, p.name AS partner_name, p.code AS partner_code,
               p.commission_type, p.commission_value,
               c.id AS contract_id, c.company_commission, c.payout_amount, c.status AS contract_status, c.contracted_at, c.paid_at,
-              up.name AS parent_name, up.commission_value AS parent_rate, c.parent_payout_amount, c.parent_status, c.parent_paid_at
+              up.name AS parent_name, up.commission_value AS parent_value, c.parent_payout_amount, c.parent_status, c.parent_paid_at
          FROM rentcar_leads l
          JOIN referral_partners p ON p.id = l.ref_partner_id
          LEFT JOIN referral_contracts c ON c.lead_id = l.id
@@ -15756,7 +15756,7 @@ async function handleRentcarApi(req, res, pathname) {
         companyCommission: l.company_commission === null ? null : Number(l.company_commission),
         payoutAmount: l.payout_amount === null ? null : Number(l.payout_amount),
         contractStatus: l.contract_status, contractedAt: l.contracted_at, paidAt: l.paid_at,
-        parentName: l.parent_name, parentRate: l.parent_rate === null ? null : Number(l.parent_rate),
+        parentName: l.parent_name, parentValue: l.parent_value === null ? null : Number(l.parent_value),
         parentPayoutAmount: l.parent_payout_amount === null ? null : Number(l.parent_payout_amount), parentStatus: l.parent_status, parentPaidAt: l.parent_paid_at,
       })),
     });

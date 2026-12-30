@@ -57,48 +57,54 @@ if (!token) {
   }).catch(e => { $('hello').textContent = '현황을 불러오지 못했어요.'; $('err').textContent = e.message; });
 }
 
-/* ── 내가 등록한 파트너 ── 내 비율 안에서 나눠 줍니다. 비율 규칙은 서버 referral.mjs의 parseChildRate와 같습니다. */
-let team = { rate: 0, list: [] };
-const gap = rate => Math.max(0, Math.round((team.rate - rate) * 100) / 100);
+/* ── 내가 등록한 파트너 ── 내 몫 안에서 나눠 줍니다. 정액이면 원, 정률이면 %이고, 규칙은 서버 referral.mjs의 parseChildValue와 같습니다. */
+let team = { fixed: false, value: 0, list: [] };
+const part = v => (team.fixed ? won(v) : `${v}%`);
+const gap = v => Math.max(0, Math.round((team.value - v) * 100) / 100);
 const SAMPLE = 1000000;
 function drawTeam() {
   $('children').innerHTML = team.list.map((c, i) => `<div class="cmp-row" style="grid-template-columns:minmax(0,1fr) auto;padding:12px 0;border-bottom:1px solid var(--line)">
-      <span><b>${esc(c.name)}</b>${c.active ? '' : ' <small>(중지)</small>'}<br><small>${esc(c.name)}님 ${c.rate}% · 나 ${c.myRate}%<br>클릭 ${c.clicks} · 신청 ${c.leads} · 계약 ${c.contracts}</small></span>
+      <span><b>${esc(c.name)}</b>${c.active ? '' : ' <small>(중지)</small>'}<br><small>${esc(c.name)}님 ${part(c.value)}${team.fixed ? '<br>' : ' · '}나 ${part(c.myValue)}<br>클릭 ${c.clicks} · 신청 ${c.leads} · 계약 ${c.contracts}</small></span>
       <span style="text-align:right"><b>${won(c.myAmount)}</b><br><small>내가 받는 몫</small><br><button type="button" data-child="${i}" style="min-height:44px;margin-top:6px;padding:4px 14px;border:1px solid var(--line);border-radius:10px;background:none;color:inherit;font-weight:600">추천 링크 복사</button></span>
     </div>`).join('');
 }
 function drawSplit() {
-  const rate = Number($('c-rate').value);
-  if (!(rate > 0) || rate > team.rate) { $('split').innerHTML = `<p class="intro-who">내 비율이 ${team.rate}%라서 ${team.rate}%까지 정할 수 있어요.</p>`; return; }
-  const total = Math.round(SAMPLE * team.rate / 100); const child = Math.round(SAMPLE * rate / 100);
-  $('split').innerHTML = `<p class="intro-who"><small>이 분 소개로 계약되면</small><b>이 분 ${rate}%, 나 ${gap(rate)}%</b></p>
+  const v = Number($('c-value').value);
+  if (!(v > 0) || v > team.value) { $('split').innerHTML = `<p class="intro-who">내 몫이 ${team.fixed ? '계약 1건당 ' : ''}${part(team.value)}라서 ${part(team.value)}까지 정할 수 있어요.</p>`; return; }
+  if (team.fixed) { $('split').innerHTML = `<p class="intro-who"><small>이 분 소개로 계약되면 (1건당, 세금 공제 전)</small><b>이 분 ${won(v)}, 나 ${won(gap(v))}</b></p>`; return; }
+  const total = Math.round(SAMPLE * team.value / 100); const child = Math.round(SAMPLE * v / 100);
+  $('split').innerHTML = `<p class="intro-who"><small>이 분 소개로 계약되면</small><b>이 분 ${v}%, 나 ${gap(v)}%</b></p>
     <p class="intro-say"><small>회사 수수료가 ${won(SAMPLE)}일 때의 예시 (세금 공제 전)</small><span>이 분 ${won(child)}, 나 ${won(total - child)}</span></p>`;
 }
 function showTeam(d) {
-  team = { rate: d.commissionValue, list: d.children };
+  team = { fixed: d.commissionType === 'fixed', value: d.commissionValue, list: d.children };
+  const mine = team.fixed ? `계약 1건당 ${part(team.value)}` : part(team.value);
   $('team').hidden = !d.canAddChildren && !d.children.length;
   $('child-form').hidden = !d.canAddChildren;
   $('team-lead').textContent = d.canAddChildren
-    ? `다른 분을 등록하고 내 ${team.rate}% 안에서 비율을 나눠 줄 수 있어요. 그분 소개로 계약되면 그분은 정한 비율을, 나는 나머지를 받아요. 내가 직접 소개한 계약은 그대로 ${team.rate}%예요.`
+    ? `다른 분을 등록하고 내 몫(${mine}) 안에서 나눠 줄 수 있어요. 그분 소개로 계약되면 그분은 정한 몫을, 나는 나머지를 받아요. 내가 직접 소개한 계약의 몫은 그대로예요.`
     : '지금은 새로 등록할 수 없어요. 하우투엠에 문의해 주세요.';
-  $('c-rate').max = team.rate;
+  $('c-value-label').textContent = team.fixed ? '이 분이 받을 금액 (계약 1건당, 원)' : '이 분이 받을 비율 (회사 수수료의 %)';
+  Object.assign($('c-value'), { max: team.value, min: team.fixed ? 1000 : 0.5, step: team.fixed ? 1000 : 0.5 });
   drawTeam(); drawSplit();
 }
-$('c-rate').addEventListener('input', drawSplit);
+$('c-value').addEventListener('input', drawSplit);
 $('children').addEventListener('click', e => { const b = e.target.closest('[data-child]'); if (b) void copyText(location.origin + team.list[b.dataset.child].link, '추천 링크를 복사했어요.'); });
+$('child-done').addEventListener('click', e => { const b = e.target.closest('[data-copy]'); if (b) void copyText($(b.dataset.copy).value, '링크를 복사했어요.'); });
 $('child-form').addEventListener('submit', async e => {
   e.preventDefault(); $('c-err').textContent = '';
   if (!$('c-agree').checked) { $('c-err').textContent = '등록할 분의 동의를 받았는지 확인해 주세요.'; return; }
   $('c-save').disabled = true;
   try {
-    const r = await fetch('/api/partner/children', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, name: $('c-name').value, phone: $('c-phone').value, rate: $('c-rate').value, agree: true }) });
+    const r = await fetch('/api/partner/children', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, name: $('c-name').value, phone: $('c-phone').value, value: $('c-value').value, agree: true }) });
     const v = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(v.error || '등록하지 못했어요. 잠시 후 다시 시도해 주세요.');
     const c = v.child; team.list.push(c); e.target.reset(); drawTeam(); drawSplit();
-    const msg = `${c.name}님, 하우투카 추천 파트너로 등록됐어요.\n\n고객에게 보낼 추천 링크\n${location.origin + c.link}\n\n내 현황을 보는 전용 링크 (다른 사람에게 보내지 마세요)\n${location.origin + c.partnerLink}`;
-    $('child-done').innerHTML = `<div class="guard ok" style="margin-top:16px"><b>${esc(c.name)}님을 등록했어요</b><p>아래 버튼으로 링크 두 개를 복사해 ${esc(c.name)}님에게만 보내 주세요. 전용 링크는 지금 한 번만 보여 드려요.</p><button class="go" type="button" id="child-copy">보낼 내용 복사</button></div>`;
+    // 버튼마다 링크 주소만 복사합니다(안내 문구를 붙이지 않음).
+    const row = (id, title, note, link) => `<p style="margin:14px 0 6px"><b>${title}</b><br><small>${note}</small></p><div class="more" style="margin:0"><input id="${id}" style="width:100%;min-width:0;min-height:48px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:inherit" readonly aria-label="${title}" value="${esc(location.origin + link)}"><button class="go" type="button" data-copy="${id}">링크 복사</button></div>`;
+    $('child-done').innerHTML = `<div class="guard ok" style="margin-top:16px"><b>${esc(c.name)}님을 등록했어요</b><p>링크 두 개를 하나씩 복사해 ${esc(c.name)}님에게만 보내 주세요.</p>
+      ${row('done-ref', '추천 링크', '고객에게 보내는 링크예요.', c.link)}${row('done-mine', '전용 링크', `${esc(c.name)}님이 자기 현황을 보는 링크예요. 지금 한 번만 보여 드려요.`, c.partnerLink)}</div>`;
     $('child-done').hidden = false; $('child-done').focus();
-    $('child-copy').addEventListener('click', () => void copyText(msg, `복사했어요. ${c.name}님에게 보내 주세요.`));
   } catch (err) { $('c-err').textContent = err.message; } finally { $('c-save').disabled = false; }
 });
 

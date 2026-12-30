@@ -21,7 +21,7 @@ type RefLead = {
   commissionType: CommissionType; commissionValue: number;
   contractId: string | null; companyCommission: number | null; payoutAmount: number | null;
   contractStatus: 'pending' | 'paid' | 'cancelled' | null; contractedAt: string | null; paidAt: string | null;
-  parentName: string | null; parentRate: number | null; parentPayoutAmount: number | null;
+  parentName: string | null; parentValue: number | null; parentPayoutAmount: number | null;
   parentStatus: RefLead['contractStatus']; parentPaidAt: string | null;
 };
 type PayRow = { lead: RefLead; target: 'partner' | 'parent'; name: string; note: string; amount: number; status: RefLead['contractStatus'] };
@@ -34,8 +34,9 @@ const conditionText = (type: CommissionType, value: number) => (type === 'fixed'
 const payoutPreview = (type: CommissionType, value: number, companyCommission: number) =>
   (type === 'fixed' ? Math.round(value) : Math.round(companyCommission * value / 100));
 
-/** 위 파트너 차액 비율(%p). 서버 referral.mjs의 rateGap과 같습니다. */
-const rateGap = (parentRate: number, rate: number) => Math.max(0, Math.round((parentRate - rate) * 100) / 100);
+/** 위 파트너 차액(정률은 %, 정액은 원). 서버 referral.mjs의 valueGap과 같습니다. */
+const valueGap = (parentValue: number, value: number) => Math.max(0, Math.round((parentValue - value) * 100) / 100);
+const partText = (type: CommissionType, value: number) => (type === 'fixed' ? won(value) : `${value}%`);
 const statusText = (s: RefLead['contractStatus']) => (s === 'paid' ? '지급 완료' : s === 'cancelled' ? '취소됨' : '지급 예정');
 
 async function copyText(text: string, done: string) {
@@ -44,19 +45,19 @@ async function copyText(text: string, done: string) {
 }
 
 /** 정액/정률 고르기와 값 입력. 등록 폼과 조건 수정에서 같이 씁니다. */
-function CommissionFields({ type, value, onType, onValue, idPrefix, maxRate }: {
-  type: CommissionType; value: string; onType: (t: CommissionType) => void; onValue: (v: string) => void; idPrefix: string; maxRate?: number;
+function CommissionFields({ type, value, onType, onValue, idPrefix, parentCond }: {
+  type: CommissionType; value: string; onType: (t: CommissionType) => void; onValue: (v: string) => void; idPrefix: string; parentCond?: Pick<Partner, 'commissionType' | 'commissionValue'>;
 }) {
   return (
     <>
       <label>수수료 방식
         <select className="hc-field" aria-label="수수료 방식" value={type} onChange={e => onType(e.target.value as CommissionType)}>
-          {maxRate === undefined && <option value="fixed">정액 (계약 건당)</option>}
-          <option value="rate">정률 (회사 수수료의 %)</option>
+          {parentCond?.commissionType !== 'rate' && <option value="fixed">정액 (계약 건당)</option>}
+          {parentCond?.commissionType !== 'fixed' && <option value="rate">정률 (회사 수수료의 %)</option>}
         </select>
       </label>
       <label>{type === 'fixed' ? '건당 금액 (원)' : '회사 수수료의 (%)'}
-        <input className="hc-field" id={`${idPrefix}-value`} required type="number" min={0} max={type === 'fixed' ? 10000000 : maxRate ?? 100}
+        <input className="hc-field" id={`${idPrefix}-value`} required type="number" min={0} max={parentCond?.commissionValue ?? (type === 'fixed' ? 10000000 : 100)}
           step={type === 'fixed' ? 1000 : 0.5} inputMode="decimal" placeholder={type === 'fixed' ? '예: 200000' : '예: 20'}
           value={value} onChange={e => onValue(e.target.value)} />
       </label>
@@ -129,7 +130,7 @@ export function RentcarReferralPage() {
     ...(l.parentStatus ? [{ lead: l, target: 'parent' as const, name: l.parentName || '', note: `${l.partnerName}님 위 파트너 차액`, amount: l.parentPayoutAmount || 0, status: l.parentStatus }] : []),
   ]);
   const setPay = (r: PayRow, status: string, done: string) => void run(`/rentcar/referral/contracts/${r.lead.contractId}`, json('PATCH', { status, target: r.target }), done);
-  const parentChoices = list.filter(p => p.active && p.commissionType === 'rate' && !p.parentId && p.commissionValue > 0);
+  const parentChoices = list.filter(p => p.active && !p.parentId && p.commissionValue > 0);
   const parentPicked = list.find(p => p.id === form.parentId);
 
   return (
@@ -147,17 +148,17 @@ export function RentcarReferralPage() {
           <label>휴대폰 번호<input className="hc-field" required inputMode="tel" placeholder="010-0000-0000" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></label>
           <label>링크 코드 (비우면 자동 생성)<input className="hc-field" autoCapitalize="none" placeholder="예: minsu" maxLength={30} value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value.toLowerCase() }))} /></label>
           <label>위 파트너 (선택)
-            <select className="hc-field" value={form.parentId} onChange={e => setForm(f => ({ ...f, parentId: e.target.value, commissionType: e.target.value ? 'rate' : f.commissionType, commissionValue: '' }))}>
+            <select className="hc-field" value={form.parentId} onChange={e => setForm(f => ({ ...f, parentId: e.target.value, commissionType: list.find(p => p.id === e.target.value)?.commissionType ?? f.commissionType, commissionValue: '' }))}>
               <option value="">없음 (회사가 직접 등록)</option>
-              {parentChoices.map(p => <option key={p.id} value={p.id}>{p.name} ({p.commissionValue}%)</option>)}
+              {parentChoices.map(p => <option key={p.id} value={p.id}>{p.name} ({partText(p.commissionType, p.commissionValue)})</option>)}
             </select>
           </label>
-          <CommissionFields idPrefix="new" maxRate={parentPicked?.commissionValue} type={form.commissionType} value={form.commissionValue}
+          <CommissionFields idPrefix="new" parentCond={parentPicked} type={form.commissionType} value={form.commissionValue}
             onType={t => setForm(f => ({ ...f, commissionType: t }))} onValue={v => setForm(f => ({ ...f, commissionValue: v }))} />
           <button type="submit" className="btn primary">파트너 등록</button>
         </form>
         {parentPicked && Number(form.commissionValue) > 0 && Number(form.commissionValue) <= parentPicked.commissionValue && (
-          <p className="hc-sub">이 분 소개로 계약되면 이 분이 {Number(form.commissionValue)}%, {parentPicked.name}님이 {rateGap(parentPicked.commissionValue, Number(form.commissionValue))}%를 받아요. 회사가 주는 합계는 {parentPicked.commissionValue}%예요.</p>
+          <p className="hc-sub">이 분 소개로 계약되면 이 분 {partText(form.commissionType, Number(form.commissionValue))}, {parentPicked.name}님 {partText(form.commissionType, valueGap(parentPicked.commissionValue, Number(form.commissionValue)))}로 나눠요. 회사가 주는 합계는 {partText(form.commissionType, parentPicked.commissionValue)} 그대로예요.</p>
         )}
         {created && (
           <div className="hc-filters" style={{ marginTop: 12 }}>
@@ -168,7 +169,7 @@ export function RentcarReferralPage() {
         )}
       </ControlPanel>
 
-      <ControlPanel title="파트너 목록" description="조건을 바꿔도 이미 확정된 계약 지급액은 그대로예요. 끄면 그 링크로는 새 신청이 잡히지 않아요. 전용 현황 링크는 본인만 볼 수 있으니 파트너에게만 주세요. 정률 파트너는 전용 화면에서 다른 사람을 자기 비율 안에서 등록할 수 있고, 한 단계 아래까지만 돼요.">
+      <ControlPanel title="파트너 목록" description="조건을 바꿔도 이미 확정된 계약 지급액은 그대로예요. 끄면 그 링크로는 새 신청이 잡히지 않아요. 전용 현황 링크는 본인만 볼 수 있으니 파트너에게만 주세요. 파트너는 전용 화면에서 다른 사람을 자기 몫 안에서 등록할 수 있고, 한 단계 아래까지만 돼요.">
         {partners === null ? <ControlEmpty>불러오는 중...</ControlEmpty> : !list.length ? <ControlEmpty>아직 등록한 파트너가 없어요.</ControlEmpty> : (
           <div className="hc-wrap" data-no-universal-filter data-no-mobile-cards>
             <table className="hc-table">
@@ -177,7 +178,7 @@ export function RentcarReferralPage() {
                 {list.map(p => (
                   <tr key={p.id}>
                     <td data-label="파트너" style={p.parentId ? { paddingLeft: 28 } : undefined}><b>{p.parentId ? `└ ${p.name}` : p.name}</b>{p.parentName && <span className="hc-sub">{p.parentName}님 아래 파트너</span>}<span className="hc-sub">{phoneText(p.phone)} · 코드 {p.code}</span><span className="hc-sub">{p.introAgreed ? `소개 인사 동의함 · ${aboutPerson(p.gender, p.ageGroup)}` : '소개 인사 동의 전 (본인이 전용 링크에서 입력)'}</span></td>
-                    <td data-label="조건">{conditionText(p.commissionType, p.commissionValue)}{p.parentId && <span className="hc-sub">{p.parentName}님 차액 {rateGap(list.find(x => x.id === p.parentId)?.commissionValue ?? 0, p.commissionValue)}%</span>}</td>
+                    <td data-label="조건">{conditionText(p.commissionType, p.commissionValue)}{p.parentId && <span className="hc-sub">{p.parentName}님 차액 {partText(p.commissionType, valueGap(list.find(x => x.id === p.parentId)?.commissionValue ?? 0, p.commissionValue))}</span>}</td>
                     <td data-label="클릭">{p.clicks}</td>
                     <td data-label="신청">{p.leads}</td>
                     <td data-label="계약">{p.contracts}</td>
@@ -187,7 +188,7 @@ export function RentcarReferralPage() {
                     <td>
                       {editing === p.id ? (
                         <div className="hc-form" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))' }}>
-                          <CommissionFields idPrefix={`edit-${p.id}`} maxRate={p.parentId ? list.find(x => x.id === p.parentId)?.commissionValue : undefined} type={editForm.commissionType} value={editForm.commissionValue}
+                          <CommissionFields idPrefix={`edit-${p.id}`} parentCond={list.find(x => x.id === p.parentId)} type={editForm.commissionType} value={editForm.commissionValue}
                             onType={t => setEditForm(f => ({ ...f, commissionType: t }))} onValue={v => setEditForm(f => ({ ...f, commissionValue: v }))} />
                           <div className="hc-actions">
                             <button type="button" className="btn primary" onClick={() => void saveCondition(p)}>저장</button>
@@ -222,7 +223,7 @@ export function RentcarReferralPage() {
                     <td data-label="날짜" className="hc-nowrap">{timeText(l.createdAt)}</td>
                     <td data-label="고객"><b>{l.name}</b></td>
                     <td data-label="차종">{l.car}</td>
-                    <td data-label="파트너">{l.partnerName}<span className="hc-sub">{conditionText(l.commissionType, l.commissionValue)}</span>{l.parentName && l.parentRate !== null && !l.contractId && <span className="hc-sub">위 파트너 {l.parentName}님 {rateGap(l.parentRate, l.commissionValue)}%</span>}</td>
+                    <td data-label="파트너">{l.partnerName}<span className="hc-sub">{conditionText(l.commissionType, l.commissionValue)}</span>{l.parentName && l.parentValue !== null && !l.contractId && <span className="hc-sub">위 파트너 {l.parentName}님 {partText(l.commissionType, valueGap(l.parentValue, l.commissionValue))}</span>}</td>
                     <td data-label="계약">
                       {l.contractId ? (
                         <>{statusText(l.contractStatus)} · {won(l.payoutAmount || 0)}{l.parentStatus && <span className="hc-sub">{l.parentName}님 차액 {won(l.parentPayoutAmount || 0)} · {statusText(l.parentStatus)}</span>}</>
@@ -231,7 +232,7 @@ export function RentcarReferralPage() {
                           <input className="hc-field" aria-label="회사 수수료" type="number" min={0} step={10000} inputMode="numeric"
                             placeholder={l.commissionType === 'rate' ? '회사 수수료 (원)' : '회사 수수료 (선택)'}
                             value={companyCommission} onChange={e => setCompanyCommission(e.target.value)} />
-                          <span style={{ marginLeft: 0 }}>{l.parentName && l.parentRate !== null ? `${l.partnerName}님 ` : '지급액 '}{won(payoutPreview(l.commissionType, l.commissionValue, Number(companyCommission || 0)))}{l.parentName && l.parentRate !== null && `, ${l.parentName}님 ${won(Math.max(0, payoutPreview('rate', l.parentRate, Number(companyCommission || 0)) - payoutPreview('rate', l.commissionValue, Number(companyCommission || 0))))}`}</span>
+                          <span style={{ marginLeft: 0 }}>{l.parentName && l.parentValue !== null ? `${l.partnerName}님 ` : '지급액 '}{won(payoutPreview(l.commissionType, l.commissionValue, Number(companyCommission || 0)))}{l.parentName && l.parentValue !== null && `, ${l.parentName}님 ${won(Math.max(0, payoutPreview(l.commissionType, l.parentValue, Number(companyCommission || 0)) - payoutPreview(l.commissionType, l.commissionValue, Number(companyCommission || 0))))}`}</span>
                           <button type="button" className="btn primary" onClick={() => void confirmContract(l)}>계약 확정</button>
                           <button type="button" className="btn secondary" onClick={() => { setConfirming(null); setCompanyCommission(''); }}>취소</button>
                         </div>

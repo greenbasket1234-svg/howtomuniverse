@@ -31,28 +31,31 @@ export function payoutAmount(type, value, companyCommission) {
   return Math.round(Number(companyCommission || 0) * Number(value) / 100);
 }
 
-/** 비율 차이(%p). 소수 계산 오차를 소수 둘째 자리에서 정리합니다. */
-export const rateGap = (parentRate, childRate) => Math.max(0, Math.round((Number(parentRate) - Number(childRate)) * 100) / 100);
+/** 위아래 조건 차이(정률은 %p, 정액은 원). 소수 계산 오차를 소수 둘째 자리에서 정리합니다. */
+export const valueGap = (parentValue, childValue) => Math.max(0, Math.round((Number(parentValue) - Number(childValue)) * 100) / 100);
 
 /**
  * 아래 파트너 계약의 몫 나누기. 위 파트너는 전체 몫에서 아래 파트너 몫을 뺀 만큼 받아,
- * 반올림이 있어도 두 사람 합계가 위 파트너 비율로 계산한 금액과 같습니다.
+ * 반올림이 있어도 두 사람 합계가 위 파트너 조건으로 계산한 금액과 같습니다. 방식(정액·정률)은 두 사람이 같습니다.
  */
-export function splitPayout(childRate, parentRate, companyCommission) {
-  const child = payoutAmount('rate', childRate, companyCommission);
-  const total = payoutAmount('rate', parentRate, companyCommission);
-  return { child, parent: Math.max(0, total - child), parentRate: rateGap(parentRate, childRate) };
+export function splitPayout(type, childValue, parentValue, companyCommission) {
+  const child = payoutAmount(type, childValue, companyCommission);
+  const total = payoutAmount(type, parentValue, companyCommission);
+  return { child, parent: Math.max(0, total - child), parentValue: valueGap(parentValue, childValue) };
 }
 
-/** 아래 파트너를 둘 수 있는지: 사용 중인 정률 파트너이고, 본인이 다른 파트너 아래가 아니어야 합니다(한 단계까지만). */
-export const canHaveChildren = p => Boolean(p?.active && p.commission_type === 'rate' && !p.parent_id && Number(p.commission_value) > 0);
+/** 안내 문구에 쓰는 몫 표시 */
+const valueText = (type, value) => (type === 'fixed' ? `${Number(value).toLocaleString('ko-KR')}원` : `${Number(value)}%`);
 
-/** 아래 파트너 비율 검사: 0보다 크고 위 파트너 비율 이하 */
-export function parseChildRate(value, parentRate) {
-  const c = parseCommission('rate', value);
+/** 아래 파트너를 둘 수 있는지: 사용 중인 파트너이고(정액·정률 모두), 본인이 다른 파트너 아래가 아니어야 합니다(한 단계까지만). */
+export const canHaveChildren = p => Boolean(p?.active && !p.parent_id && Number(p.commission_value) > 0);
+
+/** 아래 파트너 몫 검사: 위 파트너와 같은 방식으로, 0보다 크고 위 파트너 몫 이하 */
+export function parseChildValue(type, value, parentValue) {
+  const c = parseCommission(type, value);
   if (c.error) return c;
-  if (c.value <= 0) return { error: '비율은 0%보다 크게 입력해 주세요.' };
-  if (c.value > Number(parentRate)) return { error: `비율은 위 파트너 비율인 ${Number(parentRate)}%를 넘을 수 없어요.` };
+  if (c.value <= 0) return { error: '아래 파트너 몫은 0보다 크게 입력해 주세요.' };
+  if (c.value > Number(parentValue)) return { error: `위 파트너 몫인 ${valueText(type, parentValue)}까지만 정할 수 있어요.` };
   return c;
 }
 
@@ -129,7 +132,7 @@ export const PARTNER_LIST_SQL = `SELECT p.*, up.name AS parent_name,
       coalesce(sum(parent_payout_amount) FILTER (WHERE parent_status = 'paid'), 0) AS paid FROM referral_contracts WHERE parent_partner_id = p.id) kid
   ORDER BY coalesce(p.parent_id, p.id), p.parent_id NULLS FIRST, p.id`;
 
-/** 파트너 등록. parentId가 있으면 그 파트너 아래로 넣고 비율이 위 파트너를 넘지 않는지 봅니다. */
+/** 파트너 등록. parentId가 있으면 그 파트너 아래로 넣고 같은 방식인지, 몫이 위 파트너를 넘지 않는지 봅니다. */
 export async function createPartner(db, { name, phone, code, commissionType, commissionValue, parentId }) {
   if (!name) return { status: 400, error: '파트너 이름을 적어 주세요.' };
   if (!isValidPhone(phone)) return { status: 400, error: '휴대폰 번호를 확인해 주세요.' };
@@ -137,10 +140,10 @@ export async function createPartner(db, { name, phone, code, commissionType, com
   if (parentId) {
     const parent = /^\d{1,18}$/.test(String(parentId)) && (await db.query('SELECT * FROM referral_partners WHERE id=$1', [parentId])).rows[0];
     if (!parent) return { status: 404, error: '위 파트너를 찾지 못했어요.' };
-    if (!canHaveChildren(parent)) return { status: 400, error: '이 파트너 아래에는 등록할 수 없어요. 사용 중인 정률 파트너만 한 단계 아래까지 둘 수 있어요.' };
-    if (commissionType !== 'rate') return { status: 400, error: '아래 파트너는 정률로만 등록할 수 있어요.' };
+    if (!canHaveChildren(parent)) return { status: 400, error: '이 파트너 아래에는 등록할 수 없어요. 사용 중인 파트너만 한 단계 아래까지 둘 수 있어요.' };
+    if (commissionType !== parent.commission_type) return { status: 400, error: '아래 파트너는 위 파트너와 같은 수수료 방식으로만 등록할 수 있어요.' };
     if (isSelfReferral(phone, parent.phone)) return { status: 400, error: '위 파트너와 같은 번호로는 등록할 수 없어요.' };
-    commission = parseChildRate(commissionValue, parent.commission_value);
+    commission = parseChildValue(parent.commission_type, commissionValue, parent.commission_value);
   } else commission = parseCommission(commissionType, commissionValue);
   if (commission.error) return { status: 400, error: commission.error };
   const wanted = String(code || '').toLowerCase();
@@ -161,10 +164,10 @@ export async function createPartner(db, { name, phone, code, commissionType, com
   return { status: 500, error: '코드를 만들지 못했어요. 다시 시도해 주세요.' };
 }
 
-/** 조건·사용 여부 바꾸기. 위아래 비율이 뒤집히는 변경은 막습니다. 이미 확정된 지급액은 스냅샷이라 그대로입니다. */
+/** 조건·사용 여부 바꾸기. 위아래 몫이 뒤집히거나 방식이 달라지는 변경은 막습니다. 이미 확정된 지급액은 스냅샷이라 그대로입니다. */
 export async function updatePartner(db, id, d) {
   const cur = (await db.query(
-    `SELECT p.*, up.commission_value AS parent_rate, (SELECT max(k.commission_value) FROM referral_partners k WHERE k.parent_id = p.id) AS top_child_rate
+    `SELECT p.*, up.commission_type AS parent_type, up.commission_value AS parent_value, (SELECT max(k.commission_value) FROM referral_partners k WHERE k.parent_id = p.id) AS top_child_value
        FROM referral_partners p LEFT JOIN referral_partners up ON up.id = p.parent_id WHERE p.id=$1`, [id])).rows[0];
   if (!cur) return { status: 404, error: '파트너를 찾지 못했어요.' };
   // 조건은 방식과 값을 함께 바꿉니다. 한쪽만 오면 지금 값과 짝지어 검사합니다.
@@ -172,12 +175,15 @@ export async function updatePartner(db, id, d) {
   if (commission.error) return { status: 400, error: commission.error };
   if (d?.commissionType !== undefined || d?.commissionValue !== undefined) {
     if (cur.parent_id) {
-      if (commission.type !== 'rate') return { status: 400, error: '아래 파트너는 정률로만 정할 수 있어요.' };
-      const child = parseChildRate(commission.value, cur.parent_rate);
+      if (commission.type !== cur.parent_type) return { status: 400, error: '아래 파트너는 위 파트너와 같은 수수료 방식으로만 정할 수 있어요.' };
+      const child = parseChildValue(commission.type, commission.value, cur.parent_value);
       if (child.error) return { status: 400, error: child.error };
     }
-    if (cur.top_child_rate !== null && (commission.type !== 'rate' || commission.value < Number(cur.top_child_rate))) {
-      return { status: 400, error: `아래 파트너 비율이 ${Number(cur.top_child_rate)}%라서 정률 ${Number(cur.top_child_rate)}% 이상으로만 바꿀 수 있어요. 아래 파트너 비율을 먼저 낮춰 주세요.` };
+    if (cur.top_child_value !== null) {
+      if (commission.type !== cur.commission_type) return { status: 400, error: '아래 파트너가 있어서 수수료 방식을 바꿀 수 없어요. 값만 바꿔 주세요.' };
+      if (commission.value < Number(cur.top_child_value)) {
+        return { status: 400, error: `아래 파트너 몫이 ${valueText(cur.commission_type, cur.top_child_value)}이라서 그보다 낮출 수 없어요. 아래 파트너 몫을 먼저 낮춰 주세요.` };
+      }
     }
   }
   const { rows } = await db.query('UPDATE referral_partners SET commission_type=$2, commission_value=$3, active=$4 WHERE id=$1 RETURNING *',
@@ -190,13 +196,13 @@ export async function confirmContract(db, { leadId, companyCommission, memo }) {
   const company = parseCompanyCommission(companyCommission);
   if (company.error) return { status: 400, error: company.error };
   const lead = (await db.query(
-    `SELECT l.ref_partner_id, l.ref_parent_id, p.commission_type, p.commission_value, up.commission_type AS parent_type, up.commission_value AS parent_rate
+    `SELECT l.ref_partner_id, l.ref_parent_id, p.commission_type, p.commission_value, up.commission_type AS parent_type, up.commission_value AS parent_value
        FROM rentcar_leads l LEFT JOIN referral_partners p ON p.id = l.ref_partner_id LEFT JOIN referral_partners up ON up.id = l.ref_parent_id
       WHERE l.id=$1`, [leadId])).rows[0];
   if (!lead) return { status: 404, error: '신청을 찾지 못했어요.' };
   if (!lead.ref_partner_id) return { status: 400, error: '추천 링크로 들어온 신청이 아니에요.' };
-  const split = lead.ref_parent_id && lead.commission_type === 'rate' && lead.parent_type === 'rate' && rateGap(lead.parent_rate, lead.commission_value) > 0
-    ? splitPayout(lead.commission_value, lead.parent_rate, company.value) : null;
+  const split = lead.ref_parent_id && lead.commission_type === lead.parent_type && valueGap(lead.parent_value, lead.commission_value) > 0
+    ? splitPayout(lead.commission_type, lead.commission_value, lead.parent_value, company.value) : null;
   try {
     const { rows } = await db.query(
       `INSERT INTO referral_contracts (lead_id, partner_id, company_commission, payout_amount, commission_type, commission_value, memo,
@@ -204,7 +210,7 @@ export async function confirmContract(db, { leadId, companyCommission, memo }) {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
       [leadId, lead.ref_partner_id, company.value, split ? split.child : payoutAmount(lead.commission_type, lead.commission_value, company.value),
         lead.commission_type, lead.commission_value, memo || null,
-        split ? lead.ref_parent_id : null, split?.parentRate ?? null, split?.parent ?? null, split ? 'pending' : null]);
+        split ? lead.ref_parent_id : null, split?.parentValue ?? null, split?.parent ?? null, split ? 'pending' : null]);
     return { row: rows[0] };
   } catch (e) {
     if (e.code === '23505') return { status: 409, error: '이미 계약이 확정된 신청이에요.' };
