@@ -5,6 +5,8 @@ const won = n => `${Number(n).toLocaleString('ko-KR')}원`;
 const day = iso => new Date(iso).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
 const condText = p => p.commissionType === 'fixed' ? `정액 ${won(p.commissionValue)}/건` : `정률 ${p.commissionValue}%`;
 
+const STATUS = { pending: '지급 예정', paid: '지급 완료', cancelled: '취소' };
+
 let toastTimer;
 function toast(text) { $('toast').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3500); }
 const fail = e => { $('err').textContent = e.message || String(e); };
@@ -27,7 +29,7 @@ function renderPartners() {
     <article class="card" style="margin-bottom:14px" data-partner="${p.id}">
       <div class="row"><h3>${esc(p.name)} <small>(${esc(p.code)})</small></h3>
         <span class="tag ${p.active ? 'check' : ''}">${p.active ? '활성' : '중지'}</span></div>
-      <p><small>${esc(p.phone)} · ${condText(p)} · 클릭 ${p.clicks} · 신청 ${p.leads} · 계약 ${p.contracts}<br>
+      <p><small>${p.parentName ? `${esc(p.parentName)}님 아래 파트너 · ` : ''}${esc(p.phone)} · ${condText(p)} · 클릭 ${p.clicks} · 신청 ${p.leads} · 계약 ${p.contracts}<br>
       지급 예정 ${won(p.pendingAmount)} · 지급 완료 ${won(p.paidAmount)}</small></p>
       <div class="g">
         <div class="f"><label>수수료 방식</label>
@@ -53,10 +55,11 @@ function renderLeads(leads) {
     <article class="card" style="margin-bottom:14px" data-lead="${l.id}">
       <div class="row"><h3>${esc(l.name)} · ${esc(l.car)}</h3><small>${day(l.createdAt)} 신청</small></div>
       <p><small>파트너 ${esc(l.partnerName)} (${esc(l.partnerCode)})</small></p>
-      ${l.contractId ? `<p><b>계약 확정</b> · 지급액 ${won(l.payoutAmount)} · ${{ pending: '지급 예정', paid: '지급 완료', cancelled: '취소' }[l.contractStatus] || esc(l.contractStatus)}</p>
+      ${l.contractId ? `<p><b>계약 확정</b> · 지급액 ${won(l.payoutAmount)} · ${STATUS[l.contractStatus] || esc(l.contractStatus)}${l.parentStatus ? `<br>${esc(l.parentName)}님 몫 ${won(l.parentPayoutAmount)} · ${STATUS[l.parentStatus]}` : ''}</p>
         <div class="chips" style="margin:0">
           ${l.contractStatus === 'pending' ? `<button type="button" data-act="pay" data-contract="${l.contractId}">지급 완료 처리</button>
           <button type="button" data-act="cancel" data-contract="${l.contractId}">계약 취소</button>` : ''}
+          ${l.parentStatus === 'pending' ? `<button type="button" data-act="pay" data-target="parent" data-contract="${l.contractId}">${esc(l.parentName)}님 몫 지급 완료 처리</button>` : ''}
           ${l.contractStatus === 'cancelled' ? `<button type="button" data-act="uncancel" data-contract="${l.contractId}">지급 예정으로 되돌리기</button>` : ''}
         </div>`
       : `<div class="more" style="margin:0">
@@ -141,7 +144,7 @@ document.addEventListener('click', async e => {
       toast(`계약 확정. 지급액은 ${won(contract.payoutAmount)}이에요.`);
     } else if (['pay', 'cancel', 'uncancel'].includes(btn.dataset.act)) {
       const status = { pay: 'paid', cancel: 'cancelled', uncancel: 'pending' }[btn.dataset.act];
-      await api(`/api/admin/referral/contracts/${btn.dataset.contract}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      await api(`/api/admin/referral/contracts/${btn.dataset.contract}`, { method: 'PATCH', body: JSON.stringify({ status, target: btn.dataset.target }) });
       toast('처리했어요.');
     }
     await load();

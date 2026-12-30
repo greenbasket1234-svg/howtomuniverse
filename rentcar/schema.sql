@@ -130,6 +130,20 @@ CREATE TABLE IF NOT EXISTS referral_contracts (
 );
 CREATE INDEX IF NOT EXISTS referral_contracts_partner_idx ON referral_contracts (partner_id, contracted_at DESC);
 
+-- 아래 파트너: 정률 파트너가 자기 몫을 나눠 다른 사람을 등록합니다(한 단계까지만).
+-- 아래 파트너 소개로 계약되면 아래 파트너는 자기 비율, 위 파트너는 차이만큼 받고 합계는 위 파트너 비율과 같습니다.
+ALTER TABLE referral_partners ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES referral_partners(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS referral_partners_parent_idx ON referral_partners (parent_id);
+-- 신청할 때 차액을 받을 수 있던 위 파트너. 위 파트너를 중지하면 그 뒤 신청부터 비어 있습니다.
+ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS ref_parent_id BIGINT REFERENCES referral_partners(id) ON DELETE SET NULL;
+-- 위 파트너 몫도 확정 시점 값으로 남기고, 지급은 두 사람을 따로 처리합니다. 위 파트너 몫이 없으면 모두 NULL입니다.
+ALTER TABLE referral_contracts ADD COLUMN IF NOT EXISTS parent_partner_id BIGINT REFERENCES referral_partners(id);
+ALTER TABLE referral_contracts ADD COLUMN IF NOT EXISTS parent_commission_value NUMERIC;  -- 차액 비율(%)
+ALTER TABLE referral_contracts ADD COLUMN IF NOT EXISTS parent_payout_amount BIGINT;
+ALTER TABLE referral_contracts ADD COLUMN IF NOT EXISTS parent_status TEXT CHECK (parent_status IN ('pending', 'paid', 'cancelled'));
+ALTER TABLE referral_contracts ADD COLUMN IF NOT EXISTS parent_paid_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS referral_contracts_parent_idx ON referral_contracts (parent_partner_id, contracted_at DESC);
+
 -- 추천 링크 클릭 집계. 개인정보는 저장하지 않습니다(IP·브라우저 정보 없음).
 CREATE TABLE IF NOT EXISTS referral_clicks (
   id BIGSERIAL PRIMARY KEY,

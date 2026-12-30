@@ -23,6 +23,8 @@ if (!token) {
     $('my-cond').textContent = d.commissionType === 'fixed'
       ? `수수료 조건: 계약 1건당 ${won(d.commissionValue)}`
       : `수수료 조건: 회사 수수료의 ${d.commissionValue}%`;
+    if (d.parentName) { $('my-parent').textContent = `${d.parentName}님이 등록해 주셨어요. ${d.parentName}님도 내 클릭·신청·계약 수를 볼 수 있어요. 고객 정보와 내 연락처는 보이지 않아요.`; $('my-parent').hidden = false; }
+    showTeam(d);
     $('n-clicks').textContent = d.clicks.toLocaleString('ko-KR');
     $('n-leads').textContent = d.leads.toLocaleString('ko-KR');
     $('n-contracts').textContent = d.contractCount.toLocaleString('ko-KR');
@@ -30,7 +32,7 @@ if (!token) {
     $('n-paid').textContent = won(d.paidAmount);
     $('contracts').innerHTML = d.contracts.length ? `<div class="cmp">${d.contracts.map(c => `
       <div class="cmp-row" style="grid-template-columns:minmax(0,1fr) auto">
-        <span><b>${esc(c.car)}</b><br><small>${day(c.contractedAt)} 계약 확정${c.paidAt ? ` · ${day(c.paidAt)} 지급` : ''}</small></span>
+        <span><b>${esc(c.car)}</b><br><small>${c.childName ? `${esc(c.childName)}님 소개 · ` : ''}${day(c.contractedAt)} 계약 확정${c.paidAt ? ` · ${day(c.paidAt)} 지급` : ''}</small></span>
         <span style="text-align:right"><b>${won(c.payoutAmount)}</b><br><small>${STATUS[c.status] || esc(c.status)}</small></span>
       </div>`).join('')}</div>`
       : '<p class="hint">아직 확정된 계약이 없어요. 링크를 공유해 보세요.</p>';
@@ -54,6 +56,51 @@ if (!token) {
     $('panel').hidden = false;
   }).catch(e => { $('hello').textContent = '현황을 불러오지 못했어요.'; $('err').textContent = e.message; });
 }
+
+/* ── 내가 등록한 파트너 ── 내 비율 안에서 나눠 줍니다. 비율 규칙은 서버 referral.mjs의 parseChildRate와 같습니다. */
+let team = { rate: 0, list: [] };
+const gap = rate => Math.max(0, Math.round((team.rate - rate) * 100) / 100);
+const SAMPLE = 1000000;
+function drawTeam() {
+  $('children').innerHTML = team.list.map((c, i) => `<div class="cmp-row" style="grid-template-columns:minmax(0,1fr) auto;padding:12px 0;border-bottom:1px solid var(--line)">
+      <span><b>${esc(c.name)}</b>${c.active ? '' : ' <small>(중지)</small>'}<br><small>${esc(c.name)}님 ${c.rate}% · 나 ${c.myRate}%<br>클릭 ${c.clicks} · 신청 ${c.leads} · 계약 ${c.contracts}</small></span>
+      <span style="text-align:right"><b>${won(c.myAmount)}</b><br><small>내가 받는 몫</small><br><button type="button" data-child="${i}" style="min-height:44px;margin-top:6px;padding:4px 14px;border:1px solid var(--line);border-radius:10px;background:none;color:inherit;font-weight:600">추천 링크 복사</button></span>
+    </div>`).join('');
+}
+function drawSplit() {
+  const rate = Number($('c-rate').value);
+  if (!(rate > 0) || rate > team.rate) { $('split').innerHTML = `<p class="intro-who">내 비율이 ${team.rate}%라서 ${team.rate}%까지 정할 수 있어요.</p>`; return; }
+  const total = Math.round(SAMPLE * team.rate / 100); const child = Math.round(SAMPLE * rate / 100);
+  $('split').innerHTML = `<p class="intro-who"><small>이 분 소개로 계약되면</small><b>이 분 ${rate}%, 나 ${gap(rate)}%</b></p>
+    <p class="intro-say"><small>회사 수수료가 ${won(SAMPLE)}일 때의 예시 (세금 공제 전)</small><span>이 분 ${won(child)}, 나 ${won(total - child)}</span></p>`;
+}
+function showTeam(d) {
+  team = { rate: d.commissionValue, list: d.children };
+  $('team').hidden = !d.canAddChildren && !d.children.length;
+  $('child-form').hidden = !d.canAddChildren;
+  $('team-lead').textContent = d.canAddChildren
+    ? `다른 분을 등록하고 내 ${team.rate}% 안에서 비율을 나눠 줄 수 있어요. 그분 소개로 계약되면 그분은 정한 비율을, 나는 나머지를 받아요. 내가 직접 소개한 계약은 그대로 ${team.rate}%예요.`
+    : '지금은 새로 등록할 수 없어요. 하우투엠에 문의해 주세요.';
+  $('c-rate').max = team.rate;
+  drawTeam(); drawSplit();
+}
+$('c-rate').addEventListener('input', drawSplit);
+$('children').addEventListener('click', e => { const b = e.target.closest('[data-child]'); if (b) void copyText(location.origin + team.list[b.dataset.child].link, '추천 링크를 복사했어요.'); });
+$('child-form').addEventListener('submit', async e => {
+  e.preventDefault(); $('c-err').textContent = '';
+  if (!$('c-agree').checked) { $('c-err').textContent = '등록할 분의 동의를 받았는지 확인해 주세요.'; return; }
+  $('c-save').disabled = true;
+  try {
+    const r = await fetch('/api/partner/children', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, name: $('c-name').value, phone: $('c-phone').value, rate: $('c-rate').value, agree: true }) });
+    const v = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(v.error || '등록하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    const c = v.child; team.list.push(c); e.target.reset(); drawTeam(); drawSplit();
+    const msg = `${c.name}님, 하우투카 추천 파트너로 등록됐어요.\n\n고객에게 보낼 추천 링크\n${location.origin + c.link}\n\n내 현황을 보는 전용 링크 (다른 사람에게 보내지 마세요)\n${location.origin + c.partnerLink}`;
+    $('child-done').innerHTML = `<div class="guard ok" style="margin-top:16px"><b>${esc(c.name)}님을 등록했어요</b><p>아래 버튼으로 링크 두 개를 복사해 ${esc(c.name)}님에게만 보내 주세요. 전용 링크는 지금 한 번만 보여 드려요.</p><button class="go" type="button" id="child-copy">보낼 내용 복사</button></div>`;
+    $('child-done').hidden = false; $('child-done').focus();
+    $('child-copy').addEventListener('click', () => void copyText(msg, `복사했어요. ${c.name}님에게 보내 주세요.`));
+  } catch (err) { $('c-err').textContent = err.message; } finally { $('c-save').disabled = false; }
+});
 
 /* ── 소개 인사: 성별·나이대와 동의 ── 값은 서버 referral.mjs의 GENDERS, AGE_GROUPS와 같습니다. */
 const INTRO = { gender: ['여성', '남성', '밝히지 않음'], age: ['20대 이하', '30대', '40대', '50대', '60대 이상'] };

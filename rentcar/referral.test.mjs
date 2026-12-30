@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  generatePartnerToken, generateRefCode, isSelfReferral, isValidPhone, isValidRefCode,
-  parseCommission, parseCompanyCommission, parseIntro, payoutAmount, refCodeFromCookie, refCookieHeader,
+  canHaveChildren, generatePartnerToken, generateRefCode, isSelfReferral, isValidPhone, isValidRefCode,
+  parseChildRate, parseCommission, parseCompanyCommission, parseIntro, payoutAmount, refCodeFromCookie, refCookieHeader, splitPayout,
 } from './referral.mjs';
 
 test('지급액 계산: 정액은 회사 수수료와 상관없이 고정', () => {
@@ -80,4 +80,20 @@ test('파트너 토큰: 길고 매번 다르다', () => {
   const a = generatePartnerToken(); const b = generatePartnerToken();
   assert.ok(a.length >= 30);
   assert.notEqual(a, b);
+});
+
+test('아래 파트너: 30% 파트너가 20%로 등록하면 20%와 10%로 나뉜다', () => {
+  assert.deepEqual(splitPayout(20, 30, 1000000), { child: 200000, parent: 100000, parentRate: 10 });
+  assert.deepEqual(splitPayout(30, 30, 1000000), { child: 300000, parent: 0, parentRate: 0 });
+  for (const [a, b, c] of [[20, 30, 1234567], [7.5, 33.33, 999999], [0.5, 12.25, 101]]) {
+    const s = splitPayout(a, b, c); assert.equal(s.child + s.parent, payoutAmount('rate', b, c)); // 합계는 위 파트너 비율 그대로
+  }
+});
+
+test('아래 파트너: 위 파트너 비율 이하, 정률, 한 단계까지만', () => {
+  assert.deepEqual(parseChildRate(20, '30'), { type: 'rate', value: 20 });
+  for (const bad of [0, 31, -1, 'x']) assert.ok(parseChildRate(bad, 30).error);
+  const p = { active: true, commission_type: 'rate', commission_value: '30', parent_id: null };
+  assert.ok(canHaveChildren(p));
+  for (const over of [{ active: false }, { commission_type: 'fixed' }, { parent_id: '4' }, { commission_value: '0' }]) assert.ok(!canHaveChildren({ ...p, ...over }));
 });

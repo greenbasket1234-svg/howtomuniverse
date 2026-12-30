@@ -58,7 +58,7 @@ import { resolveIdleSeconds, sessionClaims, tokenLifetimeAllowed, canRefreshSess
 import { buildMyProfile } from './lib/myProfile.mjs';
 import { planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarLeadView, rentcarPartnerCanCall, rentcarPartnerLeadView } from './lib/rentcarLeads.mjs';
 // 부업(추천 파트너) 순수 로직은 견적 사이트와 같은 파일을 씁니다.
-import { digitsPhone, generatePartnerToken, generateRefCode, isValidPhone, isValidRefCode, parseCommission, parseCompanyCommission, payoutAmount } from './rentcar/referral.mjs';
+import { PARTNER_LIST_SQL, confirmContract, createPartner, setContractStatus, updatePartner } from './rentcar/referral.mjs';
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
@@ -15717,65 +15717,35 @@ async function handleRentcarApi(req, res, pathname) {
     id: String(p.id), code: p.code, name: p.name, phone: p.phone,
     commissionType: p.commission_type, commissionValue: Number(p.commission_value), active: p.active, createdAt: p.created_at,
     gender: p.gender, ageGroup: p.age_group, introAgreed: Boolean(p.intro_agreed_at),
+    parentId: p.parent_id ? String(p.parent_id) : null,
   });
   if (pathname === '/api/rentcar/referral/partners' && req.method === 'GET') {
-    const r = await pgPool.query(
-      `SELECT p.*,
-         (SELECT count(*)::int FROM referral_clicks c WHERE c.partner_id = p.id) AS clicks,
-         (SELECT count(*)::int FROM rentcar_leads l WHERE l.ref_partner_id = p.id) AS leads,
-         (SELECT count(*)::int FROM referral_contracts c WHERE c.partner_id = p.id AND c.status <> 'cancelled') AS contracts,
-         (SELECT coalesce(sum(payout_amount), 0)::bigint FROM referral_contracts c WHERE c.partner_id = p.id AND c.status = 'pending') AS pending_amount,
-         (SELECT coalesce(sum(payout_amount), 0)::bigint FROM referral_contracts c WHERE c.partner_id = p.id AND c.status = 'paid') AS paid_amount
-       FROM referral_partners p ORDER BY p.id`);
-    return send(200, { partners: r.rows.map(p => ({ ...referralPartnerView(p), token: p.token, clicks: p.clicks, leads: p.leads, contracts: p.contracts, pendingAmount: Number(p.pending_amount), paidAmount: Number(p.paid_amount) })) });
+    const r = await pgPool.query(PARTNER_LIST_SQL);
+    return send(200, { partners: r.rows.map(p => ({ ...referralPartnerView(p), token: p.token, clicks: p.clicks, leads: p.leads, contracts: p.contracts, pendingAmount: Number(p.pending_amount), paidAmount: Number(p.paid_amount), parentName: p.parent_name, sharePending: Number(p.share_pending), sharePaid: Number(p.share_paid) })) });
   }
   if (pathname === '/api/rentcar/referral/partners' && req.method === 'POST') {
     const body = await readJson(req);
-    const name = cleanText(body?.name, 30);
-    if (!name) return send(400, { error: '파트너 이름을 적어 주세요.' });
-    if (!isValidPhone(body?.phone)) return send(400, { error: '휴대폰 번호를 확인해 주세요.' });
-    const commission = parseCommission(body?.commissionType, body?.commissionValue);
-    if (commission.error) return send(400, { error: commission.error });
-    let code = cleanText(body?.code, 30).toLowerCase();
-    if (code && !isValidRefCode(code)) return send(400, { error: '코드는 영문 소문자·숫자로 시작하는 3~30자(소문자, 숫자, -, _)로 적어 주세요.' });
-    for (let attempt = 0; attempt < 10; attempt++) {
-      if (!code) code = generateRefCode();
-      try {
-        const r = await pgPool.query(
-          `INSERT INTO referral_partners (code, name, phone, commission_type, commission_value, token)
-           VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-          [code, name, digitsPhone(body.phone), commission.type, commission.value, generatePartnerToken()]);
-        await addLog({ action: 'rentcar_referral_partner_created', partnerName: name, code, actorId: requester.id, actorName: actorNameOf(requester) });
-        return send(201, { partner: { ...referralPartnerView(r.rows[0]), token: r.rows[0].token } });
-      } catch (error) {
-        if (error.code !== '23505') throw error;
-        if (cleanText(body?.code, 30)) return send(409, { error: '이미 쓰는 코드예요. 다른 코드를 적어 주세요.' });
-        code = '';
-      }
-    }
-    return send(500, { error: '코드를 만들지 못했어요. 다시 시도해 주세요.' });
+    const r = await createPartner(pgPool, { ...body, name: cleanText(body?.name, 30), code: cleanText(body?.code, 30) });
+    if (r.error) return send(r.status, { error: r.error });
+    await addLog({ action: 'rentcar_referral_partner_created', partnerName: r.row.name, code: r.row.code, actorId: requester.id, actorName: actorNameOf(requester) });
+    return send(201, { partner: { ...referralPartnerView(r.row), token: r.row.token } });
   }
   const referralPartnerMatch = pathname.match(/^\/api\/rentcar\/referral\/partners\/(\d{1,18})$/);
   if (referralPartnerMatch && req.method === 'PATCH') {
-    const body = await readJson(req);
-    const current = (await pgPool.query('SELECT * FROM referral_partners WHERE id=$1', [referralPartnerMatch[1]])).rows[0];
-    if (!current) return send(404, { error: '파트너를 찾지 못했어요.' });
-    const commission = parseCommission(body?.commissionType ?? current.commission_type, body?.commissionValue ?? Number(current.commission_value));
-    if (commission.error) return send(400, { error: commission.error });
-    const active = body?.active === undefined ? current.active : body.active === true;
-    // 이미 확정된 계약 지급액은 스냅샷이라 조건을 바꿔도 그대로입니다.
-    const r = await pgPool.query('UPDATE referral_partners SET commission_type=$2, commission_value=$3, active=$4 WHERE id=$1 RETURNING *',
-      [referralPartnerMatch[1], commission.type, commission.value, active]);
-    return send(200, { partner: { ...referralPartnerView(r.rows[0]), token: r.rows[0].token } });
+    const r = await updatePartner(pgPool, referralPartnerMatch[1], await readJson(req));
+    if (r.error) return send(r.status, { error: r.error });
+    return send(200, { partner: { ...referralPartnerView(r.row), token: r.row.token } });
   }
   if (pathname === '/api/rentcar/referral/leads' && req.method === 'GET') {
     const r = await pgPool.query(
       `SELECT l.id, l.created_at, l.name, l.car, p.id AS partner_id, p.name AS partner_name, p.code AS partner_code,
               p.commission_type, p.commission_value,
-              c.id AS contract_id, c.company_commission, c.payout_amount, c.status AS contract_status, c.contracted_at, c.paid_at
+              c.id AS contract_id, c.company_commission, c.payout_amount, c.status AS contract_status, c.contracted_at, c.paid_at,
+              up.name AS parent_name, up.commission_value AS parent_rate, c.parent_payout_amount, c.parent_status, c.parent_paid_at
          FROM rentcar_leads l
          JOIN referral_partners p ON p.id = l.ref_partner_id
          LEFT JOIN referral_contracts c ON c.lead_id = l.id
+         LEFT JOIN referral_partners up ON up.id = CASE WHEN c.id IS NULL THEN l.ref_parent_id ELSE c.parent_partner_id END
         ORDER BY l.created_at DESC LIMIT 200`);
     return send(200, {
       leads: r.rows.map(l => ({
@@ -15786,6 +15756,8 @@ async function handleRentcarApi(req, res, pathname) {
         companyCommission: l.company_commission === null ? null : Number(l.company_commission),
         payoutAmount: l.payout_amount === null ? null : Number(l.payout_amount),
         contractStatus: l.contract_status, contractedAt: l.contracted_at, paidAt: l.paid_at,
+        parentName: l.parent_name, parentRate: l.parent_rate === null ? null : Number(l.parent_rate),
+        parentPayoutAmount: l.parent_payout_amount === null ? null : Number(l.parent_payout_amount), parentStatus: l.parent_status, parentPaidAt: l.parent_paid_at,
       })),
     });
   }
@@ -15793,38 +15765,19 @@ async function handleRentcarApi(req, res, pathname) {
     const body = await readJson(req);
     const leadId = String(body?.leadId ?? '');
     if (!/^\d{1,18}$/.test(leadId)) return send(400, { error: '신청 번호를 확인해 주세요.' });
-    const company = parseCompanyCommission(body?.companyCommission);
-    if (company.error) return send(400, { error: company.error });
-    const lead = (await pgPool.query(
-      `SELECT l.ref_partner_id, p.commission_type, p.commission_value
-         FROM rentcar_leads l LEFT JOIN referral_partners p ON p.id = l.ref_partner_id
-        WHERE l.id=$1`, [leadId])).rows[0];
-    if (!lead) return send(404, { error: '신청을 찾지 못했어요.' });
-    if (!lead.ref_partner_id) return send(400, { error: '추천 링크로 들어온 신청이 아니에요.' });
-    const payout = payoutAmount(lead.commission_type, Number(lead.commission_value), company.value);
-    try {
-      const r = await pgPool.query(
-        `INSERT INTO referral_contracts (lead_id, partner_id, company_commission, payout_amount, commission_type, commission_value, memo)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [leadId, lead.ref_partner_id, company.value, payout, lead.commission_type, lead.commission_value, cleanText(body?.memo, 200) || null]);
-      const c = r.rows[0];
-      await addLog({ action: 'rentcar_referral_contract_confirmed', leadId, payoutAmount: payout, actorId: requester.id, actorName: actorNameOf(requester) });
-      return send(201, { contract: { id: String(c.id), leadId: String(c.lead_id), partnerId: String(c.partner_id), companyCommission: Number(c.company_commission), payoutAmount: Number(c.payout_amount), commissionType: c.commission_type, commissionValue: Number(c.commission_value), status: c.status, contractedAt: c.contracted_at } });
-    } catch (error) {
-      if (error.code === '23505') return send(409, { error: '이미 계약이 확정된 신청이에요.' });
-      throw error;
-    }
+    const r = await confirmContract(pgPool, { leadId, companyCommission: body?.companyCommission, memo: cleanText(body?.memo, 200) });
+    if (r.error) return send(r.status, { error: r.error });
+    const c = r.row;
+    await addLog({ action: 'rentcar_referral_contract_confirmed', leadId, payoutAmount: Number(c.payout_amount), parentPayoutAmount: Number(c.parent_payout_amount || 0), actorId: requester.id, actorName: actorNameOf(requester) });
+    return send(201, { contract: { id: String(c.id), leadId: String(c.lead_id), partnerId: String(c.partner_id), companyCommission: Number(c.company_commission), payoutAmount: Number(c.payout_amount), parentPayoutAmount: Number(c.parent_payout_amount || 0), commissionType: c.commission_type, commissionValue: Number(c.commission_value), status: c.status, contractedAt: c.contracted_at } });
   }
   const referralContractMatch = pathname.match(/^\/api\/rentcar\/referral\/contracts\/(\d{1,18})$/);
   if (referralContractMatch && req.method === 'PATCH') {
     const body = await readJson(req);
-    if (!['pending', 'paid', 'cancelled'].includes(body?.status)) return send(400, { error: '상태는 pending, paid, cancelled 중 하나예요.' });
-    const r = await pgPool.query(
-      `UPDATE referral_contracts SET status=$2, paid_at = CASE WHEN $2='paid' THEN coalesce(paid_at, now()) ELSE paid_at END
-        WHERE id=$1 RETURNING *`, [referralContractMatch[1], body.status]);
-    if (!r.rows[0]) return send(404, { error: '계약을 찾지 못했어요.' });
-    const c = r.rows[0];
-    return send(200, { contract: { id: String(c.id), status: c.status, payoutAmount: Number(c.payout_amount), paidAt: c.paid_at } });
+    const r = await setContractStatus(pgPool, referralContractMatch[1], body?.status, body?.target);
+    if (r.error) return send(r.status, { error: r.error });
+    const c = r.row;
+    return send(200, { contract: { id: String(c.id), status: c.status, payoutAmount: Number(c.payout_amount), paidAt: c.paid_at, parentStatus: c.parent_status, parentPaidAt: c.parent_paid_at } });
   }
 
   // 상담 업체 로그인 계정. 광고주 포털 계정과 섞이지 않게 rentcar_partner_id가 있는 계정만 다룹니다.
