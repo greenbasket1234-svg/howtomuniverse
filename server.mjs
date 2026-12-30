@@ -62,6 +62,8 @@ import { PARTNER_LIST_SQL, confirmContract, createPartner, setContractStatus, up
 import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
+import { MESSAGE_CRM_SCHEMA_SQL, CRM_VARIABLES, CRM_SEND_BATCH, CRM_CUSTOMER_PAGE, CRM_PLAN_REQUIRED, adSendAllowedAt, buildOutgoingMessage, recipientStatusFromCode, settingsRowToJson, parseSettingsInput, customerRowToJson, parseCustomerInput, parseCustomerImport, normalizeTags, customersFromLeads, templateRowToJson, parseTemplateInput, audienceWhere, campaignRowToJson, parseCampaignInput, approvalBlocker, recipientRowToJson } from './lib/messageCrm.mjs';
+import { createSolapiProvider } from './lib/messageCrmProvider.mjs';
 import { ADVERTISER_APPROVALS_TABLE_SQL, APPROVAL_LIST_LIMIT, APPROVAL_TARGET_LABEL, parseApprovalCreate, parseApprovalDecision, approvalRowToJson } from './lib/advertiserApprovals.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
@@ -12378,6 +12380,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
     // ── 플러스 서비스 > 백링크 자동화 (회사 직원 전용) ─────────────────────
     if (pathname.startsWith('/api/backlinks/') && await handleBacklinkApi(req, res, pathname)) return;
+    // ── 플러스 서비스 > 카카오 메시지 CRM (유료, 회사 직원 예외) ────────────
+    if (pathname.startsWith('/api/message-crm/') && await handleMessageCrmApi(req, res, pathname)) return;
     // ── HOWTO PLAY > 문의 확인 (회사 직원 전용) ──────────────────────────
     // 사업 권한(설정 > 조직·사업 권한)이 없는 직원에게는 하우투카·HOWTO PLAY 화면을 열지 않습니다(허브 준비 전에는 예전처럼).
     if (pathname.startsWith('/api/howtoplay/') && !(await hubApi.hasUnit(req.requester, 'play'))) return sendJson(res, 403, { error: 'HOWTO PLAY 사용 권한이 없어요. 관리자에게 요청해 주세요.' });
@@ -16053,6 +16057,530 @@ function scheduleBacklinkWorker() {
 }
 
 /** /api/backlinks/* 처리. 처리했으면 true */
+// ============================================================
+// 플러스 서비스 > 카카오 메시지 CRM (/api/message-crm/*)
+// ------------------------------------------------------------
+// 광고주가 자기 고객에게 알림톡·브랜드 메시지(광고)를 보내는 기능. 규칙은 lib/messageCrm.mjs, 발송사는 lib/messageCrmProvider.mjs.
+// - 보기·쓰기: 그 광고주를 볼 수 있는 계정. 광고주 계정·광고주 1곳 팀원은 유료 플랜이 있어야 해요(회사 직원은 예외).
+// - 고객·템플릿·발송 요청: 광고주 관리 권한 직원 또는 그 광고주의 포털 계정.
+// - 발송 승인·반려·연동 설정: 회사 직원 중 광고주 관리 권한이 있는 사람만.
+// - 전화번호는 목록에서 가리고, 로그·활동 기록에 남기지 않아요.
+// ============================================================
+const messageCrmProvider = createSolapiProvider(process.env);
+let messageCrmTablesReady = null;
+async function ensureMessageCrmTables() {
+  if (!pgPool) return;
+  if (!messageCrmTablesReady) messageCrmTablesReady = pgPool.query(MESSAGE_CRM_SCHEMA_SQL).catch(error => { messageCrmTablesReady = null; throw error; });
+  await messageCrmTablesReady;
+}
+function messageCrmProviderStatus() {
+  return { name: messageCrmProvider.name, label: messageCrmProvider.label, configured: messageCrmProvider.configured(), missing: messageCrmProvider.missingEnv() };
+}
+/** 고객 여러 명을 한꺼번에 넣거나 고칩니다. 이미 있는 번호는 이름·태그만 보태고, 수신거부한 고객의 동의는 되살리지 않아요. */
+async function upsertCrmCustomers(client, { tenantId, advertiserId, customers, source, actor }) {
+  let inserted = 0; let updated = 0; let consented = 0; let keptOptOut = 0;
+  for (let i = 0; i < customers.length; i += 500) {
+    const chunk = customers.slice(i, i + 500);
+    const r = await client.query(
+      `WITH input AS (
+         SELECT * FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::text[], $8::text[]) AS t(phone, name, tags_csv, consent, consent_source, source_ref)
+       ), up AS (
+         INSERT INTO crm_customers (tenant_id, advertiser_id, phone, name, tags, source, source_ref, marketing_consent, consent_source, consent_at, created_by)
+         SELECT $1, $2, i.phone, NULLIF(i.name, ''), CASE WHEN i.tags_csv = '' THEN '{}'::text[] ELSE string_to_array(i.tags_csv, '|') END, $9, NULLIF(i.source_ref, ''),
+                i.consent, CASE WHEN i.consent THEN i.consent_source END, CASE WHEN i.consent THEN now() END, $10
+           FROM input i
+         ON CONFLICT (advertiser_id, phone) DO UPDATE SET
+           name = COALESCE(crm_customers.name, EXCLUDED.name),
+           tags = ARRAY(SELECT DISTINCT unnest(crm_customers.tags || EXCLUDED.tags)),
+           marketing_consent = crm_customers.marketing_consent OR (EXCLUDED.marketing_consent AND crm_customers.opted_out_at IS NULL),
+           consent_source = CASE WHEN EXCLUDED.marketing_consent AND crm_customers.opted_out_at IS NULL AND NOT crm_customers.marketing_consent THEN EXCLUDED.consent_source ELSE crm_customers.consent_source END,
+           consent_at = CASE WHEN EXCLUDED.marketing_consent AND crm_customers.opted_out_at IS NULL AND NOT crm_customers.marketing_consent THEN now() ELSE crm_customers.consent_at END,
+           updated_at = now()
+         RETURNING id, (xmax = 0) AS inserted, opted_out_at, (marketing_consent AND consent_at = now()) AS newly_consented
+       )
+       SELECT id, inserted, opted_out_at, newly_consented FROM up`,
+      [tenantId, advertiserId, chunk.map(c => c.phone), chunk.map(c => c.name || ''), chunk.map(c => (c.tags || []).map(t => t.replace(/\|/g, ' ')).join('|')),
+        chunk.map(c => Boolean(c.marketingConsent)), chunk.map(c => c.consentSource || ''), chunk.map(c => c.sourceRef || ''), source, actor]
+    );
+    for (const row of r.rows) { if (row.inserted) inserted += 1; else updated += 1; if (row.opted_out_at) keptOptOut += 1; }
+    // 이번에 동의가 새로 기록된 고객은 동의 이력에도 남깁니다.
+    const fresh = r.rows.filter(row => row.newly_consented).map(row => row.id);
+    if (fresh.length) {
+      await client.query(
+        `INSERT INTO crm_consent_events (tenant_id, advertiser_id, customer_id, action, source, actor)
+         SELECT $1, $2, c.id, 'opt_in', c.consent_source, $4 FROM crm_customers c WHERE c.id = ANY($3::uuid[])`,
+        [tenantId, advertiserId, fresh, actor]);
+      consented += fresh.length;
+    }
+  }
+  return { inserted, updated, consented, keptOptOut };
+}
+/** 발송 하나의 성공·실패 수를 수신자 상태로 다시 셉니다. */
+async function recountCrmCampaign(campaignId) {
+  await pgPool.query(
+    `UPDATE crm_campaigns c SET
+       success_count = (SELECT count(*) FROM crm_recipients r WHERE r.campaign_id = c.id AND r.status = 'success'),
+       fail_count = (SELECT count(*) FROM crm_recipients r WHERE r.campaign_id = c.id AND r.status = 'failed'),
+       updated_at = now()
+     WHERE c.id = $1`, [campaignId]);
+}
+async function messageCrmNotify(tenantId, advertiserId, toAdvertiser, message, exceptKey) {
+  try {
+    const keys = toAdvertiser
+      ? await advertiserAccountKeys(tenantId, String(advertiserId))
+      : (await pgPool.query('SELECT user_id::text AS key FROM advertiser_managers WHERE tenant_id = $1 AND advertiser_id = $2', [tenantId, advertiserId])).rows.map(x => x.key);
+    await notifyUsers(tenantId, toAdvertiser ? keys : ['owner', ...keys], { ...message, url: '/message-crm/history' }, exceptKey);
+  } catch { /* 알림 실패는 처리에 영향 없음 */ }
+}
+
+let messageCrmWorkerRunning = false;
+/** 1분마다: 예약 시각이 된 승인된 발송을 보내고, 보낸 메시지의 최종 결과를 발송사에서 가져옵니다. */
+async function runMessageCrmWorker() {
+  if (!pgPool || messageCrmWorkerRunning) return;
+  messageCrmWorkerRunning = true;
+  try {
+    await ensureMessageCrmTables();
+    // 서버가 보내는 도중 멈췄던 묶음: 보냈는지 알 수 없어 '확인 필요'로 두고 다시 보내지 않습니다.
+    await pgPool.query(
+      `UPDATE crm_recipients SET status='unknown', status_message='보내는 도중 서버가 멈춰 결과를 모릅니다. 발송사 화면에서 확인해 주세요.', phone=NULL, updated_at=now()
+        WHERE status='sending' AND updated_at < now() - interval '10 minutes'`);
+    if (messageCrmProvider.configured()) {
+      const due = await pgPool.query(`SELECT id FROM crm_campaigns WHERE status='approved' AND scheduled_at <= now() ORDER BY scheduled_at LIMIT 5`);
+      for (const row of due.rows) {
+        const claim = await pgPool.query(
+          `UPDATE crm_campaigns SET status='sending', started_at=now(), provider=$2, updated_at=now() WHERE id=$1 AND status='approved' RETURNING *`,
+          [row.id, messageCrmProvider.name]);
+        if (claim.rows[0]) await sendCrmCampaign(claim.rows[0]);
+      }
+      // 앞 작업이 끝나지 않은 발송(서버 재시작 등)도 이어서 보냅니다.
+      const resume = await pgPool.query(`SELECT * FROM crm_campaigns WHERE status='sending' AND started_at < now() - interval '2 minutes' LIMIT 3`);
+      for (const c of resume.rows) await sendCrmCampaign(c);
+      const toCheck = await pgPool.query(
+        `SELECT * FROM crm_campaigns WHERE status IN ('done','sending') AND array_length(provider_group_ids, 1) > 0
+           AND COALESCE(finished_at, started_at) > now() - interval '3 days'
+           AND (last_checked_at IS NULL OR last_checked_at < now() - interval '5 minutes')
+           AND EXISTS (SELECT 1 FROM crm_recipients r WHERE r.campaign_id = crm_campaigns.id AND r.status = 'accepted')
+         ORDER BY last_checked_at NULLS FIRST LIMIT 5`);
+      for (const c of toCheck.rows) await refreshCrmCampaignStatuses(c).catch(error => console.warn('[메시지 CRM] 결과 확인 실패:', error?.message || error));
+    }
+  } catch (error) {
+    console.error('[메시지 CRM] 작업자 오류:', error?.message || error);
+  } finally {
+    messageCrmWorkerRunning = false;
+  }
+}
+/** 발송 하나를 500명씩 보냅니다. 수신자는 묶음마다 'sending'으로 먼저 바꿔 두 번 가지 않게 합니다. */
+async function sendCrmCampaign(campaign) {
+  const finish = async (status, error) => {
+    await pgPool.query(
+      `UPDATE crm_recipients SET status='skipped', status_message=$2, phone=NULL, updated_at=now() WHERE campaign_id=$1 AND status='pending'`,
+      [campaign.id, error || '발송을 멈춰 보내지 않았어요.']);
+    await recountCrmCampaign(campaign.id);
+    await pgPool.query(`UPDATE crm_campaigns SET status=$2, finished_at=now(), last_error=$3, updated_at=now() WHERE id=$1`, [campaign.id, status, error || null]);
+  };
+  const settings = (await pgPool.query('SELECT * FROM crm_settings WHERE advertiser_id = $1', [campaign.advertiser_id])).rows[0];
+  if (!settings?.pf_id) return finish('failed', '카카오 채널(발신 프로필 ID)이 설정되지 않아 보내지 않았어요.');
+  for (let batch = 0; batch < 20; batch += 1) {
+    if (campaign.kind === 'brand' && !adSendAllowedAt(new Date())) return finish('done', '광고 메시지 발송 가능 시간(08:00~20:50)이 지나 남은 고객에게는 보내지 않았어요.');
+    // 발송 직전에 다시 확인: 그 사이 수신거부했거나 동의를 철회한 고객은 빼요.
+    await pgPool.query(
+      `UPDATE crm_recipients r SET status='skipped', status_message='발송 전에 수신거부했거나 광고 수신 동의가 없어 뺐어요.', phone=NULL, updated_at=now()
+         FROM crm_customers c
+        WHERE r.campaign_id=$1 AND r.status='pending' AND r.customer_id = c.id
+          AND (c.opted_out_at IS NOT NULL OR ($2 = 'brand' AND NOT c.marketing_consent))`,
+      [campaign.id, campaign.kind]);
+    const claimed = await pgPool.query(
+      `UPDATE crm_recipients r SET status='sending', updated_at=now()
+         FROM (SELECT id FROM crm_recipients WHERE campaign_id=$1 AND status='pending' ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED) x
+        WHERE r.id = x.id RETURNING r.*`,
+      [campaign.id, CRM_SEND_BATCH]);
+    if (!claimed.rows.length) break;
+    const noPhone = claimed.rows.filter(r => !r.phone).map(r => r.id);
+    if (noPhone.length) await pgPool.query(`UPDATE crm_recipients SET status='skipped', status_message='고객 정보가 지워져 보내지 않았어요.', updated_at=now() WHERE id = ANY($1::uuid[])`, [noPhone]);
+    const messages = claimed.rows.filter(r => r.phone).map(r => buildOutgoingMessage(campaign, r, settings));
+    if (!messages.length) continue;
+    try {
+      const { groupId, results } = await messageCrmProvider.send(messages);
+      for (const r of results) {
+        await pgPool.query(
+          `UPDATE crm_recipients SET status=$2, provider_message_id=$3, status_code=$4, status_message=$5, sent_at=now(), phone=NULL, updated_at=now() WHERE id=$1`,
+          [r.recipientId, r.status, r.messageId, r.statusCode || null, r.statusMessage || null]);
+      }
+      if (groupId) await pgPool.query(`UPDATE crm_campaigns SET provider_group_ids = array_append(provider_group_ids, $2), updated_at=now() WHERE id=$1`, [campaign.id, groupId]);
+    } catch (error) {
+      const message = String(error?.message || error).slice(0, 300);
+      await pgPool.query(
+        `UPDATE crm_recipients SET status=$3, status_message=$4, phone=NULL, updated_at=now() WHERE campaign_id=$1 AND id = ANY($2::uuid[])`,
+        [campaign.id, claimed.rows.map(r => r.id), error?.definitelyNotSent ? 'failed' : 'unknown',
+          error?.definitelyNotSent ? message : `${message} (접수됐는지 알 수 없어 다시 보내지 않아요. 발송사 화면에서 확인해 주세요.)`]);
+      console.error('[메시지 CRM] 발송 실패:', { campaignId: String(campaign.id), error: message });
+      return finish('failed', message);
+    }
+  }
+  const left = await pgPool.query(`SELECT 1 FROM crm_recipients WHERE campaign_id=$1 AND status IN ('pending','sending') LIMIT 1`, [campaign.id]);
+  await recountCrmCampaign(campaign.id);
+  if (!left.rows.length) await pgPool.query(`UPDATE crm_campaigns SET status='done', finished_at=now(), updated_at=now() WHERE id=$1 AND status='sending'`, [campaign.id]);
+}
+/** 발송사에서 메시지별 최종 결과(성공·실패)를 가져와 반영합니다. */
+async function refreshCrmCampaignStatuses(campaign) {
+  for (const groupId of campaign.provider_group_ids || []) {
+    const statuses = await messageCrmProvider.fetchStatuses(groupId);
+    for (const s of statuses) {
+      await pgPool.query(
+        `UPDATE crm_recipients SET status=$3, status_code=$4, status_message=$5, updated_at=now()
+          WHERE campaign_id=$1 AND provider_message_id=$2 AND status IN ('accepted','unknown')`,
+        [campaign.id, s.messageId, recipientStatusFromCode(s.statusCode), s.statusCode || null, s.reason || null]);
+    }
+  }
+  await pgPool.query('UPDATE crm_campaigns SET last_checked_at=now() WHERE id=$1', [campaign.id]);
+  await recountCrmCampaign(campaign.id);
+}
+function scheduleMessageCrmWorker() {
+  setInterval(() => { void runMessageCrmWorker(); }, 60_000).unref?.();
+  console.log(`[메시지 CRM] 작업자 시작 - 1분마다 예약 발송과 결과 확인을 합니다. 발송사: ${messageCrmProvider.configured() ? '솔라피 연결됨' : '미연동(SOLAPI_API_KEY 없음)'}`);
+}
+
+/** /api/message-crm/* 처리. 처리했으면 true */
+async function handleMessageCrmApi(req, res, pathname) {
+  const send = (status, payload) => { sendJson(res, status, payload); return true; };
+  if (!pgPool) return send(400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+  const requester = req.requester;
+  if (!requester) return send(401, { error: '인증이 필요합니다.' });
+  if (requester.status && requester.status !== 'active') return send(403, { error: '비활성 계정입니다.' });
+  const isAdvertiser = Boolean(requester.isAdvertiserAccount);
+  if (!isAdvertiser && !(hasPermission(requester, 'advertisers.view') || hasPermission(requester, 'advertisers.manage'))) return send(403, { error: '카카오 메시지 CRM을 볼 권한이 없습니다.' });
+  const plan = await automationPlanStatus(requester);
+  if (!plan.allowed) return send(402, { error: CRM_PLAN_REQUIRED, code: 'automation_plan_required' });
+  await ensureMessageCrmTables();
+  const tenantId = await getCurrentTenantId();
+  const method = req.method;
+  const q = new URL(req.url, 'http://x').searchParams;
+  const canEdit = isAdvertiser || hasPermission(requester, 'advertisers.manage');
+  const canApprove = !isAdvertiser && isCompanyStaff(requester) && hasPermission(requester, 'advertisers.manage');
+  const actor = actorNameOf(requester) || '';
+  const body = (method === 'POST' || method === 'PUT' || method === 'PATCH') ? await readJson(req, 3_000_000).catch(() => ({})) : {};
+  const advertiserId = cleanText(q.get('advertiserId') || body.advertiserId || '', 120);
+  if (!advertiserId) return send(400, { error: '광고주를 골라 주세요.' });
+  if (!canAccessAdvertiser(requester, advertiserId)) return send(403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+  const adv = await pgPool.query('SELECT id, name FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [advertiserId, tenantId]);
+  if (!adv.rows[0]) return send(404, { error: '광고주를 찾을 수 없습니다.' });
+  const advId = adv.rows[0].id;
+  const needEdit = () => (canEdit ? null : send(403, { error: '이 작업을 할 권한이 없습니다.' }));
+  const needApprove = () => (canApprove ? null : send(403, { error: '발송 승인과 연동 설정은 하우투엠 담당자만 할 수 있어요.' }));
+  const loadSettings = async () => (await pgPool.query('SELECT * FROM crm_settings WHERE advertiser_id = $1', [advId])).rows[0] || null;
+
+  // ── 개요: 발송사 연동, 설정, 고객 수 ──
+  if (pathname === '/api/message-crm/overview' && method === 'GET') {
+    const [settings, counts] = await Promise.all([
+      loadSettings(),
+      pgPool.query(
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (WHERE marketing_consent AND opted_out_at IS NULL)::int AS consented,
+                count(*) FILTER (WHERE opted_out_at IS NOT NULL)::int AS opted_out
+           FROM crm_customers WHERE tenant_id=$1 AND advertiser_id=$2`, [tenantId, advId]),
+    ]);
+    return send(200, {
+      advertiserName: adv.rows[0].name,
+      provider: messageCrmProviderStatus(),
+      settings: settingsRowToJson(settings),
+      counts: counts.rows[0],
+      canEdit, canApprove, isAdvertiser,
+      adWindowOpen: adSendAllowedAt(new Date()),
+      variables: CRM_VARIABLES,
+    });
+  }
+
+  // ── 연동 설정(하우투엠 담당자) ──
+  if (pathname === '/api/message-crm/settings' && method === 'PUT') {
+    if (needApprove()) return true;
+    const parsed = parseSettingsInput(body);
+    if (parsed.error) return send(400, { error: parsed.error });
+    const v = parsed.value;
+    const r = await pgPool.query(
+      `INSERT INTO crm_settings (advertiser_id, tenant_id, pf_id, channel_name, opt_out_line, alimtalk_price, brand_price, updated_by, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+       ON CONFLICT (advertiser_id) DO UPDATE SET pf_id=EXCLUDED.pf_id, channel_name=EXCLUDED.channel_name, opt_out_line=EXCLUDED.opt_out_line,
+         alimtalk_price=EXCLUDED.alimtalk_price, brand_price=EXCLUDED.brand_price, updated_by=EXCLUDED.updated_by, updated_at=now()
+       RETURNING *`,
+      [advId, tenantId, v.pfId, v.channelName, v.optOutLine, v.alimtalkPrice, v.brandPrice, actor]);
+    await addLog({ action: 'message_crm_settings_saved', advertiserId: String(advId), advertiserName: adv.rows[0].name, actorName: actor });
+    return send(200, { settings: settingsRowToJson(r.rows[0]) });
+  }
+
+  // ── 고객 명단 ──
+  if (pathname === '/api/message-crm/customers' && method === 'GET') {
+    const params = [tenantId, advId];
+    const where = ['tenant_id=$1', 'advertiser_id=$2'];
+    const search = cleanText(q.get('q') || '', 40);
+    if (search) {
+      const digits = search.replace(/\D/g, '');
+      params.push(`%${search}%`);
+      const nameCond = `name ILIKE $${params.length}`;
+      if (digits.length >= 4) { params.push(`%${digits}%`); where.push(`(${nameCond} OR phone LIKE $${params.length})`); } else where.push(nameCond);
+    }
+    const tag = cleanText(q.get('tag') || '', 30);
+    if (tag) { params.push(tag); where.push(`$${params.length} = ANY(tags)`); }
+    const consent = q.get('consent');
+    if (consent === 'yes') where.push('marketing_consent AND opted_out_at IS NULL');
+    else if (consent === 'no') where.push('NOT marketing_consent AND opted_out_at IS NULL');
+    else if (consent === 'optout') where.push('opted_out_at IS NOT NULL');
+    const offset = Math.max(0, Math.min(1_000_000, Number(q.get('offset')) || 0));
+    const [rows, total, tags] = await Promise.all([
+      pgPool.query(`SELECT * FROM crm_customers WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id LIMIT ${CRM_CUSTOMER_PAGE} OFFSET ${offset}`, params),
+      pgPool.query(`SELECT count(*)::int AS n FROM crm_customers WHERE ${where.join(' AND ')}`, params),
+      pgPool.query(`SELECT t, count(*)::int AS n FROM crm_customers, unnest(tags) t WHERE tenant_id=$1 AND advertiser_id=$2 GROUP BY t ORDER BY n DESC LIMIT 50`, [tenantId, advId]),
+    ]);
+    return send(200, { items: rows.rows.map(r => customerRowToJson(r)), total: total.rows[0].n, offset, pageSize: CRM_CUSTOMER_PAGE, tags: tags.rows.map(r => ({ tag: r.t, count: r.n })) });
+  }
+  if (pathname === '/api/message-crm/customers' && method === 'POST') {
+    if (needEdit()) return true;
+    const parsed = parseCustomerInput(body);
+    if (parsed.error) return send(400, { error: parsed.error });
+    const exists = await pgPool.query('SELECT id FROM crm_customers WHERE advertiser_id=$1 AND phone=$2', [advId, parsed.value.phone]);
+    if (exists.rows[0]) return send(409, { error: '이미 명단에 있는 번호예요.' });
+    const client = await pgPool.connect();
+    try {
+      await client.query('BEGIN');
+      await upsertCrmCustomers(client, { tenantId, advertiserId: advId, customers: [parsed.value], source: 'manual', actor });
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
+    return send(201, { ok: true });
+  }
+  if (pathname === '/api/message-crm/customers/import' && method === 'POST') {
+    if (needEdit()) return true;
+    const parsed = parseCustomerImport(body.rows, body.columns || {}, { consentSource: body.consentSource, defaultTags: normalizeTags(body.tags) });
+    if (parsed.error) return send(400, { error: parsed.error });
+    const { customers, invalidCount, invalidRows, duplicates, consentWithoutSource } = parsed.value;
+    if (!customers.length) return send(400, { error: '올릴 수 있는 휴대폰 번호가 없어요.', invalidCount, invalidRows });
+    const client = await pgPool.connect();
+    let result;
+    try {
+      await client.query('BEGIN');
+      result = await upsertCrmCustomers(client, { tenantId, advertiserId: advId, customers, source: 'file', actor });
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
+    await addLog({ action: 'message_crm_customers_imported', advertiserId: String(advId), advertiserName: adv.rows[0].name, via: 'file', count: customers.length, actorName: actor });
+    return send(200, { ...result, invalidCount, invalidRows, duplicates, consentWithoutSource });
+  }
+  // 메타 잠재고객 양식에서 가져오기. dryRun이면 몇 명이 들어올지와 양식의 동의 항목만 알려 줘요.
+  if (pathname === '/api/message-crm/customers/import-meta' && method === 'POST') {
+    if (needEdit()) return true;
+    const denied = await metaLeadsAccessDenied(requester, advertiserId);
+    if (denied) return send(denied.status, { error: denied.error });
+    if (!metaConfigured()) return send(400, { error: '서버에 Meta 토큰(META_ACCESS_TOKEN)이 설정되지 않았습니다.' });
+    const formId = cleanText(body.formId || '', 60);
+    if (!/^\d+$/.test(formId)) return send(400, { error: '양식을 골라 주세요.' });
+    const range = normalizeLeadRange(body.from || '', body.to || '');
+    if ('error' in range) return send(400, { error: range.error });
+    let form;
+    try {
+      let list = await metaLeadFormsForAdvertiser(tenantId, advertiserId);
+      form = list.forms.find(f => f.id === formId);
+      if (!form) { list = await metaLeadFormsForAdvertiser(tenantId, advertiserId, { fresh: true }); form = list.forms.find(f => f.id === formId); }
+    } catch (error) {
+      return send(502, { error: '리드 양식을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.' });
+    }
+    if (!form) return send(404, { error: '이 광고주의 리드 양식이 아니에요.' });
+    let leads;
+    try { leads = (await metaFetchLeads(form, range)).leads; } catch (error) { return send(502, { error: `Meta에서 응답을 받지 못했어요: ${error?.message || '알 수 없는 오류'}` }); }
+    const phoneQ = form.questions.find(x => x.type === 'PHONE') || form.questions.find(x => /phone|전화|연락처/i.test(`${x.key} ${x.label}`));
+    const nameQ = form.questions.find(x => x.type === 'FULL_NAME') || form.questions.find(x => /full_name|이름|성함/i.test(`${x.key} ${x.label}`));
+    const consentKeys = [...new Set(leads.flatMap(l => (l.consents || []).map(c => c.key)))];
+    const consentKey = consentKeys.includes(String(body.consentKey || '')) ? String(body.consentKey) : '';
+    const { customers, noPhone } = customersFromLeads(leads, { phoneKey: phoneQ?.key, nameKey: nameQ?.key, consentKey, formName: form.name });
+    if (body.dryRun !== false) return send(200, { dryRun: true, formName: form.name, leadCount: leads.length, customerCount: customers.length, noPhone, consentKeys, phoneQuestion: phoneQ?.label || '', consentCount: customers.filter(c => c.marketingConsent).length });
+    if (!customers.length) return send(400, { error: '전화번호가 있는 응답이 없어요.' });
+    const client = await pgPool.connect();
+    let result;
+    try {
+      await client.query('BEGIN');
+      result = await upsertCrmCustomers(client, { tenantId, advertiserId: advId, customers, source: 'meta_lead', actor });
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
+    await addLog({ action: 'message_crm_customers_imported', advertiserId: String(advId), advertiserName: adv.rows[0].name, via: 'meta_lead', formName: form.name, count: customers.length, actorName: actor });
+    return send(200, { ...result, noPhone });
+  }
+  const customerMatch = pathname.match(/^\/api\/message-crm\/customers\/([0-9a-fA-F-]{36})(\/consent)?$/);
+  if (customerMatch) {
+    if (needEdit()) return true;
+    const cur = (await pgPool.query('SELECT * FROM crm_customers WHERE id=$1 AND tenant_id=$2 AND advertiser_id=$3', [customerMatch[1], tenantId, advId])).rows[0];
+    if (!cur) return send(404, { error: '고객을 찾을 수 없어요.' });
+    if (customerMatch[2] && method === 'POST') {
+      const action = String(body.action || '');
+      const source = cleanText(body.source || '', 120);
+      if (action === 'opt_in') {
+        if (!source) return send(400, { error: '광고 수신 동의를 받은 곳을 적어 주세요.' });
+        await pgPool.query(`UPDATE crm_customers SET marketing_consent=true, consent_source=$2, consent_at=now(), opted_out_at=NULL, opt_out_source=NULL, updated_at=now() WHERE id=$1`, [cur.id, source]);
+      } else if (action === 'opt_out') {
+        await pgPool.query(`UPDATE crm_customers SET marketing_consent=false, opted_out_at=now(), opt_out_source=$2, updated_at=now() WHERE id=$1`, [cur.id, source || '직접 처리']);
+      } else return send(400, { error: '동의 또는 수신거부만 할 수 있어요.' });
+      await pgPool.query(`INSERT INTO crm_consent_events (tenant_id, advertiser_id, customer_id, action, source, actor) VALUES ($1,$2,$3,$4,$5,$6)`, [tenantId, advId, cur.id, action, source || '직접 처리', actor]);
+      return send(200, { customer: customerRowToJson((await pgPool.query('SELECT * FROM crm_customers WHERE id=$1', [cur.id])).rows[0]) });
+    }
+    if (!customerMatch[2] && method === 'PATCH') {
+      const name = body.name !== undefined ? (cleanText(body.name, 40) || null) : cur.name;
+      const tags = body.tags !== undefined ? normalizeTags(body.tags) : cur.tags;
+      const memo = body.memo !== undefined ? (cleanText(body.memo, 300) || null) : cur.memo;
+      const r = await pgPool.query('UPDATE crm_customers SET name=$2, tags=$3, memo=$4, updated_at=now() WHERE id=$1 RETURNING *', [cur.id, name, tags, memo]);
+      return send(200, { customer: customerRowToJson(r.rows[0]) });
+    }
+    if (!customerMatch[2] && method === 'DELETE') {
+      // 고객 정보 삭제 요청 처리: 명단에서 지우고, 지난 발송 기록은 이름·번호 없이 남깁니다.
+      await pgPool.query('UPDATE crm_recipients SET name=NULL, phone=NULL WHERE customer_id=$1', [cur.id]);
+      await pgPool.query('DELETE FROM crm_customers WHERE id=$1', [cur.id]);
+      await addLog({ action: 'message_crm_customer_deleted', advertiserId: String(advId), advertiserName: adv.rows[0].name, actorName: actor });
+      return send(200, { ok: true });
+    }
+    return send(405, { error: '지원하지 않는 요청입니다.' });
+  }
+
+  // ── 템플릿 ──
+  if (pathname === '/api/message-crm/templates' && method === 'GET') {
+    const r = await pgPool.query(`SELECT * FROM crm_templates WHERE tenant_id=$1 AND advertiser_id=$2 AND ($3 OR NOT archived) ORDER BY archived, updated_at DESC`, [tenantId, advId, q.get('archived') === '1']);
+    return send(200, { items: r.rows.map(templateRowToJson) });
+  }
+  if (pathname === '/api/message-crm/templates' && method === 'POST') {
+    if (needEdit()) return true;
+    const parsed = parseTemplateInput(body);
+    if (parsed.error) return send(400, { error: parsed.error });
+    const v = parsed.value;
+    // 알림톡 심사 상태·템플릿 ID는 하우투엠 담당자만 정해요(발송사 화면에서 확인한 값).
+    const reviewStatus = v.kind === 'alimtalk' && !canApprove ? (v.reviewStatus === 'requested' ? 'requested' : 'draft') : v.reviewStatus;
+    const r = await pgPool.query(
+      `INSERT INTO crm_templates (tenant_id, advertiser_id, kind, name, body, button_name, button_url, provider_template_id, review_status, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [tenantId, advId, v.kind, v.name, v.body, v.buttonName, v.buttonUrl, canApprove ? v.providerTemplateId : null, reviewStatus, actor]);
+    return send(201, { template: templateRowToJson(r.rows[0]) });
+  }
+  const templateMatch = pathname.match(/^\/api\/message-crm\/templates\/([0-9a-fA-F-]{36})$/);
+  if (templateMatch && method === 'PATCH') {
+    if (needEdit()) return true;
+    const cur = (await pgPool.query('SELECT * FROM crm_templates WHERE id=$1 AND tenant_id=$2 AND advertiser_id=$3', [templateMatch[1], tenantId, advId])).rows[0];
+    if (!cur) return send(404, { error: '템플릿을 찾을 수 없어요.' });
+    if (body.archived !== undefined && Object.keys(body).filter(k => k !== 'advertiserId').length === 1) {
+      const r = await pgPool.query('UPDATE crm_templates SET archived=$2, updated_at=now() WHERE id=$1 RETURNING *', [cur.id, Boolean(body.archived)]);
+      return send(200, { template: templateRowToJson(r.rows[0]) });
+    }
+    const input = canApprove ? body : { ...body, providerTemplateId: undefined, reviewStatus: body.reviewStatus === 'requested' && cur.review_status === 'draft' ? 'requested' : undefined };
+    const parsed = parseTemplateInput(input, cur);
+    if (parsed.error) return send(400, { error: parsed.error });
+    const v = parsed.value;
+    // 승인된 알림톡 본문을 광고주가 고치면 다시 심사가 필요해요.
+    let reviewStatus = v.reviewStatus;
+    if (cur.kind === 'alimtalk' && !canApprove && cur.review_status === 'approved' && v.body !== cur.body) reviewStatus = 'draft';
+    const r = await pgPool.query(
+      `UPDATE crm_templates SET name=$2, body=$3, button_name=$4, button_url=$5, provider_template_id=$6, review_status=$7, updated_at=now() WHERE id=$1 RETURNING *`,
+      [cur.id, v.name, v.body, v.buttonName, v.buttonUrl, reviewStatus === 'draft' && !canApprove ? null : v.providerTemplateId, reviewStatus]);
+    return send(200, { template: templateRowToJson(r.rows[0]) });
+  }
+
+  // ── 받는 사람 수 미리 보기 ──
+  if (pathname === '/api/message-crm/audience-count' && method === 'GET') {
+    const kind = q.get('kind') === 'brand' ? 'brand' : 'alimtalk';
+    const params = [tenantId, advId];
+    const where = audienceWhere(kind, { tags: (q.get('tags') || '').split(',') }, params);
+    const r = await pgPool.query(`SELECT count(*)::int AS n FROM crm_customers c WHERE c.tenant_id=$1 AND c.advertiser_id=$2 AND ${where}`, params);
+    return send(200, { count: r.rows[0].n });
+  }
+
+  // ── 발송 ──
+  if (pathname === '/api/message-crm/campaigns' && method === 'GET') {
+    const r = await pgPool.query(`SELECT * FROM crm_campaigns WHERE tenant_id=$1 AND advertiser_id=$2 ORDER BY created_at DESC LIMIT 200`, [tenantId, advId]);
+    return send(200, { items: r.rows.map(campaignRowToJson) });
+  }
+  if (pathname === '/api/message-crm/campaigns' && method === 'POST') {
+    if (needEdit()) return true;
+    const templateId = cleanText(body.templateId || '', 40);
+    const template = /^[0-9a-fA-F-]{36}$/.test(templateId)
+      ? (await pgPool.query('SELECT * FROM crm_templates WHERE id=$1 AND tenant_id=$2 AND advertiser_id=$3', [templateId, tenantId, advId])).rows[0]
+      : null;
+    const parsed = parseCampaignInput(body, { template, settings: await loadSettings() });
+    if (parsed.error) return send(400, { error: parsed.error });
+    const v = parsed.value;
+    const r = await pgPool.query(
+      `INSERT INTO crm_campaigns (tenant_id, advertiser_id, template_id, kind, title, body_snapshot, button_name, button_url, provider_template_id, audience, scheduled_at, status, requested_by, requested_by_name, created_by, created_by_name)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'requested',$12,$13,$12,$13) RETURNING *`,
+      [tenantId, advId, template.id, v.kind, v.title, v.bodySnapshot, v.buttonName, v.buttonUrl, v.providerTemplateId, JSON.stringify({ tags: v.tags }), v.scheduledAt, userKeyOf(requester), actor]);
+    await addLog({ action: 'message_crm_campaign_requested', advertiserId: String(advId), advertiserName: adv.rows[0].name, campaignTitle: v.title, kind: v.kind, actorName: actor });
+    if (isAdvertiser) void messageCrmNotify(tenantId, advId, false, { title: '카카오 메시지 발송 승인 요청', body: `${adv.rows[0].name} · ${v.title}` }, userKeyOf(requester));
+    return send(201, { campaign: campaignRowToJson(r.rows[0]) });
+  }
+  const campaignMatch = pathname.match(/^\/api\/message-crm\/campaigns\/([0-9a-fA-F-]{36})(?:\/(approve|reject|cancel|refresh))?$/);
+  if (campaignMatch) {
+    const cur = (await pgPool.query('SELECT * FROM crm_campaigns WHERE id=$1 AND tenant_id=$2 AND advertiser_id=$3', [campaignMatch[1], tenantId, advId])).rows[0];
+    if (!cur) return send(404, { error: '발송을 찾을 수 없어요.' });
+    const action = campaignMatch[2];
+    if (!action && method === 'GET') {
+      const [recipients, counts] = await Promise.all([
+        pgPool.query(
+          `SELECT r.*, c.phone AS customer_phone FROM crm_recipients r LEFT JOIN crm_customers c ON c.id = r.customer_id
+            WHERE r.campaign_id=$1 ORDER BY (r.status IN ('failed','unknown')) DESC, r.updated_at DESC LIMIT 500`, [cur.id]),
+        pgPool.query(`SELECT status, count(*)::int AS n FROM crm_recipients WHERE campaign_id=$1 GROUP BY status`, [cur.id]),
+      ]);
+      return send(200, { campaign: campaignRowToJson(cur), recipients: recipients.rows.map(recipientRowToJson), statusCounts: Object.fromEntries(counts.rows.map(r => [r.status, r.n])) });
+    }
+    if (action === 'approve' && method === 'POST') {
+      if (needApprove()) return true;
+      if (cur.status !== 'requested') return send(409, { error: '승인 대기 중인 발송만 승인할 수 있어요.' });
+      const settings = await loadSettings();
+      const blocker = approvalBlocker({ campaign: cur, settings, providerConfigured: messageCrmProvider.configured() });
+      if (blocker) return send(400, { error: blocker });
+      const client = await pgPool.connect();
+      let approved;
+      try {
+        await client.query('BEGIN');
+        const upd = await client.query(
+          `UPDATE crm_campaigns SET status='approved', approved_by=$2, approved_by_name=$3, approved_at=now(), scheduled_at=COALESCE(scheduled_at, now()), unit_price=$4, updated_at=now()
+            WHERE id=$1 AND status='requested' RETURNING *`,
+          [cur.id, userKeyOf(requester), actor, cur.kind === 'brand' ? settings.brand_price : settings.alimtalk_price]);
+        approved = upd.rows[0];
+        if (!approved) { await client.query('ROLLBACK'); return send(409, { error: '이미 처리된 발송이에요. 화면을 새로 고쳐 주세요.' }); }
+        // 받는 사람을 지금 정해 둡니다(승인 뒤 새로 들어온 고객은 이번 발송에 들어가지 않아요).
+        const params = [tenantId, advId, cur.id];
+        const where = audienceWhere(cur.kind, cur.audience, params);
+        const ins = await client.query(
+          `INSERT INTO crm_recipients (campaign_id, customer_id, phone, name)
+           SELECT $3, c.id, c.phone, c.name FROM crm_customers c WHERE c.tenant_id=$1 AND c.advertiser_id=$2 AND ${where}
+           ON CONFLICT (campaign_id, customer_id) DO NOTHING`, params);
+        if (!ins.rowCount) { await client.query('ROLLBACK'); return send(400, { error: '받을 수 있는 고객이 없어요. 광고는 수신 동의한 고객에게만 보내요.' }); }
+        await client.query('UPDATE crm_campaigns SET recipient_count=$2 WHERE id=$1', [cur.id, ins.rowCount]);
+        approved.recipient_count = ins.rowCount;
+        await client.query('COMMIT');
+      } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
+      await addLog({ action: 'message_crm_campaign_approved', advertiserId: String(advId), advertiserName: adv.rows[0].name, campaignTitle: cur.title, recipientCount: approved.recipient_count, actorName: actor });
+      void messageCrmNotify(tenantId, advId, true, { title: '카카오 메시지 발송이 승인됐어요', body: `${cur.title} · ${approved.recipient_count.toLocaleString('ko-KR')}명` });
+      if (new Date(approved.scheduled_at) <= new Date()) setTimeout(() => { void runMessageCrmWorker(); }, 500);
+      return send(200, { campaign: campaignRowToJson(approved) });
+    }
+    if (action === 'reject' && method === 'POST') {
+      if (needApprove()) return true;
+      const note = cleanText(body.note || '', 300) || null;
+      const r = await pgPool.query(`UPDATE crm_campaigns SET status='rejected', decision_note=$2, approved_by=$3, approved_by_name=$4, updated_at=now() WHERE id=$1 AND status='requested' RETURNING *`, [cur.id, note, userKeyOf(requester), actor]);
+      if (!r.rows[0]) return send(409, { error: '승인 대기 중인 발송만 반려할 수 있어요.' });
+      await addLog({ action: 'message_crm_campaign_rejected', advertiserId: String(advId), advertiserName: adv.rows[0].name, campaignTitle: cur.title, actorName: actor });
+      void messageCrmNotify(tenantId, advId, true, { title: '카카오 메시지 발송이 반려됐어요', body: [cur.title, note].filter(Boolean).join(' · ') });
+      return send(200, { campaign: campaignRowToJson(r.rows[0]) });
+    }
+    if (action === 'cancel' && method === 'POST') {
+      if (needEdit()) return true;
+      if (!canApprove && cur.requested_by !== userKeyOf(requester) && !isAdvertiser) return send(403, { error: '요청한 사람이나 하우투엠 담당자만 취소할 수 있어요.' });
+      const r = await pgPool.query(`UPDATE crm_campaigns SET status='cancelled', updated_at=now() WHERE id=$1 AND status IN ('requested','approved') RETURNING *`, [cur.id]);
+      if (!r.rows[0]) return send(409, { error: '이미 보내기 시작했거나 끝난 발송은 취소할 수 없어요.' });
+      await pgPool.query(`UPDATE crm_recipients SET status='skipped', status_message='발송 취소', phone=NULL, updated_at=now() WHERE campaign_id=$1 AND status='pending'`, [cur.id]);
+      await addLog({ action: 'message_crm_campaign_cancelled', advertiserId: String(advId), advertiserName: adv.rows[0].name, campaignTitle: cur.title, actorName: actor });
+      return send(200, { campaign: campaignRowToJson(r.rows[0]) });
+    }
+    if (action === 'refresh' && method === 'POST') {
+      if (!messageCrmProvider.configured()) return send(400, { error: '발송 미연동: 결과를 가져올 발송사 키가 없어요.' });
+      try { await refreshCrmCampaignStatuses(cur); } catch (error) { return send(502, { error: String(error?.message || error) }); }
+      const fresh = (await pgPool.query('SELECT * FROM crm_campaigns WHERE id=$1', [cur.id])).rows[0];
+      return send(200, { campaign: campaignRowToJson(fresh) });
+    }
+    return send(405, { error: '지원하지 않는 요청입니다.' });
+  }
+  return send(404, { error: '없는 주소입니다.' });
+}
+
 async function handleBacklinkApi(req, res, pathname) {
   const requester = req.requester;
   if (!requester) { sendJson(res, 401, { error: '인증이 필요합니다.' }); return true; }
@@ -16710,6 +17238,7 @@ if (pgPool) scheduleGoogleBudgetCheck();
 if (pgPool) scheduleMetaLeadSheetSync();
 if (pgPool) scheduleClickGuard();
 if (pgPool) scheduleBacklinkWorker();
+if (pgPool) scheduleMessageCrmWorker();
 if (pgPool) scheduleRentcarAlerts();
 // 통합 대시보드 매일 기록: 한국시간 04:30 이후(DB 백업 04:00 뒤) 전날 값을 남깁니다. 서버가 그 시각에 꺼져 있었으면 켜진 뒤 한 번 돌고,
 // 같은 날 두 번 돌지 않게 DB의 날짜 키(hub.job_runs)로 막아요.

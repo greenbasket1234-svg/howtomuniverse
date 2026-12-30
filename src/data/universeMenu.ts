@@ -238,6 +238,15 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'meta-leads', label: '메타 잠재고객', path: '/db-management/meta-leads' },
         { key: 'db-data', label: '집계 DB', path: '/db-management' },
       ] },
+      // 카카오 메시지 CRM(2026-12-31): 광고주가 자기 고객에게 알림톡·브랜드 메시지(광고)를 보냄. 유료(AI 광고 관리 PRO와 같은 플랜),
+      // 회사 직원은 예외. 서버(/api/message-crm)가 자기 광고주 데이터만 돌려주고 402로도 막습니다. 발송은 하우투엠 담당자 승인 후에만 나가요.
+      { key: 'message-crm', label: '카카오 메시지 CRM', path: '/message-crm', icon: 'chat', paid: true, tabs: [
+        { key: 'message-crm', label: '고객 명단', path: '/message-crm' },
+        { key: 'message-crm-templates', label: '템플릿', path: '/message-crm/templates' },
+        { key: 'message-crm-send', label: '보내기', path: '/message-crm/send' },
+        { key: 'message-crm-history', label: '발송 기록', path: '/message-crm/history' },
+        { key: 'message-crm-settings', label: '연동 설정', path: '/message-crm/settings' },
+      ] },
       // 부정클릭차단(2026-12-16): 네이버 검색광고·구글 광고의 의심 IP 자동 차단. 광고주 계정은 '부정클릭차단' 구독이 있어야 씁니다.
       { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'approval', brandIcons: ['naver', 'google'] },
       // 백링크 자동화(2026-12-18): 우리 소유 채널에 광고주 링크가 든 AI 글을 나눠 올립니다. 회사 직원 전용(서버도 막습니다).

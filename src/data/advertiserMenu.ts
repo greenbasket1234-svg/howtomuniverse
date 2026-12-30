@@ -68,6 +68,12 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       // 메타 잠재고객: 유료 플랜(자동화 사용)이면 열리고, 없으면 잠겨서 '구독하면 쓸 수 있어요' 안내가 뜹니다.
       // 계약·구독의 '메타 잠재고객' 스위치는 플랜 없이도 직원이 직접 열어주는 예외로 남깁니다(optIn).
       { key: 'meta-leads', label: '고객 DB · 메타 잠재고객 (유료, 잠재고객 양식 자동 연동)', minTier: 1, optIn: true, always: true },
+      // 카카오 메시지 CRM: 유료 메뉴(자동화 사용 플랜)라 광고주 계정에 항상 보이고, 플랜이 없으면 잠겨요.
+      { key: 'message-crm', label: '카카오 메시지 CRM (유료)', minTier: 2, paid: true },
+      { key: 'message-crm-templates', label: '카카오 메시지 CRM · 템플릿 (유료)', minTier: 2, paid: true },
+      { key: 'message-crm-send', label: '카카오 메시지 CRM · 보내기 (유료)', minTier: 2, paid: true },
+      { key: 'message-crm-history', label: '카카오 메시지 CRM · 발송 기록 (유료)', minTier: 2, paid: true },
+      { key: 'message-crm-settings', label: '카카오 메시지 CRM · 연동 설정 (유료)', minTier: 2, paid: true },
       // 부정클릭차단: 광고주 계정에 항상 보이고, '부정클릭차단' 구독이 없으면 잠겨서 구독 안내가 뜹니다.
       { key: 'click-guard', label: '부정클릭차단 (구독)', minTier: 1, always: true },
       { key: 'content-studio', label: '콘텐츠 제작소', minTier: 3 },

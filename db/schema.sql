@@ -1794,3 +1794,117 @@ CREATE TABLE IF NOT EXISTS drive_archive_settings (
   last_error_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 플러스 서비스 > 카카오 메시지 CRM (lib/messageCrm.mjs의 MESSAGE_CRM_SCHEMA_SQL과 같아요. 새 테이블만 만들어요)
+CREATE TABLE IF NOT EXISTS crm_settings (
+  advertiser_id UUID PRIMARY KEY REFERENCES advertisers(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  pf_id TEXT,
+  channel_name TEXT,
+  opt_out_line TEXT,
+  alimtalk_price NUMERIC(10,2),
+  brand_price NUMERIC(10,2),
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS crm_customers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  phone TEXT NOT NULL,
+  name TEXT,
+  tags TEXT[] NOT NULL DEFAULT '{}',
+  source TEXT NOT NULL DEFAULT 'manual',
+  source_ref TEXT,
+  marketing_consent BOOLEAN NOT NULL DEFAULT false,
+  consent_source TEXT,
+  consent_at TIMESTAMPTZ,
+  opted_out_at TIMESTAMPTZ,
+  opt_out_source TEXT,
+  memo TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (advertiser_id, phone)
+);
+CREATE INDEX IF NOT EXISTS idx_crm_customers_adv ON crm_customers(tenant_id, advertiser_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS crm_consent_events (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  customer_id UUID REFERENCES crm_customers(id) ON DELETE SET NULL,
+  action TEXT NOT NULL CHECK (action IN ('opt_in','opt_out','revoke')),
+  source TEXT,
+  actor TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_crm_consent_events_customer ON crm_consent_events(customer_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS crm_templates (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('alimtalk','brand')),
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  button_name TEXT,
+  button_url TEXT,
+  provider_template_id TEXT,
+  review_status TEXT NOT NULL DEFAULT 'draft' CHECK (review_status IN ('draft','requested','approved','rejected')),
+  archived BOOLEAN NOT NULL DEFAULT false,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_crm_templates_adv ON crm_templates(tenant_id, advertiser_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS crm_campaigns (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  template_id UUID REFERENCES crm_templates(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('alimtalk','brand')),
+  title TEXT NOT NULL,
+  body_snapshot TEXT NOT NULL,
+  button_name TEXT,
+  button_url TEXT,
+  provider_template_id TEXT,
+  audience JSONB NOT NULL DEFAULT '{}'::jsonb,
+  scheduled_at TIMESTAMPTZ,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','requested','approved','sending','done','failed','cancelled','rejected')),
+  requested_by TEXT,
+  requested_by_name TEXT,
+  approved_by TEXT,
+  approved_by_name TEXT,
+  approved_at TIMESTAMPTZ,
+  decision_note TEXT,
+  provider TEXT,
+  provider_group_ids TEXT[] NOT NULL DEFAULT '{}',
+  recipient_count INT NOT NULL DEFAULT 0,
+  success_count INT NOT NULL DEFAULT 0,
+  fail_count INT NOT NULL DEFAULT 0,
+  unit_price NUMERIC(10,2),
+  started_at TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ,
+  last_checked_at TIMESTAMPTZ,
+  last_error TEXT,
+  created_by TEXT,
+  created_by_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_crm_campaigns_adv ON crm_campaigns(tenant_id, advertiser_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_crm_campaigns_due ON crm_campaigns(status, scheduled_at);
+CREATE TABLE IF NOT EXISTS crm_recipients (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  campaign_id UUID NOT NULL REFERENCES crm_campaigns(id) ON DELETE CASCADE,
+  customer_id UUID REFERENCES crm_customers(id) ON DELETE SET NULL,
+  phone TEXT,
+  name TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sending','accepted','success','failed','skipped','unknown')),
+  provider_message_id TEXT,
+  status_code TEXT,
+  status_message TEXT,
+  sent_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (campaign_id, customer_id)
+);
+CREATE INDEX IF NOT EXISTS idx_crm_recipients_campaign ON crm_recipients(campaign_id, status);
