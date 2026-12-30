@@ -128,9 +128,11 @@ describe('구독 상품 부정클릭차단', () => {
 });
 
 describe('메뉴', () => {
-  it('플러스 서비스에 네이버·구글 로고가 붙은 부정클릭차단 메뉴', () => {
+  it('플러스 서비스의 부정클릭차단 메뉴는 다른 메뉴와 같은 선 아이콘', () => {
     const item = universeMenuGroups.find(g => g.key === 'plus')?.items.find(i => i.key === 'click-guard');
-    expect(item).toMatchObject({ label: '부정클릭차단', path: '/click-guard', brandIcons: ['naver', 'google'] });
+    expect(item).toMatchObject({ label: '부정클릭차단', path: '/click-guard', icon: 'click-guard' });
+    // 2026-12-31: 색 있는 매체 로고 대신 다른 메뉴와 같은 한 가지 색 선 아이콘
+    expect(item?.brandIcons).toBeUndefined();
   });
   it('광고주 계정에는 항상 보인다(구독 없으면 잠김)', () => {
     const groups = advertiserGroupsFromKeys([]);
