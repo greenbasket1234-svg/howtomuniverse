@@ -33,6 +33,8 @@ type Props = {
   campaign: Campaign;
   adgroupId: string;
   kpiMode: KpiMode;
+  /** 맨 앞 이동 링크 이름(대시보드에서 들어왔으면 '대시보드') */
+  backLabel?: string;
   /** 캠페인 전체로 */
   onBackToCampaigns: () => void;
   /** 세트(광고그룹) 목록으로 */
@@ -44,7 +46,7 @@ type Props = {
 const won = (v: number) => `₩${Math.round(v).toLocaleString()}`;
 
 /** 세트(광고그룹) 하나를 눌러 들어오는 소재 목록. 성과는 동기화된 DB 값만 읽습니다. */
-export function CampaignAdsView({ campaign, adgroupId, kpiMode, onBackToCampaigns, onBack, reloadSignal = 0 }: Props) {
+export function CampaignAdsView({ campaign, adgroupId, kpiMode, onBackToCampaigns, onBack, reloadSignal = 0, backLabel = '캠페인 전체' }: Props) {
   const isDb = kpiMode === 'db';
   const kh = kpiHeaders(kpiMode);
   const unit = childLevelLabel(campaign.platform);
@@ -112,7 +114,7 @@ export function CampaignAdsView({ campaign, adgroupId, kpiMode, onBackToCampaign
 
   return <div>
     <nav className="cm-breadcrumb" aria-label="경로">
-      <button type="button" className="cm-crumb-link" onClick={onBackToCampaigns}>캠페인 전체</button>
+      <button type="button" className="cm-crumb-link" onClick={onBackToCampaigns}>{backLabel}</button>
       <ChevronRight size={14} className="cm-muted" />
       <button type="button" className="cm-crumb-link" onClick={onBack}><ArrowLeft size={14} /><ChannelTag channel={campaign.platform} /> {campaign.name}</button>
       <ChevronRight size={14} className="cm-muted" />

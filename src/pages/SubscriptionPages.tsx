@@ -254,7 +254,7 @@ export function AdvertiserSubscriptionsPage() {
             <article className="card hx-sub26-panel">
               <h3><Bot size={16} /> 자동화 <em className="hx-sub26-chip">유료</em></h3>
               <label className="hx-sub26-row">
-                <span><b>자동화 사용</b><small>AI·자동화 메뉴(AI 추천의 조치·규칙, 자동화)와 플러스 서비스 &gt; 고객 DB(메타 잠재고객, 잠재고객 양식 자동 연동)를 이 광고주 계정에 열어요. 꺼져 있으면 메뉴가 잠기고 구독 안내가 떠요.</small></span>
+                <span><b>자동화 사용</b><small>AI 광고 관리(PRO) 메뉴(오늘의 조치·AI 예약 비서·예산 추천·자동화 규칙)와 플러스 서비스 &gt; 고객 DB(메타 잠재고객, 잠재고객 양식 자동 연동)를 이 광고주 계정에 열어요. 꺼져 있으면 메뉴가 잠기고 구독 안내가 떠요.</small></span>
                 <Toggle label="자동화 사용" checked={Boolean(ent?.automationEnabled)} disabled={saving} onChange={v => setEntitlement('automationEnabled', v)} />
               </label>
             </article>

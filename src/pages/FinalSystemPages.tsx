@@ -16,6 +16,7 @@ import { advertiserInviteApi, fullInviteUrl, type InviteResult } from '../contro
 import { LedgerPager } from '../control/LedgerPager';
 import { ADVERTISER_INDUSTRIES } from '../data/industries';
 import { Copy, Mail, RefreshCw } from 'lucide-react';
+import { BudgetAiCandidates } from './BudgetAiCandidates';
 
 type Row = Record<string, any> & { id:number };
 /** 지금 연동 화면에서 실제로 연결할 수 있는 매체입니다(나머지는 커넥터 준비 중). AdAccountsPage의 CHANNEL_META.implemented와 같습니다. */
@@ -143,7 +144,7 @@ export function BudgetRecommendationsPage(){
  const visible: BudgetRecRow[] = filterByAdvertiser(rows, filterValue, r => r.brand);
  const actionColor = (action: BudgetRecRow['action']) => action === '증액' ? '#15803d' : action === '감액' ? '#c2410c' : '#475569';
  const actionBg = (action: BudgetRecRow['action']) => action === '증액' ? '#dcfce7' : action === '감액' ? '#ffedd5' : '#e2e8f0';
- return <><PageHeader title="광고비 조정 제안" description="광고주·매체별 실제 효율(CPA·ROAS 등)을 분석해 예산 증액·감액을 제안합니다. 예약률이나 잔여 슬롯이 아니라 성과 데이터 기준입니다."/>{filterValue&&<div className="footnote" style={{marginBottom:8}}>광고주 필터: <b>{filterValue}</b> (상단 검색에서 변경)</div>}<section className="card ops-card"><table className="ops-table"><thead><tr><th>광고주</th><th>매체</th><th>현재 광고비</th><th>제안 광고비</th><th>효율 지표</th><th>제안 근거</th><th>실행</th><th>대상</th></tr></thead><tbody>{visible.map(r=>
+ return <><PageHeader title="AI 예산 추천" description="광고주·매체별 실제 효율(CPA·ROAS 등)을 분석해 예산 증액·감액을 제안합니다. 예약률이나 잔여 슬롯이 아니라 성과 데이터 기준입니다."/><BudgetAiCandidates/>{filterValue&&<div className="footnote" style={{marginBottom:8}}>광고주 필터: <b>{filterValue}</b> (상단 검색에서 변경)</div>}{rows.length>0&&<><section className="card ops-card"><table className="ops-table"><thead><tr><th>광고주</th><th>매체</th><th>현재 광고비</th><th>제안 광고비</th><th>효율 지표</th><th>제안 근거</th><th>실행</th><th>대상</th></tr></thead><tbody>{visible.map(r=>
    <tr key={r.id}>
      <td><b>{r.brand}</b></td>
      <td>{r.platform}</td>
@@ -154,7 +155,7 @@ export function BudgetRecommendationsPage(){
      <td><button type="button" className={'toggle ' + (r.enabled ? 'on' : '')} title={r.enabled ? '실행 활성 — 이 제안이 적용됩니다' : '실행 비활성'} onClick={() => setRows(rows.map(x => x.id === r.id ? { ...x, enabled: !x.enabled } : x))}><span/></button></td>
      <td><button type="button" className="btn secondary sm" onClick={() => setEditingSchedule(r)}>{r.schedule}</button></td>
    </tr>
- )}</tbody></table>{visible.length===0&&<p className="muted">해당 광고주의 제안이 없습니다.</p>}</section>
+ )}</tbody></table>{visible.length===0&&<p className="muted">해당 광고주의 제안이 없습니다.</p>}</section></>}
  {editingSchedule && <BudgetScheduleEditor row={editingSchedule} onClose={() => setEditingSchedule(null)} onSave={(schedule) => { setRows(rows.map(x => x.id === editingSchedule.id ? { ...x, schedule } : x)); setEditingSchedule(null); }}/>}
  </>
 }

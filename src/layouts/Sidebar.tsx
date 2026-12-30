@@ -23,11 +23,11 @@ const OPEN_GROUPS_KEY = 'howtom-universe-v09-open-groups';
 const GROUP_ICONS: Record<UniverseMenuGroup['key'], LucideIcon> = {
   home: Megaphone,
   operations: Megaphone,
-  insights: LineChart,
+  insights: LayoutDashboard,
   reports: FileText,
   content: ImageIcon,
   assets: ImageIcon,
-  automation: Zap,
+  automation: Sparkles,
   plus: Gem,
   advertisers: Users,
   work: ClipboardList,
@@ -274,6 +274,7 @@ export function Sidebar() {
         >
           <Icon size={18} strokeWidth={1.8} aria-hidden />
           {!rail && <span className="hx-group-label">{group.label}</span>}
+          {!rail && group.pro && <em className="hx-pro-chip" aria-label="유료 기능 묶음">PRO</em>}
           {!rail && !isOpen && waiting > 0 && <em className="hx-sub-badge" aria-label={`확인할 일 ${waiting}건`}>{waiting > 99 ? '99+' : waiting}</em>}
           {rail && waiting > 0 && <span className="hx-rail-dot" role="img" aria-label={`확인할 일 ${waiting}건`} />}
           {!rail && <ChevronDown size={15} className="hx-chevron" aria-hidden />}

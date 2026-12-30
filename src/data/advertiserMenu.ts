@@ -27,28 +27,22 @@ export type AdvertiserMenuItem = {
 export type AdvertiserMenuGroup = { key: UniverseMenuGroup['key']; label: string; items: AdvertiserMenuItem[] };
 
 export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
-  // 2026-12-17 메뉴 간소화: 관리자 메뉴와 같은 대메뉴(성과 보기 · 광고 관리 · AI·자동화 · 플러스 서비스) 순서로 묶습니다.
-  // key는 저장된 menuKeys와 맞추려고 예전 그대로 둡니다.
+  // 2026-12-30 메뉴 재구성: 관리자 메뉴와 같은 대메뉴(일반 관리 · AI 광고 관리 · 플러스 서비스) 순서로 묶습니다.
+  // key는 저장된 menuKeys와 맞추려고 예전 그대로 둡니다(예: 캠페인 관리는 'campaigns', 소재는 'creatives').
   {
-    key: 'insights', label: '성과 보기',
+    key: 'insights', label: '일반 관리',
     items: [
       { key: 'dashboard', label: '대시보드 · 전체', minTier: 1 },
+      { key: 'campaigns', label: '대시보드 · 캠페인 관리', minTier: 1 },
       { key: 'media-analysis', label: '대시보드 · 매체별', minTier: 2 },
-      { key: 'integrated-performance', label: '성과 분석 · 통합', minTier: 2 },
-      { key: 'campaign-analysis', label: '성과 분석 · 캠페인 분석', minTier: 2 },
-      { key: 'creative-analysis', label: '성과 분석 · 소재 분석', minTier: 2 },
+      { key: 'integrated-performance', label: '대시보드 · 통합 분석', minTier: 2 },
+      { key: 'campaign-analysis', label: '대시보드 · 캠페인 분석', minTier: 2 },
       { key: 'report-center', label: '보고서 · 보고서', minTier: 1 },
       { key: 'ad-data', label: '보고서 · 일간 광고 데이터', minTier: 1 },
-    ],
-  },
-  {
-    key: 'operations', label: '광고 관리',
-    items: [
-      { key: 'campaigns', label: '캠페인·키워드 · 캠페인 전체', minTier: 1 },
-      { key: 'keywords', label: '캠페인·키워드 · 키워드', minTier: 1 },
-      { key: 'creatives', label: '소재 관리', minTier: 1, menuKey: 'creative-library' },
+      { key: 'creatives', label: '소재·키워드 · 소재', minTier: 1, menuKey: 'creative-library' },
+      { key: 'creative-analysis', label: '소재·키워드 · 소재 분석', minTier: 2 },
+      { key: 'keywords', label: '소재·키워드 · 키워드', minTier: 1 },
       { key: 'kpi-goals', label: 'KPI·예산 · KPI 관리', minTier: 1 },
-      { key: 'budget-recommendations', label: 'KPI·예산 · 예산 추천', minTier: 2 },
       // 2026-12-16: 광고주 계정에 광고 캘린더(일정 이벤트)를 항상 보여줍니다.
       { key: 'operations-calendar', label: '광고 캘린더 · 일정 이벤트', minTier: 1, always: true },
       // 2026-12-22: 광고주가 직접 승인·수정 요청하고 공유받은 자료를 받는 화면. 서버가 자기 광고주 것만 돌려줍니다
@@ -58,11 +52,14 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
     ],
   },
   {
-    key: 'automation', label: 'AI·자동화',
+    key: 'automation', label: 'AI 광고 관리',
     items: [
-      { key: 'ai-recommendations', label: 'AI 추천 · 점검 후보', minTier: 2 },
-      { key: 'ai-actions', label: 'AI 추천 · 오늘의 조치 (유료)', minTier: 2, paid: true },
-      { key: 'automation-overview', label: '자동화 · 현황 (유료)', minTier: 2, paid: true },
+      { key: 'ai-recommendations', label: 'AI 진단 (무료)', minTier: 2 },
+      { key: 'ai-actions', label: 'AI 오늘의 조치 (유료)', minTier: 2, paid: true },
+      { key: 'ai-scheduler', label: 'AI 예약 비서 (유료)', minTier: 2, paid: true },
+      // 2026-12-30: 예전 KPI·예산 > 예산 추천(INSIGHT 등급 무료)을 유료로 옮겼습니다.
+      { key: 'budget-recommendations', label: 'AI 예산 추천 (유료)', minTier: 2, paid: true },
+      { key: 'automation-overview', label: '자동화 규칙 · 현황 (유료)', minTier: 2, paid: true },
     ],
   },
   {

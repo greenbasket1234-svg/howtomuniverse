@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CalendarClock, ChevronRight, Pencil, Power, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, CalendarClock, ChevronRight, Lock, Pencil, Power, RefreshCw, Search } from 'lucide-react';
 import { Badge } from '../components/Badge';
 import { ChannelTag, CampaignTypeTag } from '../components/ChannelTag';
 import { MetricsDateBar } from '../components/MetricsDateBar';
@@ -98,13 +98,17 @@ type Props = {
   reloadSignal?: number;
   /** 세트(광고그룹)를 누르면 그 아래 소재 목록으로 들어갑니다. */
   onOpenAdSet?: (row: AdGroupRow) => void;
+  /** 맨 앞 이동 링크 이름(대시보드에서 들어왔으면 '대시보드') */
+  backLabel?: string;
+  /** 예약이 유료 플랜이라 잠긴 계정이면 예약 버튼에 자물쇠를 붙입니다(누르면 안내). */
+  scheduleLocked?: boolean;
 };
 
 /** 캠페인 하나를 눌러 들어오는 세트(광고그룹) 관리 화면 */
 // 광고세트 화면 '오늘 동기화' 마지막 실행 시각(캠페인별) - 화면을 들락날락할 때 매번 매체를 부르지 않도록.
 const lastTodaySync = new Map<string, number>();
 
-export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary, kpiMode, reloadSignal, onOpenAdSet }: Props) {
+export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSchedule, scheduleSummary, kpiMode, reloadSignal, onOpenAdSet, backLabel = '캠페인 전체', scheduleLocked = false }: Props) {
   const isDb = kpiMode === 'db';
   const kh = kpiHeaders(kpiMode);
   const { range } = useMetricsQuery();
@@ -212,7 +216,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
 
   return <div>
     <nav className="cm-breadcrumb" aria-label="경로">
-      <button type="button" className="cm-crumb-link" onClick={onBack}><ArrowLeft size={14} />캠페인 전체</button>
+      <button type="button" className="cm-crumb-link" onClick={onBack}><ArrowLeft size={14} />{backLabel}</button>
       <ChevronRight size={14} className="cm-muted" />
       <span className="cm-crumb-current"><ChannelTag channel={campaign.platform} /> {campaign.name}</span>
     </nav>
@@ -296,7 +300,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
               <td><div className="row-actions">
                 <button className="icon-btn" title={ag.status === 'on' ? '끄기' : '켜기'} disabled={!ag.capability.toggle || busy === ag.id} onClick={() => toggle(ag)}><Power size={15} /></button>
                 <button className="icon-btn" title={ag.capability.budgetEdit ? '예산 즉시 수정' : '이 단위에서는 예산을 수정할 수 없습니다'} disabled={!ag.capability.budgetEdit} onClick={() => setEditing(ag.id)}><Pencil size={14} /></button>
-                <button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!ag.capability.schedule} onClick={() => onSchedule(ag)}><CalendarClock size={15} /></button>
+                <button className={`icon-btn${scheduleLocked ? ' cm-pro-btn' : ''}`} title={scheduleLocked ? '예약은 AI 광고 관리(PRO)에서 쓸 수 있어요' : 'ON/OFF·예산 예약 설정'} disabled={!ag.capability.schedule} onClick={() => onSchedule(ag)}>{scheduleLocked ? <Lock size={14} /> : <CalendarClock size={15} />}</button>
               </div></td>
             </tr>;
           })}

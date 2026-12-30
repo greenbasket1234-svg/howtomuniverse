@@ -277,3 +277,17 @@
   .ncc-summary dd{margin-bottom:8px}
   .ncc-modal .modal-actions .btn{flex:1}
 }
+
+/* 2026-12-30 AI 광고 관리(PRO) 잠금 표시: 예약 버튼과 AI 예약 비서 */
+.cm-pro-btn { border-color: #f5d08a !important; background: #fffbeb !important; color: #92400e !important; }
+.cm-pro-tag { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; padding: 0 5px; border-radius: 6px; font-size: 10px; font-style: normal; font-weight: 800; color: #b45309; background: #fef3c7; }
+.cm-ai-locked { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 14px; padding: 14px 16px; text-align: left; border: 1px solid #ddd6fe; background: linear-gradient(120deg, #f5f3ff, #fff); color: #312e81; cursor: pointer; }
+.cm-ai-locked span { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.cm-ai-locked small { color: #6b7280; font-size: 12.5px; }
+.cm-ai-locked .cm-pro-tag { margin-left: auto; font-size: 11px; padding: 2px 7px; }
+
+/* 2026-12-30 대시보드 캠페인 단계 상태·관리 칸 */
+.perf-drill-manage-cell { cursor: default; white-space: nowrap; }
+.perf-quick { display: flex; align-items: center; gap: 6px; }
+.perf-quick-budget { color: #64748b; font-size: 11.5px; }
+.perf-quick-btns { display: inline-flex; gap: 2px; }

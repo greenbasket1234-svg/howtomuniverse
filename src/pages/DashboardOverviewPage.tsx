@@ -1,6 +1,6 @@
 import { KEYWORD_CACHE_MS } from '../utils/metricCache';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, CalendarDays, Check, ChevronDown, ChevronRight, RefreshCw, Search, ShieldCheck, X, ArrowUpRight, AlertTriangle, Sparkles } from 'lucide-react';
+import { Bot, CalendarDays, Check, ChevronDown, ChevronRight, Lock, RefreshCw, Search, ShieldCheck, X, ArrowUpRight, AlertTriangle, Sparkles } from 'lucide-react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { DashboardPerformanceDrilldown, type PerfDrillTarget } from './DashboardPerformanceDrilldown';
 import { MetricsDateBar } from '../components/MetricsDateBar';
@@ -8,13 +8,16 @@ import { useMetricRows, metricQuery } from '../hooks/useMetrics';
 import { apiFetch } from '../hooks/useApi';
 import type { MetricsResponse } from '../types/metrics';
 import { useAuth } from '../context/AuthContext';
-import type { DailyMetricRow as CentralDailyMetricRow, CreativeMetricRow, KeywordMetricRow } from '../types/metrics';
+import type { DailyMetricRow as CentralDailyMetricRow, CampaignMetricRow, CreativeMetricRow, KeywordMetricRow } from '../types/metrics';
 import { computeMetric, enumerateDates, sumFields, type RawFields, type BrandReportConfig, type BrandDailyData } from '../types/brandReport';
 import { getBudgetStatus } from '../types/common';
 import { useAdvertiserFilter } from '../context/AdvertiserFilterContext';
 import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { useAdvertisers } from '../hooks/useAdvertisers';
 import { scopeDbKpi, KPI_SOURCE_LABEL } from '../utils/kpiMode';
+import { buildLiveRecommendations, summarizeLiveRecommendations } from '../analytics/recommendations/liveRecommendationEngine';
+import { useAutomationPlan } from '../utils/automationPlan';
+import { AI_PRO_NOTICE, PaidPlanModal } from '../features/paidPlan/PaidPlanNotice';
 import { salesChannelOf, salesChannelRuleFor, salesRuleAdvertisersInScope, SALES_CHANNEL_LABEL, SALES_CHANNELS, type SalesChannel } from '../utils/salesChannel';
 
 // 매체 계정 연동에서 실제로 동기화된 dailyMetrics를, 이 화면이 원래 쓰던 liveReports와
@@ -100,6 +103,11 @@ export function DashboardOverviewPage(){
   const dailyMetrics=useMetricRows<DailyMetricRow>('/metrics/daily');
   const creativeMetrics=useMetricRows<CreativeMetricRow>('/metrics/creatives');
   const keywordMetrics=useMetricRows<KeywordMetricRow>('/metrics/keywords',{},0,KEYWORD_CACHE_MS);
+  // 2026-12-30: 대시보드 AI 카드는 AI 광고 관리 > AI 진단과 같은 계산(실제 캠페인·소재·키워드 성과)으로 채웁니다.
+  const campaignMetrics=useMetricRows<CampaignMetricRow>('/metrics/campaigns');
+  const plan=useAutomationPlan();
+  const aiLocked=plan.gated&&!plan.allowed;
+  const [proNotice,setProNotice]=useState(false);
   const creativeRows=creativeMetrics.rows;
   const keywordRows=keywordMetrics.rows;
   const range=dailyMetrics.range;
@@ -424,6 +432,17 @@ export function DashboardOverviewPage(){
   // 주소로 바로 들어온 경우에도 탭이 드릴다운 종류와 맞게 보이도록 맞춥니다.
   useEffect(()=>{if(perfDrill)setModeState(perfDrill.kind==='media'?'media':'account');},[perfDrill?.kind]);
   const open=(title:string,body:React.ReactNode)=>setModal({title,body});
+  // AI 진단(무료): 지금 보고 있는 광고주 범위의 점검 후보. 숫자는 실제 성과 데이터로만 계산하고, 없으면 0건으로 보여줍니다.
+  const aiDiag=useMemo(()=>{
+    const ids=new Set(selectedReports.map(r=>String(r.config.brandId)));
+    const names=new Set(selectedReports.map(r=>r.config.brandName));
+    const recs=buildLiveRecommendations(campaignMetrics.rows,creativeMetrics.rows,keywordMetrics.rows)
+      .filter(rec=>(rec.advertiserId&&ids.has(String(rec.advertiserId)))||names.has(rec.advertiserName))
+      .sort((a,b)=>b.priorityScore-a.priorityScore);
+    return {recs,summary:summarizeLiveRecommendations(recs)};
+  },[campaignMetrics.rows,creativeMetrics.rows,keywordMetrics.rows,selectedReports]);
+  const aiDiagLoading=campaignMetrics.loading||creativeMetrics.loading||keywordMetrics.loading;
+  const aiActionable=aiDiag.summary.urgent+aiDiag.summary.needsImprovement+aiDiag.summary.expansionCandidate;
   const aiText=dbKpi?`선택 기간 광고비는 ${money(periodSpend)}, DB는 ${dbCount.toLocaleString()}건, DB 단가는 ${dbCpa!=null?money(dbCpa):'-'}입니다.`:`선택 기간 광고비는 ${money(periodSpend)}, 전환은 ${conversions.toLocaleString()}건입니다. ${roas!=null?`통합 ROAS는 ${roas.toFixed(0)}%입니다.`:'매출 추적 데이터가 부족합니다.'}`;
 
   return <div className="dashboard-v2">
@@ -457,18 +476,22 @@ export function DashboardOverviewPage(){
 
     <div className="dashboard-primary-grid">
       <section className="card dashboard-ai-card">
-        <div className="card-title-row"><div><span className="section-kicker">AI INSIGHT</span><h2><Bot size={18}/> AI 성과 분석</h2></div><button className="btn btn-primary btn-sm" onClick={()=>open('AI 분석 재실행',<p>현재 광고주와 기간 데이터로 분석을 다시 생성했습니다.</p>)}><RefreshCw size={13}/> 재분석</button></div>
+        <div className="card-title-row"><div><span className="section-kicker">AI 진단 · 무료</span><h2><Bot size={18}/> AI 성과 분석</h2></div><button className="btn btn-primary btn-sm" onClick={()=>navigate('/insights/ai-recommendations')}><Sparkles size={13}/> AI 진단 전체 보기</button></div>
         <div className="ai-summary-box"><Sparkles size={18}/><div><strong>핵심 진단</strong><p>{aiText}</p></div></div>
-        <div className="ai-insight-grid">
-          <article><span className="insight-status good">잘되는 점</span><p>전환이 발생한 매체는 CTR과 CPC 흐름이 안정적입니다. 고성과 캠페인의 예산 유지가 적절합니다.</p></article>
-          <article><span className="insight-status warning">점검 필요</span><p>{dbKpi?(dbCpa!=null?`DB 단가 ${money(dbCpa)}를 기준으로 목표보다 높은 매체를 점검하세요.`:'DB 전환 추적이 없는 매체는 데이터 연결이 필요합니다.'):cpa!=null?`평균 CPA ${money(cpa)}를 기준으로 목표 대비 높은 매체를 점검하세요.`:'전환 추적이 없는 매체는 데이터 연결이 필요합니다.'}</p></article>
-          <article><span className="insight-status action">추천 조치</span><ol>{dashboardInsights.actions.length?dashboardInsights.actions.slice(0,3).map((a,i)=><li key={i}>{a}</li>):[<li key="a">고성과 매체 예산 10~20% 증액 검토</li>,<li key="b">전환 없는 매체는 3일 관찰 후 감액</li>,<li key="c">CTR 하락 소재는 새 버전으로 교체</li>]}</ol></article>
-        </div>
+        {aiDiagLoading?<p className="footnote">캠페인·소재·키워드 성과를 분석하는 중입니다.</p>
+          :aiDiag.recs.length===0?<p className="footnote">선택한 광고주와 기간의 실제 성과에서 점검할 곳을 찾지 못했어요.</p>
+          :<ul className="dashboard-ai-recs">{aiDiag.recs.slice(0,3).map(rec=><li key={rec.recommendationId}><button type="button" onClick={()=>navigate(`/insights/ai-recommendations/${encodeURIComponent(rec.recommendationId)}`)}><span className={`insight-status ${rec.priorityLabel==='긴급'?'warning':rec.type==='increase_budget'?'good':'action'}`}>{rec.priorityLabel}</span><b>{rec.title}</b><small>{rec.advertiserName}{rec.mediaName?` · ${rec.mediaName}`:''} · {rec.targetLabel}</small></button></li>)}</ul>}
       </section>
       <section className="card rule-card-v2">
-        <div className="card-title-row"><div><span className="section-kicker">AUTOMATION</span><h2><ShieldCheck size={18}/> 오늘의 진단 규칙</h2></div><span className="status-chip success">정상</span></div>
-        <div className="rule-stat-list"><button onClick={()=>open('중지 후보',<p>현재 자동 중지 후보가 없습니다.</p>)}><span>중지 후보</span><strong>0건</strong></button><button onClick={()=>open('소재 교체',<p>현재 소재 교체 후보가 없습니다.</p>)}><span>소재 교체</span><strong>0건</strong></button><button onClick={()=>open('예산 증액',<p>현재 예산 증액 후보가 없습니다.</p>)}><span>예산 증액</span><strong>0건</strong></button></div>
-        <button className="btn btn-secondary full" onClick={()=>navigate('/automation/overview')}>자동화 규칙 관리</button>
+        <div className="card-title-row"><div><span className="section-kicker">AI 광고 관리</span><h2><ShieldCheck size={18}/> AI가 손볼 곳</h2></div><span className={`status-chip ${aiActionable?'warning':'neutral'}`}>{aiDiagLoading?'확인 중':`${aiActionable}건`}</span></div>
+        <div className="rule-stat-list">
+          <button onClick={()=>navigate('/insights/ai-recommendations?type=urgent')}><span>긴급 대응</span><strong>{aiDiag.summary.urgent}건</strong></button>
+          <button onClick={()=>navigate('/insights/ai-recommendations')}><span>개선 필요</span><strong>{aiDiag.summary.needsImprovement}건</strong></button>
+          <button onClick={()=>navigate('/insights/ai-recommendations?type=increase_budget')}><span>확대 후보</span><strong>{aiDiag.summary.expansionCandidate}건</strong></button>
+        </div>
+        {aiLocked
+          ? <button className="btn btn-primary full dashboard-ai-pro" onClick={()=>setProNotice(true)}><Lock size={13}/> AI 광고 관리(PRO)로 바로 조치하기</button>
+          : <button className="btn btn-secondary full" onClick={()=>navigate('/ai-actions')}>오늘의 조치 보기</button>}
       </section>
     </div>
 
@@ -607,5 +630,6 @@ export function DashboardOverviewPage(){
       </div>
     </section>
     {modal&&<Modal title={modal.title} onClose={()=>setModal(null)}>{modal.body}</Modal>}
+    {proNotice&&<PaidPlanModal menuLabel="AI 광고 관리 · PRO" title={AI_PRO_NOTICE.title} body={AI_PRO_NOTICE.body} onClose={()=>setProNotice(false)}/>}
   </div>
 }

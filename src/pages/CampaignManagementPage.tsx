@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Power, CalendarClock, RefreshCw, Search, Plus, ExternalLink, Pencil, ChevronRight, ChevronDown, SlidersHorizontal, X } from 'lucide-react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Power, CalendarClock, RefreshCw, Search, Plus, ExternalLink, Pencil, ChevronRight, ChevronDown, SlidersHorizontal, X, Lock, Sparkles } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { Badge } from '../components/Badge';
 import { ChannelTag } from '../components/ChannelTag';
@@ -24,6 +24,8 @@ import { salesChannelOf, salesChannelRuleFor, SALES_CHANNEL_LABEL, SALES_CHANNEL
 import { CampaignAiChat, type AiChatTarget } from './CampaignAiChat';
 import { CampaignAdsView, type CampaignAdRow } from './CampaignAdsView';
 import { NaverCampaignCreateModal } from './NaverCampaignCreateModal';
+import { useAutomationPlan } from '../utils/automationPlan';
+import { AI_PRO_NOTICE, PaidPlanModal } from '../features/paidPlan/PaidPlanNotice';
 import { ADSET_PLATFORMS, BudgetEditor, BudgetText, RoasText, CpaText, kpiHeaders, CampaignAdSetsView, childLevelLabel, formatDateTime, formatSyncTime, statusLabel, statusTone } from './CampaignAdSetsView';
 
 const platforms = Object.entries(PLATFORM_LABEL) as [PlatformKey,string][];
@@ -40,6 +42,15 @@ export function CampaignManagementPage() {
   const [loaded,setLoaded] = useState(false);
   const [campaignError,setCampaignError]=useState('');
   const [advertisers]=useAdvertisers();
+  // 2026-12-30: 예약(ON/OFF·예산)과 AI 예약 비서는 AI 광고 관리(PRO) 기능입니다. 유료 플랜이 없는 광고주 계정은
+  // 버튼에 자물쇠를 붙이고, 누르면 구독 안내를 띄웁니다(서버도 예약 저장을 402로 막습니다).
+  const plan=useAutomationPlan();
+  const aiLocked=plan.gated&&!plan.allowed;
+  const [proNotice,setProNotice]=useState(false);
+  // 대시보드 성과 표에서 캠페인을 눌러 들어왔으면, 맨 앞 링크가 '대시보드'로 돌아갑니다.
+  const location=useLocation();
+  const navigate=useNavigate();
+  const fromDashboard=typeof (location.state as {from?:unknown}|null)?.from==='string'?String((location.state as {from:string}).from):'';
   // 기본은 운영 중인 캠페인만 불러옵니다. 꺼진 캠페인이 너무 많아서, "꺼진 캠페인도 보기"를 켰을 때만 서버에서 함께 불러옵니다.
   const [showOff,setShowOffState] = useState(()=>{try{return sessionStorage.getItem(SHOW_OFF_KEY)==='1';}catch{return false;}});
   const setShowOff=(v:boolean)=>{setShowOffState(v);try{sessionStorage.setItem(SHOW_OFF_KEY,v?'1':'0');}catch{}};
@@ -157,11 +168,13 @@ export function CampaignManagementPage() {
   // 주소로 바로 들어온 캠페인이 꺼진 캠페인이라 목록에 없으면, 꺼진 캠페인까지 불러와서 다시 찾습니다.
   useEffect(()=>{if(drillKey&&loaded&&!campaignsLoading&&!drillCampaign&&!showOff&&!campaignError)setShowOff(true);},[drillKey,loaded,campaignsLoading,drillCampaign,showOff,campaignError]);
   const openCampaign=(c:Campaign)=>{const next=new URLSearchParams(searchParams);next.set('campaign',`${c.platform}~${c.id}`);setSearchParams(next);window.scrollTo({top:0});};
-  const closeCampaign=()=>{const next=new URLSearchParams(searchParams);next.delete('campaign');next.delete('adset');setSearchParams(next);};
+  const closeCampaign=()=>{if(fromDashboard){navigate(fromDashboard);return;}const next=new URLSearchParams(searchParams);next.delete('campaign');next.delete('adset');setSearchParams(next);};
   // 세트(광고그룹)를 누르면 그 아래 소재 목록으로 들어갑니다(?adset=). 뒤로가기·새로고침에도 유지됩니다.
   const adsetKey = searchParams.get('adset') || '';
-  const openAdSet=(ag:AdGroupRow)=>{const next=new URLSearchParams(searchParams);next.set('adset',ag.id);setSearchParams(next);window.scrollTo({top:0});};
-  const closeAdSet=()=>{const next=new URLSearchParams(searchParams);next.delete('adset');setSearchParams(next);};
+  // 대시보드에서 들어온 경우 세트·소재를 오가도 '대시보드로 돌아가기' 정보(state)를 유지합니다.
+  const keepState=fromDashboard?{state:{from:fromDashboard}}:undefined;
+  const openAdSet=(ag:AdGroupRow)=>{const next=new URLSearchParams(searchParams);next.set('adset',ag.id);setSearchParams(next,keepState);window.scrollTo({top:0});};
+  const closeAdSet=()=>{const next=new URLSearchParams(searchParams);next.delete('adset');setSearchParams(next,keepState);};
 
   const saveBudget=async(c: Campaign, v:number)=>{
     setBudgetSaving(true);
@@ -314,9 +327,12 @@ export function CampaignManagementPage() {
       .then(()=>setRows(prev=>prev.map(r=>r.id===row.id&&r.platform===row.platform?{...r,status:nextStatus}:r)))
       .catch(error=>alert(error instanceof Error?error.message:String(error)));
   }
-  const scheduleCampaign=(c:Campaign)=>setSchedule({targetType:'campaign',id:c.id,name:c.name,channel:c.platform,advertiserId:c.advertiserId,allowBudget:c.capability.budgetEdit});
-  const scheduleAdset=(ag:AdGroupRow)=>setSchedule({targetType:'adset',id:ag.id,name:ag.name,channel:ag.platform,advertiserId:ag.advertiserId,allowBudget:ag.capability.budgetEdit});
+  const scheduleCampaign=(c:Campaign)=>aiLocked?setProNotice(true):setSchedule({targetType:'campaign',id:c.id,name:c.name,channel:c.platform,advertiserId:c.advertiserId,allowBudget:c.capability.budgetEdit});
+  const scheduleAdset=(ag:AdGroupRow)=>aiLocked?setProNotice(true):setSchedule({targetType:'adset',id:ag.id,name:ag.name,channel:ag.platform,advertiserId:ag.advertiserId,allowBudget:ag.capability.budgetEdit});
 
+  const proModal = proNotice && <PaidPlanModal menuLabel="AI 광고 관리 · PRO" title={AI_PRO_NOTICE.title} body={AI_PRO_NOTICE.body} onClose={()=>setProNotice(false)}/>;
+  // 잠긴 계정: 화면 아래 AI 예약 채팅 대신 PRO 안내 줄을 보여줍니다.
+  const lockedAiBar = <button type="button" className="card cm-ai-locked" onClick={()=>setProNotice(true)}><Sparkles size={16}/><span><b>AI 예약 비서</b><small>"금요일 6시에 끄고 일요일 12시에 켜줘"처럼 말로 예약해요</small></span><em className="cm-pro-tag"><Lock size={11}/>PRO</em></button>;
   const scheduleModal = schedule && <TargetAutomationModal targetType={schedule.targetType} targetId={schedule.id} targetName={schedule.name} channel={schedule.channel} advertiserId={schedule.advertiserId} allowBudget={schedule.allowBudget} rules={rulesForId(schedule.id).filter(r=>!r.config?.channel||r.config.channel===schedule.channel)} onClose={()=>setSchedule(null)} onChanged={reloadAutoRules}/>;
 
   // ── 세트(광고그룹) 관리 화면 ──
@@ -325,11 +341,13 @@ export function CampaignManagementPage() {
       <PageHeader title={drillCampaign?(adsetKey?'소재 성과':`${childLevelLabel(drillCampaign.platform)} 관리`):'캠페인 관리'} description={adsetKey?'세트(광고그룹) 안의 소재별 이미지·문구와 기간 성과(CPC 포함)를 봅니다.':'캠페인 아래 세트(광고그룹)별 상태·예산·성과를 보고 바로 ON/OFF·예산을 바꿉니다.'} />
       {drillCampaign
         ? (adsetKey
-          ? <CampaignAdsView campaign={drillCampaign} adgroupId={adsetKey} kpiMode={kpiOf(drillCampaign).mode} onBackToCampaigns={closeCampaign} onBack={closeAdSet} reloadSignal={adsetReload}/>
-          : <CampaignAdSetsView campaign={drillCampaign} kpiMode={kpiOf(drillCampaign).mode} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))} reloadSignal={adsetReload} onOpenAdSet={openAdSet}/>)
+          ? <CampaignAdsView campaign={drillCampaign} adgroupId={adsetKey} kpiMode={kpiOf(drillCampaign).mode} onBackToCampaigns={closeCampaign} onBack={closeAdSet} reloadSignal={adsetReload} backLabel={fromDashboard?'대시보드':undefined}/>
+          : <CampaignAdSetsView campaign={drillCampaign} kpiMode={kpiOf(drillCampaign).mode} onBack={closeCampaign} onToggleCampaign={toggle} onSchedule={scheduleAdset} scheduleSummary={ag=>ruleText(rulesForId(ag.id))} reloadSignal={adsetReload} onOpenAdSet={openAdSet} backLabel={fromDashboard?'대시보드':undefined} scheduleLocked={aiLocked}/>)
         : <div className="card">{loaded?<>캠페인을 찾을 수 없습니다. 목록이 바뀌었거나 접근 권한이 없을 수 있습니다. <button className="btn" onClick={closeCampaign}>캠페인 전체로</button></>:'캠페인 불러오는 중...'}</div>}
       {scheduleModal}
-      {drillCampaign&&<><div style={{height:72}} aria-hidden/>
+      {proModal}
+      {drillCampaign&&aiLocked&&lockedAiBar}
+      {drillCampaign&&!aiLocked&&<><div style={{height:72}} aria-hidden/>
         <CampaignAiChat key={`${drillCampaign.platform}~${drillCampaign.id}~${adsetKey}`} scope={adsetKey?'creative':'adset'} scopeName={drillCampaign.name} getCampaigns={getDrillTargets} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={scopedAutoRules} onChanged={reloadAutoRules}/></>}
     </div>;
   }
@@ -413,7 +431,7 @@ export function CampaignManagementPage() {
         <td>{myRules.length===0?'-':<span title={myRules.map(x=>`${x.name}(${x.enabled?'ON':'중지'})`).join('\n')}>{ruleText(myRules)}</span>}</td>
         <td><Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge></td>
         <td className="cm-muted">{formatSyncTime(r.lastSyncedAt)}</td>
-        <td><div className="row-actions"><button className="icon-btn" title={r.status==='on'?'끄기':'켜기'} disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={15}/></button><button className="icon-btn" title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} disabled={!r.capability.budgetEdit} onClick={()=>setEditingBudget(`${r.platform}~${r.id}`)}><Pencil size={14}/></button><button className="icon-btn" title="ON/OFF·예산 예약 설정" disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}><CalendarClock size={15}/></button>{r.platform==='naver' && <Link className="icon-btn" title="네이버 검색광고 관리" to="/search-ads/naver"><ExternalLink size={15}/></Link>}{r.platform==='meta' && <Link className="icon-btn" title="메타 광고 관리" to="/meta-ads"><ExternalLink size={15}/></Link>}</div></td></tr>;})}
+        <td><div className="row-actions"><button className="icon-btn" title={r.status==='on'?'끄기':'켜기'} disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={15}/></button><button className="icon-btn" title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} disabled={!r.capability.budgetEdit} onClick={()=>setEditingBudget(`${r.platform}~${r.id}`)}><Pencil size={14}/></button><button className={`icon-btn${aiLocked?' cm-pro-btn':''}`} title={aiLocked?'예약은 AI 광고 관리(PRO)에서 쓸 수 있어요':'ON/OFF·예산 예약 설정'} disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}>{aiLocked?<Lock size={14}/>:<CalendarClock size={15}/>}</button>{r.platform==='naver' && <Link className="icon-btn" title="네이버 검색광고 관리" to="/search-ads/naver"><ExternalLink size={15}/></Link>}{r.platform==='meta' && <Link className="icon-btn" title="메타 광고 관리" to="/meta-ads"><ExternalLink size={15}/></Link>}</div></td></tr>;})}
         {loaded&&!campaignsLoading&&filtered.length===0&&<tr><td colSpan={hasSalesRules?14:13} className="cm-empty">{showOff?'캠페인이 없습니다.':<>운영 중인 캠페인이 없습니다. <button type="button" className="cm-name-link" style={{color:'#2563eb'}} onClick={()=>setShowOff(true)}>꺼진 캠페인 불러오기</button></>}</td></tr>}
       </tbody></table></div>
       {/* 스마트폰: 캠페인마다 카드 한 장(이름 전체, 숫자 3개). 누르면 예산·기간·일정과 작업 버튼이 펼쳐집니다. PC에서는 숨김. */}
@@ -443,7 +461,7 @@ export function CampaignManagementPage() {
                 {canDrill&&<button type="button" className="btn btn-primary sm" onClick={()=>openCampaign(r)}>{childLevelLabel(r.platform)} 보기<ChevronRight size={14}/></button>}
                 <button type="button" className="btn sm" disabled={!r.capability.toggle} onClick={()=>toggle(r)}><Power size={14}/>{r.status==='on'?'끄기':'켜기'}</button>
                 <button type="button" className="btn sm" disabled={!r.capability.budgetEdit} title={r.capability.budgetEdit?'예산 즉시 수정':(r.budgetLevel==='adset'?'세트별 예산 캠페인입니다. 세트에서 수정하세요.':'예산을 수정할 수 없습니다')} onClick={()=>setEditingBudget(key)}><Pencil size={13}/>예산</button>
-                <button type="button" className="btn sm" disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}><CalendarClock size={14}/>예약</button>
+                <button type="button" className={`btn sm${aiLocked?' cm-pro-btn':''}`} disabled={!r.capability.schedule} onClick={()=>scheduleCampaign(r)}>{aiLocked?<Lock size={13}/>:<CalendarClock size={14}/>}예약{aiLocked&&<em className="cm-pro-tag">PRO</em>}</button>
                 {r.platform==='naver'&&<Link className="btn sm" to="/search-ads/naver"><ExternalLink size={13}/>네이버 관리</Link>}
                 {r.platform==='meta'&&<Link className="btn sm" to="/meta-ads"><ExternalLink size={13}/>메타 관리</Link>}
               </div>
@@ -493,8 +511,9 @@ export function CampaignManagementPage() {
       </div>
     </div>}
     {scheduleModal}
-    <div style={{height:72}} aria-hidden/>
-    <CampaignAiChat getCampaigns={getChatCampaigns} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={scopedAutoRules} onChanged={reloadAutoRules}/>
+    {proModal}
+    {aiLocked?lockedAiBar:<><div style={{height:72}} aria-hidden/>
+    <CampaignAiChat getCampaigns={getChatCampaigns} period={range} onToggled={afterAiToggle} advertiserNameOf={id=>advertiserNameById.get(String(id))||''} rules={scopedAutoRules} onChanged={reloadAutoRules}/></>}
   </div>
 }
 

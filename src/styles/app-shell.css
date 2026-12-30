@@ -229,3 +229,6 @@ button.hx-sub-item { width: 100%; background: none; border: 0; font: inherit; te
 /* 사이드바를 접었을 때 '확인할 일' 표시(작은 주황 점) */
 .hx-sub-item,.hx-group-button{position:relative}
 .hx-rail-dot{position:absolute;top:6px;right:8px;width:8px;height:8px;border-radius:50%;background:#f59e0b;box-shadow:0 0 0 2px var(--hx-sb-bg)}
+
+/* 2026-12-30 AI 광고 관리(PRO) 대메뉴 표시 */
+.hx-pro-chip { margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-style: normal; font-weight: 800; letter-spacing: .04em; color: #fbbf24; background: rgba(251, 191, 36, .14); border: 1px solid rgba(251, 191, 36, .35); flex: none; }

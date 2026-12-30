@@ -67,6 +67,8 @@ export type UniverseMenuGroup = {
   adminOnly?: boolean;
   /** 관리자와 회사 직원(전체 광고주를 담당하는 내부 계정)에게 보이는 대메뉴입니다. */
   staffOnly?: boolean;
+  /** 유료(PRO) 묶음. 대메뉴 이름 옆에 PRO 표시가 붙습니다(2026-12-30 AI 광고 관리). */
+  pro?: boolean;
 };
 
 /**
@@ -116,16 +118,16 @@ export function hqMenu(groups: UniverseMenuGroup[]): { items: UniverseMenuItem[]
 }
 
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
-export const UNIVERSE_MAIN_MENU_LABELS = ['성과 보기', '광고 관리', 'AI·자동화', '플러스 서비스', '콘텐츠·인사이트', '광고주', '회사 업무', '설정', 'HOWTO CAR', 'HOWTO PLAY', '그린바스켓'] as const;
+export const UNIVERSE_MAIN_MENU_LABELS = ['일반 관리', 'AI 광고 관리', '플러스 서비스', '콘텐츠·인사이트', '광고주', '회사 업무', '설정', 'HOWTO CAR', 'HOWTO PLAY', '그린바스켓'] as const;
 
 /**
  * 2026-12-17 메뉴 간소화 전의 대메뉴 이름. 메뉴 노출 설정은 대메뉴 이름으로 저장돼 있어서,
  * 새 이름으로 저장한 적이 없으면 예전 이름의 설정을 이어받습니다(예전 이름이 모두 꺼져 있으면 꺼짐).
  */
 export const LEGACY_MAIN_MENU_LABELS: Record<string, string[]> = {
-  '성과 보기': ['분석·AI', '보고서'],
-  '광고 관리': ['광고 운영'],
-  'AI·자동화': ['자동화'],
+  // 2026-12-30 '성과 보기'와 '광고 관리'를 '일반 관리'로, 'AI·자동화'를 'AI 광고 관리'로 바꿈
+  '일반 관리': ['성과 보기', '광고 관리', '분석·AI', '보고서', '광고 운영'],
+  'AI 광고 관리': ['AI·자동화', '자동화'],
   '플러스 서비스': ['광고 운영'],
   '콘텐츠·인사이트': ['콘텐츠·자산'],
   // 2026-12-26 '업무'와 '회사 전체'를 '회사 업무' 하나로 합침
@@ -152,17 +154,24 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
   // 2026-12-17 메뉴 간소화: 광고주가 "무엇을 하려는지" 기준으로 성과 보기 · 광고 관리 · AI·자동화 · 플러스 서비스로 나눕니다.
   // 관리자·직원·광고주 모두 같은 대메뉴를 쓰고, 직원·관리자에게는 탭과 관리 메뉴가 더 보입니다. 화면 주소와 key는 그대로입니다.
   {
-    key: 'insights', label: '성과 보기', path: '/dashboard', planet: 'neptune',
+    // 2026-12-30 메뉴 재구성: 예전 '성과 보기'와 '광고 관리'를 '일반 관리' 하나로 합쳤습니다.
+    // 대시보드 첫 화면은 그대로 두고, 캠페인 관리(예전 캠페인·키워드)는 대시보드의 탭이 됐습니다.
+    // 대시보드 성과 표에서 캠페인을 누르면 바로 켜기·끄기·예산 수정을 하고, 캠페인 관리 화면으로 이어집니다.
+    // 화면 주소와 key(메뉴 권한·광고주별 메뉴 설정에 저장된 값)는 그대로입니다.
+    key: 'insights', label: '일반 관리', path: '/dashboard', planet: 'neptune',
     items: [
       { key: 'dashboard', label: '대시보드', path: '/dashboard', icon: 'dashboard', tabs: [
         { key: 'dashboard', label: '전체', path: '/dashboard', prefixPath: '/dashboard' },
+        { key: 'campaigns', label: '캠페인 관리', path: '/campaigns' },
         { key: 'media-analysis', label: '매체별', path: '/insights/media' },
         { key: 'advertiser-analysis', label: '광고주별', path: '/insights/advertisers' },
-      ] },
-      { key: 'integrated-performance', label: '성과 분석', path: '/insights/performance', icon: 'trend', tabs: [
-        { key: 'integrated-performance', label: '통합', path: '/insights/performance' },
+        // 예전 '성과 분석' 메뉴(보기 전용)
+        { key: 'integrated-performance', label: '통합 분석', path: '/insights/performance' },
         { key: 'campaign-analysis', label: '캠페인 분석', path: '/insights/campaigns' },
-        { key: 'creative-analysis', label: '소재 분석', path: '/insights/creatives' },
+        // 예전 '캠페인·키워드'의 매체별 성과 목록(보기 전용)
+        { key: 'meta-ads', label: '메타', path: '/meta-ads', prefixPath: '/meta-ads' },
+        { key: 'search-ads', label: '네이버 검색광고', path: '/search-ads/naver', prefixPath: '/search-ads' },
+        { key: 'kakao-messages', label: '카카오 메시지', path: '/kakao-messages' },
       ] },
       { key: 'report-center', label: '보고서', path: '/daily-report', icon: 'reports', tabs: [
         // 데일리 보고(카톡 문구)는 직원이 매일 쓰는 화면이라 첫 탭. 광고주 계정 메뉴에는 나오지 않습니다(advertiserMenu에 없음).
@@ -175,24 +184,15 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
         { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
       ] },
-    ],
-  },
-  {
-    key: 'operations', label: '광고 관리', path: '/campaigns', planet: 'jupiter',
-    items: [
-      { key: 'campaigns', label: '캠페인·키워드', path: '/campaigns', icon: 'campaigns', tabs: [
-        { key: 'campaigns', label: '캠페인 전체', path: '/campaigns' },
-        { key: 'meta-ads', label: '메타', path: '/meta-ads', prefixPath: '/meta-ads' },
-        { key: 'search-ads', label: '네이버 검색광고', path: '/search-ads/naver', prefixPath: '/search-ads' },
-        { key: 'kakao-messages', label: '카카오 메시지', path: '/kakao-messages' },
+      // 소재 화면 안에도 라이브러리/성과/피로도/재등록 탭이 있습니다(CreativeHubLayout). 키워드 화면도 안에 성과/분석 탭이 있습니다.
+      { key: 'creative-library', label: '소재·키워드', path: '/creatives/library', prefixPath: '/creatives', icon: 'creative-library', tabs: [
+        { key: 'creative-library', label: '소재', path: '/creatives/library', prefixPath: '/creatives' },
+        { key: 'creative-analysis', label: '소재 분석', path: '/insights/creatives' },
         { key: 'keywords', label: '키워드', path: '/keywords', prefixPath: '/keywords' },
       ] },
-      // 소재 관리는 화면 자체에 라이브러리/성과/피로도/재등록 탭이 있습니다(CreativeHubLayout).
-      { key: 'creative-library', label: '소재 관리', path: '/creatives/library', prefixPath: '/creatives', icon: 'creative-library' },
       { key: 'kpi-goals', label: 'KPI·예산', path: '/kpi-goals', icon: 'target', tabs: [
         { key: 'kpi-goals', label: 'KPI 관리', path: '/kpi-goals' },
         { key: 'brands-budget', label: '브랜드 예산', path: '/brands-budget' },
-        { key: 'budget-recommendations', label: '예산 추천', path: '/budget-recommendations' },
       ] },
       { key: 'operations-calendar', label: '광고 캘린더', path: '/operations-calendar/schedule', prefixPath: '/operations-calendar', icon: 'schedule-slots' },
       // 2026-12-22: 광고주 계정이 직접 승인·수정 요청하고 공유받은 자료를 받는 곳. 직원은 광고주 > 승인·공유 자료에서 같은 화면을 씁니다.
@@ -203,18 +203,23 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
     ],
   },
   {
-    key: 'automation', label: 'AI·자동화', path: '/insights/ai-recommendations', planet: 'mars',
+    // 2026-12-30 메뉴 재구성: 'AI·자동화'를 'AI 광고 관리'(PRO)로 바꿨습니다. AI 진단(점검 후보)만 무료로 보고,
+    // 나머지(오늘의 조치·AI 예약 비서·예산 추천·순위 입찰·자동화 규칙)는 유료 플랜이 있어야 씁니다(광고주 계정 기준, 직원·대표는 예외).
+    key: 'automation', label: 'AI 광고 관리', path: '/insights/ai-recommendations', planet: 'mars', pro: true,
     items: [
-      // AI 추천: 첫 탭(점검 후보)은 무료로 보고, 끄기·규칙·처리 기록·네이버 순위 입찰은 유료 플랜이 있어야 씁니다.
-      { key: 'ai-recommendations', label: 'AI 추천', path: '/insights/ai-recommendations', icon: 'automation-rules', tabs: [
-        { key: 'ai-recommendations', label: '점검 후보', path: '/insights/ai-recommendations', prefixPath: '/insights/ai-recommendations' },
+      { key: 'ai-recommendations', label: 'AI 진단', path: '/insights/ai-recommendations', prefixPath: '/insights/ai-recommendations', icon: 'automation-rules' },
+      { key: 'ai-actions', label: 'AI 오늘의 조치', path: '/ai-actions', icon: 'approval', paid: true, tabs: [
         { key: 'ai-actions', label: '오늘의 조치', path: '/ai-actions', paid: true },
         { key: 'ai-actions-rules', label: '성과 규칙', path: '/ai-actions/rules', paid: true },
         { key: 'ai-actions-history', label: '처리 기록', path: '/ai-actions/history', paid: true },
-        { key: 'ai-actions-naver-bids', label: '네이버 순위 입찰', path: '/ai-actions/naver-bids', paid: true },
       ] },
+      // 캠페인 관리 아래에 있던 AI 예약 채팅을 따로 쓰는 화면. "금요일 6시에 끄고 일요일 12시에 켜줘"처럼 씁니다.
+      { key: 'ai-scheduler', label: 'AI 예약 비서', path: '/ai-scheduler', icon: 'schedule-slots', paid: true },
+      // 2026-12-30: 예전 KPI·예산 > 예산 추천(무료)을 유료로 옮겼습니다.
+      { key: 'budget-recommendations', label: 'AI 예산 추천', path: '/budget-recommendations', icon: 'target', paid: true },
+      { key: 'ai-actions-naver-bids', label: 'AI 순위 입찰', path: '/ai-actions/naver-bids', icon: 'trend', paid: true },
       // 예전 자동화 현황·작업 흐름·실행 기록·보고서 자동화 메뉴를 한 메뉴의 탭으로 합쳤습니다(모두 유료).
-      { key: 'automation-overview', label: '자동화', path: '/automation/overview', icon: 'history', paid: true, tabs: [
+      { key: 'automation-overview', label: '자동화 규칙', path: '/automation/overview', icon: 'history', paid: true, tabs: [
         { key: 'automation-overview', label: '현황', path: '/automation/overview' },
         { key: 'scheduled-jobs', label: '예약 작업', path: '/automation/scheduled-jobs' },
         { key: 'automation-workflows', label: '작업 흐름', path: '/automation/workflows' },
@@ -512,12 +517,12 @@ export function activeUniverseGroup(pathname: string): UniverseMenuGroup['key'] 
   if (pathname === '/content' || pathname.startsWith('/content/') || pathname.startsWith('/creative-requests') || pathname.startsWith('/support/sales')) return 'content';
   if (pathname === '/assets' || pathname.startsWith('/assets/')) return 'content';
   if (pathname === '/admin' || pathname.startsWith('/admin/')) return 'settings';
-  if (pathname.startsWith('/automation') || pathname.startsWith('/ad-schedule') || pathname.startsWith('/notification-send') || pathname.startsWith('/operations-history')) return 'automation';
+  if (pathname.startsWith('/automation') || pathname.startsWith('/ai-') || pathname.startsWith('/ad-schedule') || pathname.startsWith('/notification-send') || pathname.startsWith('/operations-history')) return 'automation';
   // /ad-accounts/connections, /ad-accounts/data-sync는 설정 > 매체 계정 연동 화면의 "열기" 버튼이
   // 유일한 진입점이라 '설정' 그룹으로 둡니다.
   if (pathname.startsWith('/ad-accounts')) return 'settings';
   if (pathname === '/work' || pathname.startsWith('/work/') || pathname.startsWith('/commission-settlement') || pathname === '/company' || pathname.startsWith('/company/')) return 'work';
   if (pathname.startsWith('/advertisers') || pathname.startsWith('/approval-queue') || pathname.startsWith('/shared-links') || pathname.startsWith('/settings/advertisers')) return 'advertisers';
   if (pathname.startsWith('/settings')) return 'settings';
-  return 'operations';
+  return 'insights';
 }
