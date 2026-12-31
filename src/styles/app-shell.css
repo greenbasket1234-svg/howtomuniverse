@@ -235,3 +235,10 @@ button.hx-sub-item { width: 100%; background: none; border: 0; font-family: inhe
 
 /* 2026-12-30 AI 광고 관리(PRO) 대메뉴 표시 */
 .hx-pro-chip { margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-style: normal; font-weight: 800; letter-spacing: .04em; color: #fbbf24; background: rgba(251, 191, 36, .14); border: 1px solid rgba(251, 191, 36, .35); flex: none; }
+
+/* 2026-12-31 유니버스 PRO로 열리는 기능 목록(잠금 안내 창·잠긴 화면) */
+.hx-pro-features { text-align: left; margin: 12px auto 16px; padding: 12px 14px; max-width: 340px; border: 1px solid #e0e7ff; border-radius: 12px; background: #f8f7ff; }
+.hx-pro-features b { display: block; margin-bottom: 6px; font-size: 13px; color: #3730a3; }
+.hx-pro-features ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.hx-pro-features li { display: flex; gap: 6px; align-items: flex-start; font-size: 12.5px; line-height: 1.45; color: #334155; }
+.hx-pro-features li svg { flex: none; margin-top: 2px; color: #4f45e4; }

@@ -300,7 +300,7 @@ export function CampaignAdSetsView({ campaign, onBack, onToggleCampaign, onSched
               <td><div className="row-actions">
                 <button className="icon-btn" title={ag.status === 'on' ? '끄기' : '켜기'} disabled={!ag.capability.toggle || busy === ag.id} onClick={() => toggle(ag)}><Power size={15} /></button>
                 <button className="icon-btn" title={ag.capability.budgetEdit ? '예산 즉시 수정' : '이 단위에서는 예산을 수정할 수 없습니다'} disabled={!ag.capability.budgetEdit} onClick={() => setEditing(ag.id)}><Pencil size={14} /></button>
-                <button className={`icon-btn${scheduleLocked ? ' cm-pro-btn' : ''}`} title={scheduleLocked ? '예약은 AI 광고 관리(PRO)에서 쓸 수 있어요' : 'ON/OFF·예산 예약 설정'} disabled={!ag.capability.schedule} onClick={() => onSchedule(ag)}>{scheduleLocked ? <Lock size={14} /> : <CalendarClock size={15} />}</button>
+                <button className={`icon-btn${scheduleLocked ? ' cm-pro-btn' : ''}`} title={scheduleLocked ? '예약은 유니버스 PRO에서 쓸 수 있어요' : 'ON/OFF·예산 예약 설정'} disabled={!ag.capability.schedule} onClick={() => onSchedule(ag)}>{scheduleLocked ? <Lock size={14} /> : <CalendarClock size={15} />}</button>
               </div></td>
             </tr>;
           })}

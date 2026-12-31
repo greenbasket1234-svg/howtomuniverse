@@ -138,7 +138,7 @@ export function AdvertiserMenuAccessCard({ advertiserId, subscription, onSaved, 
           );
         })}
       </div>
-      <p className="hx-menu-access-note">'(유료)' 메뉴는 광고주 계정에 항상 보여요. 구독에 '자동화 사용'이 꺼져 있으면 잠겨 있고, 누르면 유료 플랜 안내가 떠요. 메뉴 이름과 순서는 관리자 메뉴와 같아요.</p>
+      <p className="hx-menu-access-note">'(유료)' 메뉴는 광고주 계정에 항상 보여요. 구독에 '자동화 사용'이 꺼져 있으면 잠겨 있고, 누르면 유니버스 PRO 안내가 떠요. 메뉴 이름과 순서는 관리자 메뉴와 같아요.</p>
       {message && <p className="hx-menu-access-message" role="status">{message}</p>}
     </section>
   );

@@ -242,7 +242,7 @@ export function Sidebar() {
   };
 
   // 잠긴 유료(자동화) 메뉴를 누르면 화면을 옮기지 않고 유료 플랜 안내 창을 띄웁니다.
-  const [paidNotice, setPaidNotice] = useState<{ label: string; notice?: { title: string; body: string } } | null>(null);
+  const [paidNotice, setPaidNotice] = useState<{ label: string; notice?: { title: string; body: string }; separate?: boolean } | null>(null);
 
   const rail = collapsed && !mobileOpen;
   // HOWTOM HQ(회사 업무·서비스)에 있을 때는 HQ 메뉴만, 유니버스에 있을 때는 HQ를 뺀 메뉴만 보여 줍니다(왼쪽 위 앱 전환 메뉴로 오감).
@@ -301,13 +301,13 @@ export function Sidebar() {
                     <button
                       type="button"
                       className="hx-sub-item is-locked"
-                      onClick={() => setPaidNotice({ label: cleanLabel(item.label), notice: item.lockNotice })}
-                      title={item.lockNotice ? '구독하면 쓸 수 있어요' : '유료 플랜에서 쓸 수 있어요'}
+                      onClick={() => setPaidNotice({ label: cleanLabel(item.label), notice: item.lockNotice, separate: item.key === 'click-guard' })}
+                      title={item.key === 'click-guard' ? '구독하면 쓸 수 있어요' : '유니버스 PRO에서 쓸 수 있어요'}
                     >
                       <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
                       <span>{label}</span>
                       {/* 2026-12-31: 자물쇠만 덩그러니 두지 않고, 다른 메뉴와 같은 글씨에 작은 PRO(부정클릭차단은 '구독') 표시를 붙입니다. */}
-                      <em className="hx-sub-lock" aria-label={item.key === 'click-guard' ? '구독하면 쓸 수 있어요' : '유료 플랜(PRO)에서 쓸 수 있어요'}><Lock size={10} aria-hidden="true" />{item.key === 'click-guard' ? '구독' : 'PRO'}</em>
+                      <em className="hx-sub-lock" aria-label={item.key === 'click-guard' ? '구독하면 쓸 수 있어요' : '유니버스 PRO에서 쓸 수 있어요'}><Lock size={10} aria-hidden="true" />{item.key === 'click-guard' ? '구독' : 'PRO'}</em>
                     </button>
                   </li>
                 );
@@ -392,7 +392,7 @@ export function Sidebar() {
 
         <SidebarFooter collapsed={rail} />
       </aside>
-      {paidNotice !== null && <PaidPlanModal menuLabel={paidNotice.label} title={paidNotice.notice?.title} body={paidNotice.notice?.body} onClose={() => setPaidNotice(null)} />}
+      {paidNotice !== null && <PaidPlanModal menuLabel={paidNotice.label} title={paidNotice.notice?.title} body={paidNotice.notice?.body} showFeatures={!paidNotice.separate} onClose={() => setPaidNotice(null)} />}
     </Fragment>
   );
 }

@@ -26,7 +26,7 @@ import {
 
 const STORAGE_KEY = 'howtom-competitor-board-advertiser';
 const PRO_NOTICE = {
-  title: '유료 플랜(PRO)에서 쓸 수 있어요',
+  title: '유니버스 PRO에서 쓸 수 있어요',
   body: '경쟁사·광고 개수 제한 없이 쓰고, AI 패턴 정리와 콘텐츠제작소로 보내기, 매주 "아직 켜져 있나요" 확인 알림을 받을 수 있어요. 구독 상품을 확인하거나 담당 매니저에게 문의해 주세요.',
 };
 const errText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
@@ -159,7 +159,7 @@ export function CompetitorBoardPage() {
     {loading && !data && <section className="card intel-panel"><p className="intel-muted">불러오는 중...</p></section>}
 
     {data && <>
-      {limits && <section className="card cboard-plan"><Lock size={15} /><span>무료로 쓰는 중이에요. 경쟁사 {plan!.usage.competitors}/{limits.competitors}곳, 광고 {plan!.usage.items}/{limits.items}개를 쓰고 있어요. AI 정리, 제작소로 보내기, 주간 확인 알림은 유료 플랜(PRO)에서 쓸 수 있어요.</span><button className="btn secondary intel-btn-sm" onClick={() => setPaidModal(true)}>자세히</button></section>}
+      {limits && <section className="card cboard-plan"><Lock size={15} /><span>무료로 쓰는 중이에요. 경쟁사 {plan!.usage.competitors}/{limits.competitors}곳, 광고 {plan!.usage.items}/{limits.items}개를 쓰고 있어요. AI 정리, 제작소로 보내기, 주간 확인 알림은 유니버스 PRO에서 쓸 수 있어요.</span><button className="btn secondary intel-btn-sm" onClick={() => setPaidModal(true)}>자세히</button></section>}
 
       <section className="card intel-panel">
         <div className="intel-panel-head"><div><h3>경쟁사</h3><p>바로 열기를 누르면 공식 광고 라이브러리가 새 창으로 열려요. 마음에 드는 광고가 있으면 링크를 복사하거나 화면을 캡처해서 저장해 주세요.</p></div></div>
@@ -223,7 +223,7 @@ export function CompetitorBoardPage() {
             {data.summary.ideas.length > 0 && <><h4>우리 광고에 써 볼 방향</h4><ul>{data.summary.ideas.map((x, i) => <li key={i}>{x}</li>)}</ul></>}
             {data.summary.cautions.length > 0 && <><h4>주의할 점</h4><ul>{data.summary.cautions.map((x, i) => <li key={i}>{x}</li>)}</ul></>}
             <small>광고 {data.summary.adCount}개 기준 · {dateText(data.summary.createdAt)}{data.summary.createdBy ? ` · ${data.summary.createdBy}` : ''}</small>
-          </div> : <p className="intel-muted">{pro ? '문구가 있는 광고를 2개 이상 저장하면 정리할 수 있어요.' : 'AI 정리는 유료 플랜(PRO)에서 쓸 수 있어요.'}</p>}
+          </div> : <p className="intel-muted">{pro ? '문구가 있는 광고를 2개 이상 저장하면 정리할 수 있어요.' : 'AI 정리는 유니버스 PRO에서 쓸 수 있어요.'}</p>}
         </section>
         <section className="card intel-panel">
           <div className="intel-panel-head"><div><h3>우리 광고 후킹·CTA</h3><p>우리 소재 DB의 실제 성과예요. 경쟁사 패턴을 그대로 따라 하기보다 우리에게 맞는 것과 나란히 보세요.</p></div></div>

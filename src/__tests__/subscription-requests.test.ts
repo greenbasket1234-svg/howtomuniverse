@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { publicPlan, planFeatureList, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from '../../lib/subscriptionRequests.mjs';
+import { publicPlan, planFeatureList, UNIVERSE_PRO_FEATURES, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from '../../lib/subscriptionRequests.mjs';
 import { metaLeadsOpen, menuKeysWithMetaLeads } from '../utils/subscriptionMenu';
 import { MY_PLAN_GROUP } from '../layouts/useVisibleMenuGroups';
+import { UNIVERSE_PRO_FEATURES as CLIENT_PRO_FEATURES } from '../features/paidPlan/universePro';
+
+const PRO_LINES = UNIVERSE_PRO_FEATURES.map((f: { key: string; label: string }) => ({ key: f.key, label: f.label, limit: null }));
 
 const plan = (over: Record<string, unknown> = {}) => ({
   id: '11111111-1111-1111-1111-111111111111', tenant_id: 'tenant-secret', name: 'INSIGHT', description: '분석까지',
@@ -15,14 +18,22 @@ const plan = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+describe('유니버스 PRO 기능 목록(2026-12-31)', () => {
+  it('서버 상품 목록과 화면 안내 창이 같은 기능 목록을 쓴다', () => {
+    expect(CLIENT_PRO_FEATURES).toEqual(UNIVERSE_PRO_FEATURES);
+    const labels = CLIENT_PRO_FEATURES.map(f => f.label).join(' ');
+    for (const word of ['AI 오늘의 조치', 'AI 예약 비서', 'AI 예산 추천', '자동화 규칙', '카카오 메시지 CRM', '경쟁사 광고 보드', '잠재고객 양식 자동 연동']) expect(labels).toContain(word);
+  });
+});
+
 describe('광고주에게 보여줄 상품', () => {
   it('판매중 상품만, 내부 값 없이', () => {
     const p = publicPlan(plan());
     expect(p).toEqual({
       id: '11111111-1111-1111-1111-111111111111', name: 'INSIGHT', description: '분석까지', monthlyPrice: 290000, vatIncluded: false,
       features: [
-        { key: 'automation', label: 'AI 추천·조치와 자동화', limit: null },
-      { key: 'automation.leads', label: '잠재고객 양식 자동 연동', limit: null },
+        { key: 'automation', label: '유니버스 PRO', limit: null },
+        ...PRO_LINES,
         { key: 'content.blog', label: '블로그', limit: 10 },
         { key: 'ai.content', label: 'AI 생성 크레딧', limit: null },
       ],
@@ -45,8 +56,8 @@ describe('광고주에게 보여줄 상품', () => {
       { featureKey: 'content.blog-integration', enabled: true },
     ]);
     expect(list).toEqual([
-      { key: 'automation', label: 'AI 추천·조치와 자동화', limit: null },
-      { key: 'automation.leads', label: '잠재고객 양식 자동 연동', limit: null },
+      { key: 'automation', label: '유니버스 PRO', limit: null },
+      ...PRO_LINES,
       { key: 'content.blog', label: '블로그', limit: 60 },
       { key: 'ai.content', label: 'AI 생성 크레딧', limit: 5 },
       { key: 'content.blog-integration', label: '블로그 외부 연동', limit: null },

@@ -173,7 +173,7 @@ export function ClickGuardPage() {
         {error && <div className="db-settings-message" style={{ marginTop: 8, color: '#dc2626' }}>{error}</div>}
       </section>
 
-      {locked && <PaidPlanLockedPage title={CLICK_GUARD_PLAN_NOTICE.title} body={CLICK_GUARD_PLAN_NOTICE.body} />}
+      {locked && <PaidPlanLockedPage title={CLICK_GUARD_PLAN_NOTICE.title} body={CLICK_GUARD_PLAN_NOTICE.body} showFeatures={false} />}
       {!advertiserId && !locked && <section className="card ops-card" style={{ color: '#64748b', fontSize: 13 }}>광고주를 고르면 의심 클릭 현황과 차단 내역이 보여요.</section>}
       {loading && !data && <section className="card ops-card" style={{ color: '#94a3b8', fontSize: 13 }}>불러오는 중…</section>}
 
