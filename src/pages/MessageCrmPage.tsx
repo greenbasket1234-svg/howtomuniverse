@@ -11,12 +11,12 @@ import { toastSaved, toastSaveError } from '../utils/saveToast';
 import { metaLeadsApi, type MetaLeadForm } from '../utils/metaLeadsApi';
 import {
   messageCrmApi, isCrmPlanError, adWindowOk,
-  type CrmCampaign, type CrmCustomerList, type CrmKind, type CrmMetaPreview, type CrmOverview, type CrmRecipient, type CrmTemplate,
+  type CrmCampaign, type CrmCustomerList, type CrmKind, type CrmMetaPreview, type CrmOverview, type CrmProviderCheck, type CrmRecipient, type CrmTemplate,
 } from '../utils/messageCrmApi';
 
 /**
  * 플러스 서비스 > 카카오 메시지 CRM
- * 광고주가 자기 고객에게 알림톡(정보성)과 브랜드 메시지(광고)를 보내요. 실제 발송은 카카오 공식 딜러사(솔라피)를 거치고,
+ * 광고주가 자기 고객에게 알림톡(정보성)과 브랜드 메시지(광고)를 보내요. 실제 발송은 카카오 딜러사(센드온)를 거치고,
  * 발송사 키가 없으면 '발송 미연동'으로 보이고 아무것도 나가지 않아요. 발송은 하우투엠 담당자가 승인해야 나가요.
  * 상단 광고주 필터를 따르고, 광고주 계정은 자기 광고주만 봐요(서버도 막아요).
  */
@@ -351,10 +351,10 @@ function TemplatesTab({ advertiserId, overview }: { advertiserId: string; overvi
                     {overview.canApprove && <option value="rejected">반려됨</option>}
                   </select>
                 </label>
-                {overview.canApprove && <label className="field-label">카카오 템플릿 ID (발송사 화면의 값)<input value={v.providerTemplateId} onChange={e => set({ providerTemplateId: e.target.value })} placeholder="KA01TP..." /></label>}
+                {overview.canApprove && <label className="field-label">카카오 템플릿 ID (발송사 화면의 값)<input value={v.providerTemplateId} onChange={e => set({ providerTemplateId: e.target.value })} placeholder="발송사 화면에서 복사" /></label>}
               </div>
             )}
-            {v.kind === 'alimtalk' && <div style={{ ...muted, marginTop: 4 }}>알림톡 심사는 발송사(솔라피) 화면에서 신청하고, 승인되면 하우투엠 담당자가 템플릿 ID를 넣어요. 승인된 본문을 바꾸면 다시 심사를 받아야 해요.</div>}
+            {v.kind === 'alimtalk' && <div style={{ ...muted, marginTop: 4 }}>알림톡 심사는 발송사({overview.provider.label}) 화면에서 신청하고, 승인되면 하우투엠 담당자가 템플릿 ID를 넣어요. 승인된 본문을 바꾸면 다시 심사를 받아야 해요.</div>}
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
               <button className="btn primary" onClick={() => void save()}>저장</button>
               <button className="btn secondary" onClick={() => setEditing(null)}>닫기</button>
@@ -589,18 +589,40 @@ function SettingsTab({ advertiserId, overview, reload }: { advertiserId: string;
     try { await messageCrmApi.saveSettings(advertiserId, v); toastSaved('연동 설정을 저장했어요.'); reload(); } catch (err) { toastSaveError(err); }
   };
   const ro = !overview.canApprove;
+  const [check, setCheck] = useState<CrmProviderCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const runCheck = async () => {
+    setChecking(true);
+    try { setCheck(await messageCrmApi.providerCheck(advertiserId)); } catch (err) { setCheck(null); toastSaveError(err); } finally { setChecking(false); }
+  };
+  const won = (n: number | null) => (n === null ? '확인 안 됨' : `${n}원`);
   return (
     <>
       <Card title="발송사 연동">
         <div style={{ fontSize: 13, marginTop: 8 }}>
           {overview.provider.label}: {overview.provider.configured ? <Badge tone="success">연결됨</Badge> : <Badge tone="warning">발송 미연동</Badge>}
-          {!overview.provider.configured && <div style={{ ...muted, marginTop: 6 }}>서버 환경 변수 {overview.provider.missing.join(', ')}가 없어요. 솔라피 계정에서 API 키를 만들어 Railway에 넣으면 연결돼요. 그 전에는 고객·템플릿은 쓸 수 있지만 아무것도 보내지 않아요.</div>}
+          {!overview.provider.configured && <div style={{ ...muted, marginTop: 6 }}>서버 환경 변수 {overview.provider.missing.join(', ')}가 없어요. {overview.provider.label} 계정에서 API 키를 만들어 Railway에 넣으면 연결돼요. 그 전에는 고객·템플릿은 쓸 수 있지만 아무것도 보내지 않아요.</div>}
+          {overview.provider.configured && overview.canApprove && <button className="btn secondary sm" style={{ marginLeft: 8 }} disabled={checking} onClick={() => void runCheck()}>{checking ? '확인 중' : '연결 확인'}</button>}
+          {check && (
+            <div style={{ marginTop: 10 }}>
+              <div>우리 계정 단가: 알림톡 {won(check.costs.alimtalk)}, 브랜드 메시지(텍스트) {won(check.costs.brand)}</div>
+              {check.channels.length === 0 && <div style={{ ...muted, marginTop: 6 }}>등록된 카카오 채널이 없어요. {overview.provider.label} 화면에서 채널을 먼저 등록해 주세요.</div>}
+              {check.channels.map(c => (
+                <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                  <span>{c.name} {c.channelId}</span>
+                  {c.usable
+                    ? <button className="btn secondary sm" onClick={() => setV({ ...v, pfId: c.id, channelName: c.channelId || c.name })}>이 채널 쓰기</button>
+                    : <Badge tone="warning">보낼 수 없는 상태</Badge>}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </Card>
       <Card title={`${overview.advertiserName} 카카오 채널 설정`}>
         {ro && <div style={{ ...muted, marginTop: 4 }}>이 설정은 하우투엠 담당자가 넣어요.</div>}
         <div className="form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, marginTop: 10 }}>
-          <label className="field-label">발신 프로필 ID (pfId, 발송사에 채널을 연결하면 나와요)<input value={v.pfId} disabled={ro} onChange={e => setV({ ...v, pfId: e.target.value })} placeholder="KA01PF..." /></label>
+          <label className="field-label">발신 프로필 ID (pfId, 발송사에 채널을 연결하면 나와요)<input value={v.pfId} disabled={ro} onChange={e => setV({ ...v, pfId: e.target.value })} placeholder="발송사 화면에서 복사" /></label>
           <label className="field-label">카카오 채널 이름<input value={v.channelName} disabled={ro} onChange={e => setV({ ...v, channelName: e.target.value })} placeholder="@채널이름" /></label>
           <label className="field-label" style={{ gridColumn: '1 / -1' }}>광고 메시지 무료 수신거부 문구 (광고 끝에 붙어요)
             <input value={v.optOutLine} disabled={ro} onChange={e => setV({ ...v, optOutLine: e.target.value })} placeholder="무료수신거부 080-123-4567" />
@@ -667,7 +689,7 @@ export function MessageCrmPage({ tab = 'customers' }: { tab?: MessageCrmTab }) {
           {!overview.provider.configured && (
             <section className="card ops-card" style={{ marginBottom: 16, borderColor: '#f59e0b' }}>
               <strong>발송 미연동</strong>
-              <div style={{ ...muted, marginTop: 4 }}>아직 발송사(솔라피) 키가 서버에 없어서 메시지를 보낼 수 없어요. 고객 명단·템플릿·발송 요청은 미리 준비할 수 있어요.</div>
+              <div style={{ ...muted, marginTop: 4 }}>아직 발송사({overview.provider.label}) 키가 서버에 없어서 메시지를 보낼 수 없어요. 고객 명단·템플릿·발송 요청은 미리 준비할 수 있어요.</div>
             </section>
           )}
           <div className="form-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', marginBottom: 16 }}>

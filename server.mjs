@@ -63,7 +63,7 @@ import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKL
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
 import { MESSAGE_CRM_SCHEMA_SQL, CRM_VARIABLES, CRM_SEND_BATCH, CRM_CUSTOMER_PAGE, CRM_PLAN_REQUIRED, adSendAllowedAt, buildOutgoingMessage, recipientStatusFromCode, settingsRowToJson, parseSettingsInput, customerRowToJson, parseCustomerInput, parseCustomerImport, normalizeTags, customersFromLeads, templateRowToJson, parseTemplateInput, audienceWhere, campaignRowToJson, parseCampaignInput, approvalBlocker, recipientRowToJson } from './lib/messageCrm.mjs';
-import { createSolapiProvider } from './lib/messageCrmProvider.mjs';
+import { createMessageCrmProvider } from './lib/messageCrmProvider.mjs';
 import { COMPETITOR_BOARD_SCHEMA_SQL, BOARD_FREE_LIMITS, BOARD_MAX, BOARD_PLAN_REQUIRED, BOARD_SUMMARY_SYSTEM, LONG_RUNNING_DAYS, RECHECK_AFTER_DAYS, boardLimitError, boardItemToJson, buildStudioParams, buildSummaryPrompt, canSeeCompetitorRow, competitorToJson, decodeShot, parseBoardItemInput, parseCompetitorInput, parseSummary } from './lib/competitorBoard.mjs';
 import { ADVERTISER_APPROVALS_TABLE_SQL, APPROVAL_LIST_LIMIT, APPROVAL_TARGET_LABEL, parseApprovalCreate, parseApprovalDecision, approvalRowToJson } from './lib/advertiserApprovals.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
@@ -16452,7 +16452,7 @@ function scheduleCompetitorRecheck() {
 // - 발송 승인·반려·연동 설정: 회사 직원 중 광고주 관리 권한이 있는 사람만.
 // - 전화번호는 목록에서 가리고, 로그·활동 기록에 남기지 않아요.
 // ============================================================
-const messageCrmProvider = createSolapiProvider(process.env);
+const messageCrmProvider = createMessageCrmProvider(process.env);
 let messageCrmTablesReady = null;
 async function ensureMessageCrmTables() {
   if (!pgPool) return;
@@ -16615,7 +16615,7 @@ async function refreshCrmCampaignStatuses(campaign) {
       await pgPool.query(
         `UPDATE crm_recipients SET status=$3, status_code=$4, status_message=$5, updated_at=now()
           WHERE campaign_id=$1 AND provider_message_id=$2 AND status IN ('accepted','unknown')`,
-        [campaign.id, s.messageId, recipientStatusFromCode(s.statusCode), s.statusCode || null, s.reason || null]);
+        [campaign.id, s.messageId, s.status || recipientStatusFromCode(s.statusCode), s.statusCode || null, s.reason || null]);
     }
   }
   await pgPool.query('UPDATE crm_campaigns SET last_checked_at=now() WHERE id=$1', [campaign.id]);
@@ -16623,7 +16623,7 @@ async function refreshCrmCampaignStatuses(campaign) {
 }
 function scheduleMessageCrmWorker() {
   setInterval(() => { void runMessageCrmWorker(); }, 60_000).unref?.();
-  console.log(`[메시지 CRM] 작업자 시작 - 1분마다 예약 발송과 결과 확인을 합니다. 발송사: ${messageCrmProvider.configured() ? '솔라피 연결됨' : '미연동(SOLAPI_API_KEY 없음)'}`);
+  console.log(`[메시지 CRM] 작업자 시작 - 1분마다 예약 발송과 결과 확인을 합니다. 발송사: ${messageCrmProvider.configured() ? `${messageCrmProvider.label} 연결됨` : `미연동(${messageCrmProvider.missingEnv().join(', ')} 없음)`}`);
 }
 
 /** /api/message-crm/* 처리. 처리했으면 true */
@@ -16691,6 +16691,13 @@ async function handleMessageCrmApi(req, res, pathname) {
       [advId, tenantId, v.pfId, v.channelName, v.optOutLine, v.alimtalkPrice, v.brandPrice, actor]);
     await addLog({ action: 'message_crm_settings_saved', advertiserId: String(advId), advertiserName: adv.rows[0].name, actorName: actor });
     return send(200, { settings: settingsRowToJson(r.rows[0]) });
+  }
+
+  // ── 발송사 연결 확인(하우투엠 담당자): 채널 목록과 단가만 읽어요 ──
+  if (pathname === '/api/message-crm/provider-check' && method === 'GET') {
+    if (needApprove()) return true;
+    if (!messageCrmProvider.configured() || !messageCrmProvider.check) return send(400, { error: '연결을 확인할 발송사 키가 서버에 없어요.' });
+    try { return send(200, await messageCrmProvider.check()); } catch (error) { return send(502, { error: String(error?.message || error) }); }
   }
 
   // ── 고객 명단 ──
@@ -16911,6 +16918,19 @@ async function handleMessageCrmApi(req, res, pathname) {
       const settings = await loadSettings();
       const blocker = approvalBlocker({ campaign: cur, settings, providerConfigured: messageCrmProvider.configured() });
       if (blocker) return send(400, { error: blocker });
+      if (messageCrmProvider.prepare) {
+        let prepared;
+        try {
+          prepared = await messageCrmProvider.prepare({
+            kind: cur.kind, pfId: settings.pf_id, templateId: cur.provider_template_id, title: cur.title, text: cur.body_snapshot,
+            button: buildOutgoingMessage(cur, { id: cur.id }, settings).button,
+          });
+        } catch (error) { return send(502, { error: String(error?.message || error) }); }
+        if (prepared.templateId && prepared.templateId !== cur.provider_template_id) {
+          await pgPool.query('UPDATE crm_campaigns SET provider_template_id=$2, updated_at=now() WHERE id=$1', [cur.id, prepared.templateId]);
+        }
+        if (prepared.blocker) return send(400, { error: prepared.blocker });
+      }
       const client = await pgPool.connect();
       let approved;
       try {

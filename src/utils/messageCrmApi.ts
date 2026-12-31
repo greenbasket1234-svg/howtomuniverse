@@ -3,6 +3,7 @@ import { apiFetch } from '../hooks/useApi';
 /** 플러스 서비스 > 카카오 메시지 CRM (서버 /api/message-crm, lib/messageCrm.mjs와 같은 모양) */
 export type CrmKind = 'alimtalk' | 'brand';
 export type CrmProviderStatus = { name: string; label: string; configured: boolean; missing: string[] };
+export type CrmProviderCheck = { channels: { id: string; channelId: string; name: string; usable: boolean }[]; costs: { alimtalk: number | null; brand: number | null } };
 export type CrmSettings = {
   pfId: string; channelName: string; optOutLine: string; optOutValid: boolean;
   alimtalkPrice: number | null; brandPrice: number | null; updatedAt: string | null;
@@ -45,6 +46,7 @@ const post = <T,>(path: string, body: Record<string, unknown>, method = 'POST') 
 
 export const messageCrmApi = {
   overview: (advertiserId: string) => apiFetch<CrmOverview>(`/message-crm/overview?${q({ advertiserId })}`),
+  providerCheck: (advertiserId: string) => apiFetch<CrmProviderCheck>(`/message-crm/provider-check?${q({ advertiserId })}`),
   saveSettings: (advertiserId: string, settings: Partial<Record<keyof CrmSettings, unknown>>) =>
     post<{ settings: CrmSettings }>('/message-crm/settings', { advertiserId, ...settings }, 'PUT'),
   customers: (advertiserId: string, filter: { q?: string; tag?: string; consent?: string; offset?: number } = {}) =>

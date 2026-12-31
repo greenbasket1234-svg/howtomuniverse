@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-01-sendon-provider',
+    date: '2027-01-01',
+    type: '변경',
+    area: '플러스 서비스 > 카카오 메시지 CRM',
+    title: '카카오톡 발송사를 센드온으로 바꿈',
+    details: [
+      '알림톡과 브랜드 메시지를 센드온 API로 보내고 성공·실패 결과를 가져와요. 서버에 SENDON_ID·SENDON_API_KEY가 없으면 발송 미연동으로 보이고 아무것도 나가지 않아요.',
+      '승인할 때 알림톡은 센드온에 승인된 본문과 같은지 확인하고, 광고는 요청한 본문 그대로 센드온에 템플릿을 등록해요.',
+      '연동 설정에 연결 확인 버튼을 넣었어요. 하우투엠 담당자가 등록된 채널과 우리 계정 단가를 보고 채널을 고를 수 있어요.',
+    ],
+  },
+  {
     id: '2027-01-01-dashboard-refresh',
     date: '2027-01-01',
     time: '07:10',
