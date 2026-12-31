@@ -5,6 +5,7 @@
 <h2 id="dt" tabindex="-1">상담 신청</h2><p id="dsum"></p><p class="hint" id="shut" hidden>지금은 상담 신청을 받지 않아요. 나중에 다시 들러 주세요.</p>
 <div class="fstep" data-step="picks" hidden><div class="taps" id="picks"></div></div>
 <div class="fstep" data-step="channel" hidden><div class="taps" id="contactChannel"></div></div>
+<div class="fstep" data-step="chat" hidden><p class="chat-why">이름과 번호를 남기지 않아도 돼요. 아래 내용을 복사해 드리니 채팅방에 붙여 넣기만 하세요.</p><textarea id="chat-text" readonly aria-label="채팅방에 붙여 넣을 내용"></textarea><a class="go kakao" id="chat-go" target="_blank" rel="noopener">복사하고 오픈채팅 열기</a><p class="fsmall" id="chat-st" role="status"></p></div>
 <div class="fstep" data-step="time" hidden><div class="taps two" id="contactTime"></div><div class="f" id="own" hidden><label for="ownTime">편한 시간을 적어 주세요</label><input id="ownTime" maxlength="30" placeholder="예: 평일 7시 이후" autocomplete="off" enterkeyhint="next"></div></div>
 <div class="fstep" data-step="who" hidden><div class="f"><label for="nm">이름</label><input id="nm" maxlength="20" autocomplete="name" enterkeyhint="next"></div><div class="f"><label for="ph">휴대폰 번호</label><input id="ph" type="tel" inputmode="tel" maxlength="13" placeholder="010-0000-0000" autocomplete="tel-national" enterkeyhint="next"></div></div>
 <div class="fstep" data-step="agree" hidden>

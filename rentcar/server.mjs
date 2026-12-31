@@ -24,6 +24,8 @@ const PUBLIC_DIR = path.join(dir, 'public');
 const PORT = Number(process.env.PORT) || 3000;
 const SITE_NAME = process.env.SITE_NAME || '하우투카';
 const LEADS_OPEN = process.env.LEADS_OPEN === '1';
+/** 카카오톡 오픈채팅방 주소. 비어 있거나 오픈채팅 주소가 아니면 신청서에 오픈채팅 버튼이 나오지 않습니다. */
+const OPENCHAT_URL = /^https:\/\/open\.kakao\.com\/[\w/-]+$/.test((process.env.OPENCHAT_URL || '').trim()) ? process.env.OPENCHAT_URL.trim() : '';
 /** 부업(추천 파트너) 관리자 API 토큰. 설정하지 않으면 관리자 API는 503으로 막힙니다. */
 const REFERRAL_ADMIN_TOKEN = process.env.REFERRAL_ADMIN_TOKEN || '';
 /** 사이트 전체에서 하루에 AI를 부르는 횟수 한도(요금 보호, 서버를 다시 켜면 0부터). 넘으면 규칙으로 답합니다. */
@@ -604,7 +606,7 @@ http.createServer(async (req, res) => {
     if (pathname === '/api/partner/children') return req.method === 'POST' ? await handlePartnerChild(req, res) : sendJson(res, 405, {});
     if (pathname.startsWith('/api/admin/referral/')) return await handleAdminReferral(req, res, pathname);
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, {});
-    if (pathname === '/api/site') return sendJson(res, 200, { ...await siteState(), ai: aiReady() });
+    if (pathname === '/api/site') return sendJson(res, 200, { ...await siteState(), ai: aiReady(), openchat: OPENCHAT_URL });
     if (pathname.startsWith('/share/') && pathname.endsWith('.jpg')) return await serveCard(req, res, pathname.slice(7, -4));
     // 추천 링크로 들어온 첫 화면에서만 클릭을 세고 쿠키를 심습니다.
     const setCookie = req.method === 'GET' && url.searchParams.has('ref') ? await referralClickCookie(url) : null;

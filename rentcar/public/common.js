@@ -1,5 +1,5 @@
 // 모든 화면이 같이 쓰는 도구, 차량 그림, 상담 신청서
-import { CARS, CHOICES, CONSENT_VERSION, FORM_MAIN, won } from './catalog.js';
+import { CARS, CHOICES, CONSENT_VERSION, FORM_MAIN, modelLabel, quote, won } from './catalog.js';
 import { CAR_IMAGES, MODEL_IMAGES } from './car-images.js';
 import { FUEL_NAME, fuelCost } from './fuel-data.js';
 import { condLabel, kmText, leadPicks, manwon } from './result.js';
@@ -83,8 +83,9 @@ export function carImg(key, shape, paint, name) {
 /* ── 상담 신청서 ──
    한 화면에 하나씩 묻습니다. 버튼을 고르면 바로 다음으로 넘어가고, 적는 화면만 '다음'을 누릅니다. */
 let lead = { car: {}, entry: 'quote' }; let sending = false;
-const STEPS = { picks: '어떤 차가 마음에 드세요?', channel: '어떻게 연락드릴까요?', time: '언제 연락드릴까요?', who: '어디로 연락드릴까요?', agree: '동의하면 끝이에요' };
+const STEPS = { picks: '어떤 차가 마음에 드세요?', channel: '어떻게 상담할까요?', chat: '카톡으로 바로 상담해요', time: '언제 연락드릴까요?', who: '어디로 연락드릴까요?', agree: '동의하면 끝이에요' };
 const OWN = '직접 입력';
+const CHAT = '카카오톡 오픈채팅';
 let steps = []; let at = 0; let chosen = {}; let moving = false;
 const tap = (value, on, name, sub = '', price = '') => `<button type="button" data-tap="${esc(value)}" aria-pressed="${on}"><span><b>${esc(name)}</b>${sub && `<small>${esc(sub)}</small>`}</span>${price && `<strong>${esc(price)}</strong>`}</button>`;
 const press = (box, value) => $(box).querySelectorAll('[data-tap]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tap === String(value))));
@@ -106,7 +107,20 @@ function showStep(i) {
   $('send').textContent = last ? '상담 신청하기' : '다음'; $('easy').hidden = !last; $('err').textContent = '';
   $('dlg').scrollTop = 0;
   if (step === 'who' && site.open) $($('nm').value ? 'ph' : 'nm').focus(); else $('dt').focus({ preventScroll: true });
+  if (step === 'chat') { $('chat-text').value = chatText(); $('chat-go').href = site.openchat; $('chat-st').textContent = ''; }
   track('lead_step', { step });
+}
+/** 질문 순서. 오픈채팅을 고르면 이름·번호를 묻지 않고 채팅방 안내로 끝납니다. */
+const stepsFor = (askCar, chat) => [...(askCar ? ['picks'] : []), 'channel', ...(chat ? ['chat'] : ['time', 'who', 'agree'])];
+/** 오픈채팅방에 붙여 넣을 말. 고객이 직접 보내기 전에는 어디에도 전해지지 않습니다. */
+function chatText() {
+  const name = s => { const q = quote(s); return q && `${q.car} ${q.engine} ${q.trim}`; };
+  const cars = (lead.picks || [lead.car.selection]).filter(Boolean).map(name).filter(Boolean);
+  const label = { km: v => `연 ${v}`, timing: v => `${v} 필요` };
+  const conds = CONDS.filter(id => $(id).value !== CHOICES[id][0]).map(id => (label[id] || String)($(id).value));
+  return ['[하우투카 상담 요청]', cars.length ? `차량: ${cars.join(' / ')}` : lead.car.model && lead.car.model !== '차종 상담' ? `차량: ${modelLabel(lead.car.model)}` : '차량: 상담하면서 정할게요',
+    lead.picks && !lead.undecided && `가장 마음에 드는 차: ${name(lead.car.selection)}`, conds.length && `조건: ${conds.join(', ')}`,
+    lead.need && `원하는 점: ${lead.need.slice(0, 200)}`, source.ref && `소개 코드: ${source.ref}`].filter(Boolean).join('\n');
 }
 /** 고른 버튼이 잠깐 보인 뒤 넘어갑니다. 두 번 눌러도 다음 질문까지 눌리지 않게 잠시 막습니다. */
 function advance() {
@@ -134,7 +148,7 @@ export function openForm({ summary, car, entry = 'quote', need, check, prefill =
   $('cond-title').textContent = known || need ? `${talk ? '채팅에서 말한' : '고르신'} 조건도 함께 보내요. 보기·고치기` : '원하는 조건 더 적기 (선택)';
   $('filled-need').hidden = !need; $('filled-need').textContent = need ? `AI에게 한 말: ${need}` : '';
   document.querySelectorAll('#form details').forEach(d => { d.open = false; });
-  steps = Object.keys(STEPS).filter(k => k !== 'picks' || (list && picked < 0));
+  steps = stepsFor(list && picked < 0, false);
   $('form').hidden = false; $('done').hidden = true; moving = false;
   $('dlg').showModal(); showStep(0);
 }
@@ -148,8 +162,16 @@ $('form').addEventListener('click', e => {
     // 못 정했으면 맨 앞 차를 기준으로 두고, 고르지 않았다는 표시를 같이 보냅니다.
     const i = Number(value); lead.undecided = i < 0; lead.car = { selection: lead.picks[Math.max(0, i)] };
   } else chosen[step] = value;
+  if (step === 'channel') steps = stepsFor(steps[0] === 'picks', value === CHAT);
   if (value === OWN) { $('own').hidden = $('send').hidden = false; $('ownTime').focus(); return; }
   advance();
+});
+// 링크는 그대로 열리게 두고, 누르는 순간 내용만 복사합니다.
+$('chat-go').addEventListener('click', () => {
+  const text = $('chat-text').value; const said = ok => { $('chat-st').textContent = ok ? '복사했어요. 채팅방에 붙여 넣어 주세요.' : '위 내용을 길게 눌러 복사해 주세요.'; };
+  $('chat-text').select(); const old = document.execCommand?.('copy');
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => said(true), () => said(old)); else said(old);
+  drive(1, '도착했어요'); track('openchat_open', { entry: lead.entry || 'quote' });
 });
 $('all').addEventListener('change', () => { $('a1').checked = $('all').checked; $('a2').checked = $('all').checked && !$('share').hidden; });
 for (const id of ['a1', 'a2']) $(id).addEventListener('change', () => { $('all').checked = allAgreed(); });
@@ -187,11 +209,12 @@ $('form').addEventListener('submit', async e => {
 
 const CONDS = Object.keys(CHOICES).filter(id => !FORM_MAIN.includes(id));
 for (const id of CONDS) $(id).innerHTML = CHOICES[id].map(x => `<option>${x}</option>`).join('');
-$('contactChannel').innerHTML = CHOICES.contactChannel.map(x => tap(x, false, x)).join('');
+const drawChannels = () => { $('contactChannel').innerHTML = CHOICES.contactChannel.map(x => tap(x, false, x, site.openchat && x === '전화' ? '번호를 남기면 전화드려요' : site.openchat && x === '문자' ? '번호를 남기면 문자드려요' : '')).join('') + (site.openchat ? tap(CHAT, false, CHAT, '번호 없이 바로 물어봐요') : ''); };
 $('contactTime').innerHTML = [...CHOICES.contactTime, OWN].map(x => tap(x, false, x)).join('');
 document.querySelectorAll('.menu a').forEach(a => { if (a.pathname === location.pathname) a.setAttribute('aria-current', 'page'); });
 
-export let site = { open: false, partners: [], ai: false };
+export let site = { open: false, partners: [], ai: false, openchat: '' };
+drawChannels();
 export const ready = fetch('/api/site').then(r => r.json()).then(s => { site = { ...site, ...s }; }).catch(() => { /* 신청을 받지 않는 상태로 둡니다 */ }).then(() => {
   // 제휴 업체가 없으면 하우투엠이 직접 상담하므로 제3자 제공 동의를 받지 않습니다.
   const solo = !site.partners.length;
@@ -200,6 +223,7 @@ export const ready = fetch('/api/site').then(r => r.json()).then(s => { site = {
   $('caller').textContent = solo ? '(주)하우투엠' : '렌트카 업체 한 곳';
   $('closed').hidden = $('shut').hidden = Boolean(site.open);
   $('send').disabled = !site.open;
+  drawChannels();
   if ($('dlg').open && !$('form').hidden) showStep(at); // 정보를 받기 전에 신청서를 연 경우
 });
 
