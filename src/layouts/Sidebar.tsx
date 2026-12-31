@@ -4,12 +4,12 @@ import {
   BookOpen, CalendarCheck, CalendarDays, Car, ChevronDown, CircleDot, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images, Inbox, Wallet,
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
   Receipt, Settings, ShieldBan, ShieldCheck, ShoppingBasket, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
-  MessageCircle, ListTodo,
+  MessageCircle, ListTodo, Home, Landmark, MessagesSquare,
   Mail,
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { activeUniverseGroup, HQ_GROUP_KEY, HQ_NAME, hqMenu, isHqGroupKey, isUniverseItemActive, type UniverseMenuGroup } from '../data/universeMenu';
+import { activeUniverseGroup, HQ_GROUP_KEY, HQ_NAME, hqMenu, hqSections, isHqGroupKey, isHqOpenKey, isUniverseItemActive, type HqSection, type UniverseMenuGroup } from '../data/universeMenu';
 import { useVisibleMenuGroups } from './useVisibleMenuGroups';
 import { PaidPlanModal } from '../features/paidPlan/PaidPlanNotice';
 import { MediaLogo } from '../components/MediaLogo';
@@ -36,6 +36,14 @@ const GROUP_ICONS: Record<UniverseMenuGroup['key'], LucideIcon> = {
   howtocar: Car,
   howtoplay: CircleDot,
   greenbasket: ShoppingBasket,
+};
+
+/** HQ 대메뉴(홈·소통·업무·재무) 아이콘 */
+const HQ_SECTION_ICONS: Record<HqSection['key'], LucideIcon> = {
+  'hq-home': Home,
+  'hq-talk': MessagesSquare,
+  'hq-work': ClipboardList,
+  'hq-finance': Landmark,
 };
 
 /** 하위 메뉴 아이콘: universeMenu의 icon 값 → 아이콘. (스튜디오 사이드바처럼 메뉴마다 아이콘을 붙입니다) */
@@ -219,17 +227,25 @@ export function Sidebar() {
     setOpenGroups(next);
     try { sessionStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   };
+  // HQ(회사 업무·서비스)에서는 다른 대메뉴로 옮기면 지금 보는 대메뉴만 펼쳐 둡니다.
+  const hqSectionList = hqSections(groups.find(group => group.key === HQ_GROUP_KEY)?.items ?? []);
+  const currentHqSection = currentGroup === HQ_GROUP_KEY
+    ? hqSectionList.find(section => section.items.some(item => isUniverseItemActive(pathname, item, hqSectionList.flatMap(other => other.items))))?.key
+    : undefined;
+  const currentOpenKey = currentHqSection ?? currentGroup;
   useEffect(() => {
-    if (currentGroup === 'home') return;
+    if (currentOpenKey === 'home') return;
     setOpenGroups(prev => {
-      if (prev.includes(currentGroup)) return prev;
-      const next = [...prev, currentGroup];
+      const next = isHqOpenKey(currentOpenKey)
+        ? [...prev.filter(key => !isHqOpenKey(key)), currentOpenKey]
+        : prev.includes(currentOpenKey) ? prev : [...prev, currentOpenKey];
+      if (next.length === prev.length && next.every(key => prev.includes(key))) return prev;
       try { sessionStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
       return next;
     });
-  }, [currentGroup]);
+  }, [currentOpenKey]);
 
-  const onGroupClick = (group: UniverseMenuGroup) => {
+  const onGroupClick = (group: { key: string }) => {
     // 접힌(아이콘만 보이는) 상태에서 누르면 사이드바를 펼치고 그 메뉴를 엽니다.
     if (collapsed && !mobileOpen) {
       setCollapsedPersist(false);
@@ -256,9 +272,9 @@ export function Sidebar() {
   const manageGroups = universeGroups.filter(group => MANAGE_GROUP_KEYS.has(group.key));
   const serviceGroups = universeGroups.filter(group => SERVICE_GROUP_KEYS.has(group.key));
 
-  const renderGroup = (group: UniverseMenuGroup) => {
-    const Icon = GROUP_ICONS[group.key] ?? Megaphone;
-    const isCurrent = currentGroup === group.key;
+  const renderGroup = (group: UniverseMenuGroup | HqSection) => {
+    const Icon = { ...GROUP_ICONS, ...HQ_SECTION_ICONS }[group.key] ?? Megaphone;
+    const isCurrent = currentOpenKey === group.key;
     const isOpen = !rail && openGroups.includes(group.key);
     const subId = `hx-sub-${group.key}`;
     // 메뉴 묶음이 닫혀 있거나 사이드바를 접었을 때도 안에 확인할 일이 있으면 보이게 해요.
@@ -275,7 +291,7 @@ export function Sidebar() {
         >
           <Icon size={18} strokeWidth={1.8} aria-hidden />
           {!rail && <span className="hx-group-label">{group.label}</span>}
-          {!rail && group.pro && <em className="hx-pro-chip" aria-label="유료 기능 묶음">PRO</em>}
+          {!rail && 'pro' in group && group.pro && <em className="hx-pro-chip" aria-label="유료 기능 묶음">PRO</em>}
           {!rail && !isOpen && waiting > 0 && <em className="hx-sub-badge" aria-label={`확인할 일 ${waiting}건`}>{waiting > 99 ? '99+' : waiting}</em>}
           {rail && waiting > 0 && <span className="hx-rail-dot" role="img" aria-label={`확인할 일 ${waiting}건`} />}
           {!rail && <ChevronDown size={15} className="hx-chevron" aria-hidden />}
@@ -368,16 +384,19 @@ export function Sidebar() {
         </div>
 
         <nav className="hx-nav">
-          {hq ? <>{hq.items.length > 0 && <ul className="hx-sub hx-hq-list">{hq.items.map(item => {
-            const active = isUniverseItemActive(pathname, item, hq.items);
-            const label = cleanLabel(item.label);
-            return <li key={item.key}><Link to={item.path} className={`hx-sub-item ${active ? 'is-active' : ''}`} aria-current={active ? 'page' : undefined} aria-label={rail ? label : undefined} title={rail ? (item.badge ? `${label} (${item.badge})` : label) : undefined}>
-              <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
-              {!rail && <span>{label}</span>}
-              {!rail && item.badge && <em className="hx-sub-badge">{item.badge}</em>}
-              {rail && item.badge && <span className="hx-rail-dot" role="img" aria-label={`확인할 일 ${item.badge}건`} />}
-            </Link></li>;
-          })}</ul>}
+          {hq ? <>
+          {/* 사이드바를 접으면 대메뉴 대신 메뉴 아이콘을 그대로 둬서 한 번에 이동합니다(대메뉴 사이는 선으로 구분). */}
+          {rail ? hqSectionList.map((section, index) => <Fragment key={section.key}>
+            {index > 0 && <div className="hx-divider" />}
+            <ul className="hx-sub hx-hq-list" aria-label={section.label}>{section.items.map(item => {
+              const active = isUniverseItemActive(pathname, item, hq.items);
+              const label = cleanLabel(item.label);
+              return <li key={item.key}><Link to={item.path} className={`hx-sub-item ${active ? 'is-active' : ''}`} aria-current={active ? 'page' : undefined} aria-label={label} title={item.badge ? `${label} (${item.badge})` : label}>
+                <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
+                {item.badge && <span className="hx-rail-dot" role="img" aria-label={`확인할 일 ${item.badge}건`} />}
+              </Link></li>;
+            })}</ul>
+          </Fragment>) : hqSectionList.map(renderGroup)}
           {hq.services.length > 0 && (rail ? <div className="hx-divider" /> : <div className="hx-section-label">서비스</div>)}
           {hq.services.map(renderGroup)}
           </> : <>

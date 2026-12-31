@@ -117,6 +117,34 @@ export function hqMenu(groups: UniverseMenuGroup[]): { items: UniverseMenuItem[]
   return { items, services, entryPath: items[0]?.path ?? firstService?.path ?? null };
 }
 
+/**
+ * HQ 왼쪽 메뉴의 대메뉴(2026-12-31): 회사 업무 항목을 하는 일에 따라 홈·소통·업무·재무로 묶습니다. 서비스 묶음은 그 아래에 그대로 둡니다.
+ * 보이는 방식만 바꾼 것이라 화면 주소, 항목 key, 권한은 그대로입니다. 새 항목을 만들면 여기에도 넣어 주세요(빠지면 업무에 보임).
+ */
+export type HqSection = { key: 'hq-home' | 'hq-talk' | 'hq-work' | 'hq-finance'; label: string; items: UniverseMenuItem[] };
+export const HQ_SECTIONS: ReadonlyArray<{ key: HqSection['key']; label: string; itemKeys: readonly string[] }> = [
+  { key: 'hq-home', label: '홈', itemKeys: ['company-dashboard'] },
+  { key: 'hq-talk', label: '소통', itemKeys: ['work-chat', 'work-mail', 'work-calendar'] },
+  { key: 'hq-work', label: '업무', itemKeys: ['work-requests', 'expense-requests', 'attendance'] },
+  { key: 'hq-finance', label: '재무', itemKeys: ['ad-ledger', 'commission-settlement', 'finance-ledger'] },
+];
+/** 지금 계정이 볼 수 있는 항목만 대메뉴로 묶습니다. 볼 항목이 하나도 없는 대메뉴는 빠집니다. */
+export function hqSections(items: UniverseMenuItem[]): HqSection[] {
+  const known = new Set(HQ_SECTIONS.flatMap(section => section.itemKeys));
+  return HQ_SECTIONS.map(({ key, label, itemKeys }) => ({
+    key,
+    label,
+    items: [
+      ...itemKeys.flatMap(itemKey => items.filter(item => item.key === itemKey)),
+      ...(key === 'hq-work' ? items.filter(item => !known.has(item.key)) : []),
+    ],
+  })).filter(section => section.items.length > 0);
+}
+/** 펼침 상태에 쓰는 HQ 대메뉴 key인지(회사 업무 대메뉴 + 서비스) */
+export function isHqOpenKey(key: string): boolean {
+  return HQ_SECTIONS.some(section => section.key === key) || isHqGroupKey(key);
+}
+
 /** 메뉴 노출 설정(관리자 > 시스템 > 메뉴 관리)에 쓰는 대메뉴 이름 목록입니다. */
 export const UNIVERSE_MAIN_MENU_LABELS = ['일반 관리', 'AI 광고 관리', '플러스 서비스', '콘텐츠·인사이트', '광고주', '회사 업무', '설정', 'HOWTO CAR', 'HOWTO PLAY', '그린바스켓'] as const;
 

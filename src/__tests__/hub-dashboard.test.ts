@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CATALOG, assembleDashboard, card, dashboardAccess, dashboardRange, filterPeople } from '../../lib/hub/dashboard/cards.mjs';
 import { runAdapters } from '../../lib/hub/dashboard/routes.mjs';
 import { canOpenDashboard } from '../utils/staffAccess';
-import { activeUniverseGroup, universeMenuGroups, universeMenuTabsFor } from '../data/universeMenu';
+import { activeUniverseGroup, HQ_SECTIONS, hqSections, universeMenuGroups, universeMenuTabsFor } from '../data/universeMenu';
 
 const perms = (keys: string[]) => (_u: unknown, k: string) => keys.includes(k);
 const owner = { id: 'owner', isOwner: true, name: '대표' };
@@ -310,5 +310,28 @@ describe('HQ 화면은 브라우저 탭 이름·아이콘이 다르다', async (
     for (const p of ['/home', '/dashboard', '/daily-report', '/work/report-checks', '/settings/control/team']) {
       expect(browserTabFor(p)).toEqual({ title: 'HOWTOM 유니버스', icon: '/favicon-universe.svg' });
     }
+  });
+});
+
+describe('HQ 대메뉴(홈·소통·업무·재무)', () => {
+  const work = universeMenuGroups.find(group => group.key === 'work')!.items;
+  const shape = (items: typeof work) => hqSections(items).map(section => [section.label, section.items.map(item => item.label)]);
+  it('회사 업무 항목을 빠짐없이 한 번씩 묶음', () => {
+    expect(shape(work)).toEqual([
+      ['홈', ['통합 대시보드']],
+      ['소통', ['사내 채팅', '메일', '일정·할 일']],
+      ['업무', ['업무요청', '지출요청', '근태관리']],
+      ['재무', ['광고계정 장부', '정산', '원장·손익']],
+    ]);
+    expect(HQ_SECTIONS.flatMap(section => section.itemKeys).sort()).toEqual(work.map(item => item.key).sort());
+  });
+  it('볼 수 없는 항목은 빠지고, 빈 대메뉴는 숨김', () => {
+    const staffItems = work.filter(item => !['company-dashboard', 'commission-settlement', 'finance-ledger'].includes(item.key));
+    expect(shape(staffItems).map(([label]) => label)).toEqual(['소통', '업무', '재무']);
+    expect(shape(staffItems).at(-1)).toEqual(['재무', ['광고계정 장부']]);
+    expect(shape(staffItems.filter(item => item.key !== 'ad-ledger')).map(([label]) => label)).toEqual(['소통', '업무']);
+  });
+  it('묶음에 없는 새 항목은 업무에 보임', () => {
+    expect(shape([{ key: 'new-one', label: '새 메뉴', path: '/work/new-one' }])).toEqual([['업무', ['새 메뉴']]]);
   });
 });
