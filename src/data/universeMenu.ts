@@ -252,8 +252,6 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'click-guard' },
       // 백링크 자동화(2026-12-18): 우리 소유 채널에 광고주 링크가 든 AI 글을 나눠 올립니다. 회사 직원 전용(서버도 막습니다).
       { key: 'backlinks', label: '백링크 자동화', path: '/backlinks', icon: 'link' },
-      // 광고 제작·영상 대본·문서 작성·블로그·제작물 보관함은 모두 콘텐츠 제작소(별도 서비스) 안에 있습니다.
-      { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: studioLink(), icon: 'palette', external: true },
     ],
   },
   {
@@ -265,6 +263,9 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'ad-trends', label: '광고 트렌드', path: '/insights/trends' },
         { key: 'hook-cta', label: '후킹 CTA 분석', path: '/insights/hook-cta' },
       ] },
+      // 광고 제작·영상 대본·문서 작성·블로그·제작물 보관함은 모두 콘텐츠 제작소(별도 서비스) 안에 있습니다.
+      // 2026-12-31: 플러스 서비스에서 콘텐츠·인사이트의 경쟁사 광고 보드 바로 밑으로 옮겼습니다(참고한 광고로 바로 만들기).
+      { key: 'content-studio', label: '콘텐츠 제작소 ↗', path: studioLink(), icon: 'palette', external: true },
       { key: 'content-image-creation', label: '이미지 제작', path: '/content/image-creation', icon: 'palette' },
       { key: 'assets-home', label: '자산 보관함', path: '/assets', icon: 'folder', tabs: [
         { key: 'assets-home', label: '전체', path: '/assets' },

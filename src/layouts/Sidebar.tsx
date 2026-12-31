@@ -306,7 +306,8 @@ export function Sidebar() {
                     >
                       <MenuItemIcon icon={item.icon} brandIcons={item.brandIcons} />
                       <span>{label}</span>
-                      <Lock size={13} aria-label="유료" className="hx-sub-lock" />
+                      {/* 2026-12-31: 자물쇠만 덩그러니 두지 않고, 다른 메뉴와 같은 글씨에 작은 PRO(부정클릭차단은 '구독') 표시를 붙입니다. */}
+                      <em className="hx-sub-lock" aria-label={item.key === 'click-guard' ? '구독하면 쓸 수 있어요' : '유료 플랜(PRO)에서 쓸 수 있어요'}><Lock size={10} aria-hidden="true" />{item.key === 'click-guard' ? '구독' : 'PRO'}</em>
                     </button>
                   </li>
                 );

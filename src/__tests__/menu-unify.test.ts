@@ -89,6 +89,19 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
   });
 });
 
+describe('2026-12-31 콘텐츠 제작소 자리', () => {
+  it('콘텐츠 제작소는 플러스 서비스가 아니라 콘텐츠·인사이트의 경쟁사 광고 보드 바로 밑에 있다', () => {
+    const plus = universeMenuGroups.find(g => g.key === 'plus')!.items.map(i => i.key);
+    expect(plus).not.toContain('content-studio');
+    const content = universeMenuGroups.find(g => g.key === 'content')!.items.map(i => i.key);
+    expect(content.indexOf('content-studio')).toBe(content.indexOf('market-insights') + 1);
+    // 광고주 계정(CONTENT PRO 등급)도 같은 자리
+    const adv = advertiserGroupsFromKeys(defaultAdvertiserMenuKeys(3));
+    expect(adv.find(g => g.key === 'content')?.items.map(i => i.key)).toContain('content-studio');
+    expect(adv.find(g => g.key === 'plus')?.items.map(i => i.key) ?? []).not.toContain('content-studio');
+  });
+});
+
 describe('유료(자동화) 메뉴 주소', () => {
   it('AI 추천·조치와 자동화 메뉴 화면은 유료, 데이터 자동 수집은 아니다', () => {
     expect(isPaidMenuPath('/ai-actions')).toBe(true);
