@@ -24,6 +24,20 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2026-12-31-homepage-features',
+    date: '2026-12-31',
+    time: '15:30',
+    type: '변경',
+    area: '회사 홈페이지',
+    title: '홈페이지를 기능 중심으로 개편',
+    details: [
+      '회사 소개 위주였던 www.howtom.co.kr을 보고서, AI 광고 관리, 플러스 서비스, 콘텐츠 순서로 다시 구성함',
+      '첫 화면에서 매체 → 캠페인 → 광고세트 → 소재를 직접 눌러 볼 수 있는 대시보드 예시를 넣음(숫자는 모두 예시)',
+      '매체별로 되는 일 표와 전체 기능 목록, 시작 3단계를 추가하고 자주 묻는 질문을 지금 기능에 맞게 고침',
+      '검색·AI 검색용 설명과 공유 이미지도 같은 내용으로 바꿈',
+    ],
+  },
+  {
     id: '2026-12-31-hq-menu-sections',
     date: '2026-12-31',
     time: '12:30',
