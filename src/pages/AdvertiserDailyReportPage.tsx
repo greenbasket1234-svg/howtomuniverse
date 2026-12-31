@@ -18,6 +18,8 @@ import { buildDailyTrendData } from '../utils/chartDataTransform';
 import { MonthlyReportBuilder } from '../components/monthlyReport/MonthlyReportBuilder';
 import { evaluateFormula, useReportMetricCatalog } from '../utils/metricCatalog';
 import { MetricCatalogManager } from '../components/reports/MetricCatalogManager';
+import { ConfirmReportModal, ConfirmedReportStatus } from '../components/reports/ConfirmReportPanel';
+import { snapshotReportRows, type ConfirmedReportDraft } from '../utils/confirmedReport';
 import {
   ALL_REPORT_METRICS,
   BASE_ADVERTISERS,
@@ -210,7 +212,7 @@ function ReportGrid({ advertiserName, month, rows, editable, onCellChange, onDel
 
 export function AdvertiserDailyReportPage() {
   const { filterValue, setFilter } = useAdvertiserFilter();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const [realAdvertisers] = useAdvertisers(); // 실제(Postgres) 광고주 목록 - 상단 필터와 자동 연동하기 위해 사용합니다.
   const [tab, setTab] = useState<ReportTab>('preview');
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0,7));
@@ -896,6 +898,22 @@ export function AdvertiserDailyReportPage() {
 
   const [chartPlatform, setChartPlatform] = useState('전체');
 
+  // 광고주에게 확정: 지금 보이는 표를 서버에 남겨 광고주 로그인 화면에 보기 전용으로 보여줍니다.
+  const canConfirm = hasPermission('reports.generate');
+  const realAdvertiserId = realAdvertisers.find(a => a.name === advertiserName)?.id;
+  const [confirmDraft, setConfirmDraft] = useState<ConfirmedReportDraft | null>(null);
+  const [confirmedVersion, setConfirmedVersion] = useState(0);
+  const openConfirm = () => {
+    const problem = currentIsSample ? '테스트 샘플은 광고주에게 확정할 수 없어요. 실제 데이터로 만들어 주세요.'
+      : !realAdvertiserId ? '유니버스에 등록된 광고주를 먼저 골라 주세요. 등록되지 않은 이름은 광고주 계정이 없어 보여줄 수 없어요.' : '';
+    if (problem) { setNotice(problem); setTimeout(() => setNotice(''), 3600); return; }
+    setConfirmDraft({
+      advertiserId: String(realAdvertiserId), advertiserName, month, reportType: profile.reportType, periodType,
+      currency: formatCellForAdvertiser(1, 'currency', advertiserName).startsWith('$') ? 'USD' : 'KRW',
+      ...snapshotReportRows(displayRows, month, visibleDayIndexes),
+    });
+  };
+
   const saveGenerated = (targetPeriodType: 'daily' | 'weekly' | 'monthly', requestedName: string) => {
     const periodView = resolvePeriodView(targetPeriodType);
     const reportName = requestedName.trim() || buildDefaultGeneratedReportName(targetPeriodType);
@@ -1189,7 +1207,8 @@ export function AdvertiserDailyReportPage() {
                 .catch((error) => { setNotice(error instanceof Error ? error.message : 'PDF 생성 중 문제가 발생했습니다.'); setTimeout(() => setNotice(''), 4200); });
             }}><Download size={15}/> PDF 저장</button>
             <button className="btn secondary" onClick={syncApiData} disabled={syncingApi}><RefreshCw size={15} className={syncingApi ? 'is-spinning' : ''}/> API 자동수집</button>
-            <button className="btn primary" onClick={() => requestGeneratedSave()}><Save size={15}/> 생성 저장</button>
+            <button className="btn secondary" onClick={() => requestGeneratedSave()}><Save size={15}/> 생성 저장</button>
+            {canConfirm && <button className="btn primary" onClick={openConfirm} title="지금 보이는 표를 광고주 로그인 화면에 보여줘요"><CheckCircle2 size={15}/> 광고주에게 확정</button>}
             <Link className="btn secondary" to="/sheet-report" title="시트 데일리 보고에서 광고주 시트로 미리 보고 보내요"><Upload size={15}/> 구글 시트에 저장</Link>
           </div>
         }
@@ -1217,6 +1236,13 @@ export function AdvertiserDailyReportPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {confirmDraft && (
+        <ConfirmReportModal draft={confirmDraft} onClose={() => setConfirmDraft(null)} onDone={message => {
+          setConfirmDraft(null); setConfirmedVersion(v => v + 1);
+          setNotice(message); setTimeout(() => setNotice(''), 4000);
+        }}/>
       )}
 
       {saveNameModal && (
@@ -1289,6 +1315,8 @@ export function AdvertiserDailyReportPage() {
           <em>필요한 항목은 보고서 조회 화면에서도 바로 추가·삭제할 수 있습니다.</em>
         </div>
       </section>
+
+      {realAdvertiserId && <ConfirmedReportStatus advertiserId={String(realAdvertiserId)} month={month} canCancel={canConfirm} version={confirmedVersion}/>}
 
       <section className="card report-workflow-card">
         <div className="workflow-step"><b>1</b><span>광고주 월 선택</span><small>상단에서 광고주, 월, 보고서 유형을 먼저 고릅니다.</small></div>

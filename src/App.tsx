@@ -8,7 +8,7 @@ import { runAutoDbSyncIfDue } from './utils/googleSheetDbSync';
 
 import { DashboardOverviewPage } from './pages/DashboardOverviewPage';
 import { ReportsHubPage } from './pages/ReportsHubPage';
-import { AdvertiserDailyReportPage } from './pages/AdvertiserDailyReportPage';
+import { DailyReportEntry } from './pages/DailyReportEntry';
 import { MonthlyReportManagementPage } from './pages/MonthlyReportManagementPage';
 import { NextMonthProposalManagementPage } from './pages/NextMonthProposalManagementPage';
 import { NaverKeywordReportPage } from './pages/NaverKeywordReportPage';
@@ -117,7 +117,7 @@ export default function App(){
     <Route path="dashboard" element={<DashboardOverviewPage/>}/><Route path="dashboard/:brandId" element={<DashboardOverviewPage/>}/>
     <Route path="kpi-goals" element={<KpiGoalsPage/>}/><Route path="today-operations" element={<TodayOperationsPage/>}/>
 
-    <Route path="reports" element={<AdvertiserDailyReportPage/>}/>
+    <Route path="reports" element={<DailyReportEntry/>}/>
     <Route path="report-center" element={<ReportsHubPage/>}/>
     <Route path="daily-report" element={<DailyKakaoReportPage/>}/>
     <Route path="sheet-report" element={<SheetDailyReportPage/>}/>

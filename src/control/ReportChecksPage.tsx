@@ -126,6 +126,7 @@ export function ReportChecksPage() {
                       <input type="checkbox" checked={Boolean(check)} disabled={busyCell === key} onChange={() => void toggle(c, d.date)} aria-label={`${c.name} ${dayTitle(d.date, d.weekdayLabel)} 보고`}/>
                       {check?.source === 'sheet' && <span className="report-checks-sheet">시트</span>}
                       {check?.source === 'kakao' && <span className="report-checks-sheet kakao">카톡</span>}
+                      {check?.source === 'report' && <span className="report-checks-sheet">확정</span>}
                     </label>
                   </td>;
                 })}

@@ -1939,3 +1939,20 @@ CREATE TABLE IF NOT EXISTS crm_recipients (
   UNIQUE (campaign_id, customer_id)
 );
 CREATE INDEX IF NOT EXISTS idx_crm_recipients_campaign ON crm_recipients(campaign_id, status);
+-- 12-31 보고서 > 일간 광고 데이터: 직원이 확정해 광고주가 보는 보고서. lib/confirmedReports.mjs와 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS confirmed_reports (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  month TEXT NOT NULL,
+  report_type TEXT NOT NULL,
+  period_type TEXT NOT NULL,
+  period_start DATE NOT NULL,
+  period_end DATE NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'KRW',
+  rows JSONB NOT NULL,
+  confirmed_by TEXT,
+  confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (advertiser_id, month, report_type, period_type, period_start)
+);
+CREATE INDEX IF NOT EXISTS idx_confirmed_reports_adv ON confirmed_reports(tenant_id, advertiser_id, period_end DESC, confirmed_at DESC);

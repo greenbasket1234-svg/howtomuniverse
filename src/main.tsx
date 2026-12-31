@@ -16,6 +16,7 @@ import './styles/login.css';
 import './styles/home.css';
 import './styles/howtocar.css';
 import './styles/company.css';
+import './styles/confirmed-report.css';
 // 스마트폰 화면 공통 다듬기: 다른 CSS보다 우선하도록 마지막에 불러옵니다.
 import './styles/mobile.css';
 

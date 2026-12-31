@@ -79,15 +79,15 @@
 .hx-shell .page-content input[type=checkbox],.hx-shell .page-content input[type=radio]{accent-color:var(--hx-accent)}
 
 /* ---------- 표 ---------- */
-.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *){border-collapse:collapse}
-.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) th{
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page,.cfr) *){border-collapse:collapse}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page,.cfr) *) th{
   background:#f9fafb!important;color:var(--hx-muted)!important;font-size:12.5px!important;font-weight:500!important;
   letter-spacing:0!important;text-transform:none!important;border-bottom:1px solid var(--hx-line)!important;
 }
-.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) td{font-size:13.5px;border-bottom-color:var(--hx-line-soft)!important;color:var(--hx-text)}
-.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) tbody tr:hover td{background:#f9fafb}
-.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) :is(td,th).num{font-family:Inter,var(--hx-font);font-variant-numeric:tabular-nums}
-.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page) *) tr.total-row td{background:#f3f4f6!important;color:var(--hx-text)!important;font-weight:600}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page,.cfr) *) td{font-size:13.5px;border-bottom-color:var(--hx-line-soft)!important;color:var(--hx-text)}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page,.cfr) *) tbody tr:hover td{background:#f9fafb}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page,.cfr) *) :is(td,th).num{font-family:Inter,var(--hx-font);font-variant-numeric:tabular-nums}
+.hx-shell .page-content table:not(:is(.monthly-pages-preview,.monthly-report-page,.cfr) *) tr.total-row td{background:#f3f4f6!important;color:var(--hx-text)!important;font-weight:600}
 
 /* ---------- 배지·상태 ---------- */
 .hx-shell :is(.badge,.status-pill,.settings-status,.ctrl-status){border-radius:6px!important;font-size:12px!important;font-weight:600;padding:2px 8px}

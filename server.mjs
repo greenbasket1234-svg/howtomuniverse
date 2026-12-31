@@ -75,6 +75,7 @@ import { rentcarAlert, rentcarAlertMode } from './lib/rentcarAlert.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
+import { CONFIRMED_REPORT_SCHEMA_SQL, canConfirmReports, canReadConfirmedReports, normalizeConfirmedReport } from './lib/confirmedReports.mjs';
 import { DAILY_REPORT_LEVELS, DAILY_REPORT_SCHEMA_SQL, dailyReportCumulativeFrom, dailyReportRange, dailyReportWarnings, normalizeDailyReportSettings, normalizeDailyReportText } from './lib/dailyReport.mjs';
 import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBonusMigration, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
 import { SECURITY_LOG_PAGE_SIZE, SECURITY_LOG_INDEX_SQL, normalizeSecurityLogKind, normalizeSecurityLogResult, buildSecurityLogQuery, describeSecurityLog, idsInSecurityLogs, campaignLogsNeedingNames, inferScheduledLogs, targetKey } from './lib/securityLogs.mjs';
@@ -10575,6 +10576,64 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 404, { error: '찾을 수 없습니다.' });
     }
 
+    // ---- 보고서 > 일간 광고 데이터: 직원이 확정한 보고서. 광고주 계정은 자기 광고주 확정본을 보기만 합니다 ----
+    if (pathname === '/api/confirmed-reports' || pathname.startsWith('/api/confirmed-reports/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!canReadConfirmedReports(requester)) return sendJson(res, 403, { error: '보고서를 볼 권한이 없어요.' });
+      const id = pathname.slice('/api/confirmed-reports/'.length);
+      if (id && !/^[0-9a-f-]{36}$/i.test(id)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      if (req.method !== 'GET' && !canConfirmReports(requester)) return sendJson(res, 403, { error: '보고서 확정은 보고서 생성 권한이 있는 직원만 할 수 있어요.' });
+      await ensureConfirmedReportTable();
+      const tenantId = await getCurrentTenantId();
+      const META = `r.id::text AS id, r.advertiser_id::text AS "advertiserId", a.name AS "advertiserName", r.month, r.report_type AS "reportType", r.period_type AS "periodType",
+        to_char(r.period_start,'YYYY-MM-DD') AS "periodStart", to_char(r.period_end,'YYYY-MM-DD') AS "periodEnd", r.currency, r.confirmed_at AS "confirmedAt"${requester.isAdvertiserAccount ? '' : ', r.confirmed_by AS "confirmedBy"'}`;
+
+      if (id) {
+        const found = (await pgPool.query(`SELECT ${META}, r.rows FROM confirmed_reports r JOIN advertisers a ON a.id=r.advertiser_id WHERE r.id=$1 AND r.tenant_id=$2`, [id, tenantId])).rows[0];
+        if (!found || !canAccessAdvertiser(requester, found.advertiserId)) return sendJson(res, 404, { error: '보고서를 찾을 수 없어요.' });
+        if (req.method === 'GET') return sendJson(res, 200, { report: found });
+        if (req.method === 'DELETE') {
+          await pgPool.query('DELETE FROM confirmed_reports WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+          await addLog({ action: 'report_confirm_cancelled', advertiserId: found.advertiserId, advertiserName: found.advertiserName, actor: actorNameOf(requester) || '', month: found.month, from: found.periodStart, to: found.periodEnd });
+          return sendJson(res, 200, { ok: true });
+        }
+        return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+      }
+
+      const body = req.method === 'POST' ? await readJson(req) : {};
+      const advertiserId = cleanText(new URL(req.url, 'http://x').searchParams.get('advertiserId') || body?.advertiserId || '', 60);
+      if (!/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      if (req.method === 'GET') {
+        const list = await pgPool.query(`SELECT ${META} FROM confirmed_reports r JOIN advertisers a ON a.id=r.advertiser_id
+          WHERE r.tenant_id=$1 AND r.advertiser_id=$2 ORDER BY r.period_end DESC, r.confirmed_at DESC LIMIT 500`, [tenantId, advertiserId]);
+        return sendJson(res, 200, { reports: list.rows });
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+      const { value, error } = normalizeConfirmedReport(body);
+      if (error) return sendJson(res, 400, { error });
+      const adv = (await pgPool.query('SELECT id, name FROM advertisers WHERE id=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
+      if (!adv) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      const actorName = actorNameOf(requester) || '';
+      const saved = await pgPool.query(
+        `INSERT INTO confirmed_reports (tenant_id, advertiser_id, month, report_type, period_type, period_start, period_end, currency, rows, confirmed_by)
+         VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9::jsonb,$10)
+         ON CONFLICT (advertiser_id, month, report_type, period_type, period_start) DO UPDATE SET period_end=EXCLUDED.period_end, currency=EXCLUDED.currency,
+           rows=EXCLUDED.rows, confirmed_by=EXCLUDED.confirmed_by, confirmed_at=now() RETURNING id::text AS id`,
+        [tenantId, advertiserId, value.month, value.reportType, value.periodType, value.periodStart, value.periodEnd, value.currency, JSON.stringify(value.rows), actorName || null]);
+      await addLog({ action: 'report_confirmed', advertiserId, advertiserName: adv.name, actor: actorName, month: value.month, from: value.periodStart, to: value.periodEnd });
+      // 시트·카톡 보고와 같이 보고 체크의 오늘(한국 날짜) 칸도 체크합니다. 실패해도 확정은 그대로 성공입니다.
+      let reportChecked = false;
+      try {
+        await ensureReportCheckTables();
+        await markReportChecked(pgPool, { tenantId, advertiserId, date: kstDate(), source: 'report', checkedBy: actorName, includeAdvertiser: true });
+        reportChecked = true;
+      } catch (err) { console.warn('[보고 체크] 보고서 확정 자동 체크 실패:', err?.message || err); }
+      return sendJson(res, 200, { ok: true, id: saved.rows[0].id, reportChecked });
+    }
+
     if (pathname === '/api/ad-ledger' || pathname.startsWith('/api/ad-ledger/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
@@ -15198,6 +15257,14 @@ async function ensureDailyReportTables() {
   if (!pgPool) return;
   if (!dailyReportTablesReady) dailyReportTablesReady = pgPool.query(DAILY_REPORT_SCHEMA_SQL).catch(error => { dailyReportTablesReady = null; throw error; });
   await dailyReportTablesReady;
+}
+
+let confirmedReportTableReady = null;
+/** 보고서 > 일간 광고 데이터: 직원이 확정해 광고주에게 보여주는 보고서 테이블 */
+async function ensureConfirmedReportTable() {
+  if (!pgPool) return;
+  if (!confirmedReportTableReady) confirmedReportTableReady = pgPool.query(CONFIRMED_REPORT_SCHEMA_SQL).catch(error => { confirmedReportTableReady = null; throw error; });
+  await confirmedReportTableReady;
 }
 
 let clickGuardTablesReady = false;
