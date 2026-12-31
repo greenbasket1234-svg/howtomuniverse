@@ -490,7 +490,7 @@ export function DashboardOverviewPage(){
           <button onClick={()=>navigate('/insights/ai-recommendations?type=increase_budget')}><span>확대 후보</span><strong>{aiDiag.summary.expansionCandidate}건</strong></button>
         </div>
         {aiLocked
-          ? <button className="btn btn-primary full dashboard-ai-pro" onClick={()=>setProNotice(true)}><Lock size={13}/> AI 광고 관리(PRO)로 바로 조치하기</button>
+          ? <button className="btn btn-primary full dashboard-ai-pro" onClick={()=>setProNotice(true)}><Lock size={13}/> 유니버스 PRO로 바로 조치하기</button>
           : <button className="btn btn-secondary full" onClick={()=>navigate('/ai-actions')}>오늘의 조치 보기</button>}
       </section>
     </div>
@@ -630,6 +630,6 @@ export function DashboardOverviewPage(){
       </div>
     </section>
     {modal&&<Modal title={modal.title} onClose={()=>setModal(null)}>{modal.body}</Modal>}
-    {proNotice&&<PaidPlanModal menuLabel="AI 광고 관리 · PRO" title={AI_PRO_NOTICE.title} body={AI_PRO_NOTICE.body} onClose={()=>setProNotice(false)}/>}
+    {proNotice&&<PaidPlanModal menuLabel="유니버스 PRO" title={AI_PRO_NOTICE.title} body={AI_PRO_NOTICE.body} onClose={()=>setProNotice(false)}/>}
   </div>
 }

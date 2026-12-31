@@ -23,7 +23,7 @@ import {
 export type MessageCrmTab = 'customers' | 'templates' | 'send' | 'history' | 'settings';
 
 const PLAN_NOTICE = {
-  title: '카카오 메시지 CRM은 유료 플랜에서 쓸 수 있어요',
+  title: '카카오 메시지 CRM은 유니버스 PRO에서 쓸 수 있어요',
   body: '고객 명단과 수신 동의를 관리하고, 알림톡·브랜드 메시지를 예약해서 보내요. 구독 상품을 확인하거나 담당 매니저에게 문의해 주세요.',
 };
 const STORAGE_KEY = 'hx-message-crm-advertiser';
