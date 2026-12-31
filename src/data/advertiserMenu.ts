@@ -76,7 +76,6 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'message-crm-settings', label: '카카오 메시지 CRM · 연동 설정 (유료)', minTier: 2, paid: true },
       // 부정클릭차단: 광고주 계정에 항상 보이고, '부정클릭차단' 구독이 없으면 잠겨서 구독 안내가 뜹니다.
       { key: 'click-guard', label: '부정클릭차단 (구독)', minTier: 1, always: true },
-      { key: 'content-studio', label: '콘텐츠 제작소', minTier: 3 },
     ],
   },
   {
@@ -86,6 +85,8 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
     key: 'content', label: '콘텐츠·인사이트',
     items: [
       { key: 'competitor-board', label: '경쟁사 광고 보드 (무료 3곳·20개, AI 정리는 유료)', minTier: 1, menuKey: 'competitor-analysis', always: true },
+      // 2026-12-31: 플러스 서비스에서 경쟁사 광고 보드 밑으로 옮김(관리자 메뉴와 같은 자리)
+      { key: 'content-studio', label: '콘텐츠 제작소', minTier: 3 },
     ],
   },
 ];

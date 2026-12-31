@@ -216,9 +216,12 @@ a.hx-app-switcher-item:hover{background:var(--hx-accent-soft);color:var(--hx-tex
 .hx-logout{flex:0 0 32px}
 
 /* 잠긴 유료(자동화) 메뉴와 안내 창 */
-.hx-sub-item.is-locked { opacity: .78; }
-.hx-sub-item.is-locked .hx-sub-lock { margin-left: auto; flex: none; }
-button.hx-sub-item { width: 100%; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; }
+/* 2026-12-31: 잠긴 메뉴(버튼)도 다른 메뉴(링크)와 같은 글씨 크기·굵기. 예전엔 font: inherit 때문에 글씨가 더 크고 가늘게 보였어요.
+   잠긴 표시는 글씨를 조금 흐리게 하고, 오른쪽에 작은 PRO(또는 구독) 표시를 붙입니다. */
+button.hx-sub-item { width: 100%; background: none; border: 0; font-family: inherit; font-size: 13.5px; font-weight: 600; line-height: inherit; text-align: left; cursor: pointer; }
+.hx-sub-item.is-locked { color: #8B8EA3; }
+.hx-sub-item.is-locked .hx-sub-icon { opacity: .7; }
+.hx-sub-item.is-locked .hx-sub-lock { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-style: normal; font-weight: 800; letter-spacing: .03em; color: #fbbf24; background: rgba(251, 191, 36, .12); border: 1px solid rgba(251, 191, 36, .3); }
 .hx-paid-modal { text-align: center; padding: 8px 4px; max-width: 380px; margin: 0 auto; }
 .hx-paid-modal-icon { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; background: #eef2ff; color: #4f45e4; }
 .hx-paid-modal-menu { display: block; margin-top: 12px; color: #64748b; }
