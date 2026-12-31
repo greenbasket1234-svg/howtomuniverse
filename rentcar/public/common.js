@@ -90,12 +90,16 @@ const tap = (value, on, name, sub = '', price = '') => `<button type="button" da
 const press = (box, value) => $(box).querySelectorAll('[data-tap]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tap === String(value))));
 const allAgreed = () => $('a1').checked && ($('share').hidden || $('a2').checked);
 
+/** 답할 때마다 신청서 위의 차가 앞으로 갑니다. far: 0(출발)~1(도착) */
+const drive = (far, text) => { $('road').style.setProperty('--far', far); $('road-left').textContent = text; };
+
 function showStep(i) {
   at = i; const step = steps[i];
   document.querySelectorAll('.fstep').forEach(x => { x.hidden = !site.open || x.dataset.step !== step; });
   $('dt').textContent = site.open ? STEPS[step] : '상담 신청';
   $('dsum').hidden = i > 0; $('back').style.visibility = i ? 'visible' : 'hidden';
-  $('fbar').style.width = `${(i + 1) / steps.length * 100}%`; $('fnum').textContent = `${i + 1}/${steps.length}`;
+  $('fnum').textContent = `${i + 1}/${steps.length}`; $('road').hidden = !site.open;
+  drive(i / steps.length, steps.length - i > 1 ? `${steps.length - i}번이면 끝나요` : '다 왔어요');
   $('own').hidden = chosen.time !== OWN;
   const last = step === 'agree';
   $('send').hidden = !site.open || !(last || step === 'who' || (step === 'time' && chosen.time === OWN));
@@ -118,6 +122,7 @@ export function openForm({ summary, car, entry = 'quote', need, check, prefill =
   lead = { car, entry, need, check, estimate, finder: finder || store.get('finder'), talkLog, ...(list && { picks, undecided: picked < 0 }) };
   $('dsum').textContent = list ? (picked < 0 ? `${list.length}대를 모두 상담사에게 보내요.` : `${list[picked]?.car || list[0].car} 외 ${list.length - 1}대를 모두 상담사에게 보내요.`) : summary;
   $('picks').innerHTML = list ? [...list.map((p, i) => tap(i, false, p.car, `${p.engine} ${p.trim}`, p.monthlyManwon ? `월 ${manwon(p.monthlyManwon)}` : '')), tap(-1, false, '아직 못 정했어요')].join('') : '';
+  $('road-car').src ||= `${CAR_IMAGES.k5}?v=${IMG_VERSION}`;
   chosen = {}; press('contactChannel', null); press('contactTime', null);
   // 첫 화면에서 고른 조건(리스/렌트, 월 예산)은 다시 묻지 않고 채웁니다.
   const f = lead.finder || {};
@@ -175,7 +180,7 @@ $('form').addEventListener('submit', async e => {
     };
     await post('/api/lead', body);
     track('lead_submit', { entry: lead.entry || 'quote', car: lead.car?.car || '' });
-    $('form').reset(); $('form').hidden = true; $('done').hidden = false;
+    $('form').reset(); $('form').hidden = true; $('done').hidden = false; drive(1, '도착했어요'); $('dlg').scrollTop = 0;
     $('done-next').textContent = `연락 방법: ${chosen.channel === '문자' ? '문자' : '전화'}, 원하신 시간: ${contactTime}. 상담에서 실제 견적을 확정하고, 계약 의무는 없어요.`;
   } catch (err) { fail(err.message); } finally { sending = false; $('send').disabled = !site.open; $('send').textContent = '상담 신청하기'; }
 });

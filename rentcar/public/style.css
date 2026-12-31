@@ -379,10 +379,9 @@ header:not(.hero) .menu [aria-current] small{color:#111827;font-weight:700}
 .vs-t thead .link{padding:0;margin-top:6px;font-size:13px}.vs .go{margin-top:8px}
 footer .social{margin:0 0 12px}footer .social a{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--ink);font-weight:600}
 /* ── 상담 신청서: 한 화면에 하나씩 ── */
-#form{padding:16px 20px 20px;display:flex;flex-direction:column;min-height:min(460px,calc(100dvh - 24px))}#form[hidden]{display:none}
-.fhead{display:flex;align-items:center;gap:8px;margin:0 -8px 14px}.fhead span{font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+#form{padding:8px 20px 20px;display:flex;flex-direction:column;min-height:min(420px,calc(100dvh - 152px))}#form[hidden]{display:none}
+.fhead{display:flex;align-items:center;gap:8px;margin:0 -8px 4px}.fhead span{margin-left:auto;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
 .fback{width:44px;height:44px;flex:none;display:grid;place-items:center;border:0;border-radius:50%;background:none;color:var(--soft)}.fback:hover{background:var(--plane)}
-.fbar{flex:1;height:6px;border-radius:99px;background:var(--line);overflow:hidden}.fbar i{display:block;height:100%;border-radius:99px;background:#65a30d;transition:width .25s}
 #dt{margin:0;font-size:26px;letter-spacing:-.02em}#dt:focus{outline:none}
 #dsum{margin:6px 0 0;font-size:14px;line-height:1.45;color:var(--soft)}.fstep{margin-top:20px}
 .taps{display:grid;gap:10px}.taps.two{grid-template-columns:1fr 1fr;margin-bottom:16px}
@@ -396,3 +395,10 @@ footer .social{margin:0 0 12px}footer .social a{display:inline-flex;align-items:
 .agree summary em{font-style:normal;white-space:nowrap;text-decoration:underline;text-underline-offset:3px}.agree p{margin:2px 0 8px;font-size:13px;line-height:1.55}
 .more-cond{margin:6px 14px 0;font-size:13px;color:var(--soft)}.more-cond summary{min-height:36px;display:flex;align-items:center;cursor:pointer;text-decoration:underline;text-underline-offset:3px}.more-cond .f label{font-size:13px}.more-cond p{margin:4px 0 12px;overflow-wrap:anywhere}
 .ffoot{margin-top:auto}.ffoot .err{min-height:0;margin:12px 0 0}.ffoot .err:empty{display:none}.fsmall{margin:10px 0 0;font-size:13px;color:var(--soft);text-align:center}
+/* 답할 때마다 앞으로 가는 차. 사진 속 차가 왼쪽을 보고 있어 좌우를 뒤집습니다. */
+.road{--far:0;position:relative;height:128px;overflow:hidden;background:#111827;color:#fff;font-size:14px;font-weight:600}
+.road::before,.road::after{content:"";position:absolute;left:0;bottom:22px;height:3px}.road::before{right:0;background:repeating-linear-gradient(90deg,#fff9 0 22px,transparent 22px 40px)}
+.road::after{width:calc(75px + (100% - 158px)*var(--far));background:#b7f04a;box-shadow:0 0 12px #b7f04a;transition:width .45s cubic-bezier(.3,.8,.3,1)}
+.road img{position:absolute;z-index:1;width:150px;height:auto;bottom:4px;left:calc((100% - 158px)*var(--far));transform:scaleX(-1);transition:left .45s cubic-bezier(.3,.8,.3,1)}
+.road span,.road em{position:absolute;top:10px;left:20px}.road em{left:auto;right:20px;font-style:normal;color:#b7f04a}
+@media(max-height:560px){.road{height:92px}.road img{width:110px}}
