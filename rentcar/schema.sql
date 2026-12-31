@@ -77,7 +77,7 @@ CREATE INDEX IF NOT EXISTS rentcar_leads_created_idx ON rentcar_leads (created_a
 CREATE INDEX IF NOT EXISTS rentcar_leads_phone_idx ON rentcar_leads (phone, created_at DESC);
 CREATE INDEX IF NOT EXISTS rentcar_leads_partner_idx ON rentcar_leads (partner_id, assigned_at DESC);
 
--- 고객이 고른 연락 방법과 시간대. CHOICES의 contactChannel/contactTime 값이 들어갑니다.
+-- 고객이 고른 연락 방법과 시간대. CHOICES의 contactChannel/contactTime 값이 들어가고, 시간은 고객이 직접 적은 말일 수도 있습니다.
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS contact_channel TEXT;
 ALTER TABLE rentcar_leads ADD COLUMN IF NOT EXISTS contact_time TEXT;
 

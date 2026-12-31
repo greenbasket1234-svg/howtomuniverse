@@ -80,76 +80,122 @@ export function carImg(key, shape, paint, name) {
   return src ? `<img class="carimg" src="${src}?v=${IMG_VERSION}" alt="${esc(name)}" loading="lazy" width="800" height="450">` : art(shape, paint);
 }
 
-/* ── 상담 신청서 ── */
+/* ── 상담 신청서 ──
+   한 화면에 하나씩 묻습니다. 버튼을 고르면 바로 다음으로 넘어가고, 적는 화면만 '다음'을 누릅니다. */
 let lead = { car: {}, entry: 'quote' }; let sending = false;
+const STEPS = { picks: '어떤 차가 마음에 드세요?', channel: '어떻게 연락드릴까요?', time: '언제 연락드릴까요?', who: '어디로 연락드릴까요?', agree: '동의하면 끝이에요' };
+const OWN = '직접 입력';
+let steps = []; let at = 0; let chosen = {}; let moving = false;
+const tap = (value, on, name, sub = '', price = '') => `<button type="button" data-tap="${esc(value)}" aria-pressed="${on}"><span><b>${esc(name)}</b>${sub && `<small>${esc(sub)}</small>`}</span>${price && `<strong>${esc(price)}</strong>`}</button>`;
+const press = (box, value) => $(box).querySelectorAll('[data-tap]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tap === String(value))));
+const allAgreed = () => $('a1').checked && ($('share').hidden || $('a2').checked);
+
+function showStep(i) {
+  at = i; const step = steps[i];
+  document.querySelectorAll('.fstep').forEach(x => { x.hidden = !site.open || x.dataset.step !== step; });
+  $('dt').textContent = site.open ? STEPS[step] : '상담 신청';
+  $('dsum').hidden = i > 0; $('back').style.visibility = i ? 'visible' : 'hidden';
+  $('fbar').style.width = `${(i + 1) / steps.length * 100}%`; $('fnum').textContent = `${i + 1}/${steps.length}`;
+  $('own').hidden = chosen.time !== OWN;
+  const last = step === 'agree';
+  $('send').hidden = !site.open || !(last || step === 'who' || (step === 'time' && chosen.time === OWN));
+  $('send').textContent = last ? '상담 신청하기' : '다음'; $('easy').hidden = !last; $('err').textContent = '';
+  $('dlg').scrollTop = 0;
+  if (step === 'who' && site.open) $($('nm').value ? 'ph' : 'nm').focus(); else $('dt').focus({ preventScroll: true });
+  track('lead_step', { step });
+}
+/** 고른 버튼이 잠깐 보인 뒤 넘어갑니다. 두 번 눌러도 다음 질문까지 눌리지 않게 잠시 막습니다. */
+function advance() {
+  moving = true;
+  setTimeout(() => { if ($('dlg').open) showStep(at + 1); setTimeout(() => { moving = false; }, 250); }, 160);
+}
+
 /** summary: 신청서 위에 보여줄 말, car: { selection } 또는 { model }, prefill: 상담 조건 기본값
- *  picks: 함께 추천받은 차들(selection 배열), picked: 그중 고른 차의 순서(-1이면 아직 못 정함). 두 대 이상이면 신청서에 모두 보여주고 함께 보냅니다.
- *  talk: 채팅에서 온 신청이면 true. 채팅으로 이미 아는 칸은 접어 두고 '고치기'를 누르면 펼칩니다. */
+ *  picks: 함께 추천받은 차들(selection 배열), picked: 그중 고른 차의 순서(-1이면 아직 못 정함). 두 대 이상이면 함께 보내고, 못 정했으면 첫 화면에서 묻습니다.
+ *  talk: 채팅에서 온 신청이면 true. */
 export function openForm({ summary, car, entry = 'quote', need, check, prefill = {}, estimate = null, talk = false, picks = [], picked = -1, finder = null, talkLog = null }) {
   const list = leadPicks(picks, picks[picked], estimate);
   lead = { car, entry, need, check, estimate, finder: finder || store.get('finder'), talkLog, ...(list && { picks, undecided: picked < 0 }) };
-  $('dsum').textContent = list ? `${condLabel(estimate)} 조건으로 상담을 신청해요. 차량 ${list.length}대를 모두 상담사에게 보내요.` : summary;
-  $('picks').hidden = !list;
-  $('picks').innerHTML = list ? `<legend>가장 마음에 드는 차는요?</legend>${[...list.map(p => [p.car, `${p.engine} ${p.trim}`, p.monthlyManwon && `월 ${manwon(p.monthlyManwon)}`]), ['아직 못 정했어요', `${list.length}대를 비교하며 상담할게요`]].map(([name, sub, price], i) =>
-    `<label><input type="radio" name="picked" value="${i < list.length ? i : -1}"${i === (picked < 0 ? list.length : picked) ? ' checked' : ''}><span><b>${esc(name)}</b><small>${esc(sub)}</small></span>${price ? `<strong>${price}</strong>` : ''}</label>`).join('')}` : '';
+  $('dsum').textContent = list ? (picked < 0 ? `${list.length}대를 모두 상담사에게 보내요.` : `${list[picked]?.car || list[0].car} 외 ${list.length - 1}대를 모두 상담사에게 보내요.`) : summary;
+  $('picks').innerHTML = list ? [...list.map((p, i) => tap(i, false, p.car, `${p.engine} ${p.trim}`, p.monthlyManwon ? `월 ${manwon(p.monthlyManwon)}` : '')), tap(-1, false, '아직 못 정했어요')].join('') : '';
+  chosen = {}; press('contactChannel', null); press('contactTime', null);
   // 첫 화면에서 고른 조건(리스/렌트, 월 예산)은 다시 묻지 않고 채웁니다.
   const f = lead.finder || {};
   const fromFinder = { ...(CHOICES.contractType.includes(f.contract) && { contractType: f.contract }), ...(CHOICES.monthlyBudget.includes(f.budget) && { monthlyBudget: f.budget }) };
   const values = { ...fromFinder, ...prefill };
-  for (const id of Object.keys(CHOICES)) $(id).value = CHOICES[id].includes(values[id]) ? values[id] : CHOICES[id][0];
-  // 이미 아는 조건은 목록으로 보여주고, 나머지 조건 칸은 '조건 더 알려주기'에 접어 둡니다. 고객은 이름·번호·연락 방법만 적으면 돼요.
-  const known = Object.keys(CHOICES).filter(id => !FORM_MAIN.includes(id) && CHOICES[id].includes(values[id]) && values[id] !== CHOICES[id][0]);
-  $('filled').hidden = !known.length && !need; $('filled-need').hidden = !need; $('filled-need').textContent = need ? `AI에게 한 말: ${need}` : '';
-  $('filled-title').textContent = talk ? '채팅 결과로 채웠어요' : '고르신 조건으로 채웠어요';
-  $('filled-list').innerHTML = known.map(id => `<li>${esc(id === 'km' ? `연 ${values[id]}` : values[id])}</li>`).join('');
-  $('more-cond').open = false;
-  $('form').hidden = false; $('done').hidden = true; $('err').textContent = ''; $('dlg').showModal();
+  for (const id of CONDS) $(id).value = CHOICES[id].includes(values[id]) ? values[id] : CHOICES[id][0];
+  // 이미 아는 조건은 채워서 마지막 단계에 접어 둡니다. 함께 보내는 내용이라 몇 가지인지는 보여줍니다.
+  const known = CONDS.filter(id => $(id).value !== CHOICES[id][0]).length;
+  $('cond-title').textContent = known || need ? `${talk ? '채팅에서 말한' : '고르신'} 조건도 함께 보내요. 보기·고치기` : '원하는 조건 더 적기 (선택)';
+  $('filled-need').hidden = !need; $('filled-need').textContent = need ? `AI에게 한 말: ${need}` : '';
+  document.querySelectorAll('#form details').forEach(d => { d.open = false; });
+  steps = Object.keys(STEPS).filter(k => k !== 'picks' || (list && picked < 0));
+  $('form').hidden = false; $('done').hidden = true; moving = false;
+  $('dlg').showModal(); showStep(0);
 }
 $('dlg').addEventListener('click', e => { if (e.target.closest('[data-close]')) $('dlg').close(); });
-// 못 정했으면 맨 앞 차를 기준으로 두고, 고르지 않았다는 표시를 같이 보냅니다.
-$('picks').addEventListener('change', e => {
-  const i = Number(e.target.value);
-  lead.undecided = i < 0; lead.car = { selection: lead.picks[Math.max(0, i)] };
+$('back').addEventListener('click', () => { if (at && !moving && !sending) showStep(at - 1); });
+$('form').addEventListener('click', e => {
+  const b = e.target.closest('[data-tap]'); if (!b || moving) return;
+  const step = steps[at]; const value = b.dataset.tap;
+  press(b.parentElement.id, value);
+  if (step === 'picks') {
+    // 못 정했으면 맨 앞 차를 기준으로 두고, 고르지 않았다는 표시를 같이 보냅니다.
+    const i = Number(value); lead.undecided = i < 0; lead.car = { selection: lead.picks[Math.max(0, i)] };
+  } else chosen[step] = value;
+  if (value === OWN) { $('own').hidden = $('send').hidden = false; $('ownTime').focus(); return; }
+  advance();
 });
-$('refill').addEventListener('click', () => { $('more-cond').open = true; $('more-cond').querySelector('select')?.focus(); });
+$('all').addEventListener('change', () => { $('a1').checked = $('all').checked; $('a2').checked = $('all').checked && !$('share').hidden; });
+for (const id of ['a1', 'a2']) $(id).addEventListener('change', () => { $('all').checked = allAgreed(); });
 $('ph').addEventListener('input', e => {
   let d = e.target.value.replace(/\D/g, ''); if (d.startsWith('82')) d = '0' + d.slice(2); d = d.slice(0, 11);
   e.target.value = d.length > 7 ? `${d.slice(0, 3)}-${d.slice(3, -4)}-${d.slice(-4)}` : d.length > 3 ? `${d.slice(0, 3)}-${d.slice(3)}` : d;
 });
 $('form').addEventListener('submit', async e => {
-  e.preventDefault(); if (sending) return;
+  e.preventDefault(); if (sending || moving || !site.open) return;
   const fail = (text, id) => { $('err').textContent = text; if (id) $(id).focus(); };
-  if (!$('nm').value.trim()) return fail('이름을 적어 주세요.', 'nm');
-  if (!/^01\d-\d{3,4}-\d{4}$/.test($('ph').value)) return fail('휴대폰 번호를 확인해 주세요.', 'ph');
+  const step = steps[at];
+  if (step === 'time') { if (!$('ownTime').value.trim()) return fail('편한 시간을 적어 주세요.', 'ownTime'); return showStep(at + 1); }
+  if (step === 'who') {
+    if (!$('nm').value.trim()) return fail('이름을 적어 주세요.', 'nm');
+    if (!/^01\d-\d{3,4}-\d{4}$/.test($('ph').value)) return fail($('ph').value ? '휴대폰 번호를 확인해 주세요.' : '', 'ph');
+    return showStep(at + 1);
+  }
+  if (step !== 'agree') return;
   if (!$('a1').checked) return fail('개인정보 수집·이용에 동의해 주세요.', 'a1');
   if (site.partners.length && !$('a2').checked) return fail('제3자 제공에 동의해야 상담을 연결할 수 있어요.', 'a2');
   sending = true; $('send').disabled = true; $('send').textContent = '신청 중이에요…'; $('err').textContent = '';
   try {
+    const contactTime = chosen.time === OWN ? $('ownTime').value.trim() : chosen.time;
     const body = {
-      name: $('nm').value, phone: $('ph').value, ...Object.fromEntries(Object.keys(CHOICES).map(k => [k, $(k).value])),
+      name: $('nm').value, phone: $('ph').value, ...Object.fromEntries(CONDS.map(k => [k, $(k).value])), contactChannel: chosen.channel, contactTime,
       ...lead.car, entry: lead.entry, need: lead.need, check: lead.check, estimate: lead.estimate, picks: lead.picks, undecided: lead.undecided, website: $('website').value, source, touches, finder: lead.finder, talkLog: lead.talkLog, consentVersion: CONSENT_VERSION, partnerIds: site.partners.map(p => p.id),
       agreeCollect: $('a1').checked, agreeShare: site.partners.length > 0 && $('a2').checked, agreeMarketing: $('a3').checked,
     };
     await post('/api/lead', body);
     track('lead_submit', { entry: lead.entry || 'quote', car: lead.car?.car || '' });
     $('form').reset(); $('form').hidden = true; $('done').hidden = false;
-    $('done-next').textContent = `${$('contactChannel').value === '문자' ? '문자로 먼저' : '전화로'} ${$('contactTime').value === '상관없어요' ? '업무 시간에' : $('contactTime').value + '에'} 연락드릴게요. 상담에서 실제 견적을 확정하고, 계약 의무는 없어요.`;
+    $('done-next').textContent = `연락 방법: ${chosen.channel === '문자' ? '문자' : '전화'}, 원하신 시간: ${contactTime}. 상담에서 실제 견적을 확정하고, 계약 의무는 없어요.`;
   } catch (err) { fail(err.message); } finally { sending = false; $('send').disabled = !site.open; $('send').textContent = '상담 신청하기'; }
 });
 
-
-for (const [id, list] of Object.entries(CHOICES)) $(id).innerHTML = list.map(x => `<option>${x}</option>`).join('');
+const CONDS = Object.keys(CHOICES).filter(id => !FORM_MAIN.includes(id));
+for (const id of CONDS) $(id).innerHTML = CHOICES[id].map(x => `<option>${x}</option>`).join('');
+$('contactChannel').innerHTML = CHOICES.contactChannel.map(x => tap(x, false, x)).join('');
+$('contactTime').innerHTML = [...CHOICES.contactTime, OWN].map(x => tap(x, false, x)).join('');
 document.querySelectorAll('.menu a').forEach(a => { if (a.pathname === location.pathname) a.setAttribute('aria-current', 'page'); });
 
 export let site = { open: false, partners: [], ai: false };
 export const ready = fetch('/api/site').then(r => r.json()).then(s => { site = { ...site, ...s }; }).catch(() => { /* 신청을 받지 않는 상태로 둡니다 */ }).then(() => {
   // 제휴 업체가 없으면 하우투엠이 직접 상담하므로 제3자 제공 동의를 받지 않습니다.
   const solo = !site.partners.length;
-  $('partners').textContent = site.partners.map(p => p.name).join(', ');
+  document.querySelectorAll('[data-partners]').forEach(x => { x.textContent = site.partners.map(p => p.name).join(', '); });
   $('share').hidden = solo; $('solo').hidden = !solo || !site.open;
   $('caller').textContent = solo ? '(주)하우투엠' : '렌트카 업체 한 곳';
   $('closed').hidden = $('shut').hidden = Boolean(site.open);
   $('send').disabled = !site.open;
+  if ($('dlg').open && !$('form').hidden) showStep(at); // 정보를 받기 전에 신청서를 연 경우
 });
 
 /* ── 월 납입금 추정 조건 ── */

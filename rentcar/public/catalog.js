@@ -380,14 +380,14 @@ export const CHOICES = {
   km: ['상담에서 정할게요', '2만 km', '1만 km', '3만 km', '3만 km 넘게'],
   timing: ['상담에서 정할게요', '1개월 안', '3개월 안', '아직 알아보는 중'],
   contactChannel: ['전화', '문자', '상관없어요'],
-  contactTime: ['상관없어요', '오전 9~12시', '오후 12~6시', '오후 6시 이후'],
+  contactTime: ['9~12시', '12~18시', '18~24시'], // 이 밖의 시간은 고객이 직접 적습니다(30자).
   monthlyBudget: ['상담에서 정할게요', '월 30만 원 이하', '월 40만 원 이하', '월 50만 원 이하', '월 70만 원 이하', '월 100만 원 이하', '월 100만 원 넘게'],
   prepayPlan: ['상담에서 정할게요', '선납금 없이', '선납금 10% 가능', '선납금 20% 가능', '선납금 30% 가능', '보증금으로 가능'],
 };
-/** 신청서에서 꼭 보이는 칸. 나머지는 '조건 더 알려주기'에 접어 둡니다. */
-export const FORM_MAIN = ['contactChannel'];
-// 마케팅 수신 동의 문구를 바꾼 날짜. 문구를 바꾸면 올립니다(유니버스의 소개한 분 제공 판단은 '-referrer' 이후 버전을 모두 포함해야 합니다).
-export const CONSENT_VERSION = '2026-12-25-referrer-marketing';
+/** 신청서에서 버튼으로 하나씩 묻는 칸. 나머지는 마지막 단계의 '상담 조건'에 접어 둡니다. */
+export const FORM_MAIN = ['contactChannel', 'contactTime'];
+// 동의 문구나 보여주는 방식을 바꾼 날짜. 바꾸면 올립니다(유니버스의 소개한 분 제공 판단은 '-referrer' 이후 버전을 모두 포함해야 합니다).
+export const CONSENT_VERSION = '2026-12-31-referrer-marketing';
 
 /** 만원 단위 금액을 읽기 쉽게 씁니다. 17120 → '1억 7,120만 원' */
 export const won = n => {

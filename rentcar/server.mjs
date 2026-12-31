@@ -118,7 +118,10 @@ function parseLead(d, partners) {
   const name = clean(d.name, 20); const phone = String(d.phone ?? '').replace(/\D/g, '');
   if (!name) return { error: '이름을 적어 주세요.' };
   if (!/^01\d{8,9}$/.test(phone)) return { error: '휴대폰 번호를 확인해 주세요.' };
-  for (const [key, list] of Object.entries(CHOICES)) if (!list.includes(d[key])) return { error: '상담 조건을 다시 골라 주세요.' };
+  // 연락받기 좋은 시간은 고객이 직접 적을 수도 있습니다.
+  const contactTime = clean(d.contactTime, 30);
+  if (!contactTime) return { error: '연락받기 좋은 시간을 알려 주세요.' };
+  for (const [key, list] of Object.entries(CHOICES)) if (key !== 'contactTime' && !list.includes(d[key])) return { error: '상담 조건을 다시 골라 주세요.' };
   if (d.agreeCollect !== true || (partners.length > 0 && d.agreeShare !== true)) return { error: '필수 동의를 확인해 주세요.' };
   let car;
   if (d.model !== undefined) {
@@ -154,7 +157,7 @@ function parseLead(d, partners) {
   // AI 대화는 신청할 때 보낸 것만 남깁니다(최근 8번, 질문·답 각 600자).
   const talk = entry === 'ai' && Array.isArray(d.talkLog)
     ? d.talkLog.slice(-8).map(t => ({ q: clean(t?.q, 600), a: clean(t?.a, 600) })).filter(t => t.q) : [];
-  return { value: { name, phone, car, picks, source, entry, need: entry === 'ai' ? clean(d.need, 1000) || null : null, check, seen, marketing: d.agreeMarketing === true,
+  return { value: { name, phone, contactTime, car, picks, source, entry, need: entry === 'ai' ? clean(d.need, 1000) || null : null, check, seen, marketing: d.agreeMarketing === true,
     finder: Object.keys(finder).length ? finder : null, talk: talk.length ? talk : null, touches: leadTouches(d.touches) } };
 }
 
@@ -221,7 +224,7 @@ async function handleLead(req, res) {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,
          EXISTS (SELECT 1 FROM rentcar_leads WHERE phone=$2 AND created_at > now() - interval '30 days'))
        RETURNING id`,
-      [v.name, v.phone, d.who, d.term, d.km, d.timing, d.contactChannel, d.contactTime, v.car.car, v.car.engine, v.car.trim, JSON.stringify(v.car.extras), v.car.sum, v.car.date,
+      [v.name, v.phone, d.who, d.term, d.km, d.timing, d.contactChannel, v.contactTime, v.car.car, v.car.engine, v.car.trim, JSON.stringify(v.car.extras), v.car.sum, v.car.date,
         JSON.stringify(v.source), CONSENT_VERSION, JSON.stringify(state.partners), v.marketing, ip, clean(req.headers['user-agent'], 300), v.entry, v.need, v.check && JSON.stringify(v.check), d.monthlyBudget, d.prepayPlan, v.seen && JSON.stringify(v.seen), refPartnerId, v.picks && JSON.stringify(v.picks),
         d.contractType, v.finder && JSON.stringify(v.finder), v.talk && JSON.stringify(v.talk), refParentId]);
     // 광고 유입은 따로 저장합니다. 실패해도 신청은 받은 것으로 둡니다.
