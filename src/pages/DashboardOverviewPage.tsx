@@ -6,6 +6,7 @@ import { DashboardPerformanceDrilldown, type PerfDrillTarget } from './Dashboard
 import { MetricsDateBar } from '../components/MetricsDateBar';
 import { useMetricRows, metricQuery } from '../hooks/useMetrics';
 import { apiFetch } from '../hooks/useApi';
+import { useTodaySync } from '../hooks/useTodaySync';
 import type { MetricsResponse } from '../types/metrics';
 import { useAuth } from '../context/AuthContext';
 import type { DailyMetricRow as CentralDailyMetricRow, CampaignMetricRow, CreativeMetricRow, KeywordMetricRow } from '../types/metrics';
@@ -100,11 +101,13 @@ export function DashboardOverviewPage(){
   const {brandId}=useParams(); const navigate=useNavigate();
   const { filterValue } = useAdvertiserFilter();
   const [advertisers]=useAdvertisers();
-  const dailyMetrics=useMetricRows<DailyMetricRow>('/metrics/daily');
+  // 새로고침이 끝나면 값이 올라가고, 오늘치로 바뀌는 숫자(일별·캠페인·이번 달 광고비)만 조용히 다시 읽습니다.
+  const [refreshKey,setRefreshKey]=useState(0);
+  const dailyMetrics=useMetricRows<DailyMetricRow>('/metrics/daily',{},refreshKey);
   const creativeMetrics=useMetricRows<CreativeMetricRow>('/metrics/creatives');
   const keywordMetrics=useMetricRows<KeywordMetricRow>('/metrics/keywords',{},0,KEYWORD_CACHE_MS);
   // 2026-12-30: 대시보드 AI 카드는 AI 광고 관리 > AI 진단과 같은 계산(실제 캠페인·소재·키워드 성과)으로 채웁니다.
-  const campaignMetrics=useMetricRows<CampaignMetricRow>('/metrics/campaigns');
+  const campaignMetrics=useMetricRows<CampaignMetricRow>('/metrics/campaigns',{},refreshKey);
   const plan=useAutomationPlan();
   const aiLocked=plan.gated&&!plan.allowed;
   const [proNotice,setProNotice]=useState(false);
@@ -116,7 +119,8 @@ export function DashboardOverviewPage(){
   const kstToday=new Date(Date.now()+9*3600*1000).toISOString().slice(0,10);
   const monthRange=useMemo(()=>({from:`${kstToday.slice(0,7)}-01`,to:kstToday}),[kstToday]);
   const [allMonthRows,setMonthRows]=useState<DailyMetricRow[]>([]);
-  useEffect(()=>{let alive=true;apiFetch<MetricsResponse<DailyMetricRow>>(`/metrics/daily?${metricQuery(monthRange)}`).then(r=>{if(alive)setMonthRows(r.rows||[])}).catch(()=>{if(alive)setMonthRows([])});return()=>{alive=false}},[monthRange.from,monthRange.to]);
+  const monthLoadedFor=useRef('');
+  useEffect(()=>{let alive=true;const quiet=monthLoadedFor.current===monthRange.to;apiFetch<MetricsResponse<DailyMetricRow>>(`/metrics/daily?${metricQuery(monthRange)}`).then(r=>{if(alive){monthLoadedFor.current=monthRange.to;setMonthRows(r.rows||[])}}).catch(()=>{if(alive&&!quiet)setMonthRows([])});return()=>{alive=false}},[monthRange.from,monthRange.to,refreshKey]);
   // 판매처(자사몰/스마트스토어) 선택 - 판매처 규칙이 있는 광고주(땡큐파머스 등)가 있을 때만 보입니다.
   // 판매처를 고르면 캠페인별 성과에서 그 판매처 캠페인만 골라 합산한 값으로 화면 전체(상단 지표·성과 표·차트·이번 달 광고비)를 다시 계산합니다.
   const [salesFilter,setSalesFilterState]=useState<'all'|SalesChannel>(()=>{try{const v=localStorage.getItem(SALES_CHANNEL_KEY);return v==='own'||v==='smartstore'?v:'all';}catch{return 'all';}});
@@ -129,16 +133,20 @@ export function DashboardOverviewPage(){
   const salesActive=hasSalesRule&&salesFilter!=='all';
   const [salesRows,setSalesRows]=useState<{period:DailyMetricRow[];month:DailyMetricRow[]}|null>(null);
   const [salesState,setSalesState]=useState<'idle'|'loading'|'error'>('idle');
+  const salesLoadedFor=useRef('');
   useEffect(()=>{
-    if(!salesActive){setSalesRows(null);setSalesState('idle');return;}
-    let alive=true;setSalesRows(null);setSalesState('loading');
+    if(!salesActive){salesLoadedFor.current='';setSalesRows(null);setSalesState('idle');return;}
+    // 새로고침으로 같은 조건을 다시 읽을 때는 화면 숫자를 비우지 않습니다(전체 판매처 숫자가 잠깐 보이는 것 방지).
+    const target=[salesFilter,range.from,range.to,monthRange.from,monthRange.to,ruleAdvKey].join('|');
+    const quiet=salesLoadedFor.current===target;
+    let alive=true;if(!quiet){salesLoadedFor.current='';setSalesRows(null);setSalesState('loading');}
     const names=new Map(ruleAdvertisers.map(a=>[String(a.id),a.name]));
     // 판매처 규칙이 있는 광고주가 하나뿐이면 그 광고주 캠페인만 불러옵니다.
     const extra=ruleAdvertisers.length===1?{advertiserId:String(ruleAdvertisers[0].id)}:{};
     const load=(q:{from:string;to:string})=>apiFetch<{dailyRows?:any[]}>(`/metrics/campaigns?${metricQuery(q,extra)}`).then(r=>campaignRowsToDaily(r.dailyRows||[],names,salesFilter as SalesChannel));
-    Promise.all([load(range),load(monthRange)]).then(([period,month])=>{if(alive){setSalesRows({period,month});setSalesState('idle');}}).catch(()=>{if(alive){setSalesRows(null);setSalesState('error');}});
+    Promise.all([load(range),load(monthRange)]).then(([period,month])=>{if(alive){salesLoadedFor.current=target;setSalesRows({period,month});setSalesState('idle');}}).catch(()=>{if(alive&&!quiet){setSalesRows(null);setSalesState('error');}});
     return()=>{alive=false};
-  },[salesActive,salesFilter,range.from,range.to,monthRange.from,monthRange.to,ruleAdvKey]);
+  },[salesActive,salesFilter,range.from,range.to,monthRange.from,monthRange.to,ruleAdvKey,refreshKey]);
   const metricRows=salesRows?.period??dailyMetrics.rows;
   const monthRows=salesRows?.month??allMonthRows;
   const liveReports=useMemo(()=>buildLiveBrandReports(advertisers,metricRows),[advertisers,metricRows]);
@@ -178,6 +186,9 @@ export function DashboardOverviewPage(){
     const label=sameDay?iso.slice(11,16):`${iso.slice(5,10).replace('-','/')} ${iso.slice(11,16)}`;
     return {label,title:`${iso.slice(0,10)} ${iso.slice(11,16)} (한국 시간) · 표시 중인 광고주 매체 계정 ${conns.length}개 중 가장 최근 동기화 시각`};
   },[selectedReports,dailyMetrics.meta,dailyMetrics.loading,advertisers.length]);
+  // 새로고침은 지금 화면에 보이는 광고주만 받습니다. 거르지 않은 전체 화면이면 비워 보내 전체를 받습니다.
+  const syncIds=selectedReports.map(r=>String(r.config.brandId));
+  const todaySync=useTodaySync(syncIds.length>1&&syncIds.length===liveReports.length?undefined:syncIds,()=>setRefreshKey(k=>k+1));
 
   const [modal,setModal]=useState<{title:string;body:React.ReactNode}|null>(null);
   const [mode,setModeState]=useState<'media'|'account'|'period'>('media');
@@ -449,7 +460,11 @@ export function DashboardOverviewPage(){
     <header className="dashboard-v2-header">
       <div><span className="eyebrow">OVERVIEW</span><h1>전체 대시보드</h1><p>광고주와 매체의 핵심 성과, 예산, 위험 신호를 한 화면에서 관리합니다.</p></div>
       <div className="dashboard-header-actions">
-        <div className="sync-status" title={lastSync.title}><i/> 마지막 동기화 {lastSync.label}</div>
+        <div className="dash-sync"><div className="dash-sync-row">
+          <div className="sync-status" title={lastSync.title}><i/> 마지막 동기화 {lastSync.label}</div>
+          <button type="button" className="dash-sync-btn" onClick={()=>void todaySync.refresh()} disabled={todaySync.busy||!syncIds.length} title="지금 보이는 광고주의 오늘 숫자를 매체에서 바로 받아옵니다"><RefreshCw size={14} aria-hidden="true" className={todaySync.busy?'spin':undefined}/>{todaySync.busy?'받는 중':'새로고침'}</button>
+        </div>
+        <div className="dash-sync-msg" role="status" aria-live="polite">{todaySync.message}</div></div>
       </div>
     </header>
 
@@ -510,7 +525,7 @@ export function DashboardOverviewPage(){
 
     <section className="card performance-v2">
       <div className="card-title-row performance-head-v2"><div><span className="section-kicker">PERFORMANCE</span><h2>광고 성과 지표{!perfDrill&&mode!=='period'&&<span className="perf-drill-hint">행을 누르면 캠페인 → 세트 → 소재로 들어갑니다</span>}</h2></div><div className="view-mode-tabs"><button className={mode==='media'?'active':''} onClick={()=>setMode('media')}>매체별</button><button className={mode==='account'?'active':''} onClick={()=>setMode('account')}>계정별</button><button className={mode==='period'?'active':''} onClick={()=>setMode('period')}>기간별</button></div></div>
-      {perfDrill?<DashboardPerformanceDrilldown target={perfDrill} advertiserIds={drillAdvertiserIds} platformOf={platformName} onBackToTop={closePerfDrill}/>:<>
+      {perfDrill?<DashboardPerformanceDrilldown refreshKey={refreshKey} target={perfDrill} advertiserIds={drillAdvertiserIds} platformOf={platformName} onBackToTop={closePerfDrill}/>:<>
       <div className="perf-filter-row" style={{display:'flex',flexWrap:'wrap',gap:6,padding:'0 20px 10px',fontSize:12}}>
         <span style={{color:'#94a3b8',alignSelf:'center'}}>필터:</span>
         {(mode==='media'?platformMap.map(p=>p.name):mode==='account'?brandSummaries.map(b=>b.report.config.brandName):periodBuckets.map(b=>b.label)).map(name=>(

@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-01-dashboard-refresh',
+    date: '2027-01-01',
+    time: '07:10',
+    type: '추가',
+    area: '대시보드',
+    title: '전체 대시보드 "마지막 동기화" 옆에 새로고침 버튼을 넣음',
+    details: [
+      '누르면 지금 보이는 광고주의 오늘 숫자를 Meta·네이버·구글에서 바로 받아 화면과 동기화 시각을 바꿔요.',
+      '홈 새로고침과 같은 방식이라 같은 광고주는 5분에 한 번만 매체를 불러요. 그 안에 누르면 남은 시간을 알려 줘요.',
+      '휴대폰에서도 동기화 시각 옆에 같은 버튼이 보여요.',
+    ],
+  },
+  {
     id: '2026-12-31-homepage-features',
     date: '2026-12-31',
     time: '15:30',

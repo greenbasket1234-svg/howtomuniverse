@@ -553,6 +553,15 @@ table.data-table.campaign-table th,table.data-table.campaign-table td{padding:6p
 .advertiser-menu>button:hover,.advertiser-menu>button.selected{background:var(--accent-bg);color:var(--accent);font-weight:600}
 .sync-status{height:34px;display:flex;align-items:center;gap:6px;padding:0 10px;border-radius:999px;background:var(--success-bg);color:var(--success);font-size: 13.5px;white-space:nowrap}
 .sync-status i{width:7px;height:7px;border-radius:50%;background:var(--success)}
+.dash-sync{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.dash-sync-row{display:flex;align-items:center;gap:8px}
+.dash-sync-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border:1px solid #e2e5ea;border-radius:999px;background:#fff;color:#1f2430;font-size:13.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+.dash-sync-btn:hover:not(:disabled){background:#f6f7f9}
+.dash-sync-btn:disabled{opacity:.6;cursor:default}
+.dash-sync-btn .spin{animation:home-sync-spin 1s linear infinite}
+.dash-sync-msg{font-size:12.5px;color:#475569}
+.dash-sync-msg:empty{display:none}
+@media(max-width:640px){.dash-sync{align-items:stretch}.dash-sync-row .sync-status{flex:1;min-width:0;height:40px}.dash-sync-btn{height:40px}}
 .dashboard-toolbar{margin:0;padding:10px 12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
 .preset-group{display:flex;background:var(--neutral-bg);border-radius:8px;padding:3px;min-width:0}
 .preset-group button{border:0;background:transparent;padding:6px 10px;border-radius:6px;color:var(--text-secondary);font-size: 13.5px;cursor:pointer}

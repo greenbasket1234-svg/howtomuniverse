@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, ExternalLink, Pencil, Power, Settings2 } from 'lucide-react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AdPreviewModal, AdThumb } from '../components/AdPreview';
@@ -78,9 +78,11 @@ type Props = {
   /** 매체 키(naver, gfa 등)를 대시보드 매체 이름(네이버 등)으로 바꾸는 함수 - 대시보드 표와 같은 묶음을 쓰기 위함 */
   platformOf: (channel: string) => string;
   onBackToTop: () => void;
+  /** 대시보드 새로고침이 끝날 때마다 올라가며, 캠페인 성과를 다시 읽습니다. */
+  refreshKey?: number;
 };
 
-export function DashboardPerformanceDrilldown({ target, advertiserIds, platformOf, onBackToTop }: Props) {
+export function DashboardPerformanceDrilldown({ target, advertiserIds, platformOf, onBackToTop, refreshKey = 0 }: Props) {
   const { range } = useMetricsQuery();
   const navigate = useNavigate();
   const location = useLocation();
@@ -104,15 +106,18 @@ export function DashboardPerformanceDrilldown({ target, advertiserIds, platformO
   const [campLoading, setCampLoading] = useState(true);
   const [campError, setCampError] = useState('');
   const advertiserFilter = target.kind === 'account' ? target.advertiserId : '';
+  const campLoadedFor = useRef('');
   useEffect(() => {
     let alive = true;
-    setCampLoading(true); setCampError('');
+    const target = `${range.from}|${range.to}|${advertiserFilter}`;
+    const quiet = campLoadedFor.current === target;
+    if (!quiet) { campLoadedFor.current = ''; setCampLoading(true); setCampError(''); }
     apiFetch<{ rows: CampaignMetricRow[] }>(`/metrics/campaigns?${metricQuery(range, advertiserFilter ? { advertiserId: advertiserFilter } : {})}`)
-      .then(r => { if (alive) setCampaigns(r.rows || []); })
-      .catch(e => { if (alive) { setCampaigns([]); setCampError(e instanceof Error ? e.message : '캠페인 성과를 불러오지 못했습니다.'); } })
+      .then(r => { if (alive) { campLoadedFor.current = target; setCampaigns(r.rows || []); } })
+      .catch(e => { if (alive && !quiet) { setCampaigns([]); setCampError(e instanceof Error ? e.message : '캠페인 성과를 불러오지 못했습니다.'); } })
       .finally(() => { if (alive) setCampLoading(false); });
     return () => { alive = false; };
-  }, [range.from, range.to, advertiserFilter]);
+  }, [range.from, range.to, advertiserFilter, refreshKey]);
 
   // ── 캠페인 관리용 목록(상태·예산·가능 작업) ── 캠페인 관리 화면과 같은 /campaigns 목록을 씁니다.
   const [managed, setManaged] = useState<Map<string, Campaign>>(new Map());
