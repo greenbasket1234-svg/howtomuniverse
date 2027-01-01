@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-notify-display-removed',
+    date: '2027-01-02',
+    time: '07:10',
+    type: '변경',
+    area: '설정 > 알림·화면',
+    title: "설정의 '알림·화면' 메뉴를 없앰",
+    details: [
+      '알림 기본 설정과 화면 설정(시작 화면·화면 밀도·날짜 표시)은 브라우저에 저장만 되고 실제로 반영되는 곳이 없어 뺐어요.',
+      '알림 규칙은 AI 자동화 > 알림 자동화에서 그대로 관리해요.',
+    ],
+  },
+  {
     id: '2027-01-02-settings-report-tab-removed',
     date: '2027-01-02',
     time: '07:05',

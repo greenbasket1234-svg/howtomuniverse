@@ -403,11 +403,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'settings-integrations', label: '매체 계정 연동', path: '/settings/control/integrations' },
         { key: 'data-auto-collection', label: '데이터 자동 수집', path: '/automation/data-collection' },
       ] },
-      // 2027-01-02: '보고서' 탭(시트 보고 바로가기·제안 계산 기준 바로가기)을 뺐습니다. 제안 계산 기준은 다음달 제안서 화면의 버튼으로 옮겼어요.
-      { key: 'settings-metrics', label: '알림·화면', path: '/settings/control/notifications', icon: 'target', tabs: [
-        { key: 'settings-notifications', label: '알림', path: '/settings/control/notifications' },
-        { key: 'settings-display', label: '화면', path: '/settings/control/display' },
-      ] },
+      // 2027-01-02: '보고서·알림·화면'을 뺐습니다. 보고서 탭은 바로가기뿐이라(제안 계산 기준은 다음달 제안서 버튼으로 옮김),
+      // 알림·화면 탭은 브라우저에 저장만 되고 어디에서도 쓰이지 않아서요. 알림 규칙은 알림 자동화에서 관리합니다.
       { key: 'settings-ai', label: 'AI·콘텐츠·자동화', path: '/settings/control/ai', icon: 'automation-rules', tabs: [
         { key: 'settings-ai', label: 'AI 설정', path: '/settings/control/ai' },
         { key: 'admin-ai-usage', label: 'AI 사용량', path: '/admin/ai-usage' },
