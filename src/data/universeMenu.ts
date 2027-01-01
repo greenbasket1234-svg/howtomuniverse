@@ -317,16 +317,15 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'advertiser-management', label: '목록 등록', path: '/advertisers' },
         { key: 'advertiser-dashboard', label: '광고주 대시보드', path: '/advertisers/dashboard' },
         { key: 'advertiser-owner', label: '담당자', path: '/advertisers/contacts' },
+        // 2027-01-02: 따로 있던 '포털 계정' 메뉴를 여기 탭으로 옮겼습니다(가입 승인 대기·계정 발급·사용 중지·로그아웃 그대로, key·주소도 그대로).
+        // 접속 화면 미리보기는 광고주 대시보드의 '광고주 화면 미리보기' 카드로 열어요.
+        { key: 'advertiser-portal-accounts', label: '로그인 계정', path: '/advertisers/portal-accounts' },
         { key: 'admin-advertisers', label: '광고주 계정 관리', path: '/admin/advertisers' },
       ] },
       { key: 'advertiser-subscription', label: '계약·구독', path: '/advertisers/subscription', icon: 'settlement' },
       { key: 'advertiser-approval', label: '승인·공유 자료', path: '/advertisers/approvals', icon: 'approval', tabs: [
         { key: 'advertiser-approval', label: '승인 요청', path: '/advertisers/approvals' },
         { key: 'advertiser-share', label: '공유 자료', path: '/advertisers/shared-materials' },
-      ] },
-      { key: 'advertiser-portal-accounts', label: '포털 계정', path: '/advertisers/portal-accounts', icon: 'dashboard', tabs: [
-        { key: 'advertiser-portal-accounts', label: '포털 계정', path: '/advertisers/portal-accounts' },
-        { key: 'advertiser-portal', label: '접속 화면 미리보기', path: '/advertisers/portal-preview' },
       ] },
       { key: 'advertiser-activity', label: '활동 기록', path: '/advertisers/activity', icon: 'history' },
     ],

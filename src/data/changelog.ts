@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-portal-accounts-moved',
+    date: '2027-01-02',
+    time: '07:15',
+    type: '변경',
+    area: '광고주 > 광고주 목록',
+    title: "'포털 계정' 메뉴를 광고주 목록의 '로그인 계정' 탭으로 옮김",
+    details: [
+      '가입 승인 대기, 계정 발급, 광고주 변경, 사용 중지, 로그아웃, 비밀번호 재설정, 삭제는 그대로 광고주 > 광고주 목록 > 로그인 계정에서 해요.',
+      '접속 화면 미리보기는 광고주 대시보드의 광고주 화면 미리보기 카드로 열어요.',
+    ],
+  },
+  {
     id: '2027-01-02-notify-display-removed',
     date: '2027-01-02',
     time: '07:10',
