@@ -12,7 +12,6 @@ export const ROLE_CONTROLLED_FEATURES: FeatureRow[] = [
   { featureKey: 'campaign.edit', label: '캠페인 편집', note: '켜기·끄기, 예산, 예약, 캠페인 만들기' },
   { featureKey: 'reports.view', label: '시트 데일리 보고 보기' },
   { featureKey: 'reports.generate', label: '시트 데일리 보고 수정·반영' },
-  { featureKey: 'content.create', label: '백링크 자동화' },
   { featureKey: 'automation.manage', label: '자동화 관리', note: '자동화 규칙 만들기·수정·삭제·실행' },
   { featureKey: 'advertisers.view', label: '광고주 장부 보기' },
   { featureKey: 'advertisers.manage', label: '광고주 관리' },
@@ -42,7 +41,7 @@ export const ROLE_OPEN_FEATURES: FeatureRow[] = [
 export const STAFF_BASE_FEATURE_KEYS = ['advertisers.view', 'advertisers.manage', 'settings.manage', 'admin.plans.manage'];
 
 /** 역할에 허용을 넣어도 서버가 광고주 계정이면 무조건 막는 권한 */
-export const ADVERTISER_BLOCKED_FEATURE_KEYS = ['reports.view', 'reports.generate', 'content.create', 'advertisers.view', 'settlement.manage', 'hub.dashboard.view'];
+export const ADVERTISER_BLOCKED_FEATURE_KEYS = ['reports.view', 'reports.generate', 'advertisers.view', 'settlement.manage', 'hub.dashboard.view'];
 
 export type RoleFeatureStatus =
   | 'allowed'            // 역할에 허용됨
