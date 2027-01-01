@@ -75,6 +75,8 @@ import { rentcarAlert, rentcarAlertMode } from './lib/rentcarAlert.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
+import { AD_PLAN_AI_SCHEMA, AD_PLAN_AI_SYSTEM, adPlanAiState, adPlanUserPrompt, collectAdPlanData, hasAdPlanData, normalizeAdPlanRequest } from './lib/adPlanAi.mjs';
+import { AD_PLAN_SCHEMA_SQL, adPlanForViewer, canEditAdPlans, canPublishAdPlans, canReadAdPlans, normalizeAdPlan } from './lib/adPlans.mjs';
 import { CONFIRMED_REPORT_SCHEMA_SQL, canConfirmReports, canReadConfirmedReports, normalizeConfirmedReport } from './lib/confirmedReports.mjs';
 import { DAILY_REPORT_LEVELS, DAILY_REPORT_SCHEMA_SQL, dailyReportCumulativeFrom, dailyReportRange, dailyReportWarnings, normalizeDailyReportSettings, normalizeDailyReportText } from './lib/dailyReport.mjs';
 import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBonusMigration, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
@@ -10671,6 +10673,129 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 200, { ok: true, id: saved.rows[0].id, reportChecked });
     }
 
+    // ---- 보고서 > 운영 기획안: 직원이 쓰고 공개하면 광고주 계정은 공개한 내용만 봅니다 ----
+    if (pathname === '/api/ad-plans' || pathname.startsWith('/api/ad-plans/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!canReadAdPlans(requester)) return sendJson(res, 403, { error: '기획안을 볼 권한이 없어요.' });
+      const [id = '', action = '', ...rest] = pathname.slice('/api/ad-plans/'.length).split('/');
+      if (rest.length || (id && !/^[0-9a-f-]{36}$/i.test(id)) || (action && !['publish', 'ai', 'restore'].includes(action))) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      if (req.method !== 'GET' && !canEditAdPlans(requester)) return sendJson(res, 403, { error: '기획안은 제안서 작성 권한이 있는 직원만 고칠 수 있어요.' });
+      await ensureAdPlanTable();
+      const tenantId = await getCurrentTenantId();
+      const actorName = actorNameOf(requester) || '';
+      const loadPlan = async planId => (await pgPool.query(
+        `SELECT p.*, p.id::text AS id, p.advertiser_id::text AS advertiser_id, a.name AS advertiser_name
+         FROM ad_plans p JOIN advertisers a ON a.id=p.advertiser_id WHERE p.id=$1 AND p.tenant_id=$2`, [planId, tenantId])).rows[0];
+      const CONFLICT = { error: '다른 직원이 먼저 고쳤어요. 새로 불러온 뒤 다시 저장해 주세요.' };
+
+      if (id) {
+        const found = await loadPlan(id);
+        // 권한 밖 광고주나 공개하지 않은 기획안은 있는지도 알려주지 않습니다.
+        const visible = found && canAccessAdvertiser(requester, found.advertiser_id) ? adPlanForViewer(found, requester, { withContent: true }) : null;
+        if (!visible) return sendJson(res, 404, { error: '기획안을 찾을 수 없어요.' });
+        const log = name => addLog({ action: name, advertiserId: found.advertiser_id, advertiserName: found.advertiser_name, actor: actorName, title: found.title });
+
+        if (action === 'publish') {
+          if (!['POST', 'DELETE'].includes(req.method)) return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+          if (!canPublishAdPlans(requester)) return sendJson(res, 403, { error: '광고주에게 공개하는 일은 보고서 생성 권한이 있는 직원만 할 수 있어요.' });
+          if (req.method === 'DELETE') {
+            await pgPool.query('UPDATE ad_plans SET published_title=NULL, published_content=NULL, published_revision=NULL, published_by=NULL, published_at=NULL WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+            await log('ad_plan_unpublished');
+          } else {
+            if (adPlanAiState(found).status === 'running') return sendJson(res, 409, { error: 'AI가 만들고 있어요. 끝난 뒤에 확인하고 공개해 주세요.' });
+            if (!found.content) return sendJson(res, 400, { error: '본문이 비어 있어요. 내용을 저장한 뒤 공개해 주세요.' });
+            // 직원이 화면에서 확인한 판만 공개합니다. 그 사이 다른 직원이 고쳤으면 막습니다.
+            const body = await readJson(req);
+            const done = await pgPool.query(`UPDATE ad_plans SET published_title=title, published_content=content, published_revision=revision, published_by=$4, published_at=now()
+              WHERE id=$1 AND tenant_id=$2 AND revision=$3`, [id, tenantId, Number.isInteger(body?.revision) ? body.revision : -1, actorName || null]);
+            if (!done.rowCount) return sendJson(res, 409, CONFLICT);
+            await log('ad_plan_published');
+          }
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        const aiRunning = adPlanAiState(found).status === 'running';
+        // AI에게 고쳐 달라고 요청하거나, 실패한 요청을 다시 보냅니다.
+        if (action === 'ai') {
+          if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+          const body = await readJson(req);
+          const { value, error } = normalizeAdPlanRequest(body?.request);
+          if (error) return sendJson(res, 400, { error });
+          if (!anthropicConfigured()) return sendJson(res, 400, { error: 'AI가 아직 연결되지 않았어요(ANTHROPIC_API_KEY 미설정).' });
+          const done = await pgPool.query(`UPDATE ad_plans SET ai_status='running', ai_request=$4, ai_error=NULL, ai_started_at=date_trunc('milliseconds', now())
+            WHERE id=$1 AND tenant_id=$2 AND revision=$3 AND (ai_status IS DISTINCT FROM 'running' OR ai_started_at < now() - interval '15 minutes') RETURNING ai_started_at`,
+            [id, tenantId, Number.isInteger(body?.revision) ? body.revision : -1, value]);
+          if (!done.rowCount) return sendJson(res, 409, aiRunning ? { error: 'AI가 이미 만들고 있어요. 잠시만 기다려 주세요.' } : CONFLICT);
+          void runAdPlanAi({ requester, tenantId, id, startedAt: done.rows[0].ai_started_at, actorName });
+          await log('ad_plan_ai_requested');
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        // AI가 고치기 바로 전 내용으로 되돌립니다. 되돌린 뒤 한 번 더 누르면 다시 AI 내용으로 바뀝니다.
+        if (action === 'restore') {
+          if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+          const body = await readJson(req);
+          const done = aiRunning ? { rowCount: 0 } : await pgPool.query(`UPDATE ad_plans SET title=previous->>'title', content=previous->>'content', internal_note=previous->>'internalNote',
+              previous=jsonb_build_object('title', title, 'content', content, 'internalNote', internal_note), updated_by=$4, updated_at=now(), revision=revision+1
+            WHERE id=$1 AND tenant_id=$2 AND revision=$3 AND previous IS NOT NULL`, [id, tenantId, Number.isInteger(body?.revision) ? body.revision : -1, actorName || null]);
+          if (!done.rowCount) return sendJson(res, 409, CONFLICT);
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        if (req.method === 'GET') return sendJson(res, 200, { plan: visible });
+        if (req.method === 'PUT') {
+          if (aiRunning) return sendJson(res, 409, { error: 'AI가 만들고 있어요. 끝난 뒤에 고쳐 주세요.' });
+          const body = await readJson(req);
+          const { value, error } = normalizeAdPlan(body);
+          if (error) return sendJson(res, 400, { error });
+          const done = await pgPool.query(`UPDATE ad_plans SET title=$4, content=$5, internal_note=$6, updated_by=$7, updated_at=now(), revision=revision+1
+            WHERE id=$1 AND tenant_id=$2 AND revision=$3`, [id, tenantId, Number.isInteger(body?.revision) ? body.revision : -1, value.title, value.content, value.internalNote, actorName || null]);
+          if (!done.rowCount) return sendJson(res, 409, CONFLICT);
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        if (req.method === 'DELETE') {
+          if (found.published_at && !canPublishAdPlans(requester)) return sendJson(res, 403, { error: '공개 중인 기획안은 보고서 생성 권한이 있는 직원만 지울 수 있어요.' });
+          await pgPool.query('DELETE FROM ad_plans WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+          await log('ad_plan_deleted');
+          return sendJson(res, 200, { ok: true });
+        }
+        return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+      }
+
+      const body = req.method === 'POST' ? await readJson(req) : {};
+      const advertiserId = cleanText(new URL(req.url, 'http://x').searchParams.get('advertiserId') || body?.advertiserId || '', 60);
+      if (!/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      if (req.method === 'GET') {
+        const list = await pgPool.query(`SELECT p.id::text AS id, p.advertiser_id::text AS advertiser_id, a.name AS advertiser_name, p.title, p.revision, p.updated_at, p.updated_by,
+            p.published_title, p.published_revision, p.published_at, p.published_by, p.ai_status, p.ai_error, p.ai_started_at, p.ai_request
+          FROM ad_plans p JOIN advertisers a ON a.id=p.advertiser_id
+          WHERE p.tenant_id=$1 AND p.advertiser_id=$2 ${requester.isAdvertiserAccount ? 'AND p.published_at IS NOT NULL ORDER BY p.published_at DESC' : 'ORDER BY p.updated_at DESC'} LIMIT 200`, [tenantId, advertiserId]);
+        return sendJson(res, 200, { plans: list.rows.map(row => adPlanForViewer(row, requester)) });
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+      const adv = (await pgPool.query('SELECT id, name FROM advertisers WHERE id=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
+      if (!adv) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      // AI에게 새 기획안 요청: '만드는 중' 기획안을 먼저 만들고, 다 되면 그 자리에 내용을 채웁니다.
+      if (body?.request !== undefined) {
+        const { value: request, error: requestError } = normalizeAdPlanRequest(body.request);
+        if (requestError) return sendJson(res, 400, { error: requestError });
+        if (!anthropicConfigured()) return sendJson(res, 400, { error: 'AI가 아직 연결되지 않았어요(ANTHROPIC_API_KEY 미설정).' });
+        const made = await pgPool.query(`INSERT INTO ad_plans (tenant_id, advertiser_id, title, ai_status, ai_request, ai_started_at, created_by, updated_by)
+          SELECT $1,$2,$3,'running',$4,date_trunc('milliseconds', now()),$5,$5 WHERE NOT EXISTS (SELECT 1 FROM ad_plans WHERE tenant_id=$1 AND advertiser_id=$2 AND ai_status='running' AND ai_started_at > now() - interval '15 minutes')
+          RETURNING id::text AS id, ai_started_at`, [tenantId, advertiserId, `${adv.name} 운영 기획안`, request, actorName || null]);
+        if (!made.rowCount) return sendJson(res, 409, { error: '이 광고주 기획안을 AI가 이미 만들고 있어요. 끝난 뒤에 다시 요청해 주세요.' });
+        void runAdPlanAi({ requester, tenantId, id: made.rows[0].id, startedAt: made.rows[0].ai_started_at, actorName });
+        await addLog({ action: 'ad_plan_ai_requested', advertiserId, advertiserName: adv.name, actor: actorName, title: `${adv.name} 운영 기획안` });
+        return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(made.rows[0].id), requester, { withContent: true }) });
+      }
+      const { value, error } = normalizeAdPlan(body);
+      if (error) return sendJson(res, 400, { error });
+      const saved = await pgPool.query(`INSERT INTO ad_plans (tenant_id, advertiser_id, title, content, internal_note, created_by, updated_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$6) RETURNING id::text AS id`, [tenantId, advertiserId, value.title, value.content, value.internalNote, actorName || null]);
+      await addLog({ action: 'ad_plan_created', advertiserId, advertiserName: adv.name, actor: actorName, title: value.title });
+      return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(saved.rows[0].id), requester, { withContent: true }) });
+    }
+
     if (pathname === '/api/ad-ledger' || pathname.startsWith('/api/ad-ledger/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
@@ -15292,6 +15417,50 @@ async function ensureDailyReportTables() {
   if (!pgPool) return;
   if (!dailyReportTablesReady) dailyReportTablesReady = pgPool.query(DAILY_REPORT_SCHEMA_SQL).catch(error => { dailyReportTablesReady = null; throw error; });
   await dailyReportTablesReady;
+}
+
+let adPlanTableReady = null;
+/** 보고서 > 운영 기획안 테이블 */
+async function ensureAdPlanTable() {
+  if (!pgPool) return;
+  if (!adPlanTableReady) adPlanTableReady = pgPool.query(AD_PLAN_SCHEMA_SQL).catch(error => { adPlanTableReady = null; throw error; });
+  await adPlanTableReady;
+}
+
+/**
+ * 운영 기획안 AI 초안: 요청한 직원 권한으로 성과를 읽어 Claude에 맡기고, 결과를 같은 기획안에 채웁니다.
+ * 몇 분 걸릴 수 있어 응답을 기다리게 하지 않고 뒤에서 돕니다. 공개는 하지 않습니다.
+ * 시작 시각이 달라졌으면(다시 요청했거나 지웠으면) 늦게 온 결과는 버립니다.
+ */
+async function runAdPlanAi({ requester, tenantId, id, startedAt, actorName }) {
+  try {
+    const plan = (await pgPool.query('SELECT advertiser_id::text AS advertiser_id, title, content, internal_note, ai_request FROM ad_plans WHERE id=$1 AND tenant_id=$2', [id, tenantId])).rows[0];
+    if (!plan) return;
+    const callApi = url => callApiAsUser(requester, url);
+    const today = kstDate();
+    const data = await withConnectorSlot(() => collectAdPlanData({
+      advertiserId: plan.advertiser_id, today,
+      tool: (name, args) => runConnectorTool(name, args, { today, callApi }),
+      sheet: async month => {
+        const r = await callApi(`/api/report-sheets/grid?advertiserId=${plan.advertiser_id}&month=${month}`);
+        if (r.status !== 200) throw new Error(`report-sheets ${r.status}`);
+        return r.body;
+      },
+    }));
+    if (!hasAdPlanData(data)) throw Object.assign(new Error('이 광고주의 최근 광고 성과가 없어 초안을 만들 수 없어요. 매체 연결과 동기화를 확인해 주세요.'), { status: 400 });
+    const current = plan.content ? { title: plan.title, content: plan.content, internalNote: plan.internal_note } : null;
+    const out = await callClaudeJson(AD_PLAN_AI_SYSTEM, adPlanUserPrompt({ request: plan.ai_request, data, current }), AD_PLAN_AI_SCHEMA, { tenantId, advertiserId: plan.advertiser_id, feature: 'ad-plan' });
+    const { value, error } = normalizeAdPlan({ title: String(out?.title || plan.title).slice(0, 120), content: out?.content, internalNote: String(out?.internal_note || '').slice(0, 10_000) });
+    if (error || !value.content) throw Object.assign(new Error(error || 'AI가 빈 기획안을 보냈어요. 다시 요청해 주세요.'), { status: 502 });
+    await pgPool.query(`UPDATE ad_plans SET previous=CASE WHEN content='' THEN previous ELSE jsonb_build_object('title', title, 'content', content, 'internalNote', internal_note) END,
+        title=$4, content=$5, internal_note=$6, ai_status='done', ai_error=NULL, updated_by=$7, updated_at=now(), revision=revision+1
+      WHERE id=$1 AND tenant_id=$2 AND ai_status='running' AND ai_started_at=$3`, [id, tenantId, startedAt, value.title, value.content, value.internalNote, actorName ? `AI(${actorName} 요청)` : 'AI']);
+  } catch (err) {
+    console.error('[운영 기획안 AI]', err?.message || err);
+    // 안내용으로 만든 오류(status 있음)만 화면에 보이고, 그 밖의 오류는 내용을 감춥니다.
+    const message = err?.status ? String(err.message).slice(0, 300) : '성과를 읽거나 초안을 만드는 중에 문제가 생겼어요. 잠시 뒤 다시 요청해 주세요.';
+    await pgPool.query(`UPDATE ad_plans SET ai_status='failed', ai_error=$4 WHERE id=$1 AND tenant_id=$2 AND ai_status='running' AND ai_started_at=$3`, [id, tenantId, startedAt, message]).catch(() => {});
+  }
 }
 
 let confirmedReportTableReady = null;

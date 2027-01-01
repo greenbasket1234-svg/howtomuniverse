@@ -211,6 +211,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'report-center', label: '통합 보고서', path: '/report-center', prefixPath: '/report-center' },
         { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
         { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
+        // 2027-01-02: 직원이 쓰고 공개하는 기획안. 광고주 계정에는 공개한 기획안이 있을 때만 탭이 보입니다(useVisibleMenuGroups).
+        { key: 'ad-plans', label: '운영 기획안', path: '/ad-plans' },
       ] },
       // 소재 화면 안에도 라이브러리/성과/피로도/재등록 탭이 있습니다(CreativeHubLayout). 키워드 화면도 안에 성과/분석 탭이 있습니다.
       { key: 'creative-library', label: '소재·키워드', path: '/creatives/library', prefixPath: '/creatives', icon: 'creative-library', tabs: [

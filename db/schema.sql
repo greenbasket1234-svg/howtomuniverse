@@ -1956,3 +1956,28 @@ CREATE TABLE IF NOT EXISTS confirmed_reports (
   UNIQUE (advertiser_id, month, report_type, period_type, period_start)
 );
 CREATE INDEX IF NOT EXISTS idx_confirmed_reports_adv ON confirmed_reports(tenant_id, advertiser_id, period_end DESC, confirmed_at DESC);
+-- 2027-01-02 보고서 > 운영 기획안: 직원이 쓰고 공개하면 광고주가 보는 기획안. lib/adPlans.mjs와 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS ad_plans (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  internal_note TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT,
+  updated_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  published_title TEXT,
+  published_content TEXT,
+  published_revision INTEGER,
+  published_by TEXT,
+  published_at TIMESTAMPTZ,
+  ai_status TEXT,
+  ai_request TEXT,
+  ai_error TEXT,
+  ai_started_at TIMESTAMPTZ,
+  previous JSONB
+);
+CREATE INDEX IF NOT EXISTS idx_ad_plans_adv ON ad_plans(tenant_id, advertiser_id, updated_at DESC);

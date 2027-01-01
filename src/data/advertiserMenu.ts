@@ -39,6 +39,8 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'campaign-analysis', label: '대시보드 · 캠페인 분석', minTier: 2 },
       { key: 'report-center', label: '보고서 · 보고서', minTier: 1 },
       { key: 'ad-data', label: '보고서 · 일간 광고 데이터', minTier: 1 },
+      // 2027-01-02: 직원이 공개한 기획안만 보는 화면(/api/ad-plans가 자기 광고주의 공개본만 돌려줌). 체크와 상관없이 공개한 기획안이 있을 때만 보입니다(useVisibleMenuGroups).
+      { key: 'ad-plans', label: '보고서 · 운영 기획안 (공개한 것이 있을 때만)', minTier: 1 },
       { key: 'creatives', label: '소재·키워드 · 소재', minTier: 1, menuKey: 'creative-library' },
       { key: 'creative-analysis', label: '소재·키워드 · 소재 분석', minTier: 2 },
       { key: 'keywords', label: '소재·키워드 · 키워드', minTier: 1 },

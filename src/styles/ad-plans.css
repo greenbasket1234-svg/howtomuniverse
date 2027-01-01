@@ -1,0 +1,50 @@
+/* 보고서 > 운영 기획안 */
+.adp-bar{margin-bottom:14px}
+.adp-select{max-width:100%;padding:9px 12px;border:1px solid var(--border-strong);border-radius:9px;background:#fff;font-size:14px;color:var(--text-primary);margin-bottom:0}
+.adp-select+.adp-card{margin-top:14px}
+.adp-empty{padding:24px 0;text-align:center;color:var(--text-secondary)}
+.card.adp-blank{display:grid;justify-items:center;gap:8px;padding:56px 20px;text-align:center;color:var(--text-secondary)}
+.adp-blank b{color:var(--text-primary);font-size:16px}
+.adp-error{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;color:var(--danger)}
+.adp-notice{margin-bottom:14px;padding:11px 14px;border-radius:10px;background:var(--accent-bg);color:var(--accent-hover);font-size:14px}
+.adp-list{list-style:none;margin:0 0 14px;padding:0;display:flex;gap:8px;flex-wrap:wrap}
+.adp-list button{display:grid;gap:3px;text-align:left;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:#fff;color:var(--text-primary);font:inherit;font-size:14px;cursor:pointer}
+.adp-list button.on{border-color:var(--accent);background:var(--accent-bg)}
+.adp-list button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.adp-list span{font-size:12.5px;color:var(--text-secondary)}.adp-list span.live{color:#15803d}
+.adp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--border)}
+.adp-head h2{margin:0;font-size:21px;line-height:1.4;color:var(--text-primary);word-break:keep-all}
+.adp-head p{margin:5px 0 0;font-size:13px;color:var(--text-secondary)}
+.adp-tools,.adp-actions{display:flex;gap:8px;flex-wrap:wrap}.adp-actions{justify-content:flex-end}
+.adp-tools .btn,.adp-actions .btn{white-space:nowrap}
+.adp-internal{margin-bottom:20px;padding:13px 16px;border:1px solid #f2dfa6;border-radius:10px;background:#fffbeb;font-size:14px;color:var(--text-primary)}
+.adp-internal b{font-size:12.5px;color:#92400e}.adp-internal p{margin:5px 0 0;white-space:pre-wrap;line-height:1.65}
+.adp-field textarea.adp-ask{height:130px}
+.adp-ai{display:flex;gap:12px;align-items:flex-start;margin-bottom:18px;padding:14px 16px;border-radius:10px;background:var(--accent-bg);color:var(--text-primary);font-size:14.5px}
+.adp-ai>svg{flex:0 0 auto;margin-top:2px;color:var(--accent)}.adp-ai>div{flex:1;min-width:0}.adp-ai p{margin:4px 0 0;white-space:pre-wrap;color:var(--text-secondary);font-size:13.5px;line-height:1.6}
+.adp-ai.bad{background:#fef2f2}.adp-ai .btn{white-space:nowrap}
+.adp-check{margin:0 0 16px;font-size:13.5px;color:var(--text-secondary)}
+.adp-field{display:grid;gap:6px;margin-bottom:16px;min-width:0;align-content:start}
+.adp-field>span{font-size:13px;font-weight:600;color:var(--text-secondary)}
+.adp-field input,.adp-field textarea{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border-strong);border-radius:9px;background:#fff;font:inherit;font-size:15px;line-height:1.6;color:var(--text-primary)}
+.adp-field textarea{height:520px;resize:vertical}.adp-field textarea.adp-note{height:110px}
+.adp-field small{font-size:12.5px;color:var(--text-secondary)}
+.adp-split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.adp-preview{height:520px;overflow:auto;box-sizing:border-box;padding:16px 18px;border:1px solid var(--border);border-radius:9px;background:#fff}
+.adp-doc{max-width:860px;font-size:15.5px;line-height:1.75;color:var(--text-primary);word-break:keep-all;overflow-wrap:anywhere}
+.adp-doc>*:first-child{margin-top:0}
+.adp-doc h3{margin:30px 0 10px;font-size:20px;line-height:1.4}.adp-doc h4{margin:30px 0 10px;font-size:18px;line-height:1.4}.adp-doc h5{margin:22px 0 8px;font-size:16px}
+.adp-doc p{margin:0 0 14px}.adp-doc a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.adp-doc ul,.adp-doc ol{margin:0 0 16px;padding-left:22px}.adp-doc ul{list-style:disc}.adp-doc ol{list-style:decimal}
+.adp-doc li{margin:5px 0}.adp-doc li.task{list-style:none;display:flex;gap:9px;align-items:flex-start;margin-left:-20px}
+.adp-doc li.task input{flex:0 0 auto;width:16px;height:16px;margin:6px 0 0}
+.adp-doc blockquote{margin:0 0 18px;padding:12px 16px;border-radius:10px;background:#fffbeb;color:var(--text-primary)}
+.adp-doc hr{margin:26px 0;border:0;border-top:1px solid var(--border)}
+.adp-table{margin:0 0 18px;overflow-x:auto;border:1px solid var(--border);border-radius:10px}
+.adp-table:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.adp-table table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.55;font-variant-numeric:tabular-nums}
+.adp-table th,.adp-table td{padding:10px 13px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border);background:#fff;color:var(--text-primary);min-width:76px}
+.adp-table th{background:#f8f9fc;font-size:13px;font-weight:600;color:var(--text-secondary);white-space:nowrap}
+.adp-table .num{text-align:right;white-space:nowrap}.adp-table tbody tr:last-child td{border-bottom:0}
+@media (max-width:900px){.adp-split{grid-template-columns:1fr;gap:0}.adp-field textarea{height:340px}.adp-preview{height:auto;max-height:420px}}
+@media (max-width:640px){.adp-tools{width:100%}.adp-doc{font-size:15px}.adp-table th,.adp-table td{padding:9px 10px}}

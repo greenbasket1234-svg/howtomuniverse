@@ -5,6 +5,7 @@ import { isAdminOnlyPath, isFullyPaidItem, isMainMenuVisible, universeMenuGroups
 import { canManageHr, canOpenDashboard, canSeeSettlement, isFullScopeStaff } from '../utils/staffAccess';
 import { hrApi, HR_CHANGED } from '../control/hrApi';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
+import { useHasPublishedAdPlan, withAdPlansKey } from '../utils/adPlansApi';
 import { subscriptionApi, SUBSCRIPTION_REQUESTS_CHANGED } from '../utils/subscriptionApi';
 import { loadMenuVisibility } from '../control/controlStore';
 import { useAutomationPlan } from '../utils/automationPlan';
@@ -178,9 +179,11 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
 
   // 광고주 계정: 확인 기다리는 승인 요청 수를 '승인·공유 자료' 옆 숫자로
   const pendingApprovals = usePendingApprovalCount(ownAdvertiserId || '');
+  // 광고주 계정: 공개한 운영 기획안이 있을 때만 보고서에 '운영 기획안'을 보여줍니다
+  const hasPublishedPlan = useHasPublishedAdPlan(ownAdvertiserId || '');
   const advertiserGroups = useMemo(
-    () => advertiserGroupsFromKeys(customMenuKeys ?? defaultAdvertiserMenuKeys(user?.tier)),
-    [customMenuKeys, user?.tier],
+    () => advertiserGroupsFromKeys(withAdPlansKey(customMenuKeys ?? defaultAdvertiserMenuKeys(user?.tier), hasPublishedPlan)),
+    [customMenuKeys, user?.tier, hasPublishedPlan],
   );
 
   return useMemo(() => {

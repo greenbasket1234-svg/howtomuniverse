@@ -11,6 +11,7 @@ import { ReportsHubPage } from './pages/ReportsHubPage';
 import { DailyReportEntry } from './pages/DailyReportEntry';
 import { MonthlyReportManagementPage } from './pages/MonthlyReportManagementPage';
 import { NextMonthProposalManagementPage } from './pages/NextMonthProposalManagementPage';
+import { AdPlansPage } from './pages/AdPlansPage';
 import { NaverKeywordReportPage } from './pages/NaverKeywordReportPage';
 import { KakaoMessageAdsPage } from './pages/KakaoMessageAdsPage';
 import { MetaCreativeReportPage } from './pages/MetaCreativeReportPage';
@@ -123,6 +124,7 @@ export default function App(){
     <Route path="sheet-report" element={<SheetDailyReportPage/>}/>
     <Route path="monthly-reports" element={<MonthlyReportManagementPage/>}/>
     <Route path="next-month-proposal" element={<NextMonthProposalManagementPage/>}/>
+    <Route path="ad-plans" element={<AdPlansPage/>}/>
     <Route path="advertiser-daily-report" element={<Navigate to="/reports" replace/>}/>
     <Route path="report-builder" element={<Navigate to="/reports" replace/>}/>
     <Route path="naver-keyword-report" element={<Navigate to="/reports" replace/>}/>
