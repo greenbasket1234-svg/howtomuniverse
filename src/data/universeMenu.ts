@@ -420,11 +420,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'admin-payments', label: '결제 내역', path: '/admin/payments' },
       ] },
       { key: 'settings-inquiries', label: '홈페이지 문의', path: '/settings/inquiries', icon: 'alerts-logs' },
-      { key: 'settings-storage', label: '저장 공간·백업', path: '/settings/control/storage', icon: 'folder', tabs: [
-        { key: 'settings-storage', label: '저장 공간', path: '/settings/control/storage' },
-        { key: 'admin-storage', label: '사용량', path: '/admin/storage' },
-        { key: 'admin-backup', label: '데이터 백업', path: '/admin/backup' },
-      ] },
+      // 2027-01-02: '저장 공간·백업'(저장 공간·사용량·데이터 백업)을 뺐습니다. 브라우저 값만 보여 주고, 백업도 브라우저 설정만 받아서요.
       { key: 'admin-home', label: '시스템', path: '/admin', icon: 'settings', tabs: [
         { key: 'admin-home', label: '관리자 현황', path: '/admin' },
         { key: 'admin-system', label: '시스템 설정', path: '/admin/system' },

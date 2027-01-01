@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-storage-menu-removed',
+    date: '2027-01-02',
+    time: '07:00',
+    type: '변경',
+    area: '설정 > 저장 공간·백업',
+    title: "설정의 '저장 공간·백업' 메뉴를 없앰",
+    details: [
+      '저장 공간·사용량 탭은 지금 보는 브라우저 값만 보여 줘서 회사 데이터 관리에 쓸모가 없었어요.',
+      '데이터 백업 탭은 브라우저 설정 값만 받아서, 서버 데이터 백업으로 오해할 수 있어 같이 뺐어요. 서버 DB 백업은 그대로 돌아요.',
+    ],
+  },
+  {
     id: '2027-01-01-backlink-removed',
     date: '2027-01-01',
     time: '23:30',

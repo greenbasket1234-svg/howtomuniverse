@@ -4,11 +4,10 @@ import { apiFetch } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_CAMPAIGN_TYPE_RULES, isUncustomizedCampaignTypeRules, missingDefaultCampaignTypeRules, resolveCampaignTypeRules } from '../ai/campaignTypeRules';
 import {
-  BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, HardDrive, KeyRound, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
+  BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, KeyRound, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { MediaLogo } from '../components/MediaLogo';
-import { loadAssets } from '../utils/assetStore';
 import { subscriptionApi } from '../utils/subscriptionApi';
 import { runSave, toastSaved, toastSaveError } from '../utils/saveToast';
 import { KakaoLoginPanel } from '../control/KakaoLoginPanel';
@@ -40,7 +39,6 @@ const SETTINGS_SECTIONS = [
   ['content','콘텐츠 설정','콘텐츠 제작 기본값과 검토 정책을 관리합니다.',Sparkles],
   ['ai','AI 설정','AI 사용 정책, 비용 한도와 Provider 연결 준비 상태를 관리합니다.',Bot],
   ['automation','자동화 설정','자동화 기본 시간대, 승인과 실패 처리 정책을 관리합니다.',Workflow],
-  ['storage','저장 공간','브라우저 자산과 향후 클라우드 저장 공간 사용량을 확인합니다.',HardDrive],
   ['subscription','구독 결제','HOWTOM 사용 상품과 결제 연결 상태를 확인합니다.',WalletCards],
   ['security','보안','세션·민감정보·2FA·SSO 정책과 서버 전환 기준을 관리합니다.',ShieldCheck],
 ] as const;
@@ -48,7 +46,6 @@ const SETTINGS_SECTIONS = [
 type ControlSettingsKey = typeof SETTINGS_SECTIONS[number][0];
 const defaultUi={startPage:'/home',displayDensity:'comfortable',dateFormat:'YYYY. M. D.',notifyInternal:true,notifyFailure:true,contentReviewRequired:true,aiMode:'manual',aiMonthlyBudget:30000,automationApproval:true,automationFailure:'notify'};
 function useRevision(){const [v,setV]=useState(0);useEffect(()=>{const f=()=>setV(x=>x+1);window.addEventListener('howtom:control-changed',f);return()=>window.removeEventListener('howtom:control-changed',f)},[]);return v}
-function bytes(v:number){if(v<1024)return `${v} B`;if(v<1024**2)return `${(v/1024).toFixed(1)} KB`;if(v<1024**3)return `${(v/1024**2).toFixed(1)} MB`;return `${(v/1024**3).toFixed(2)} GB`}
 
 export function PlatformSettingsHubPage(){
   return <div className="ctrl-page"><PageHeader title="설정" description="내 계정과 회사 운영 기준, 콘텐츠·AI·자동화·구독·보안 설정을 관리합니다."/><div className="ctrl-settings-grid">{SETTINGS_SECTIONS.map(([key,title,desc,Icon])=><Link className="card ctrl-settings-card" key={key} to={`/settings/control/${key}`}><div className="ctrl-settings-icon"><Icon size={20}/></div><div><strong>{title}</strong><p>{desc}</p></div><span>열기 →</span></Link>)}</div><div className="ctrl-setting-note"><b>운영 기준 설정 보존</b><span>설정 홈(/settings)과 각 설정 영역을 기준 화면으로 사용합니다. 보고서 지표 이름·직접 만든 지표·매체 목록은 보고서 관리의 3. 양식 설정 → 지표·매체 관리에서 바꿔요.</span></div></div>
@@ -74,7 +71,6 @@ function renderSection(key:ControlSettingsKey){
   if(key==='content')return <SimpleSettings kind="content"/>;
   if(key==='ai')return <SimpleSettings kind="ai"/>;
   if(key==='automation')return <SimpleSettings kind="automation"/>;
-  if(key==='storage')return <StorageSettings/>;
   if(key==='subscription')return <SubscriptionSettings/>;
   return <SecuritySettings/>;
 }
@@ -212,7 +208,6 @@ function IntegrationSettings(){
 }
 function ReportSettingsLinks(){return <div className="ctrl-grid-2"><Link className="card ctrl-link-card" to="/sheet-report"><Settings2 size={20}/><strong>구글 시트 보고</strong><span>광고주 구글 시트로 보내는 일일 보고는 시트 데일리 보고에서 미리 보고 보내요.</span></Link><Link className="card ctrl-link-card" to="/settings/advanced/proposal-settings"><Settings2 size={20}/><strong>세부 운영 제안 계산 기준</strong><span>다음달 제안서의 예산 산정 기준을 관리합니다.</span></Link></div>}
 
-function StorageSettings(){const assets=loadAssets(true);const fileBytes=assets.reduce((s,a)=>s+(a.fileSize||0),0);let localBytes=0;for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k)localBytes+=(k.length+(localStorage.getItem(k)?.length||0))*2}return <><div className="ctrl-kpi-grid"><ControlKpi label="자산 인덱스" value={`${assets.length}개`}/><ControlKpi label="자산 메타 파일크기" value={bytes(fileBytes)} sub="파일크기 메타가 있는 항목만"/><ControlKpi label="localStorage 추정" value={bytes(localBytes)} sub="브라우저 문자열 기준"/><ControlKpi label="클라우드 저장" value="미연동" sub="R2/서버 연결 후 실측"/></div><ControlPanel title="저장 구조" description="실제 파일은 Asset Engine, Blob은 IndexedDB/향후 Object Storage로 분리합니다."><div className="ctrl-info-list"><div><span>브라우저 메타데이터</span><b>localStorage</b></div><div><span>로컬 Blob</span><b>IndexedDB</b></div><div><span>클라우드 Blob</span><BackendBadge/></div><div><span>광고주별 사용량 과금</span><BackendBadge/></div></div></ControlPanel></>}
 
 function SubscriptionSettings(){
   const [usageCount,setUsageCount]=useState<number|null>(null);
