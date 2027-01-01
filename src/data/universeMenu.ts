@@ -280,6 +280,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'click-guard' },
       // 백링크 자동화(2026-12-18): 우리 소유 채널에 광고주 링크가 든 AI 글을 나눠 올립니다. 회사 직원 전용(서버도 막습니다).
       { key: 'backlinks', label: '백링크 자동화', path: '/backlinks', icon: 'link' },
+      // AI 생성형 홈페이지 만들기(2027-01-01): 제작 서비스 소개 화면. 광고주가 보고 매니저에게 문의를 남깁니다(설정 > 홈페이지 문의에 쌓임).
+      { key: 'ai-homepage', label: 'AI 생성형 홈페이지 만들기', path: '/ai-homepage', icon: 'homepage' },
     ],
   },
   {

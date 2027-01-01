@@ -3,7 +3,7 @@ import { KakaoSymbol } from '../components/KakaoSymbol';
 import {
   BookOpen, CalendarCheck, CalendarDays, Car, ChevronDown, CircleDot, ClipboardList, Database, ExternalLink, FileText, FolderOpen, Gem, History, Image as ImageIcon, Images, Inbox, Wallet,
   LayoutDashboard, LineChart, Link2, Lock, LogOut, Megaphone, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plug,
-  Receipt, Settings, ShieldBan, ShieldCheck, ShoppingBasket, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
+  Receipt, Settings, ShieldBan, PanelsTopLeft, ShieldCheck, ShoppingBasket, Sparkles, Target, TrendingUp, Users, X, Zap, type LucideIcon,
   MessageCircle, ListTodo, Home, Landmark, MessagesSquare,
   Mail,
 } from 'lucide-react';
@@ -66,6 +66,7 @@ const ITEM_ICONS: Record<string, LucideIcon> = {
   settlement: Receipt,
   approval: ShieldCheck,
   'click-guard': ShieldBan,
+  homepage: PanelsTopLeft,
   requests: Inbox,
   chat: MessageCircle,
   mail: Mail,

@@ -27,6 +27,7 @@ import { normalizeRevenueBasis, monthsBetween, storeRevenueFromGrid, mergeStoreR
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader, SHEET_RETRY_DELAYS_MS, isRetryableSheetStatus, isRepeatableSheetCall } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
+import { parseServiceInquiry } from './lib/serviceInquiries.mjs';
 import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
 import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate, KAKAO_MESSAGE_ROW_PREFIX, KAKAO_MESSAGE_REST_PREFIX, kakaoMessageCampaignId, splitMessageCost, assignMessagesToRows, KAKAO_MESSAGE_REPORTS_PATH, buildMessageReportRequests, parseMessageConversions, attachMessageConversions } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
@@ -5032,6 +5033,19 @@ async function ensureSubscriptionRequestsTable() {
   await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_subscription_requests_tenant ON subscription_requests(tenant_id, status, created_at DESC)`);
   subscriptionRequestsTableReady = true;
 }
+/** 홈페이지 문의함 테이블. 홈페이지 서비스(homepage/server.mjs)가 먼저 만들었을 수도 있어 칸만 더합니다. */
+async function ensureHomepageInquiriesTable() {
+  await pgPool.query(`CREATE TABLE IF NOT EXISTS homepage_inquiries (
+    id BIGSERIAL PRIMARY KEY, company TEXT NOT NULL, phone TEXT NOT NULL, budget TEXT, message TEXT,
+    ip TEXT, user_agent TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  await pgPool.query(`ALTER TABLE homepage_inquiries
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'new',
+    ADD COLUMN IF NOT EXISTS memo TEXT,
+    ADD COLUMN IF NOT EXISTS handled_by TEXT,
+    ADD COLUMN IF NOT EXISTS handled_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS service TEXT,
+    ADD COLUMN IF NOT EXISTS advertiser_id UUID`);
+}
 async function ensureAdvertiserSubscription(tenantId, advertiserId) {
   const existing = await pgPool.query('SELECT * FROM advertiser_subscriptions WHERE advertiser_id = $1', [advertiserId]);
   if (existing.rows.length) return existing.rows[0];
@@ -9915,18 +9929,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const requester = req.requester;
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
       if (denyUnlessPermitted(res, requester, 'settings.manage')) return true;
-      // 홈페이지에 아직 신청이 한 건도 없으면 테이블이 없을 수 있어 여기서도 만들어 둡니다.
-      await pgPool.query(`CREATE TABLE IF NOT EXISTS homepage_inquiries (
-        id BIGSERIAL PRIMARY KEY, company TEXT NOT NULL, phone TEXT NOT NULL, budget TEXT, message TEXT,
-        ip TEXT, user_agent TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
-      await pgPool.query(`ALTER TABLE homepage_inquiries
-        ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'new',
-        ADD COLUMN IF NOT EXISTS memo TEXT,
-        ADD COLUMN IF NOT EXISTS handled_by TEXT,
-        ADD COLUMN IF NOT EXISTS handled_at TIMESTAMPTZ`);
+      await ensureHomepageInquiriesTable();
       if (req.method === 'GET' && pathname === '/api/homepage-inquiries') {
         const rows = await pgPool.query(
-          `SELECT id::text AS id, company, phone, budget, message, status, memo, handled_by, handled_at, created_at
+          `SELECT id::text AS id, company, phone, budget, message, service, status, memo, handled_by, handled_at, created_at
              FROM homepage_inquiries ORDER BY created_at DESC LIMIT 500`);
         return sendJson(res, 200, { items: rows.rows });
       }
@@ -9944,7 +9950,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
              memo = CASE WHEN $3::boolean THEN $4 ELSE memo END,
              handled_by = $5, handled_at = now()
            WHERE id = $1
-           RETURNING id::text AS id, company, phone, budget, message, status, memo, handled_by, handled_at, created_at`,
+           RETURNING id::text AS id, company, phone, budget, message, service, status, memo, handled_by, handled_at, created_at`,
           [inquiryMatch[1], status, body.memo !== undefined, memo, by]);
         if (!result.rows.length) return sendJson(res, 404, { error: '문의를 찾을 수 없습니다.' });
         return sendJson(res, 200, result.rows[0]);
@@ -9954,6 +9960,38 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         return sendJson(res, 200, { ok: true });
       }
       return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
+    // ── 플러스 서비스 소개 화면의 "매니저에게 문의" (2027-01-01) ─────────────
+    // 광고주 계정(또는 광고주를 대신하는 직원)이 남기면 홈페이지 문의함에 같이 쌓고, 담당 매니저에게 알립니다.
+    if (pathname === '/api/service-inquiries') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (requester.status && requester.status !== 'active') return sendJson(res, 403, { error: '비활성 계정입니다.' });
+      const parsed = parseServiceInquiry(await readJson(req));
+      if (parsed.error) return sendJson(res, 400, { error: parsed.error });
+      const { service, label, advertiserId, phone, message } = parsed.value;
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+      const tenantId = await getCurrentTenantId();
+      const adv = await pgPool.query('SELECT id, name FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [advertiserId, tenantId]);
+      if (!adv.rows[0]) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      await ensureHomepageInquiriesTable();
+      const ins = await pgPool.query(
+        `INSERT INTO homepage_inquiries (company, phone, message, service, advertiser_id)
+         SELECT $1,$2,$3,$4,$5::uuid
+          WHERE NOT EXISTS (SELECT 1 FROM homepage_inquiries WHERE service = $4 AND advertiser_id = $5::uuid AND status = 'new')
+         RETURNING id`,
+        [adv.rows[0].name, phone, message, service, adv.rows[0].id]);
+      if (!ins.rows.length) return sendJson(res, 409, { error: '이미 보낸 문의를 매니저가 확인하고 있어요. 곧 연락드릴게요.' });
+      // 담당 매니저와 문의함을 보는 사람(설정 관리 권한·대표)에게 알려요. 실패해도 접수는 그대로예요.
+      Promise.all([
+        pgPool.query('SELECT user_id::text AS key FROM advertiser_managers WHERE tenant_id = $1 AND advertiser_id = $2', [tenantId, adv.rows[0].id]),
+        userKeysWithPermission(tenantId, 'settings.manage'),
+      ]).then(([managers, keys]) => notifyUsers(tenantId, [...managers.rows.map(x => x.key), ...keys], {
+        title: `${label} 문의`, body: `${adv.rows[0].name}에서 문의를 남겼어요.`, url: '/settings/inquiries',
+      }, userKeyOf(requester))).catch(() => {});
+      return sendJson(res, 201, { ok: true });
     }
     // ── 광고주 포털 계정 관리 (내부 직원이 광고주에게 발급) ──────────────
     // ── 광고주별 HOWTOM 내부 담당자(팀원) - 서버 저장, 팀 전체 공유 ──────────

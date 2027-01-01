@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-01-ai-homepage-intro',
+    date: '2027-01-01',
+    time: '17:40',
+    type: '추가',
+    area: '플러스 서비스 > AI 생성형 홈페이지 만들기',
+    title: '홈페이지 제작 서비스를 소개하고 매니저에게 문의하는 화면을 넣음',
+    details: [
+      '백링크 자동화 아래 메뉴를 누르면 작업 내용과 진행 순서를 볼 수 있어요. 금액은 상담 때 안내한다고 나와요. 광고주 계정에도 보여요.',
+      '"매니저에게 문의"를 누르고 연락처를 남기면 설정 > 홈페이지 문의에 쌓이고, 담당 매니저에게 알림이 가요.',
+      '같은 광고주가 보낸 문의를 아직 확인하지 않았으면 한 번 더 쌓이지 않아요.',
+    ],
+  },
+  {
     id: '2027-01-01-dashboard-refresh',
     date: '2027-01-01',
     time: '07:10',

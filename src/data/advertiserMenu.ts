@@ -76,6 +76,8 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'message-crm-settings', label: '카카오 메시지 CRM · 연동 설정 (유료)', minTier: 2, paid: true },
       // 부정클릭차단: 광고주 계정에 항상 보이고, '부정클릭차단' 구독이 없으면 잠겨서 구독 안내가 뜹니다.
       { key: 'click-guard', label: '부정클릭차단 (구독)', minTier: 1, always: true },
+      // AI 생성형 홈페이지 만들기: 소개와 문의 화면이라 광고주 계정에 항상 보입니다.
+      { key: 'ai-homepage', label: 'AI 생성형 홈페이지 만들기 (소개·문의)', minTier: 1, always: true },
     ],
   },
   {

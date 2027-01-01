@@ -18,6 +18,8 @@ type Inquiry = {
   phone: string;
   budget: string | null;
   message: string | null;
+  /** 유니버스 안 서비스 소개 화면에서 온 문의면 서비스 key, 회사 홈페이지에서 왔으면 null */
+  service: string | null;
   status: InquiryStatus;
   memo: string | null;
   handled_by: string | null;
@@ -27,6 +29,7 @@ type Inquiry = {
 
 const STATUS_LABEL: Record<InquiryStatus, string> = { new: '신규', contacted: '연락 중', done: '처리 완료', spam: '스팸' };
 const STATUS_TONE: Record<InquiryStatus, 'info' | 'warning' | 'success' | 'neutral'> = { new: 'info', contacted: 'warning', done: 'success', spam: 'neutral' };
+const SERVICE_LABEL: Record<string, string> = { 'ai-homepage': 'AI 생성형 홈페이지 만들기' };
 const FILTERS: Array<{ key: 'all' | InquiryStatus; label: string }> = [
   { key: 'all', label: '전체' }, { key: 'new', label: '신규' }, { key: 'contacted', label: '연락 중' }, { key: 'done', label: '처리 완료' }, { key: 'spam', label: '스팸' },
 ];
@@ -102,7 +105,7 @@ export function HomepageInquiriesPage() {
     <div className="ctrl-page">
       <PageHeader
         title="홈페이지 문의"
-        description="howtom.co.kr의 무료 광고 진단 신청입니다. 연락한 뒤 상태를 바꾸고 메모를 남겨 팀원과 공유하세요."
+        description="howtom.co.kr의 무료 광고 진단 신청과 유니버스의 AI 홈페이지 제작 문의입니다. 연락한 뒤 상태를 바꾸고 메모를 남겨 팀원과 공유하세요."
         action={<button type="button" className="btn secondary" onClick={() => void refresh()}>새로고침</button>}
       />
 
@@ -160,7 +163,7 @@ export function HomepageInquiriesPage() {
                     <Fragment key={row.id}>
                       <tr>
                         <td style={{ whiteSpace: 'nowrap' }}>{formatDate(row.created_at)}</td>
-                        <td><b>{row.company}</b></td>
+                        <td><b>{row.company}</b>{row.service && <small className="ctrl-cell-sub">{SERVICE_LABEL[row.service] || row.service} (유니버스)</small>}</td>
                         <td style={{ whiteSpace: 'nowrap' }}><a href={`tel:${row.phone}`}>{row.phone}</a></td>
                         <td>{row.budget || '-'}</td>
                         <td style={{ maxWidth: 320 }}>

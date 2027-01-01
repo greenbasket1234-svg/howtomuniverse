@@ -26,7 +26,7 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     expect(general[2].tabs?.map(t => t.key)).toEqual(['creative-library', 'keywords']);
     // 유료 메뉴는 체크와 상관없이 항상 보인다(AI 진단은 INSIGHT 등급부터라 여기엔 없음)
     expect(groups[1].items.map(i => i.label)).toEqual(['AI 오늘의 조치', 'AI 예약 비서', 'AI 예산 추천', '자동화 규칙']);
-    expect(groups[2].items.map(i => i.label)).toEqual(['고객 DB', '카카오 메시지 CRM', '부정클릭차단']);
+    expect(groups[2].items.map(i => i.label)).toEqual(['고객 DB', '카카오 메시지 CRM', '부정클릭차단', 'AI 생성형 홈페이지 만들기']);
   });
 
   it('직원 전용 메뉴(광고주·설정, 광고주별 대시보드, DB 데이터)는 광고주 계정에 나오지 않는다', () => {
