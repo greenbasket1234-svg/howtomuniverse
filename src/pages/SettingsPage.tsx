@@ -153,7 +153,7 @@ export function SettingsDetailPage() {
   return (
     <div className="settings-detail-page">
       <div className="settings-detail-topline">
-        <Link to={sectionKey === 'proposal-settings' ? '/settings/control/reports' : '/settings'} className="settings-back"><ChevronLeft size={16}/> 설정으로 돌아가기</Link>
+        <Link to={sectionKey === 'proposal-settings' ? '/next-month-proposal' : '/settings'} className="settings-back"><ChevronLeft size={16}/> {sectionKey === 'proposal-settings' ? '다음달 제안서로 돌아가기' : '설정으로 돌아가기'}</Link>
         {saved && <span className="settings-save-toast">설정이 저장되었습니다.</span>}
       </div>
       <div className="settings-detail-header">

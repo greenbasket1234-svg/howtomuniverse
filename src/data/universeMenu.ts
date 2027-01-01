@@ -403,8 +403,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'settings-integrations', label: '매체 계정 연동', path: '/settings/control/integrations' },
         { key: 'data-auto-collection', label: '데이터 자동 수집', path: '/automation/data-collection' },
       ] },
-      { key: 'settings-metrics', label: '보고서·알림·화면', path: '/settings/control/reports', icon: 'target', tabs: [
-        { key: 'settings-report', label: '보고서', path: '/settings/control/reports' },
+      // 2027-01-02: '보고서' 탭(시트 보고 바로가기·제안 계산 기준 바로가기)을 뺐습니다. 제안 계산 기준은 다음달 제안서 화면의 버튼으로 옮겼어요.
+      { key: 'settings-metrics', label: '알림·화면', path: '/settings/control/notifications', icon: 'target', tabs: [
         { key: 'settings-notifications', label: '알림', path: '/settings/control/notifications' },
         { key: 'settings-display', label: '화면', path: '/settings/control/display' },
       ] },

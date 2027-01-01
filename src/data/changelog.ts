@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-settings-report-tab-removed',
+    date: '2027-01-02',
+    time: '07:05',
+    type: '변경',
+    area: '설정 > 알림·화면, 보고서 > 다음달 제안서',
+    title: "설정의 '보고서' 탭을 빼고 제안 계산 기준을 다음달 제안서로 옮김",
+    details: [
+      "설정 > 보고서 탭의 '구글 시트 보고' 카드는 보고서 > 시트 데일리 보고와 같은 화면이라 뺐어요. 메뉴 이름은 '알림·화면'이 됐어요.",
+      "'세부 운영 제안 계산 기준'은 보고서 > 다음달 제안서 화면 오른쪽 위 '계산 기준' 버튼으로 열어요(회사 직원만).",
+    ],
+  },
+  {
     id: '2027-01-02-storage-menu-removed',
     date: '2027-01-02',
     time: '07:00',

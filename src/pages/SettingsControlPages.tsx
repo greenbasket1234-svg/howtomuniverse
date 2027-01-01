@@ -4,7 +4,7 @@ import { apiFetch } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_CAMPAIGN_TYPE_RULES, isUncustomizedCampaignTypeRules, missingDefaultCampaignTypeRules, resolveCampaignTypeRules } from '../ai/campaignTypeRules';
 import {
-  BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, KeyRound, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
+  BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, KeyRound, Monitor, Plus, Save, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { MediaLogo } from '../components/MediaLogo';
@@ -35,7 +35,6 @@ const SETTINGS_SECTIONS = [
   ['display','화면 설정','시작 화면, 화면 밀도와 날짜 표시 방식을 설정합니다.',Monitor],
   ['notifications','알림 설정','내부 알림 수신과 자동화 알림 기본 동작을 관리합니다.',Bell],
   ['integrations','매체 계정 연동','광고 매체·판매처·구글 시트·GA4가 지금 어디에 연결돼 있는지 보고 연결 화면으로 가요.',Database],
-  ['reports','보고서 설정','보고서·제안서의 회사 정보와 외부 연동 기준을 관리합니다.',Settings2],
   ['content','콘텐츠 설정','콘텐츠 제작 기본값과 검토 정책을 관리합니다.',Sparkles],
   ['ai','AI 설정','AI 사용 정책, 비용 한도와 Provider 연결 준비 상태를 관리합니다.',Bot],
   ['automation','자동화 설정','자동화 기본 시간대, 승인과 실패 처리 정책을 관리합니다.',Workflow],
@@ -67,7 +66,6 @@ function renderSection(key:ControlSettingsKey){
   if(key==='display')return <SimpleSettings kind="display"/>;
   if(key==='notifications')return <SimpleSettings kind="notifications"/>;
   if(key==='integrations')return <IntegrationSettings/>;
-  if(key==='reports')return <ReportSettingsLinks/>;
   if(key==='content')return <SimpleSettings kind="content"/>;
   if(key==='ai')return <SimpleSettings kind="ai"/>;
   if(key==='automation')return <SimpleSettings kind="automation"/>;
@@ -206,7 +204,6 @@ function IntegrationSettings(){
     </ControlPanel></div>
   </div>;
 }
-function ReportSettingsLinks(){return <div className="ctrl-grid-2"><Link className="card ctrl-link-card" to="/sheet-report"><Settings2 size={20}/><strong>구글 시트 보고</strong><span>광고주 구글 시트로 보내는 일일 보고는 시트 데일리 보고에서 미리 보고 보내요.</span></Link><Link className="card ctrl-link-card" to="/settings/advanced/proposal-settings"><Settings2 size={20}/><strong>세부 운영 제안 계산 기준</strong><span>다음달 제안서의 예산 산정 기준을 관리합니다.</span></Link></div>}
 
 
 function SubscriptionSettings(){
