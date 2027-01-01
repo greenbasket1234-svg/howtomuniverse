@@ -62,7 +62,7 @@ function ChannelForm({ initial, editingId, onDone, onCancel }: { initial: Backli
   return (
     <section className="card ops-card" style={{ marginBottom: 16 }}>
       <strong>{editingId ? '채널 고치기' : '채널 등록'}</strong>
-      <div className="form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, marginTop: 10 }}>
+      <div className="form-grid bl-grid-2">
         {!editingId && (
           <label className="field-label">종류
             <select value={v.kind} onChange={e => set({ kind: e.target.value as 'wordpress' | 'manual' })}>
@@ -234,7 +234,7 @@ function NewJobForm({ channels, onCreated, onCancel }: { channels: BacklinkChann
   return (
     <section className="card ops-card" style={{ marginBottom: 16 }}>
       <strong>새 백링크 작업</strong>
-      <div className="form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, marginTop: 10 }}>
+      <div className="form-grid bl-grid-2">
         <label className="field-label">광고주
           <select value={advertiserId} onChange={e => { setAdvertiserId(e.target.value); const a = advertisers.find(x => x.id === e.target.value); if (a && !brandName) setBrandName(a.name); }}>
             <option value="">광고주를 골라 주세요</option>
@@ -304,7 +304,7 @@ function NewJobForm({ channels, onCreated, onCancel }: { channels: BacklinkChann
         )}
       </div>
 
-      <div className="form-grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12, marginTop: 14 }}>
+      <div className="form-grid bl-grid-4">
         <label className="field-label">채널당 글 수
           <select value={postsPerChannel} onChange={e => setPostsPerChannel(Number(e.target.value))}>{[1, 2, 3].map(n => <option key={n} value={n}>{n}개</option>)}</select>
         </label>

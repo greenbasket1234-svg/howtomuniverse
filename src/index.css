@@ -3373,3 +3373,10 @@ body{font-size:15.5px;line-height:1.55}
 .cboard-form .cboard-warn{margin:0}
 .intel-modal-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 20px}
 @media(max-width:760px){.cboard-form{grid-template-columns:1fr}.cboard-form .wide{grid-column:span 1}.cboard-competitors{grid-template-columns:1fr;padding:0 14px 14px}}
+
+/* 백링크 화면 입력칸 배치: 휴대폰에서는 한 줄에 한 칸씩 (인라인 grid 지정이 휴대폰용 1단 규칙을 덮어써서 칸이 넘치고 겹쳤음) */
+.form-grid.bl-grid-2{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}
+.form-grid.bl-grid-4{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}
+.form-grid.bl-grid-2>*,.form-grid.bl-grid-4>*{min-width:0}
+.form-grid.bl-grid-2>label>:is(input,select,textarea),.form-grid.bl-grid-4>label>select{width:100%;min-width:0}
+@media(max-width:700px){.form-grid.bl-grid-2{grid-template-columns:minmax(0,1fr)}.form-grid.bl-grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
