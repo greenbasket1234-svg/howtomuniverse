@@ -200,8 +200,6 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .filter(item => !item.advertiserOnly || Boolean(user?.isAdvertiserAccount))
         .filter(item => isAdmin || !ADMIN_ONLY_ITEM_KEYS.has(item.key))
         .filter(item => canSeeUnitItem(item.key, { isOwner: Boolean(user?.isOwner), isAdvertiser: Boolean(user?.isAdvertiserAccount), hubUnits }))
-        // 백링크 자동화는 회사 직원(전체 광고주 담당) 전용입니다.
-        .filter(item => item.key !== 'backlinks' || isAdmin || staff)
         .filter(item => item.key !== 'work-chat' || chatAllowed)
         // 회사 업무 > 정산·원장·손익은 대표와 정산 담당만, 통합 대시보드는 대표·정산 담당·'통합 대시보드' 권한 직원만. 서버도 같은 기준으로 막아요.
         .filter(item => canSeeCompanyWorkItem(item.key, { canSettle, canDashboard }))

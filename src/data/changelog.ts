@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-01-backlink-removed',
+    date: '2027-01-01',
+    time: '23:30',
+    type: '변경',
+    area: '플러스 서비스 > 백링크 자동화',
+    title: '백링크 자동화를 없앰',
+    details: [
+      '검색 순위 효과는 작고 구글·네이버 정책상 위험이 있어, 메뉴와 화면, 5분마다 돌던 글 작성·발행·링크 확인 작업을 모두 뺐어요.',
+      '예전 주소(/backlinks)로 들어오면 첫 화면으로 보내요. 지울 때 등록된 채널은 0개였어요.',
+      '데이터베이스 표(backlink_*)는 그대로 두었어요. 필요 없으면 나중에 지울 수 있어요.',
+    ],
+  },
+  {
     id: '2027-01-01-ai-homepage-intro',
     date: '2027-01-01',
     time: '17:40',

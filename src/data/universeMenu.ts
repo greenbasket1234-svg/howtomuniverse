@@ -278,8 +278,6 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       // 부정클릭차단(2026-12-16): 네이버 검색광고·구글 광고의 의심 IP 자동 차단. 광고주 계정은 '부정클릭차단' 구독이 있어야 씁니다.
       // 2026-12-31: 색 있는 매체 로고(네이버·구글)가 다른 메뉴보다 튀어서, 다른 메뉴처럼 한 가지 색 선 아이콘(방패)으로 바꿨습니다.
       { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'click-guard' },
-      // 백링크 자동화(2026-12-18): 우리 소유 채널에 광고주 링크가 든 AI 글을 나눠 올립니다. 회사 직원 전용(서버도 막습니다).
-      { key: 'backlinks', label: '백링크 자동화', path: '/backlinks', icon: 'link' },
       // AI 생성형 홈페이지 만들기(2027-01-01): 제작 서비스 소개 화면. 광고주가 보고 매니저에게 문의를 남깁니다(설정 > 홈페이지 문의에 쌓임).
       { key: 'ai-homepage', label: 'AI 생성형 홈페이지 만들기', path: '/ai-homepage', icon: 'homepage' },
     ],
