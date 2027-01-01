@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-ad-plans',
+    date: '2027-01-02',
+    time: '08:20',
+    type: '추가',
+    area: '보고서 > 운영 기획안',
+    title: '운영 기획안: Claude에서 만든 기획안을 저장하고 광고주에게 공개',
+    details: [
+      'Claude에 유니버스를 연결했다면 기획안을 만든 뒤 "유니버스에 저장해 줘"라고 하면 작성 중으로 들어와요. 직접 쓰거나 붙여넣어도 돼요.',
+      "'광고주에게 공개'를 누르면 그 광고주 화면에만 보기 전용으로 나와요. 공개한 뒤 고친 내용은 다시 공개해야 바뀌고, 내부 메모는 보이지 않아요.",
+      '회사 AI 키가 있으면 화면에서 바로 AI에게 초안을 요청할 수도 있어요.',
+    ],
+  },
+  {
     id: '2027-01-02-portal-accounts-moved',
     date: '2027-01-02',
     time: '07:15',

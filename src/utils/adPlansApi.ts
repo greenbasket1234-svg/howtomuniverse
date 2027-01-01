@@ -14,7 +14,7 @@ export type AdPlanInput = { title: string; content: string; internalNote: string
 
 const one = (r: { plan: AdPlan }) => r.plan;
 export const adPlansApi = {
-  list: (advertiserId: string) => apiFetch<{ plans: AdPlanMeta[] }>(`/ad-plans?advertiserId=${encodeURIComponent(advertiserId)}`).then(r => r.plans),
+  list: (advertiserId: string) => apiFetch<{ plans: AdPlanMeta[]; /** 회사 AI 키가 있어 화면에서 AI에게 요청할 수 있음(직원에게만 옴) */ aiAvailable?: boolean }>(`/ad-plans?advertiserId=${encodeURIComponent(advertiserId)}`),
   get: (id: string) => apiFetch<{ plan: AdPlan }>(`/ad-plans/${id}`).then(one),
   create: (advertiserId: string, input: AdPlanInput) => apiFetch<{ plan: AdPlan }>('/ad-plans', { method: 'POST', body: JSON.stringify({ advertiserId, ...input }) }).then(one),
   save: (id: string, revision: number, input: AdPlanInput) => apiFetch<{ plan: AdPlan }>(`/ad-plans/${id}`, { method: 'PUT', body: JSON.stringify({ revision, ...input }) }).then(one),
@@ -33,7 +33,7 @@ export function useHasPublishedAdPlan(advertiserId: string): boolean {
   useEffect(() => {
     if (!advertiserId) { setHas(false); return; }
     let alive = true;
-    const load = () => adPlansApi.list(advertiserId).then(plans => { if (alive) setHas(plans.length > 0); }).catch(() => { if (alive) setHas(false); });
+    const load = () => adPlansApi.list(advertiserId).then(({ plans }) => { if (alive) setHas(plans.length > 0); }).catch(() => { if (alive) setHas(false); });
     void load();
     window.addEventListener('focus', load);
     return () => { alive = false; window.removeEventListener('focus', load); };

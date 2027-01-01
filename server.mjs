@@ -5987,10 +5987,10 @@ async function findLoginAccount(email, password) {
   return row && row.password_hash && verifyUserPassword(password, row.password_hash) ? { row } : null;
 }
 
-/* ── Claude 연결(조회 전용 MCP 커넥터) ──────────────────────────────────
+/* ── Claude 연결(성과 조회 · 기획안 초안 저장 MCP 커넥터) ──────────────────────────────────
    직원이 Claude에서 유니버스 성과를 물어볼 수 있게 하는 연결입니다. 규칙과 도구 목록은 lib/claudeConnector.mjs에 있습니다.
    - /.well-known/oauth-*, /oauth/register, /oauth/authorize, /oauth/token: Claude가 직원 로그인을 받아 가는 절차
-   - /mcp: 조회. 요청마다 계정 상태·담당 광고주를 다시 읽으므로 권한을 바꾸면 바로 반영됩니다.
+   - /mcp: 성과 조회와 운영 기획안 초안 저장. 요청마다 계정 상태·담당 광고주를 다시 읽으므로 권한을 바꾸면 바로 반영됩니다.
    사용 중지·비밀번호 변경·"로그아웃시키기"를 하면 그 사람의 Claude 연결도 함께 끊깁니다. */
 const CONNECTOR_ORIGIN = (process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr').replace(/\/+$/, '');
 const CONNECTOR_ALLOWED_ORIGINS = new Set([CONNECTOR_ORIGIN, ...CONNECTOR_REDIRECT_URIS.map(u => new URL(u).origin)]);
@@ -6027,8 +6027,8 @@ async function connectorUser(conn) {
   return user && !user.isAdvertiserAccount ? user : null;
 }
 
-/** 그 사람 권한으로 유니버스 GET API를 서버 안에서 부릅니다. 토큰을 만들지 않고, 출퇴근 기록에도 남지 않습니다. */
-async function callApiAsUser(user, url) {
+/** 그 사람 권한으로 유니버스 API를 서버 안에서 부릅니다(기본 GET, 쓰기는 Claude 연결의 기획안 저장만 씀). 토큰을 만들지 않고, 출퇴근 기록에도 남지 않습니다. */
+async function callApiAsUser(user, url, { method = 'GET', body = {}, via = '' } = {}) {
   const out = { status: 0, body: null };
   const res = {
     writeHead(status) { out.status = status; },
@@ -6036,7 +6036,7 @@ async function callApiAsUser(user, url) {
     getHeader() { return undefined; },
     setHeader() {},
   };
-  await handleApi({ method: 'GET', url, headers: {}, internalBody: {}, internalRequester: user }, res, url.split('?')[0]);
+  await handleApi({ method, url, headers: {}, internalBody: body || {}, internalRequester: user, internalVia: via }, res, url.split('?')[0]);
   return out;
 }
 
@@ -6161,8 +6161,8 @@ async function handleConnectorMcp(req, res) {
     pgPool.query('UPDATE claude_connections SET last_used_at=now() WHERE id=$1', [conn.id]).catch(() => {});
   }
   const reply = await handleMcpMessage(message, {
-    runTool: (name, args) => withConnectorSlot(() => runConnectorTool(name, args, { today: kstToday(), callApi: url => callApiAsUser(user, url) })),
-    onError: (name, error) => console.error('[Claude 연결] 조회 실패:', name, error?.message || error),
+    runTool: (name, args) => withConnectorSlot(() => runConnectorTool(name, args, { today: kstToday(), callApi: (url, options = {}) => callApiAsUser(user, url, { ...options, via: 'Claude' }) })),
+    onError: (name, error) => console.error('[Claude 연결] 실패:', name, error?.message || error),
   });
   if (!reply) { res.writeHead(202, SECURITY_HEADERS); return res.end(); }
   return sendJson(res, 200, reply);
@@ -10684,7 +10684,8 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (req.method !== 'GET' && !canEditAdPlans(requester)) return sendJson(res, 403, { error: '기획안은 제안서 작성 권한이 있는 직원만 고칠 수 있어요.' });
       await ensureAdPlanTable();
       const tenantId = await getCurrentTenantId();
-      const actorName = actorNameOf(requester) || '';
+      // Claude에서 저장한 것은 '이름(Claude)'로 남겨 누가 어디서 썼는지 보이게 합니다.
+      const actorName = `${actorNameOf(requester) || ''}${req.internalVia ? `(${req.internalVia})` : ''}`;
       const loadPlan = async planId => (await pgPool.query(
         `SELECT p.*, p.id::text AS id, p.advertiser_id::text AS advertiser_id, a.name AS advertiser_name
          FROM ad_plans p JOIN advertisers a ON a.id=p.advertiser_id WHERE p.id=$1 AND p.tenant_id=$2`, [planId, tenantId])).rows[0];
@@ -10770,7 +10771,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             p.published_title, p.published_revision, p.published_at, p.published_by, p.ai_status, p.ai_error, p.ai_started_at, p.ai_request
           FROM ad_plans p JOIN advertisers a ON a.id=p.advertiser_id
           WHERE p.tenant_id=$1 AND p.advertiser_id=$2 ${requester.isAdvertiserAccount ? 'AND p.published_at IS NOT NULL ORDER BY p.published_at DESC' : 'ORDER BY p.updated_at DESC'} LIMIT 200`, [tenantId, advertiserId]);
-        return sendJson(res, 200, { plans: list.rows.map(row => adPlanForViewer(row, requester)) });
+        return sendJson(res, 200, { plans: list.rows.map(row => adPlanForViewer(row, requester)), ...(requester.isAdvertiserAccount ? {} : { aiAvailable: anthropicConfigured() }) });
       }
       if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
       const adv = (await pgPool.query('SELECT id, name FROM advertisers WHERE id=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];

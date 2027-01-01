@@ -23,13 +23,14 @@ function usePlans(advertiserId: string) {
   const [plan, setPlan] = useState<AdPlan | null>(null);
   const [error, setError] = useState('');
   const [rev, setRev] = useState(0);
+  const [aiAvailable, setAiAvailable] = useState(false);
   useEffect(() => { setPlans(null); setSelectedId(''); setPlan(null); setError(''); }, [advertiserId]);
   useEffect(() => {
     if (!advertiserId) return;
     let alive = true;
-    adPlansApi.list(advertiserId).then(list => {
+    adPlansApi.list(advertiserId).then(({ plans: list, aiAvailable: ai }) => {
       if (!alive) return;
-      setPlans(list);
+      setPlans(list); setAiAvailable(Boolean(ai));
       setSelectedId(current => (list.some(p => p.id === current) ? current : list[0]?.id ?? ''));
     }).catch(err => { if (alive) setError(errorText(err, '기획안을 불러오지 못했어요.')); });
     return () => { alive = false; };
@@ -49,7 +50,7 @@ function usePlans(advertiserId: string) {
     return () => window.clearInterval(timer);
   }, [running]);
   // 목록에서 다른 기획안을 고른 직후, 예전 본문이 잠깐 보이지 않게 합니다.
-  return { plans, selectedId, setSelectedId, plan: plan?.id === selectedId ? plan : null, error, setError, reload, running };
+  return { plans, selectedId, setSelectedId, plan: plan?.id === selectedId ? plan : null, error, setError, reload, running, aiAvailable };
 }
 
 function AdvertiserAdPlans({ advertiserId }: { advertiserId: string }) {
@@ -89,7 +90,7 @@ function StaffAdPlans() {
   const topBar = useMemo(() => advertiserForFilter(advertisers, filterValue), [advertisers, filterValue]);
   const [advertiserId, setAdvertiserId] = useState('');
 
-  const { plans, selectedId, setSelectedId, plan, error, setError, reload, running } = usePlans(advertiserId);
+  const { plans, selectedId, setSelectedId, plan, error, setError, reload, running, aiAvailable } = usePlans(advertiserId);
   const [notice, setNotice] = useState('');
   // AI가 끝나면 '쓰기 시작했어요' 안내를 지웁니다.
   const wasRunning = useRef(false);
@@ -158,7 +159,7 @@ function StaffAdPlans() {
   return (
     <div>
       <PageHeader title="운영 기획안" description="광고주별 운영 계획을 쓰고, 공개하면 그 광고주 화면에 보기 전용으로 나타나요."
-        action={canEdit && advertiserId ? <div className="adp-tools"><button className="btn secondary" onClick={startNew} disabled={busy}><Plus size={15}/> 직접 쓰기</button><button className="btn primary" onClick={startAsk} disabled={busy}><Sparkles size={15}/> AI에게 요청</button></div> : undefined}/>
+        action={canEdit && advertiserId ? <div className="adp-tools"><button className={`btn ${aiAvailable ? 'secondary' : 'primary'}`} onClick={startNew} disabled={busy}><Plus size={15}/> 직접 쓰기</button>{aiAvailable && <button className="btn primary" onClick={startAsk} disabled={busy}><Sparkles size={15}/> AI에게 요청</button>}</div> : undefined}/>
       <div className="adp-bar">
         <select className="adp-select" aria-label="광고주" value={advertiserId} disabled={busy} onChange={e => { const next = e.target.value; go(() => setAdvertiserId(next)); }}>
           <option value="">광고주를 골라 주세요</option>
@@ -201,7 +202,7 @@ function StaffAdPlans() {
         <>
           {!advertiserId && <div className="card adp-blank"><FileText size={26}/><b>광고주를 골라 주세요</b></div>}
           {advertiserId && !plans && !error && <p className="adp-empty">불러오는 중…</p>}
-          {advertiserId && plans && !plans.length && <div className="card adp-blank"><FileText size={26}/><b>아직 기획안이 없어요</b>{canEdit && !ask && <button className="btn primary" onClick={startAsk}><Sparkles size={15}/> AI에게 요청</button>}</div>}
+          {advertiserId && plans && !plans.length && <div className="card adp-blank"><FileText size={26}/><b>아직 기획안이 없어요</b>{canEdit && <span>Claude에 유니버스를 연결하면, 대화로 만든 기획안을 "유니버스에 저장해 줘"라고 해서 여기로 보낼 수 있어요.</span>}{canEdit && aiAvailable && !ask && <button className="btn primary" onClick={startAsk}><Sparkles size={15}/> AI에게 요청</button>}</div>}
           {plans && plans.length > 0 && (
             <ul className="adp-list">
               {plans.map(p => (
@@ -219,7 +220,7 @@ function StaffAdPlans() {
                   <p>{stateText(plan)}{plan.updatedAt && ` · ${planTime(plan.updatedAt)}${plan.updatedBy ? ` ${plan.updatedBy}` : ''} 수정`}{plan.publishedAt && ` · ${planTime(plan.publishedAt)}${plan.publishedBy ? ` ${plan.publishedBy}` : ''} 공개`}</p>
                 </div>
                 <div className="adp-tools">
-                  {canEdit && plan.aiStatus !== 'running' && plan.content && <button className="btn secondary" disabled={busy} onClick={() => go(() => setAsk({ planId: plan.id, revision: plan.revision ?? 0, text: '' }))}><Sparkles size={15}/> AI로 고치기</button>}
+                  {canEdit && aiAvailable && plan.aiStatus !== 'running' && plan.content && <button className="btn secondary" disabled={busy} onClick={() => go(() => setAsk({ planId: plan.id, revision: plan.revision ?? 0, text: '' }))}><Sparkles size={15}/> AI로 고치기</button>}
                   {canEdit && plan.aiStatus !== 'running' && plan.canRestore && <button className="btn secondary" disabled={busy} onClick={() => restore(plan)}><Undo2 size={15}/> 이전 내용으로</button>}
                   {canPublish && plan.aiStatus !== 'running' && (!plan.publishedAt || plan.hasUnpublishedChanges) && <button className="btn primary" disabled={busy || !plan.content} onClick={() => publish(plan)}><Eye size={15}/> {plan.publishedAt ? '수정본 다시 공개' : '광고주에게 공개'}</button>}
                   {canPublish && plan.publishedAt && <button className="btn secondary" disabled={busy} onClick={() => unpublish(plan)}><EyeOff size={15}/> 공개 취소</button>}
@@ -229,7 +230,7 @@ function StaffAdPlans() {
               </header>
               {plan.aiStatus === 'running' && <div className="adp-ai" role="status"><Sparkles size={17}/><div><b>AI가 {plan.content ? '고치는' : '쓰는'} 중이에요</b><p>{plan.aiRequest}</p></div></div>}
               {plan.aiStatus === 'failed' && <div className="adp-ai bad" role="alert"><div><b>{plan.aiError}</b><p>{plan.aiRequest}</p></div>
-                {canEdit && !ask && <button className="btn secondary sm" disabled={busy} onClick={() => setAsk({ planId: plan.id, revision: plan.revision ?? 0, text: plan.aiRequest ?? '' })}>다시 요청</button>}</div>}
+                {canEdit && aiAvailable && !ask && <button className="btn secondary sm" disabled={busy} onClick={() => setAsk({ planId: plan.id, revision: plan.revision ?? 0, text: plan.aiRequest ?? '' })}>다시 요청</button>}</div>}
               {plan.aiStatus === 'done' && plan.updatedBy?.startsWith('AI(') && <p className="adp-check">AI가 쓴 초안이에요. 숫자와 일정을 확인한 뒤 공개해 주세요.</p>}
               {plan.internalNote && <aside className="adp-internal"><b>내부 메모 · 광고주에게 안 보여요</b><p>{plan.internalNote}</p></aside>}
               {(plan.content || !plan.aiStatus) && <AdPlanView content={plan.content}/>}

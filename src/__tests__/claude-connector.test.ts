@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 import {
-  CONNECTOR_API_PATHS, CONNECTOR_REDIRECT_URIS, CONNECTOR_TABLE_SQL, CONNECTOR_TOOLS, authorizeRedirect, changeOf, checkAuthorizeRequest, connectorLoginPage, connectorMetadata,
+  CONNECTOR_API_PATHS, CONNECTOR_WRITE_PATHS, CONNECTOR_REDIRECT_URIS, CONNECTOR_TABLE_SQL, CONNECTOR_TOOLS, authorizeRedirect, changeOf, checkAuthorizeRequest, connectorLoginPage, connectorMetadata,
   handleMcpMessage, metricsOf, pkceMatches, previousPeriod, registerConnectorClient, resolvePeriod, runConnectorTool, sameResource,
 } from '../../lib/claudeConnector.mjs';
 
@@ -75,8 +75,13 @@ describe('조회 도구', () => {
   };
   const run = (name: string, args?: unknown) => runConnectorTool(name, args, { callApi, today: TODAY });
 
-  it('전부 조회 전용이고 정해진 API만 읽음', async () => {
-    expect(CONNECTOR_TOOLS.every(t => t.annotations.readOnlyHint && !t.annotations.destructiveHint)).toBe(true);
+  it('쓰기는 기획안 저장·수정뿐이고, 성과 도구는 정해진 API만 읽음', async () => {
+    expect(CONNECTOR_TOOLS.filter(t => !t.annotations.readOnlyHint).map(t => t.name)).toEqual(['create_ad_plan', 'update_ad_plan']);
+    expect(CONNECTOR_TOOLS.some(t => t.annotations.destructiveHint || /publish|delete|remove/.test(t.name))).toBe(false);
+    const canWrite = (m: string, p: string) => CONNECTOR_WRITE_PATHS.some(([method, re]) => method === m && (re as RegExp).test(p));
+    const id = '11111111-1111-1111-1111-111111111111';
+    expect([canWrite('POST', '/api/ad-plans'), canWrite('PUT', `/api/ad-plans/${id}`)]).toEqual([true, true]);
+    expect([canWrite('POST', `/api/ad-plans/${id}/publish`), canWrite('DELETE', `/api/ad-plans/${id}`), canWrite('POST', `/api/ad-plans/${id}/ai`), canWrite('PUT', '/api/campaigns')]).toEqual([false, false, false, false]);
     await run('list_campaigns', { advertiser_id: 'a1' });
     expect(calls.every(u => CONNECTOR_API_PATHS.has(u.split('?')[0]))).toBe(true);
   });
@@ -90,6 +95,24 @@ describe('조회 도구', () => {
   });
   it('정렬과 개수 제한', async () => {
     expect(await run('list_campaigns', { advertiser_id: 'a1', limit: 1 })).toMatchObject({ total_count: 2, returned: 1, rows: [{ campaign: '나' }] });
+  });
+  it('기획안 저장: 메모를 생략하면 지금 메모를 지키고, 서버의 거절 이유를 전함', async () => {
+    const id = '11111111-1111-1111-1111-111111111111';
+    const sent: any[] = [];
+    const api = async (url: string, o: any = {}) => {
+      sent.push([o.method, url, o.body]);
+      if (o.method === 'PUT' && o.body.revision === 1) return { status: 409, body: { error: '다른 직원이 먼저 고쳤어요.' } };
+      return { status: 200, body: { plan: { id, title: '제목', revision: 2, internalNote: '기존 메모', content: '본문' } } };
+    };
+    const plan = (name: string, args: unknown) => runConnectorTool(name, args, { callApi: api, today: TODAY });
+    expect(await plan('create_ad_plan', { advertiser_id: id, title: '제목', content: '가'.repeat(5000) })).toMatchObject({ saved: true, published: false });
+    expect(sent[0][0] + sent[0][1]).toBe('POST/api/ad-plans');
+    await plan('update_ad_plan', { plan_id: id, revision: 2, title: '제목', content: '새 본문' });
+    expect(sent.at(-1)[2]).toMatchObject({ revision: 2, internalNote: '기존 메모' });
+    await expect(plan('update_ad_plan', { plan_id: id, revision: 1, title: '제목', content: 'x' })).rejects.toThrow('먼저 고쳤어요');
+    await expect(plan('get_ad_plan', { plan_id: '../campaigns' })).rejects.toThrow('올바르지');
+    await expect(plan('create_ad_plan', { advertiser_id: id, title: '제목', content: '가'.repeat(60001) })).rejects.toThrow('60000자');
+    await expect(plan('create_ad_plan', { advertiser_id: id, title: '제목', content: ' ' })).rejects.toThrow('비어');
   });
   it('MCP: 알림은 답하지 않고, 내부 오류 내용은 숨김', async () => {
     const deps = { runTool: async () => { throw new Error('password=1'); } };
