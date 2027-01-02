@@ -102,11 +102,13 @@ describe('기획안 공유 링크', () => {
   it('카톡 미리보기용 제목을 넣고, 본문과 제목의 태그는 실행되지 않게 바꿔요', () => {
     const html = sharePlanPage(shared, { origin: 'https://x.test', token });
     expect(html).toContain('<meta property="og:title" content="3월 &quot;매출&quot; &lt;b&gt;기획안&lt;/b&gt;">');
-    expect(html).toContain('content="https://x.test/app-icon-512.png"');
+    expect(html).toContain('content="https://x.test/plan-share.png"');
     expect(html).toContain('<td class="num">1억 원</td>');
     expect(html).not.toMatch(/<script|javascript:|<b>/);
     expect(renderPlanHtml(shared.published_content)).toContain('href="https://example.com/?a=1&amp;b=&quot;2&quot;"');
     expect(html).toContain('noindex');
+    expect(html).toContain('href="/?signup=1"');
+    expect(html).toContain('예시 데이터');
   });
   it('주소는 추측할 수 없게 길고, 다른 모양은 받지 않아요', () => {
     expect(`/plan/${token}`).toMatch(SHARE_PATH);
@@ -116,7 +118,7 @@ describe('기획안 공유 링크', () => {
   });
   it('공유 주소는 직원에게만, 공개 중일 때만 보내요', () => {
     const r = { ...row, share_token: token };
-    expect(adPlanForViewer(r, { isOwner: true }, { withContent: true })).toMatchObject({ sharePath: `/plan/${token}` });
+    expect(adPlanForViewer(r, { isOwner: true }, { withContent: true })).toMatchObject({ sharePath: `/plan/${token}?v=2b` });
     expect(adPlanForViewer({ ...r, published_at: null }, { isOwner: true }, { withContent: true })).toMatchObject({ sharePath: null });
     expect(JSON.stringify(adPlanForViewer(r, { isAdvertiserAccount: true }, { withContent: true }))).not.toContain(token);
   });

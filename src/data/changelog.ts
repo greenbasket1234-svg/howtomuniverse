@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-ad-plan-share-design',
+    date: '2027-01-02',
+    time: '10:30',
+    type: '개선',
+    area: '보고서 > 운영 기획안',
+    title: '공유 기획안 디자인과 카톡 미리보기 그림을 새로 만듦',
+    details: [
+      '카톡 미리보기와 기획안 페이지를 하우투엠 홈페이지와 같은 디자인으로 바꿨어요.',
+      "기획안 아래에 유니버스 소개와 '내 계정 신청하기'를 넣었어요. 누르면 가입 신청 화면이 바로 열려요.",
+      '다시 공개한 뒤 링크를 새로 복사하면 카톡 미리보기도 새 제목으로 나와요.',
+    ],
+  },
+  {
     id: '2027-01-02-mail-send-company',
     date: '2027-01-02',
     time: '10:30',

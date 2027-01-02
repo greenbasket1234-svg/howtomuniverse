@@ -12,7 +12,9 @@ type AuthScreen = 'login' | 'signup' | 'forgot-password';
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const { user, loading, token } = useAuth();
-  const [screen, setScreen] = useState<AuthScreen>('login');
+  const [screen, setScreen] = useState<AuthScreen>(
+    // 공유 기획안의 '내 계정 신청하기'(/?signup=1)로 오면 가입 신청 화면부터 엽니다.
+    () => (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('signup') === '1' ? 'signup' : 'login'));
   // 팀원 초대 링크(/invite#t=...)로 들어왔으면 로그인 여부와 상관없이 초대 수락 화면을 먼저 보여줍니다.
   const [invite] = useState(() => typeof window !== 'undefined' && /^\/invite\/?$/.test(window.location.pathname)
     ? { token: inviteTokenFromLocation(window.location) } : null);
