@@ -108,7 +108,7 @@ describe('기획안 공유 링크', () => {
     expect(renderPlanHtml(shared.published_content)).toContain('href="https://example.com/?a=1&amp;b=&quot;2&quot;"');
     expect(html).toContain('noindex');
     expect(html).toContain('href="/?signup=1"');
-    expect(html).toContain('예시 데이터');
+    expect(html).toContain('href="/ad-plans">유니버스에서 확인하기');
   });
   it('주소는 추측할 수 없게 길고, 다른 모양은 받지 않아요', () => {
     expect(`/plan/${token}`).toMatch(SHARE_PATH);
