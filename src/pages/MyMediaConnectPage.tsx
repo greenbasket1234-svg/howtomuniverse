@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, KeyRound, Link2, Send, X } from 'lucide-react';
+import { Link2, Send } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
+import { MediaLogo } from '../components/MediaLogo';
 import { myMediaApi, MEDIA_REQUEST_STATUS_LABEL, type MediaConnectRequest, type MyMediaChannel } from '../utils/myMediaApi';
 
 /**
@@ -17,17 +18,19 @@ const REQUEST_GUIDE: Record<string, string> = {
 function when(value: string | null) {
   if (!value) return '';
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  if (Number.isNaN(d.getTime())) return '';
+  const time = d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+  return `${d.getMonth() + 1}월 ${d.getDate()}일 ${time}`;
 }
 
 function NaverForm({ connected, onDone }: { connected: boolean; onDone: (msg: string) => void }) {
-  const [open, setOpen] = useState(!connected);
+  const [open, setOpen] = useState(false);
   const [customerId, setCustomerId] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [secretKey, setSecretKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (!open) return <button type="button" className="btn secondary sm" onClick={() => setOpen(true)}><KeyRound size={14} /> 키 바꾸기</button>;
+  if (!open) return <button type="button" className="mmc-link" onClick={() => setOpen(true)}>{connected ? '키 바꾸기' : '키 넣고 연결'}</button>;
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError('');
     try {
@@ -58,7 +61,7 @@ function RequestForm({ channel, pending, onDone }: { channel: MyMediaChannel; pe
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (!open) return <button type="button" className="btn secondary sm" onClick={() => setOpen(true)}><Send size={14} /> {channel.connected || pending ? '다른 계정 연결 요청' : '연결 요청'}</button>;
+  if (!open) return <button type="button" className="mmc-link" onClick={() => setOpen(true)}>{channel.connected || pending ? '다른 계정 요청' : '연결 요청'}</button>;
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError('');
     try {
@@ -98,37 +101,47 @@ export function MyMediaConnectPage() {
       {notice && <div className="pro26-notice">{notice}</div>}
       {error && <div className="mmc-error">{error}</div>}
       {data && (
-        <div className="mmc-list">
+        <section className="card mmc-panel">
+          <div className="mmc-panel-head">
+            <span>연결된 매체</span>
+            <b>{data.channels.filter(c => c.connected).length} / {data.channels.length}</b>
+          </div>
           {data.channels.map(ch => {
             const pending = data.requests.filter(r => r.channel === ch.channel && r.status === 'pending');
+            const state = ch.connected ? 'on' : pending.length ? 'wait' : 'off';
+            const sub = ch.connected
+              ? [`계정 ${ch.accountHints.join(', ')}`, ch.lastSyncedAt ? `${when(ch.lastSyncedAt)} 수집` : '수집 전'].join(' · ')
+              : ch.mode === 'key' ? '본인 키를 넣으면 바로 연결돼요' : '계정 번호를 보내면 담당자가 연결해요';
             return (
-              <section key={ch.channel} className="card mmc-card">
-                <div className="mmc-head">
-                  <div>
-                    <h3>{ch.label}</h3>
-                    <p>{ch.connected ? `연결됨 · 계정 ${ch.accountHints.join(', ')}` : pending.length ? '연결 요청을 확인하고 있어요' : '연결되지 않았어요'}</p>
-                    {ch.connected && ch.lastSyncedAt && <small>마지막 수집 {when(ch.lastSyncedAt)}</small>}
-                    {ch.connected && ch.lastSyncError && <small className="mmc-warn">최근 수집 오류: {ch.lastSyncError}</small>}
+              <div key={ch.channel} className="mmc-row">
+                <div className="mmc-row-main">
+                  <MediaLogo name={ch.channel} size={36} />
+                  <div className="mmc-row-text">
+                    <b>{ch.label}</b>
+                    <span>{sub}</span>
                   </div>
-                  {ch.connected && <CheckCircle2 size={20} className="mmc-ok" aria-label="연결됨" />}
+                  <em className={`mmc-pill ${state}`}>{state === 'on' ? '연결됨' : state === 'wait' ? '확인 중' : '연결 전'}</em>
                 </div>
-                {ch.mode === 'key'
-                  ? (data.encryptionReady ? <NaverForm connected={ch.connected} onDone={done} /> : <p className="mmc-help">지금은 키를 저장할 수 없어요. 담당자에게 알려 주세요.</p>)
-                  : <RequestForm channel={ch} pending={pending.length > 0} onDone={done} />}
+                {ch.connected && ch.lastSyncError && <p className="mmc-note warn">최근 수집이 잘 안 됐어요: {ch.lastSyncError}</p>}
                 {pending.map(r => (
-                  <div key={r.id} className="mmc-pending">
-                    <span>요청한 계정 {r.accountId} · {when(r.createdAt)}</span>
-                    <button type="button" className="btn secondary sm" onClick={() => cancel(r.id)}><X size={13} /> 요청 취소</button>
-                  </div>
+                  <p key={r.id} className="mmc-note">
+                    계정 {r.accountId} 연결을 담당자가 확인하고 있어요 · {when(r.createdAt)}
+                    <button type="button" className="mmc-link muted" onClick={() => cancel(r.id)}>요청 취소</button>
+                  </p>
                 ))}
-              </section>
+                <div className="mmc-row-action">
+                  {ch.mode === 'key'
+                    ? (data.encryptionReady ? <NaverForm connected={ch.connected} onDone={done} /> : <p className="mmc-help">지금은 키를 저장할 수 없어요. 담당자에게 알려 주세요.</p>)
+                    : <RequestForm channel={ch} pending={pending.length > 0} onDone={done} />}
+                </div>
+              </div>
             );
           })}
-        </div>
+        </section>
       )}
       {data && data.requests.some(r => r.status !== 'pending') && (
-        <section className="card mmc-card">
-          <h3>지난 요청</h3>
+        <section className="card mmc-panel mmc-past">
+          <div className="mmc-panel-head"><span>지난 요청</span></div>
           <ul className="mmc-history">
             {data.requests.filter(r => r.status !== 'pending').map(r => (
               <li key={r.id}><b>{r.label}</b> {r.accountId} · {MEDIA_REQUEST_STATUS_LABEL[r.status] || r.status}{r.rejectReason ? ` (${r.rejectReason})` : ''} · {when(r.decidedAt || r.createdAt)}</li>

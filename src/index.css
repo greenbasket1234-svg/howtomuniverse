@@ -3381,21 +3381,32 @@ body{font-size:15.5px;line-height:1.55}
 .form-grid.bl-grid-2>label>:is(input,select,textarea),.form-grid.bl-grid-4>label>select{width:100%;min-width:0}
 @media(max-width:700px){.form-grid.bl-grid-2{grid-template-columns:minmax(0,1fr)}.form-grid.bl-grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
-/* ---------- 내 계정 > 매체 연결 · 광고주 > 매체 연결 요청 (2027-01-02) ---------- */
-.mmc-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+/* ---------- 내 계정 > 매체 연결 · 광고주 > 매체 연결 요청 (2027-01-02, 같은 날 로고·목록형으로 다듬음) ---------- */
 .mmc-card{padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .mmc-card h3{margin:0;font-size:16px}
-.mmc-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
-.mmc-head p{margin:4px 0 0;color:#475569;font-size:14px}
-.mmc-head small{display:block;margin-top:3px;color:#94a3b8;font-size:12px}
-.mmc-head small.mmc-warn{color:#b45309}
-.mmc-ok{color:#16a34a;flex-shrink:0}
-.mmc-form{display:flex;flex-direction:column;gap:8px}
+.mmc-panel{padding:4px 0;display:flex;flex-direction:column;min-width:0;max-width:720px}
+.mmc-panel-head{display:flex;justify-content:space-between;align-items:center;padding:12px 18px 10px;font-size:13px;color:#64748b;font-weight:600}
+.mmc-panel-head b{color:#0f172a;font-size:13px}
+.mmc-row{display:flex;flex-direction:column;gap:6px;padding:14px 18px;border-top:1px solid #eef1f5}
+.mmc-row-main{display:flex;align-items:center;gap:12px;min-width:0}
+.mmc-row-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.mmc-row-text b{font-size:15px;color:#0f172a;font-weight:700}
+.mmc-row-text span{font-size:13px;color:#64748b;line-height:1.45;overflow-wrap:anywhere}
+.mmc-pill{font-style:normal;flex-shrink:0;font-size:12px;font-weight:700;border-radius:999px;padding:4px 9px;background:#f1f5f9;color:#64748b}
+.mmc-pill.on{background:#ecfdf3;color:#15803d}
+.mmc-pill.wait{background:#fff7ed;color:#c2410c}
+.mmc-row-action{padding-left:48px;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.mmc-link{border:0;background:none;padding:2px 0;font:inherit;font-size:13px;font-weight:700;color:#4f46e5;cursor:pointer}
+.mmc-link:hover{text-decoration:underline}
+.mmc-link.muted{color:#64748b;font-weight:600;margin-left:8px}
+.mmc-note{margin:0 0 0 48px;font-size:12.5px;color:#64748b;line-height:1.5}
+.mmc-note.warn{color:#b45309}
+.mmc-form{align-self:stretch;display:flex;flex-direction:column;gap:8px;background:#f8fafc;border:1px solid #eef1f5;border-radius:12px;padding:12px}
 .mmc-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#475569}
-.mmc-form input{border:1px solid #dbe3ee;border-radius:9px;padding:9px 10px;font-size:14px;min-height:38px;min-width:0}
+.mmc-form input{border:1px solid #dbe3ee;border-radius:9px;padding:9px 10px;font-size:14px;min-height:38px;min-width:0;background:#fff}
 .mmc-help{margin:0;color:#64748b;font-size:12.5px;line-height:1.5}
 .mmc-error{border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:10px;padding:9px 11px;font-size:13px}
 .mmc-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.mmc-pending{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:8px 10px;font-size:13px;color:#475569}
+.mmc-past .mmc-history{padding:0 18px 12px 36px}
 .mmc-history{margin:0;padding-left:18px;color:#475569;font-size:13px;line-height:1.7}
-@media(max-width:700px){.mmc-list{grid-template-columns:1fr}}
+@media(max-width:700px){.mmc-row{padding:13px 14px}.mmc-panel-head{padding:12px 14px 10px}}

@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-media-connect-design',
+    date: '2027-01-02',
+    time: '13:10',
+    type: '개선',
+    area: '내 계정 > 매체 연결',
+    title: '매체 연결 화면에 매체 로고를 넣고 목록형으로 정리',
+    details: [
+      '매체마다 로고를 넣고, 큰 카드 네 장 대신 한 목록 안에 줄로 정리했어요. 위에 연결된 매체 수를 보여줘요.',
+      "상태는 '연결됨·확인 중·연결 전' 작은 표시로, 버튼은 글자 링크(키 바꾸기·다른 계정 요청·연결 요청)로 바꿨어요. 입력 칸은 누를 때만 열려요.",
+    ],
+  },
+  {
     id: '2027-01-02-advertiser-media-connect',
     date: '2027-01-02',
     time: '12:30',
