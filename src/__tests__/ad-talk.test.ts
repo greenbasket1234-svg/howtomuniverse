@@ -38,6 +38,17 @@ describe('광고 소통방', () => {
     expect(staff('in_progress', 'requested')).toBe(false);
     expect(staff('done', 'done')).toBe(false);
   });
+  it('수정은 만든 쪽만 끝나기 전까지, 광고주 삭제는 시작 전·취소한 자기 요청만', () => {
+    const item = (status: string, fromAdvertiser = true, deletedAt: string | null = null) => ({ status, fromAdvertiser, deletedAt });
+    expect(lib.canEditTalk(item('requested'), true)).toBe(true);
+    expect(lib.canEditTalk(item('requested'), false)).toBe(false);
+    expect(lib.canEditTalk(item('done'), true)).toBe(false);
+    expect(lib.canTrashTalk(item('requested'), true)).toBe(true);
+    expect(lib.canTrashTalk(item('in_progress'), true)).toBe(false);
+    expect(lib.canTrashTalk(item('requested', false), true)).toBe(false);
+    expect(lib.canTrashTalk(item('done'), false)).toBe(true);
+    expect(lib.canTrashTalk(item('done', true, 'x'), false)).toBe(false);
+  });
   it('달력에는 희망 날짜, 없으면 한국 시간으로 요청한 날에 놓인다', () => {
     expect(talkDay({ dueOn: '2027-01-10', createdAt: '2027-01-02T16:00:00Z' } as TalkItem)).toBe('2027-01-10');
     expect(talkDay({ dueOn: '', createdAt: '2027-01-02T16:00:00Z' } as TalkItem)).toBe('2027-01-03');

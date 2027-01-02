@@ -2055,3 +2055,7 @@ CREATE TABLE IF NOT EXISTS ad_talk_reads (
   read_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (request_id, user_key)
 );
+ALTER TABLE ad_talk_requests ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE ad_talk_requests ADD COLUMN IF NOT EXISTS deleted_by_name TEXT;
+ALTER TABLE ad_talk_requests ADD COLUMN IF NOT EXISTS deleted_from_advertiser BOOLEAN;
+ALTER TABLE ad_talk_messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;

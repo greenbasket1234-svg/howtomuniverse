@@ -10,10 +10,12 @@ export type TalkItem = {
   id: string; advertiserId: string; advertiserName: string; kind: TalkKind; title: string; platform: string; dueOn: string;
   budgetType: '' | 'daily' | 'monthly'; budgetAmount: number | null; status: TalkStatus; fromAdvertiser: boolean; createdByName: string;
   lastMessageAt: string | null; createdAt: string | null; unread: boolean;
+  canEdit: boolean; canTrash: boolean; deletedAt: string | null; deletedByName: string;
 };
 export type TalkFile = { id: string; name: string; mime: string; size: number };
-export type TalkMessage = { id: string; fromAdvertiser: boolean; mine: boolean; authorName: string; body: string; statusTo: '' | TalkStatus; createdAt: string | null; files: TalkFile[] };
+export type TalkMessage = { id: string; fromAdvertiser: boolean; mine: boolean; authorName: string; body: string; edited: boolean; statusTo: '' | TalkStatus | 'edited' | 'trashed' | 'restored'; createdAt: string | null; files: TalkFile[] };
 export type TalkUpload = { name: string; mime: string; data: string };
+export type TalkEditInput = Omit<TalkCreateInput, 'advertiserId' | 'attachments'>;
 export type TalkCreateInput = { advertiserId: string; kind: TalkKind; title: string; body: string; platform: string; dueOn: string; budgetType: 'daily' | 'monthly'; budgetAmount: string; attachments: TalkUpload[] };
 
 export const AD_TALK_PATH = '/operations-calendar/talk';
@@ -27,9 +29,15 @@ const notify = () => window.dispatchEvent(new Event(CHANGED));
 const one = (id: string) => `/ad-talk/${encodeURIComponent(id)}`;
 
 export const adTalkApi = {
-  list: () => apiFetch<{ items: TalkItem[] }>('/ad-talk').then(r => r.items),
+  list: (trash = false) => apiFetch<{ items: TalkItem[] }>(`/ad-talk${trash ? '?trash=1' : ''}`).then(r => r.items),
   get: (id: string) => apiFetch<{ item: TalkItem; messages: TalkMessage[] }>(one(id)).then(r => { notify(); return r; }),
   create: (input: TalkCreateInput) => apiFetch<{ item: TalkItem }>('/ad-talk', { method: 'POST', body: JSON.stringify(input) }).then(r => r.item),
+  edit: (id: string, input: TalkEditInput) => apiFetch<{ item: TalkItem }>(one(id), { method: 'PUT', body: JSON.stringify(input) }).then(r => r.item),
+  editMessage: (id: string, messageId: string, body: string) => apiFetch<{ ok: true }>(`${one(id)}/messages/${messageId}`, { method: 'PATCH', body: JSON.stringify({ body }) }),
+  trash: (id: string) => apiFetch<{ ok: true }>(`${one(id)}/trash`, { method: 'POST' }).then(notify),
+  restore: (id: string) => apiFetch<{ item: TalkItem }>(`${one(id)}/restore`, { method: 'POST' }).then(notify),
+  /** 휴지통에서 완전히 지우기(직원만). 되돌릴 수 없어요. */
+  remove: (id: string) => apiFetch<{ ok: true }>(one(id), { method: 'DELETE' }).then(() => undefined),
   reply: (id: string, body: string, attachments: TalkUpload[]) => apiFetch<{ ok: true }>(`${one(id)}/messages`, { method: 'POST', body: JSON.stringify({ body, attachments }) }),
   setStatus: (id: string, status: TalkStatus, note = '') => apiFetch<{ item: TalkItem }>(one(id), { method: 'PATCH', body: JSON.stringify({ status, note }) }).then(r => r.item),
   /** 로그인한 사람만 받을 수 있는 파일이라 주소를 바로 쓰지 않고 내용을 받아옵니다. */
