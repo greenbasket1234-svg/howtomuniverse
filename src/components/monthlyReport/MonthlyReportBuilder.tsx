@@ -106,15 +106,19 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
   // 클로드 초안(직원 전용)은 광고주 계정에는 버튼도 보이지 않습니다. 서버도 거절합니다.
   const isStaffUser = Boolean(user && !user.isAdvertiserAccount);
   const [apiAdvertisers] = useAdvertisers();
-  // 비어드민: API에서 불러온 광고주 목록 사용, 어드민: 기존 목록
-  const advertiserOptions = !isAdmin && apiAdvertisers.length > 0
-    ? apiAdvertisers.map(a => a.name)
-    : allAdvertisers;
-  // 비어드민: filterValue(담당 광고주)로 자동 선택
-  const defaultAdvertiser = !isAdmin && filterValue ? filterValue : (advertiserOptions[0] ?? '');
-  const [advertiserName, setAdvertiserName] = useState(defaultAdvertiser);
-  // 비어드민: filterValue(담당 광고주) 변경 시 자동 반영
-  useEffect(()=>{ if(!isAdmin && filterValue) setAdvertiserName(filterValue); },[isAdmin, filterValue]);
+  // 광고주 목록: 유니버스에 등록된 광고주(서버) + 관리자가 보고서 관리에서 따로 추가한 이름.
+  // 2027-01-02: 예전엔 관리자에게 서버 목록 대신 비어 있는 기본 목록과 직접 입력칸만 보여서, 휴대폰에서는 광고주를 고를 수 없었어요.
+  const extraAdvertisers = useMemo(() => (isAdmin ? allAdvertisers : []), [isAdmin, allAdvertisers.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
+  const advertiserOptions = useMemo(
+    () => Array.from(new Set([...apiAdvertisers.map(a => a.name).sort((a, b) => a.localeCompare(b, 'ko')), ...extraAdvertisers])),
+    [apiAdvertisers, extraAdvertisers],
+  );
+  const [advertiserName, setAdvertiserName] = useState('');
+  // 상단 광고주 선택을 따릅니다(다른 보고서 화면과 같음). 관리자도 같아요.
+  const topBarAdvertiser = useMemo(() => advertiserForFilter(apiAdvertisers, filterValue), [apiAdvertisers, filterValue]);
+  useEffect(() => { if (topBarAdvertiser) setAdvertiserName(topBarAdvertiser.name); }, [topBarAdvertiser]);
+  // 아직 아무도 고르지 않았으면 목록이 오는 대로 첫 광고주를 넣습니다.
+  useEffect(() => { if (!advertiserName && !filterValue && advertiserOptions.length) setAdvertiserName(advertiserOptions[0]); }, [advertiserName, filterValue, advertiserOptions]);
 
   const [reportType, setReportType] = useState<ReportType>(() => (loadProfiles()[allAdvertisers[0] ?? ''] ?? defaultProfileFor(allAdvertisers[0] ?? '')).reportType);
   const [saving, setSaving] = useState(false);
@@ -571,15 +575,12 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
       </div>
       <div className="form-grid">
         <label className="field-label">광고주
-          {!isAdmin
-            ? <select value={advertiserName} onChange={e => setAdvertiserName(e.target.value)}>
-                {advertiserOptions.map(name => <option key={name} value={name}>{name}</option>)}
-              </select>
-            : <>
-                <input value={advertiserName} onChange={e => setAdvertiserName(e.target.value)} list="monthly-report-advertisers" />
-                <datalist id="monthly-report-advertisers">{allAdvertisers.map(name => <option key={name} value={name} />)}</datalist>
-              </>
-          }
+          <select value={advertiserName} onChange={e => setAdvertiserName(e.target.value)}>
+            {!advertiserName && <option value="">{advertiserOptions.length ? '광고주를 골라 주세요' : '광고주 목록을 불러오는 중…'}</option>}
+            {/* 저장한 보고서를 연 경우처럼 목록에 없는 이름이면 그 이름도 보이게 합니다. */}
+            {advertiserName && !advertiserOptions.includes(advertiserName) && <option value={advertiserName}>{advertiserName}</option>}
+            {advertiserOptions.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
         </label>
         <label className="field-label">보고서 유형
           <select value={reportType} onChange={e => setReportType(e.target.value as ReportType)}>

@@ -24,6 +24,17 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-monthly-report-advertiser',
+    date: '2027-01-02',
+    time: '20:45',
+    type: '수정',
+    area: '성과 보기 > 보고서 > 광고 보고서(월간)',
+    title: '월간 보고서에서 광고주를 고를 수 없던 문제',
+    details: [
+      '관리자에게는 광고주 칸이 비어 있는 직접 입력칸으로만 보여 휴대폰에서 고를 수 없었어요. 이제 모두 유니버스 광고주 목록에서 고르고, 상단 광고주 선택도 따라가요.',
+    ],
+  },
+  {
     id: '2027-01-02-claude-drafts',
     date: '2027-01-02',
     time: '20:30',
