@@ -3,7 +3,7 @@ import { CARS, ESTIMATE, estimate, quote } from './catalog.js';
 
 /** 연료 단가(원). 기름과 LPG는 리터당 전국 평균(오피넷), 전기는 공공 충전기 kWh당 요금입니다. */
 export const FUEL = {
-  date: '2026-12-23', gasoline: 1809, diesel: 1801, lpg: 1178,
+  date: '2027-01-02', gasoline: 1801, diesel: 1794, lpg: 1178,
   slow: 295, fast: 348.4, chargeDate: '2026-08-01',
 };
 export const EFF_DATE = '2026-12-24';

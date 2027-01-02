@@ -5,7 +5,8 @@
 //  - colors: [색상, 트림별 추가금(0=선택 불가), 그림 색]
 //  - opt: [옵션, 트림별 가격(0=선택 불가), 먼저 필요한 옵션(그 트림에 있을 때만), 고를 수 있는 엔진 번호들(없으면 전부)]
 //  - 하이브리드는 세제혜택(약 100만 원)을 빼지 않은 가격으로 맞춥니다. 2026-12-31 출고분까지만 주는 혜택이라 2027년 출고 차에는 없습니다.
-//    토레스·액티언·아르카나·스타리아 하이브리드는 혜택을 뺀 값인지 확인하지 못했습니다.
+//    토레스·액티언·스타리아 하이브리드는 혜택을 뺀 값인지 확인하지 못했습니다.
+//  - 전기차도 세제혜택과 보조금을 빼지 않은 가격입니다(가격표의 '세제혜택 전'). 토레스 EVX는 최신 가격표를 찾지 못해 혜택을 뺀 예전 값입니다.
 //  - 수입차(brand가 있는 차)는 imports.js에 있습니다.
 //  - partial: 가격표의 옵션을 아직 다 옮기지 않은 차종. 화면에 안내 문구가 나옵니다.   - shape: 그림 모양(common.js)
 import { IMPORTS, IMPORT_NAMES } from './imports.js';
@@ -16,7 +17,7 @@ const PEARL = '스노우 화이트 펄';
 
 export const CARS = {
   sorento: {
-    name: '쏘렌토', kind: '중형 SUV', shape: 'suv', url: 'https://www.kia.com/kr/vehicles/sorento/price', date: '2026-12-01',
+    name: '쏘렌토', kind: '중형 SUV', shape: 'suv', url: 'https://www.kia.com/kr/vehicles/sorento/price', date: '2027-01-01',
     eng: [['2.5 가솔린 터보', [3641, 3966, 4247, 4341, 4441]], ['1.6 터보 하이브리드', [4063, 4399, 4676, 4770, 4895]]],
     seat: [['5인승', 0], ['6인승', 84], ['7인승', 69]], awd: 232,
     colors: [[PEARL, [8, 8, 8, 8, 0], '#f7f6f1']],
@@ -27,7 +28,7 @@ export const CARS = {
     ],
   },
   carnival: {
-    name: '카니발 9인승', kind: '대형 승합', shape: 'van', url: 'https://www.kia.com/kr/vehicles/carnival/price', date: '2026-12-01',
+    name: '카니발 9인승', kind: '대형 승합', shape: 'van', url: 'https://www.kia.com/kr/vehicles/carnival/price', date: '2027-01-01',
     eng: [['3.5 가솔린', [3686, 4121, 4456, 4532, 4592]], ['터보 하이브리드', [4141, 4576, 4911, 4987, 5047]]],
     seat: [['9인승', 0]], awd: 0,
     colors: [[PEARL, [8, 8, 8, 8, 8], '#f7f6f1']],
@@ -38,7 +39,7 @@ export const CARS = {
     ],
   },
   sportage: {
-    name: '스포티지', kind: '준중형 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/sportage/price', date: '2026-12-01',
+    name: '스포티지', kind: '준중형 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/sportage/price', date: '2027-01-01',
     eng: [['1.6 가솔린 터보', [2944, 3322, 3557, 3622, 3587]], ['1.6 터보 하이브리드', [3536, 3903, 4138, 4203, 4168]]],
     seat: [['5인승', 0]], awd: 223, noawd: [4],
     colors: [[PEARL, [8, 8, 8, 8, 0], '#f7f6f1'], ['쉐도우 매트 그레이', [0, 0, 0, 30, 0], '#8a8b88']],
@@ -49,7 +50,7 @@ export const CARS = {
     ],
   },
   seltos: {
-    name: '셀토스', kind: '소형 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/seltos/price', date: '2026-12-01', partial: true,
+    name: '셀토스', kind: '소형 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/seltos/price', date: '2027-01-01', partial: true,
     trims: ['트렌디', '프레스티지', '시그니처', 'X-Line'],
     eng: [['1.6 가솔린 터보', [2575, 2938, 3175, 3293]], ['하이브리드', [3073, 3413, 3650, 3766]]],
     seat: [['5인승', 0]], awd: 198, awdEng: [0], noawd: [0], colors: [],
@@ -72,7 +73,7 @@ export const CARS = {
     ],
   },
   k5: {
-    name: 'K5', kind: '중형 세단', shape: 'sedan', url: 'https://www.kia.com/kr/vehicles/k5/price', date: '2026-12-01', partial: true,
+    name: 'K5', kind: '중형 세단', shape: 'sedan', url: 'https://www.kia.com/kr/vehicles/k5/price', date: '2027-01-01', partial: true,
     trims: ['스마트 셀렉션', '프레스티지', '베스트 셀렉션', '노블레스', '시그니처'],
     eng: [['2.0 가솔린', [2763, 2892, 3014, 3244, 3558]], ['1.6 가솔린 터보', [0, 2973, 3095, 3368, 3637]], ['하이브리드', [0, 3434, 3543, 3770, 4064]]],
     seat: [['5인승', 0]], awd: 0, colors: [],
@@ -84,33 +85,33 @@ export const CARS = {
     ],
   },
   k8: {
-    name: 'K8', kind: '준대형 세단', shape: 'sedan', url: 'https://www.kia.com/kr/vehicles/k8/price', date: '2026-12-01', partial: true,
+    name: 'K8', kind: '준대형 세단', shape: 'sedan', url: 'https://www.kia.com/kr/vehicles/k8/price', date: '2027-01-01', partial: true,
     trims: ['노블레스 라이트', '베스트 셀렉션', '노블레스', '시그니처', '시그니처 블랙'],
     eng: [['2.5 가솔린', [3731, 3885, 4143, 4502, 4660]], ['하이브리드', [4367, 4520, 4778, 5138, 5275]]],
     seat: [['5인승', 0]], awd: 0, colors: [],
     opt: [['스타일', [119, 0, 0, 0, 0]], ['드라이브 와이즈', [109, 0, 0, 0, 0]], ['파노라마 선루프', [109, 0, 0, 0, 0]]],
   },
   morning: {
-    name: '모닝', kind: '경차', shape: 'mini', url: 'https://www.kia.com/kr/vehicles/morning/price', date: '2026-12-01', partial: true,
+    name: '모닝', kind: '경차', shape: 'mini', url: 'https://www.kia.com/kr/vehicles/morning/price', date: '2027-01-01', partial: true,
     trims: ['트렌디', '프레스티지', '시그니처', 'GT-Line'],
     eng: [['1.0 가솔린', [1421, 1601, 1816, 1911]]], seat: [['5인승', 0]], awd: 0, colors: [],
     opt: [['스타일', [0, 85, 85, 0]], ['드라이브 와이즈', [0, 50, 0, 0]], ['내비게이션', [0, 70, 70, 0]], ['컨비니언스', [0, 15, 0, 0]], ['스마트 패키지', [0, 0, 18, 0]], ['선루프', [0, 0, 40, 0]]],
   },
   ray: {
-    name: '레이', kind: '박스형 경차, 짐 싣기 좋음', shape: 'box', url: 'https://www.kia.com/kr/vehicles/ray/price', date: '2026-12-01', partial: true,
+    name: '레이', kind: '박스형 경차, 짐 싣기 좋음', shape: 'box', url: 'https://www.kia.com/kr/vehicles/ray/price', date: '2027-01-01', partial: true,
     trims: ['트렌디', '프레스티지', '시그니처', 'X-Line'],
     eng: [['1.0 가솔린', [1555, 1815, 1955, 2060]]], seat: [['5인승', 0]], awd: 0, colors: [],
     opt: [['스타일', [50, 50, 50, 0]], ['15인치 휠', [50, 40, 0, 0]], ['컴포트 I', [60, 0, 0, 0]], ['컴포트 II', [0, 30, 0, 0]], ['드라이브 와이즈', [30, 30, 0, 0]], ['8인치 내비게이션', [145, 50, 50, 50]]],
   },
   ev3: {
-    name: 'EV3', kind: '소형 전기 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/ev3/price', date: '2026-12-01', partial: true, ev: true,
+    name: 'EV3', kind: '소형 전기 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/ev3/price', date: '2027-01-01', partial: true, ev: true,
     trims: ['에어', '어스', 'GT-Line'], eng: [['스탠다드', [4203, 4618, 4708]], ['롱레인지', [4645, 5060, 5150]]],
     seat: [['5인승', 0]], awd: 0, colors: [],
     opt: [['스타일', [94, 0, 0]], ['드라이브 와이즈', [109, 109, 109]], ['모니터링', [104, 104, 104]], ['헤드업 디스플레이', [59, 59, 59]], ['빌트인 캠 2 플러스', [45, 45, 45]],
       ['하만카돈 프리미엄 사운드', [0, 59, 59]], ['와이드 선루프', [64, 64, 64], '스타일']],
   },
   ev5: {
-    name: 'EV5', kind: '준중형 전기 SUV', shape: 'suv', url: 'https://www.kia.com/kr/vehicles/ev5/price', date: '2026-12-01', partial: true, ev: true,
+    name: 'EV5', kind: '준중형 전기 SUV', shape: 'suv', url: 'https://www.kia.com/kr/vehicles/ev5/price', date: '2027-01-01', partial: true, ev: true,
     trims: ['에어', '어스', 'GT-Line'], eng: [['스탠다드', [4401, 4795, 4911]], ['롱레인지', [4842, 5237, 5353]]],
     seat: [['5인승', 0]], awd: 237, awdEng: [1], colors: [],
     opt: [['스타일', [89, 0, 0]], ['컴포트 I', [138, 0, 0]], ['컴포트 II', [0, 64, 64]], ['스마트 커넥트', [128, 74, 74]], ['드라이브 와이즈', [134, 134, 134]], ['모니터링', [138, 138, 138]],
@@ -136,7 +137,7 @@ export const CARS = {
       ['헤드업 디스플레이', [0, 70, 0, 0, 0], '파킹 어시스트'], ['플래티넘', [0, 0, 130, 0, 0]], ['파노라마 선루프', [0, 0, 0, 119, 0]], ['BOSE 프리미엄 사운드', [0, 0, 0, 64, 0]]],
   },
   grandeur: {
-    name: '그랜저', kind: '준대형 세단', shape: 'sedan', url: 'https://www.hyundai.com/kr/ko/e/vehicles/the-new-grandeur/price', date: '2026-12-01', partial: true,
+    name: '그랜저', kind: '준대형 세단', shape: 'sedan', url: 'https://www.hyundai.com/kr/ko/e/vehicles/the-new-grandeur/price', date: '2027-01-01', partial: true,
     trims: ['프리미엄', '익스클루시브', '캘리그래피', '블랙 잉크'],
     eng: [['가솔린 2.5', [4245, 4694, 5310, 5400]], ['가솔린 3.5', [4491, 4941, 5557, 5647]], ['LPG 3.5', [4393, 4842, 0, 0]], ['하이브리드 1.6 터보', [4933, 5382, 5999, 6089]]],
     seat: [['5인승', 0]], awd: 220, awdName: 'HTRAC', awdEng: [1], colors: [],
@@ -144,7 +145,7 @@ export const CARS = {
       ['파킹 어시스트', [170, 0, 0, 0]], ['플래티넘', [0, 205, 0, 0]], ['20인치 휠', [0, 25, 45, 0], '플래티넘'], ['BOSE 프리미엄 사운드 패키지', [0, 120, 0, 0]], ['시트 컴포트 플러스', [0, 0, 150, 150]]],
   },
   tucson: {
-    name: '투싼', kind: '준중형 SUV', shape: 'suvS', url: 'https://www.hyundai.com/kr/ko/e/vehicles/the-all-new-tucson/price', date: '2026-12-01', partial: true,
+    name: '투싼', kind: '준중형 SUV', shape: 'suvS', url: 'https://www.hyundai.com/kr/ko/e/vehicles/the-all-new-tucson/price', date: '2027-01-01', partial: true,
     trims: ['H-Pick', '익스클루시브', 'XRT', '인스퍼레이션'],
     eng: [['가솔린 1.6 터보', [3140, 3530, 3680, 3790]], ['하이브리드 1.6 터보', [3715, 4090, 4265, 4370]]],
     seat: [['5인승', 0]], awd: 240, awdName: 'HTRAC', colors: [],
@@ -153,10 +154,10 @@ export const CARS = {
       ['빌트인 캠 2 Plus', [0, 0, 65, 65], '커넥트 플러스'], ['컨비니언스', [0, 0, 0, 95]], ['뱅앤올룹슨 사운드', [0, 0, 110, 110]]],
   },
   palisade: {
-    name: '팰리세이드', kind: '대형 SUV', shape: 'suv', url: 'https://www.hyundai.com/contents/repn-car/catalog/palisade-2027-price.pdf', date: null, partial: true,
+    name: '팰리세이드', kind: '대형 SUV', shape: 'suv', url: 'https://www.hyundai.com/contents/repn-car/catalog/palisade-2027-price.pdf', date: '2027-01-01', partial: true,
     trims: ['익스클루시브', 'H-Pick', 'XRT', '캘리그래피', '블랙 잉크', '하이루프'],
     eng: [['가솔린 2.5 터보 9인승', [4478, 5040, 5211, 5606, 5767, 7244]], ['가솔린 2.5 터보 7인승', [4610, 5203, 5382, 5807, 5977, 7530]],
-      ['하이브리드 2.5 터보 9인승', [5177, 5640, 0, 6206, 6367, 7844]], ['하이브리드 2.5 터보 7인승', [5240, 5832, 0, 6436, 6606, 0]]],
+      ['하이브리드 2.5 터보 9인승', [5077, 5640, 0, 6206, 6367, 7844]], ['하이브리드 2.5 터보 7인승', [5240, 5832, 0, 6436, 6606, 0]]],
     seat: [['9인승·7인승은 엔진에서 선택', 0]], awd: 228, awdName: 'HTRAC', colors: [['크리미 화이트 펄', [9, 9, 9, 9, 9, 9], '#f7f6f1']],
     opt: [['듀얼 와이드 선루프', [85, 85, 85, 85, 85, 0]], ['빌트인 캠 2 Plus·증강현실 내비', [66, 66, 66, 66, 66, 66]],
       ['컴포트', [133, 0, 0, 0, 0, 0]], ['파킹 어시스트', [113, 0, 0, 0, 0, 0]], ['컴포트 플러스', [0, 185, 0, 0, 0, 0]],
@@ -180,7 +181,7 @@ export const CARS = {
   casper: {
     name: '캐스퍼', kind: '경차 SUV', shape: 'mini', url: 'https://casper.hyundai.com/wcontents/repn-car/catalog/AX08/AX_CASPER_price.pdf', date: '2026-07-15', partial: true,
     trims: ['스마트', '디 에센셜', '인스퍼레이션', '프리미엄 (전기)', '인스퍼레이션 (전기)', '크로스 (전기)', '라운지 (전기)'],
-    eng: [['가솔린 1.0', [1546, 1792, 2035, 0, 0, 0, 0]], ['전기 42kWh', [0, 0, 0, 2787, 0, 0, 0]], ['전기 49kWh', [0, 0, 0, 0, 3137, 3337, 3457]]],
+    eng: [['가솔린 1.0', [1546, 1792, 2035, 0, 0, 0, 0]], ['전기 42kWh', [0, 0, 0, 2995, 0, 0, 0]], ['전기 49kWh', [0, 0, 0, 0, 3379, 3590, 3637]]],
     seat: [['4인승', 0]], awd: 0, colors: [],
     opt: [['선루프', [40, 40, 40, 0, 40, 40, 40]], ['캐스퍼 액티브 (터보)', [95, 95, 90, 0, 0, 0, 0], undefined, [0]],
       ['인포테인먼트 내비 플러스', [90, 0, 0, 0, 0, 0, 0], undefined, [0]], ['현대 스마트센스', [0, 110, 0, 100, 0, 0, 0]],
@@ -190,7 +191,7 @@ export const CARS = {
     name: '스타리아', kind: '대형 승합', shape: 'van', url: 'https://www.hyundai.com/contents/repn-car/catalog/the-new-staria-hybrid_price.pdf', date: null, partial: true,
     trims: ['투어러 11인승 스마트', '투어러 11인승 모던', '투어러 9인승 스마트', '투어러 9인승 모던', '라운지 9인승 프레스티지', '라운지 9인승 인스퍼레이션', '라운지 11인승 프레스티지', '라운지 7인승 프레스티지', '라운지 7인승 인스퍼레이션'],
     eng: [['LPG 3.5', [3502, 3659, 0, 0, 0, 0, 0, 0, 4772]], ['하이브리드 1.6 터보', [3870, 3999, 3876, 3999, 4499, 4876, 0, 0, 5092]],
-      ['전기 84kWh', [0, 6029, 0, 0, 0, 0, 6549, 6359, 6731]]],
+      ['전기 84kWh', [0, 6029, 0, 0, 0, 0, 6549, 6690, 7081]]],
     seat: [['좌석은 트림에서 선택', 0]], awd: 0, colors: [],
     opt: [['듀얼 와이드 선루프', [90, 90, 90, 90, 85, 85, 85, 89, 89]], ['빌트인 캠 2 Plus·증강현실 내비', [67, 67, 67, 67, 0, 67, 0, 0, 70]],
       ['테크 패키지', [0, 135, 0, 135, 190, 0, 190, 200, 0]], ['BOSE 프리미엄 사운드', [0, 0, 0, 0, 60, 0, 0, 64, 64]]],
@@ -198,7 +199,7 @@ export const CARS = {
   ioniq5: {
     name: '아이오닉5', kind: '준중형 전기 SUV', shape: 'suvS', url: 'https://www.hyundai.com/contents/repn-car/catalog/ioniq-5-2027-price.pdf', date: null, partial: true, ev: true,
     trims: ['E-Value+', 'E-Lite', '모던', '프리미엄', 'N Line', '인스퍼레이션'],
-    eng: [['스탠다드 63kWh', [4735, 0, 0, 0, 0, 0]], ['롱레인지 84kWh', [0, 5064, 5290, 5825, 5945, 6128]]],
+    eng: [['스탠다드 63kWh', [4812, 0, 0, 0, 0, 0]], ['롱레인지 84kWh', [0, 5012, 5565, 6127, 6254, 6447]]],
     seat: [['5인승', 0]], awd: 247, awdName: 'HTRAC (듀얼 모터)', awdEng: [1], colors: [],
     opt: [['현대 스마트센스', [110, 0, 110, 0, 0, 0]], ['컴포트', [110, 0, 150, 0, 0, 0]], ['스타일', [0, 0, 120, 0, 0, 0], undefined, [1]],
       ['파킹 어시스트', [0, 0, 150, 150, 150, 0], undefined, [1]], ['빌트인 캠 2·증강현실 내비', [0, 0, 45, 45, 45, 45], undefined, [1]],
@@ -206,36 +207,36 @@ export const CARS = {
   },
   ioniq9: {
     name: '아이오닉9', kind: '대형 전기 SUV', shape: 'suv', url: 'https://www.hyundai.com/contents/repn-car/catalog/ioniq9-2027-price.pdf', date: null, partial: true, ev: true,
-    trims: ['익스클루시브', '프레스티지', '캘리그래피'], eng: [['롱레인지 110.3kWh', [6759, 7325, 7811]]],
-    seat: [['7인승', 0], ['6인승', 58]], awd: 280, awdName: 'HTRAC (듀얼 모터)', colors: [],
+    trims: ['익스클루시브', '프레스티지', '캘리그래피'], eng: [['롱레인지 110.3kWh', [7110, 7705, 8217]]],
+    seat: [['7인승', 0], ['6인승', 61]], awd: 280, awdName: 'HTRAC (듀얼 모터)', colors: [],
     opt: [['파노라마 선루프', [119, 119, 119]], ['빌트인 캠 2·증강현실 내비', [59, 59, 59]], ['파킹 어시스트', [135, 0, 0]],
       ['BOSE 프리미엄 사운드', [119, 0, 0]], ['플래티넘', [0, 110, 0]], ['컴포트 플러스', [0, 63, 0]]],
   },
   niro: {
-    name: '니로', kind: '소형 하이브리드 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/niro/price', date: null, partial: true,
+    name: '니로', kind: '소형 하이브리드 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/niro/price', date: '2027-01-01', partial: true,
     trims: ['트렌디', '프레스티지', '시그니처'], eng: [['1.6 하이브리드', [3027, 3342, 3615]]],
     seat: [['5인승', 0]], awd: 0, colors: [],
     opt: [['컨비니언스', [65, 0, 0]], ['스타일', [0, 97, 97]], ['프리미엄', [0, 124, 124]], ['12.3인치 클러스터 팩', [115, 40, 0]],
       ['드라이브 와이즈', [42, 99, 99]], ['스마트 커넥트', [0, 85, 85]], ['빌트인 캠 2 플러스', [45, 45, 45]], ['HUD', [0, 0, 59]], ['하만카돈 프리미엄 사운드', [0, 0, 59]]],
   },
   ev6: {
-    name: 'EV6', kind: '준중형 전기 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/ev6/price', date: null, partial: true, ev: true,
+    name: 'EV6', kind: '준중형 전기 SUV', shape: 'suvS', url: 'https://www.kia.com/kr/vehicles/ev6/price', date: '2027-01-01', partial: true, ev: true,
     trims: ['라이트', '에어', '어스', 'GT-Line'],
-    eng: [['스탠다드 63kWh', [4360, 4860, 5260, 0]], ['롱레인지 84kWh', [4760, 5260, 5660, 5720]]],
+    eng: [['스탠다드 63kWh', [4587, 5113, 5533, 0]], ['롱레인지 84kWh', [5008, 5533, 5954, 6017]]],
     seat: [['5인승', 0]], awd: 247, awdName: '듀얼 모터 4WD', awdEng: [1], colors: [],
     opt: [['드라이브 와이즈', [110, 65, 65, 65]], ['스마트 커넥트', [40, 65, 70, 70]], ['빌트인 캠 2', [0, 45, 45, 45]],
       ['메리디안 프리미엄 사운드', [0, 0, 99, 99]], ['와이드 선루프', [0, 0, 64, 64]]],
   },
   ev9: {
-    name: 'EV9', kind: '대형 전기 SUV', shape: 'suv', url: 'https://www.kia.com/kr/vehicles/ev9/price', date: '2026-12-01', partial: true, ev: true,
+    name: 'EV9', kind: '대형 전기 SUV', shape: 'suv', url: 'https://www.kia.com/kr/vehicles/ev9/price', date: '2027-01-01', partial: true, ev: true,
     trims: ['라이트', '에어', '어스', 'GT-Line'],
-    eng: [['스탠다드 76.1kWh 2WD', [6197, 6412, 6891, 0]], ['롱레인지 99.8kWh 2WD', [6642, 6857, 7336, 0]], ['롱레인지 99.8kWh 4WD', [6990, 7205, 7689, 7917]]],
+    eng: [['스탠다드 76.1kWh 2WD', [6519, 6745, 7249, 0]], ['롱레인지 99.8kWh 2WD', [6987, 7214, 7717, 0]], ['롱레인지 99.8kWh 4WD', [7354, 7580, 8089, 8281]]],
     seat: [['7인승', 0], ['6인승', 49]], awd: 0, colors: [],
     opt: [['컨비니언스', [109, 109, 0, 0]], ['헤드업 디스플레이', [59, 59, 0, 0]], ['스타일', [0, 148, 148, 69]],
       ['메리디안 프리미엄 사운드', [0, 119, 0, 0]], ['빌트인 캠 2', [59, 59, 59, 59]], ['듀얼 선루프', [0, 119, 119, 119]]],
   },
   k9: {
-    name: 'K9', kind: '대형 세단', shape: 'sedan', url: 'https://www.kia.com/kr/vehicles/k9/price', date: '2026-12-01', partial: true,
+    name: 'K9', kind: '대형 세단', shape: 'sedan', url: 'https://www.kia.com/kr/vehicles/k9/price', date: '2027-01-01', partial: true,
     trims: ['플래티넘', '베스트 셀렉션 I', '마스터즈', '베스트 셀렉션 II'],
     eng: [['3.8 가솔린', [6034, 6899, 7520, 8229]], ['3.3 터보 가솔린', [6688, 7475, 7994, 8703]]],
     seat: [['5인승', 0]], awd: 247, noawd: [1, 2, 3], colors: [],
@@ -283,7 +284,7 @@ export const CARS = {
   },
   arkana: {
     name: '아르카나', kind: '소형 쿠페 SUV', shape: 'suvS', url: 'https://cdn.renault.co.kr/upload/asset/price/price_Arkana_202610.pdf', date: '2026-10-01', partial: true,
-    trims: ['iconic'], eng: [['가솔린 1.6', [2677]], ['하이브리드 1.6', [3361]]],
+    trims: ['iconic'], eng: [['가솔린 1.6', [2677]], ['하이브리드 1.6', [3461]]],
     seat: [['5인승', 0]], awd: 0, colors: [],
     opt: [['가죽 시트 패키지', [75]], ['360도 어라운드 뷰', [66], undefined, [0]], ['360도 어라운드 뷰', [50], undefined, [1]], ['BOSE 서라운드 사운드', [70]]],
   },
