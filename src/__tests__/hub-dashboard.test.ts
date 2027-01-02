@@ -232,7 +232,7 @@ describe('보고 체크는 보고서 탭으로(직원만)', async () => {
   it('직원이 아니면(광고주 한 곳만 보는 팀원) 보고 체크 탭이 안 보인다', () => {
     expect(withoutStaffOnlyTabs(report, true).tabs!.some(t => t.key === 'report-checks')).toBe(true);
     expect(withoutStaffOnlyTabs(report, false).tabs!.some(t => t.key === 'report-checks')).toBe(false);
-    expect(withoutStaffOnlyTabs(report, false).tabs!.length).toBe(report.tabs!.length - 1);
+    expect(withoutStaffOnlyTabs(report, false).tabs!.length).toBe(report.tabs!.length - 2); // 보고 체크·클로드 초안
   });
   it('광고주 계정 메뉴에는 어떤 등급이든 보고 체크가 없다', () => {
     for (const tier of [0, 1, 2, 3, 4]) {
