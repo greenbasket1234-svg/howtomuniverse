@@ -207,10 +207,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'sheet-report', label: '시트 데일리 보고', path: '/sheet-report' },
         // 2026-12-26: 회사 업무에 있던 보고 체크를 보고서 탭으로 옮김. 예전처럼 회사 직원에게만 보이고, 주소(/work/report-checks)는 그대로입니다.
         { key: 'report-checks', label: '보고 체크', path: '/work/report-checks', staffOnly: true },
-        { key: 'ad-data', label: '일간 광고 데이터', path: '/reports' },
-        { key: 'report-center', label: '통합 보고서', path: '/report-center', prefixPath: '/report-center' },
-        { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
-        { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
+        // 2027-01-02: 일간 광고 데이터·통합 보고서·월간 보고서를 한 탭으로 합침(화면 안에서 일간·기간별·월간 선택). 다음달 제안서 탭은 뺌.
+        { key: 'report-center', label: '광고 보고서', path: '/report-center', prefixPath: '/report-center' },
         // 2027-01-02: 직원이 쓰고 공개하는 기획안. 광고주 계정에는 공개한 기획안이 있을 때만 탭이 보입니다(useVisibleMenuGroups).
         { key: 'ad-plans', label: '운영 기획안', path: '/ad-plans' },
       ] },

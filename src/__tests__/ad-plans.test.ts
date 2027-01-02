@@ -33,8 +33,9 @@ describe('운영 기획안', () => {
   });
   it('공개한 기획안이 없으면 광고주 메뉴에서 빼고, 있으면 보고서 탭에 보여요', () => {
     const tabs = (keys: string[], published: boolean) => advertiserGroupsFromKeys(withAdPlansKey(keys, published)).flatMap(g => g.items).filter(i => i.label === '보고서').flatMap(i => i.tabs?.map(t => t.key) ?? [i.path]);
-    expect(tabs(['ad-data'], true)).toEqual(['ad-data', 'ad-plans']);
-    expect(tabs(['ad-data'], false)).toEqual(['/reports']);
+    // 2027-01-02: 일간 광고 데이터(ad-data)는 광고 보고서(report-center) 탭으로 합쳐졌어요.
+    expect(tabs(['ad-data'], true)).toEqual(['report-center', 'ad-plans']);
+    expect(tabs(['ad-data'], false)).toEqual(['/report-center']);
     expect(tabs(defaultAdvertiserMenuKeys(1), false)).not.toContain('ad-plans');
   });
 });

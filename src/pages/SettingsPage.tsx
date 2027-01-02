@@ -11,7 +11,6 @@ import {
   Save,
   Settings2,
   ShieldCheck,
-  SlidersHorizontal,
   UserCog,
   Users,
   Plus,
@@ -29,7 +28,6 @@ import { BASE_ADVERTISERS, loadExtraAdvertisers } from '../features/reports/repo
 import { deleteAdvertiserSetting, loadAdvertiserSettings, saveAdvertiserSetting, AD_PLATFORM_OPTIONS, AD_PLACEMENT_OPTIONS, AD_TYPE_OPTIONS, type AdvertiserPreset, type AdvertiserSetting } from '../utils/advertiserSettings';
 import { loadProfiles, saveProfiles, inferReportType } from '../features/reports/reportCore';
 import { loadCustomRoles, saveCustomRoles, type CustomRole, type MenuAccessLevel } from '../utils/customRoles';
-import { loadProposalSettings, saveProposalSettings, detectPreset, PROPOSAL_SETTINGS_PRESETS, type ProposalCalculationSettings, type ProposalSettingsPreset } from '../utils/proposalSettings';
 import { deleteDbRowsForConnection, loadDbConnections, saveDbConnections, type GoogleSheetDbConnection } from '../utils/dbDataStore';
 import { syncDbConnection } from '../utils/googleSheetDbSync';
 import { toastSaved } from '../utils/saveToast';
@@ -40,7 +38,6 @@ type SettingsSectionKey =
   | 'notifications'
   | 'data-collection'
   | 'db-integrations'
-  | 'proposal-settings'
   | 'backup';
 
 type SettingsSection = {
@@ -57,7 +54,6 @@ const sections: SettingsSection[] = [
   { key: 'notifications', title: '알림 설정', description: '수집 실패, 예산 초과, 성과 급락 알림 채널과 수신 대상을 설정합니다.', icon: BellRing },
   { key: 'data-collection', title: '데이터 수집 시간', description: '전일 데이터 수집과 오전 7시 완료 기준, 재수집 정책을 관리합니다.', icon: Clock3 },
   { key: 'db-integrations', title: 'DB·Google Sheets 연동', description: '광고주별 Google Sheets의 DB·유효 DB·계약 집계 데이터를 HOWTOM 유니버스로 가져옵니다.', icon: Database },
-  { key: 'proposal-settings', title: '제안 계산 기준', description: '다음달 제안서의 신규 매체 예산 비율, 증액·감액 폭 등 계산 기준값을 조정합니다.', icon: SlidersHorizontal },
   { key: 'backup', title: '데이터 백업·복원', description: '저장된 전체 데이터를 파일로 백업하고, 필요할 때 복원합니다.', icon: Database },
 ];
 
@@ -153,7 +149,7 @@ export function SettingsDetailPage() {
   return (
     <div className="settings-detail-page">
       <div className="settings-detail-topline">
-        <Link to={sectionKey === 'proposal-settings' ? '/next-month-proposal' : '/settings'} className="settings-back"><ChevronLeft size={16}/> {sectionKey === 'proposal-settings' ? '다음달 제안서로 돌아가기' : '설정으로 돌아가기'}</Link>
+        <Link to="/settings" className="settings-back"><ChevronLeft size={16}/> 설정으로 돌아가기</Link>
         {saved && <span className="settings-save-toast">설정이 저장되었습니다.</span>}
       </div>
       <div className="settings-detail-header">
@@ -187,7 +183,6 @@ function getSubmenu(key: SettingsSectionKey): string[] {
     notifications: ['알림 채널', '알림 조건', '수신 대상'],
     'data-collection': ['수집 시간', '재시도 정책', '완료 기준'],
     'db-integrations': ['Google Sheets 연결', '동기화 정책', '데이터 기준'],
-    'proposal-settings': ['예산 배분 비율', '증액·감액 기준'],
     backup: ['전체 백업', '복원', '저장 공간'],
   };
   return map[key];
@@ -217,7 +212,6 @@ function renderSettingsContent(key: SettingsSectionKey) {
   if (key === 'notifications') return <NotificationSettings/>;
   if (key === 'data-collection') return <DataCollectionSettings/>;
   if (key === 'db-integrations') return <DbIntegrationSettingsPanel/>;
-  if (key === 'proposal-settings') return <ProposalCalculationSettingsPanel/>;
   return <BackupRestoreSettings/>;
 }
 
@@ -406,56 +400,6 @@ function DataCollectionSettings() {
 }
 
 
-function ProposalCalculationSettingsPanel() {
-  const [settings, setSettings] = useState<ProposalCalculationSettings>(() => loadProposalSettings());
-  const [saved, setSaved] = useState('');
-  const preset = detectPreset(settings);
-  const update = (key: keyof ProposalCalculationSettings, value: number) => setSettings(prev => ({ ...prev, [key]: value }));
-  const applyPreset = (name: Exclude<ProposalSettingsPreset, 'custom'>) => setSettings(PROPOSAL_SETTINGS_PRESETS[name]);
-  const save = () => {
-    const ok = saveProposalSettings(settings);
-    setSaved(ok ? '저장했습니다. 다음 제안서 생성부터 반영됩니다.' : '저장에 실패했습니다.');
-    setTimeout(() => setSaved(''), 2600);
-  };
-  return (
-    <>
-      <SectionCard id="proposal-1" title="예산 배분 프리셋" description="보수형·기본형·공격형 중 하나를 고르면 아래 세부 값이 한 번에 바뀝니다. 값을 직접 조정하면 '직접 설정'으로 표시됩니다.">
-        <div className="preset-choice-grid">
-          {(['conservative', 'standard', 'aggressive'] as const).map(name => (
-            <label key={name}><input type="radio" name="proposal-preset" checked={preset === name} onChange={() => applyPreset(name)} /><span><strong>{name === 'conservative' ? '보수형' : name === 'standard' ? '기본형' : '공격형'}</strong><small>{name === 'conservative' ? '신규 매체 예산 6%, 증액·감액 폭 12%' : name === 'standard' ? '신규 매체 예산 10%, 증액·감액 폭 20%' : '신규 매체 예산 16%, 증액 30% · 감액 15%'}</small></span></label>
-          ))}
-          <label><input type="radio" name="proposal-preset" checked={preset === 'custom'} readOnly /><span><strong>직접 설정</strong><small>아래 값을 직접 조정 중</small></span></label>
-        </div>
-      </SectionCard>
-      <SectionCard id="proposal-2" title="세부 계산 기준값" description="다음달 제안서를 만들 때 사용하는 계산 기준입니다.">
-        <div className="settings-form-grid">
-          <label className="field-label">신규 매체 시범 예산 비율 (%)
-            <input type="number" min={0} max={30} value={Math.round(settings.newPlatformBudgetRatio * 100)} onChange={e => update('newPlatformBudgetRatio', Number(e.target.value) / 100)} />
-          </label>
-          <label className="field-label">신규 매체 매출 증분 반영 비율 (%)
-            <input type="number" min={0} max={100} value={Math.round(settings.newPlatformRevenueContributionRatio * 100)} onChange={e => update('newPlatformRevenueContributionRatio', Number(e.target.value) / 100)} />
-          </label>
-          <label className="field-label">효율 우수 매체 증액 폭 (%)
-            <input type="number" min={0} max={100} value={settings.increasePercent} onChange={e => update('increasePercent', Number(e.target.value))} />
-          </label>
-          <label className="field-label">효율 저조 매체 감액 폭 (%)
-            <input type="number" min={0} max={100} value={settings.decreasePercent} onChange={e => update('decreasePercent', Number(e.target.value))} />
-          </label>
-          <label className="field-label">'낮을수록 좋음' 지표 목표 개선폭 (%)
-            <input type="number" min={0} max={20} value={settings.lowerIsBetterImprovementPercent} onChange={e => update('lowerIsBetterImprovementPercent', Number(e.target.value))} />
-          </label>
-          <label className="field-label">신규 매체 초기 CPA 추정 기본값 (원)
-            <input type="number" min={0} step={1000} value={settings.defaultInitialCpa} onChange={e => update('defaultInitialCpa', Number(e.target.value))} />
-          </label>
-        </div>
-        <div className="modal-actions" style={{ marginTop: 14 }}>
-          {saved && <span style={{ color: '#15803d', fontSize: 12.5, marginRight: 'auto' }}>{saved}</span>}
-          <button className="btn primary" onClick={save}><Save size={15} /> 저장</button>
-        </div>
-      </SectionCard>
-    </>
-  );
-}
 
 // 이 앱의 localStorage 키는 시기별로 여러 접두사를 써왔습니다. "전체 데이터 백업"이
 // 실제로 전체를 담으려면 이 접두사를 쓰는 키를 모두 포함해야 합니다.

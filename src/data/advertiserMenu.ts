@@ -37,8 +37,9 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'media-analysis', label: '대시보드 · 매체별', minTier: 2 },
       { key: 'integrated-performance', label: '대시보드 · 통합 분석', minTier: 2 },
       { key: 'campaign-analysis', label: '대시보드 · 캠페인 분석', minTier: 2 },
-      { key: 'report-center', label: '보고서 · 보고서', minTier: 1 },
-      { key: 'ad-data', label: '보고서 · 일간 광고 데이터', minTier: 1 },
+      { key: 'report-center', label: '보고서 · 광고 보고서 (기간별)', minTier: 1 },
+      // 2027-01-02: 일간 광고 데이터는 광고 보고서 탭 안의 '일간'으로 합쳐졌어요. 예전에 저장된 체크가 그대로 통하도록 key는 그대로 둡니다.
+      { key: 'ad-data', label: '보고서 · 광고 보고서 (일간)', minTier: 1, menuKey: 'report-center' },
       // 2027-01-02: 직원이 공개한 기획안만 보는 화면(/api/ad-plans가 자기 광고주의 공개본만 돌려줌). 체크와 상관없이 공개한 기획안이 있을 때만 보입니다(useVisibleMenuGroups).
       { key: 'ad-plans', label: '보고서 · 운영 기획안 (공개한 것이 있을 때만)', minTier: 1 },
       { key: 'creatives', label: '소재·키워드 · 소재', minTier: 1, menuKey: 'creative-library' },

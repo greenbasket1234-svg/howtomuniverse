@@ -7,10 +7,7 @@ import { KeywordHubLayout, CreativeHubLayout, AutomationHubLayout, CalendarHubLa
 import { runAutoDbSyncIfDue } from './utils/googleSheetDbSync';
 
 import { DashboardOverviewPage } from './pages/DashboardOverviewPage';
-import { ReportsHubPage } from './pages/ReportsHubPage';
-import { DailyReportEntry } from './pages/DailyReportEntry';
-import { MonthlyReportManagementPage } from './pages/MonthlyReportManagementPage';
-import { NextMonthProposalManagementPage } from './pages/NextMonthProposalManagementPage';
+import { ReportsMergedPage } from './pages/ReportsMergedPage';
 import { AdPlansPage } from './pages/AdPlansPage';
 import { NaverKeywordReportPage } from './pages/NaverKeywordReportPage';
 import { KakaoMessageAdsPage } from './pages/KakaoMessageAdsPage';
@@ -118,12 +115,13 @@ export default function App(){
     <Route path="dashboard" element={<DashboardOverviewPage/>}/><Route path="dashboard/:brandId" element={<DashboardOverviewPage/>}/>
     <Route path="kpi-goals" element={<KpiGoalsPage/>}/><Route path="today-operations" element={<TodayOperationsPage/>}/>
 
-    <Route path="reports" element={<DailyReportEntry/>}/>
-    <Route path="report-center" element={<ReportsHubPage/>}/>
+    {/* 2027-01-02: 일간 광고 데이터·통합 보고서·월간 보고서를 광고 보고서 한 화면으로 합침. 다음달 제안서는 뺌(예전 주소는 월간으로). */}
+    <Route path="reports" element={<Navigate to="/report-center?view=daily" replace/>}/>
+    <Route path="report-center" element={<ReportsMergedPage/>}/>
     <Route path="daily-report" element={<DailyKakaoReportPage/>}/>
     <Route path="sheet-report" element={<SheetDailyReportPage/>}/>
-    <Route path="monthly-reports" element={<MonthlyReportManagementPage/>}/>
-    <Route path="next-month-proposal" element={<NextMonthProposalManagementPage/>}/>
+    <Route path="monthly-reports" element={<Navigate to="/report-center?view=monthly" replace/>}/>
+    <Route path="next-month-proposal" element={<Navigate to="/report-center?view=monthly" replace/>}/>
     <Route path="ad-plans" element={<AdPlansPage/>}/>
     <Route path="advertiser-daily-report" element={<Navigate to="/reports" replace/>}/>
     <Route path="report-builder" element={<Navigate to="/reports" replace/>}/>

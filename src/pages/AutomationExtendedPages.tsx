@@ -78,7 +78,8 @@ function ReportRuleModal({ value, onClose, onSaved }: { value: AutomationRule | 
   const [advs] = useAdvertisers();
   const c = value?.config || {};
   const [advertiserId, setAdvertiserId] = useState(c.advertiserId || advs[0]?.id || '');
-  const [types, setTypes] = useState<string[]>(c.types || ['monthly', 'proposal']);
+  // 2027-01-02: 다음달 제안서를 뺐습니다. 예전에 저장된 설정에 제안서가 있어도 월간 보고서만 남깁니다.
+  const [types, setTypes] = useState<string[]>((c.types || ['monthly']).filter((t: string) => t !== 'proposal'));
   const [dayOfMonth, setDayOfMonth] = useState(c.dayOfMonth || 1);
   const [time, setTime] = useState(c.time || '08:00');
   const [requireActualData, setRequireActualData] = useState(c.requireActualData !== false);
@@ -97,7 +98,6 @@ function ReportRuleModal({ value, onClose, onSaved }: { value: AutomationRule | 
     <label>실행 시각<input type="time" value={time} onChange={e => setTime(e.target.value)} /></label>
     <div><span className="auto28-label">보고서 유형</span><div className="auto28-checks">
       <label><input type="checkbox" checked={types.includes('monthly')} onChange={e => setTypes(e.target.checked ? [...types, 'monthly'] : types.filter(x => x !== 'monthly'))} />월간 보고서</label>
-      <label><input type="checkbox" checked={types.includes('proposal')} onChange={e => setTypes(e.target.checked ? [...types, 'proposal'] : types.filter(x => x !== 'proposal'))} />다음달 제안서</label>
     </div></div>
     <label className="span-2"><input type="checkbox" checked={requireActualData} onChange={e => setRequireActualData(e.target.checked)} /> 실제 저장 데이터가 있을 때만 생성</label>
     <label><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> 자동화 ON</label>

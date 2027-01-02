@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-report-tabs-merge',
+    date: '2027-01-02',
+    time: '11:30',
+    type: '변경',
+    area: '일반 관리 > 보고서',
+    title: '보고서 탭 줄이기: 광고 보고서 하나로 합치고 다음달 제안서 빼기',
+    details: [
+      "'일간 광고 데이터'·'통합 보고서'·'월간 보고서' 탭을 '광고 보고서' 한 탭으로 합쳤어요. 화면 위에서 일간·기간별·월간을 골라요(월간은 직원만).",
+      "'다음달 제안서' 탭을 뺐어요. 월간 보고서 화면의 제안서 버튼, 보고서 자동화의 제안서 선택, 설정의 제안 계산 기준도 함께 뺐어요.",
+      '예전 주소(/reports, /monthly-reports, /next-month-proposal)는 합친 화면으로 넘어가요. 이미 저장된 보고서·제안서 기록은 지우지 않았어요.',
+    ],
+  },
+  {
     id: '2027-01-02-ad-plan-share-design',
     date: '2027-01-02',
     time: '10:30',
