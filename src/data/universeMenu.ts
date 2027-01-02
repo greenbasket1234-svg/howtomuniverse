@@ -213,6 +213,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'report-center', label: '광고 보고서', path: '/report-center', prefixPath: '/report-center' },
         // 2027-01-02: 직원이 쓰고 공개하는 기획안. 광고주 계정에는 공개한 기획안이 있을 때만 탭이 보입니다(useVisibleMenuGroups).
         { key: 'ad-plans', label: '운영 기획안', path: '/ad-plans' },
+        // 2027-01-02: 직원이 Claude(HOWTOM 연결)로 저장한 보고서 문장·광고 문구. 사이트 AI 키 없이 쓰는 초안함이라 회사 직원에게만 보입니다.
+        { key: 'claude-drafts', label: '클로드 초안', path: '/claude-drafts', staffOnly: true },
       ] },
       // 소재 화면 안에도 라이브러리/성과/피로도/재등록 탭이 있습니다(CreativeHubLayout). 키워드 화면도 안에 성과/분석 탭이 있습니다.
       { key: 'creative-library', label: '소재·키워드', path: '/creatives/library', prefixPath: '/creatives', icon: 'creative-library', tabs: [

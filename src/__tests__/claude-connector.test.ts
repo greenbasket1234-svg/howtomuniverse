@@ -75,8 +75,8 @@ describe('조회 도구', () => {
   };
   const run = (name: string, args?: unknown) => runConnectorTool(name, args, { callApi, today: TODAY });
 
-  it('쓰기는 기획안 저장·수정뿐이고, 성과 도구는 정해진 API만 읽음', async () => {
-    expect(CONNECTOR_TOOLS.filter(t => !t.annotations.readOnlyHint).map(t => t.name)).toEqual(['create_ad_plan', 'update_ad_plan']);
+  it('쓰기는 기획안 저장·수정과 클로드 초안 저장뿐이고, 성과 도구는 정해진 API만 읽음', async () => {
+    expect(CONNECTOR_TOOLS.filter(t => !t.annotations.readOnlyHint).map(t => t.name)).toEqual(['create_ad_plan', 'update_ad_plan', 'save_report_insights', 'save_ad_copy']);
     expect(CONNECTOR_TOOLS.some(t => t.annotations.destructiveHint || /publish|delete|remove/.test(t.name))).toBe(false);
     const canWrite = (m: string, p: string) => CONNECTOR_WRITE_PATHS.some(([method, re]) => method === m && (re as RegExp).test(p));
     const id = '11111111-1111-1111-1111-111111111111';

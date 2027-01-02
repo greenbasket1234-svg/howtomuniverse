@@ -11,6 +11,7 @@ import { ReportsMergedPage } from './pages/ReportsMergedPage';
 import { MyMediaConnectPage } from './pages/MyMediaConnectPage';
 import { MediaConnectRequestsPage } from './pages/MediaConnectRequestsPage';
 import { AdPlansPage } from './pages/AdPlansPage';
+import { ClaudeDraftsPage } from './pages/ClaudeDraftsPage';
 import { NaverKeywordReportPage } from './pages/NaverKeywordReportPage';
 import { KakaoMessageAdsPage } from './pages/KakaoMessageAdsPage';
 import { MetaCreativeReportPage } from './pages/MetaCreativeReportPage';
@@ -126,6 +127,7 @@ export default function App(){
     <Route path="monthly-reports" element={<Navigate to="/report-center?view=monthly" replace/>}/>
     <Route path="next-month-proposal" element={<Navigate to="/report-center?view=monthly" replace/>}/>
     <Route path="ad-plans" element={<AdPlansPage/>}/>
+    <Route path="claude-drafts" element={<ClaudeDraftsPage/>}/>
     <Route path="advertiser-daily-report" element={<Navigate to="/reports" replace/>}/>
     <Route path="report-builder" element={<Navigate to="/reports" replace/>}/>
     <Route path="naver-keyword-report" element={<Navigate to="/reports" replace/>}/>

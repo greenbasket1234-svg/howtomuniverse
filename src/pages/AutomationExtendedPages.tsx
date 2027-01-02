@@ -8,6 +8,7 @@ import { automationApi, type AutomationRule, type AutomationRun, type Automation
 import { CampaignRunRetry } from '../automation/CampaignRunRetry';
 import { AdvertiserScopeBadge, useAutomationAdvertiserScope } from '../automation/advertiserScope';
 import { checkReportReadiness, generateReportsNow, previousMonthKey } from '../automation/report/reportAutomation';
+import { claudeDraftText, claudeDraftTime, claudeDraftsApi, type ClaudeDraft } from '../utils/claudeDraftsApi';
 
 const fmt = (value?: string | null) => { if (!value) return '-'; const d = new Date(value); return Number.isNaN(+d) ? '-' : `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const statusLabel: Record<string, string> = { success: '성공', failed: '실패', running: '실행 중' };
@@ -129,8 +130,44 @@ export function AdCopyAutomationPage() {
         ))}
       </tbody></table></div></section>
     <section className="card auto28-card"><div className="auto28-cardhead"><div><h3>최근 생성 기록</h3></div></div>{runs.slice(0, 5).map(r => <RunRow key={r.id} run={r} />)}</section>
+    <ClaudeAdCopyCard />
     {editing && <AdCopyRuleModal value={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={reload} />}
   </div>;
+}
+/**
+ * 직원이 Claude(HOWTOM 연결)로 저장한 광고 문구(보고서 > 클로드 초안)를 최근 것부터 보여줍니다. 사이트 AI 키 없이 만든 문구예요.
+ * 회사 직원에게만 보이고(서버도 광고주 계정은 거절), 상단 광고주를 고르면 그 광고주 것만 보여요.
+ */
+function ClaudeAdCopyCard() {
+  const { user } = useAuth();
+  const staff = Boolean(user && !user.isAdvertiserAccount);
+  const scope = useAutomationAdvertiserScope();
+  const [drafts, setDrafts] = useState<ClaudeDraft[] | null>(null);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!staff) return;
+    let alive = true;
+    claudeDraftsApi.list({ kind: 'ad-copy' }).then(list => { if (alive) setDrafts(list); }).catch(() => { if (alive) setDrafts([]); });
+    return () => { alive = false; };
+  }, [staff]);
+  const shown = useMemo(() => (drafts || []).filter(d => scope.matches(d.advertiserId, d.advertiserName)).slice(0, 5), [drafts, scope]);
+  if (!staff) return null;
+  const copy = async (d: ClaudeDraft) => {
+    try { await navigator.clipboard.writeText(claudeDraftText(d)); setNotice(`'${d.title}'을(를) 복사했어요.`); }
+    catch { setNotice('자동으로 복사하지 못했어요. 클로드 초안 화면에서 글을 길게 눌러 복사해 주세요.'); }
+  };
+  return <section className="card auto28-card">
+    <div className="auto28-cardhead"><div><h3>Claude가 만든 광고 문구</h3><p>Claude에서 HOWTOM 연결로 저장한 문구예요. 사이트 AI 키를 쓰지 않아요.</p></div><Link to="/claude-drafts?kind=ad-copy">전체 보기</Link></div>
+    {notice && <p className="auto28-empty" role="status">{notice}</p>}
+    {drafts === null ? <div className="auto28-empty">불러오는 중…</div>
+      : shown.length === 0 ? <div className="auto28-empty">아직 없어요. Claude에서 "○○ 메타 광고 문구 5개 써서 유니버스에 저장해줘"처럼 부탁해 보세요.</div>
+      : <div className="cdr-recent">{shown.map(d => (
+        <div className="cdr-recent-row" key={d.id}>
+          <div><b>{d.title}</b><small>{[d.advertiserName, `${(d.variants || []).length}개 시안`, d.createdBy, claudeDraftTime(d.createdAt)].filter(Boolean).join(' · ')}</small></div>
+          <button className="btn secondary mini" onClick={() => void copy(d)}>복사</button>
+        </div>
+      ))}</div>}
+  </section>;
 }
 function AdCopyRuleModal({ value, onClose, onSaved }: { value: AutomationRule | null; onClose: () => void; onSaved: () => void }) {
   const [advs] = useAdvertisers();

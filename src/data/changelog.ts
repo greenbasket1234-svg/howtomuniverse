@@ -24,6 +24,21 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-claude-drafts',
+    date: '2027-01-02',
+    time: '20:30',
+    type: '추가',
+    area: '성과 보기 > 보고서',
+    title: '클로드 초안: Claude(HOWTOM 연결)로 만든 보고서 문장·광고 문구 저장',
+    details: [
+      '보고서에 직원 전용 탭 \'클로드 초안\'을 추가했어요. Claude에서 HOWTOM 연결로 저장한 월간 보고서 문장과 광고 문구가 광고주별로 쌓이고, 복사하거나 지울 수 있어요.',
+      'HOWTOM 연결에 보고서 문장 저장(save_report_insights), 광고 문구 저장(save_ad_copy), 초안 목록(list_claude_drafts) 도구를 더했어요. 사이트 AI 키를 쓰지 않아요.',
+      '월간 보고서 인사이트 편집에 [클로드 문장 불러오기] 버튼을 붙였어요. 이 광고주·이 달에 가장 최근 저장한 문장을 넣어요.',
+      '자동화 > 광고 문구 화면에 \'Claude가 만든 광고 문구\' 카드를 붙였어요(회사 직원에게만 보임).',
+      '광고주 계정은 보지도 쓰지도 못하고, 공개·삭제 도구는 연결에 두지 않았어요. 저장·삭제는 활동 기록에 남아요.',
+    ],
+  },
+  {
     id: '2027-01-02-ad-talk-trash',
     date: '2027-01-02',
     time: '15:20',

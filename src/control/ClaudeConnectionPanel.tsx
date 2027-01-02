@@ -42,7 +42,7 @@ export function ClaudeConnectionPanel() {
   };
 
   return (
-    <ControlPanel title="Claude 연결" description="Claude에서 내가 볼 수 있는 광고주의 성과를 물어보고, 대화로 만든 운영 기획안을 유니버스에 저장할 수 있어요. 광고 설정은 바뀌지 않고, 기획안은 직접 공개하기 전까지 광고주에게 보이지 않아요.">
+    <ControlPanel title="Claude 연결" description="Claude에서 내가 볼 수 있는 광고주의 성과를 물어보고, 대화로 만든 운영 기획안·월간 보고서 문장·광고 문구를 유니버스에 저장할 수 있어요(보고서 > 운영 기획안, 클로드 초안). 광고 설정은 바뀌지 않고, 저장한 글은 직원이 직접 공개하거나 넣기 전까지 광고주에게 보이지 않아요.">
       {error && <div className="ctrl-form-error" role="alert">{error}</div>}
       {items === null && !error && <div className="ctrl-muted">연결 상태를 확인하고 있어요.</div>}
       {items && (

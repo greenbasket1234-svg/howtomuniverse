@@ -81,6 +81,7 @@ import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvert
 import { AD_PLAN_AI_SCHEMA, AD_PLAN_AI_SYSTEM, adPlanAiState, adPlanUserPrompt, collectAdPlanData, hasAdPlanData, normalizeAdPlanRequest } from './lib/adPlanAi.mjs';
 import { SHARE_HEADERS, SHARE_PATH, newShareToken, shareGonePage, sharePlanPage } from './lib/adPlanShare.mjs';
 import { AD_PLAN_SCHEMA_SQL, adPlanForViewer, canEditAdPlans, canPublishAdPlans, canReadAdPlans, normalizeAdPlan } from './lib/adPlans.mjs';
+import { CLAUDE_DRAFT_KINDS, CLAUDE_DRAFT_SCHEMA_SQL, canEditClaudeDrafts, canReadClaudeDrafts, claudeDraftForViewer, normalizeClaudeDraft } from './lib/claudeDrafts.mjs';
 import { CONFIRMED_REPORT_SCHEMA_SQL, canConfirmReports, canReadConfirmedReports, normalizeConfirmedReport } from './lib/confirmedReports.mjs';
 import { DAILY_REPORT_LEVELS, DAILY_REPORT_SCHEMA_SQL, dailyReportCumulativeFrom, dailyReportRange, dailyReportWarnings, normalizeDailyReportSettings, normalizeDailyReportText } from './lib/dailyReport.mjs';
 import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBonusMigration, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
@@ -10970,6 +10971,67 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(saved.rows[0].id), requester, { withContent: true }) });
     }
 
+    // ---- 보고서 > 클로드 초안: 직원이 Claude(HOWTOM 연결)로 만든 보고서 문장·광고 문구를 모아 둡니다. 사이트 AI 키를 쓰지 않아요 ----
+    if (pathname === '/api/claude-drafts' || pathname.startsWith('/api/claude-drafts/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!canReadClaudeDrafts(requester)) return sendJson(res, 403, { error: '클로드 초안은 보고서 권한이 있는 직원만 볼 수 있어요.' });
+      const id = pathname.slice('/api/claude-drafts/'.length);
+      if (pathname !== '/api/claude-drafts' && !/^[0-9a-f-]{36}$/i.test(id)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      if (req.method !== 'GET' && !canEditClaudeDrafts(requester)) return sendJson(res, 403, { error: '클로드 초안은 제안서 작성 권한이 있는 직원만 저장하거나 지울 수 있어요.' });
+      await ensureClaudeDraftTable();
+      const tenantId = await getCurrentTenantId();
+      // Claude에서 저장한 것은 '이름(Claude)'로 남겨 누가 어디서 썼는지 보이게 합니다(운영 기획안과 같음).
+      const actorName = `${actorNameOf(requester) || ''}${req.internalVia ? `(${req.internalVia})` : ''}`;
+      const SELECT = `SELECT d.id::text AS id, d.advertiser_id::text AS advertiser_id, a.name AS advertiser_name, d.kind, d.month, d.title, d.body, d.note, d.created_by, d.created_at
+        FROM claude_drafts d JOIN advertisers a ON a.id=d.advertiser_id`;
+
+      if (pathname !== '/api/claude-drafts') {
+        if (req.method !== 'DELETE') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+        const found = (await pgPool.query(`${SELECT} WHERE d.id=$1 AND d.tenant_id=$2`, [id, tenantId])).rows[0];
+        // 권한 밖 광고주 것은 있는지도 알려주지 않습니다.
+        if (!found || !canAccessAdvertiser(requester, found.advertiser_id)) return sendJson(res, 404, { error: '초안을 찾을 수 없어요.' });
+        await pgPool.query('DELETE FROM claude_drafts WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+        await addLog({ action: 'claude_draft_deleted', advertiserId: found.advertiser_id, advertiserName: found.advertiser_name, actor: actorName, title: found.title });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'GET') {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const advertiserId = cleanText(q.get('advertiserId') || '', 60);
+        const kind = cleanText(q.get('kind') || '', 30);
+        const month = cleanText(q.get('month') || '', 7);
+        if (advertiserId && !/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주 값이 올바르지 않아요.' });
+        if (advertiserId && !canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+        if (kind && !CLAUDE_DRAFT_KINDS.includes(kind)) return sendJson(res, 400, { error: '종류가 올바르지 않아요.' });
+        if (month && !/^\d{4}-\d{2}$/.test(month)) return sendJson(res, 400, { error: '달은 YYYY-MM 모양으로 적어 주세요.' });
+        const params = [tenantId];
+        const where = ['d.tenant_id=$1'];
+        if (advertiserId) { params.push(advertiserId); where.push(`d.advertiser_id=$${params.length}`); }
+        const scoped = scopedAdvertiserClause(requester, params, 'd.advertiser_id');
+        if (scoped) where.push(scoped);
+        if (kind) { params.push(kind); where.push(`d.kind=$${params.length}`); }
+        if (month) { params.push(month); where.push(`d.month=$${params.length}`); }
+        const list = await pgPool.query(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY d.created_at DESC LIMIT 100`, params);
+        return sendJson(res, 200, { drafts: list.rows.map(claudeDraftForViewer) });
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+      const body = await readJson(req);
+      const advertiserId = cleanText(body?.advertiserId || '', 60);
+      if (!/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      const adv = (await pgPool.query('SELECT id, name FROM advertisers WHERE id=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
+      if (!adv) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      const { value, error } = normalizeClaudeDraft(body);
+      if (error) return sendJson(res, 400, { error });
+      const saved = await pgPool.query(`INSERT INTO claude_drafts (tenant_id, advertiser_id, kind, month, title, body, note, created_by)
+        VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8) RETURNING id::text AS id`, [tenantId, advertiserId, value.kind, value.month, value.title, JSON.stringify(value.body), value.note, actorName || null]);
+      await addLog({ action: 'claude_draft_saved', advertiserId, advertiserName: adv.name, actor: actorName, title: value.title });
+      const row = (await pgPool.query(`${SELECT} WHERE d.id=$1`, [saved.rows[0].id])).rows[0];
+      return sendJson(res, 200, { draft: claudeDraftForViewer(row) });
+    }
+
     if (pathname === '/api/ad-ledger' || pathname.startsWith('/api/ad-ledger/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
       const requester = req.requester;
@@ -15833,6 +15895,12 @@ async function ensureDailyReportTables() {
 }
 
 let adPlanTableReady = null;
+let claudeDraftTableReady = null;
+async function ensureClaudeDraftTable() {
+  if (!pgPool) return;
+  if (!claudeDraftTableReady) claudeDraftTableReady = pgPool.query(CLAUDE_DRAFT_SCHEMA_SQL).catch(error => { claudeDraftTableReady = null; throw error; });
+  await claudeDraftTableReady;
+}
 /** 보고서 > 운영 기획안 테이블 */
 async function ensureAdPlanTable() {
   if (!pgPool) return;

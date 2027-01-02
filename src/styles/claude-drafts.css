@@ -1,0 +1,24 @@
+/* 보고서 > 클로드 초안 (광고 차단기가 숨기지 않게 'ad' 로 시작하는 새 클래스 이름은 쓰지 않습니다) */
+.cdr-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.cdr-kinds{display:flex;gap:6px;flex-wrap:wrap}
+.cdr-kinds button{padding:8px 14px;border:1px solid var(--border);border-radius:999px;background:#fff;color:var(--text-secondary);font:inherit;font-size:13.5px;cursor:pointer}
+.cdr-kinds button.on{border-color:var(--accent);background:var(--accent-bg);color:var(--accent-hover);font-weight:600}
+.cdr-kinds button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.card.cdr-card{margin-bottom:14px;padding:18px 20px}
+.cdr-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.cdr-head h3{margin:6px 0 0;font-size:17px;line-height:1.4;color:var(--text-primary);word-break:keep-all}
+.cdr-head p{margin:4px 0 0;font-size:12.5px;color:var(--text-secondary)}
+.cdr-kind{display:inline-block;padding:2px 9px;border-radius:999px;background:#eef2ff;color:#4338ca;font-size:12px;font-weight:600}
+.cdr-kind.copy{background:#ecfdf5;color:#047857}
+.cdr-actions{display:flex;gap:6px;flex-wrap:wrap}.cdr-actions .btn{white-space:nowrap;text-decoration:none}
+.cdr-lines{margin:0;padding-left:22px;display:grid;gap:8px;font-size:14.5px;line-height:1.65;color:var(--text-primary);word-break:keep-all}
+.cdr-variants{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.cdr-variant{padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:#fafbfd;font-size:14px;color:var(--text-primary);word-break:keep-all}
+.cdr-variant b{display:block;font-size:14px;line-height:1.45}
+.cdr-variant p{margin:6px 0 0;white-space:pre-wrap;line-height:1.6}.cdr-variant p.sub{color:var(--text-secondary);font-size:13px}
+.cdr-variant .cta{display:inline-block;margin-top:8px;font-size:12.5px;color:var(--accent-hover);font-weight:600}
+.cdr-card .adp-internal{margin:12px 0 0}
+.cdr-recent{display:grid;gap:8px}
+.cdr-recent-row{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--border);border-radius:10px}
+.cdr-recent-row small{display:block;color:var(--text-secondary);font-size:12.5px;margin-top:2px}
+@media (max-width:640px){.cdr-head{flex-direction:column}.cdr-actions{width:100%}.cdr-bar .adp-select{width:100%}}

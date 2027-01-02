@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../../hooks/useApi';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
-import { FileText, RefreshCw, Download, Save, Trash2, Copy, FolderOpen, Plus, TrendingUp, X, ShieldCheck, AlertTriangle, CheckCircle2, Mail } from 'lucide-react';
+import { FileText, RefreshCw, Download, Save, Trash2, Copy, FolderOpen, Plus, TrendingUp, X, ShieldCheck, AlertTriangle, CheckCircle2, Mail, Sparkles } from 'lucide-react';
 import { BASE_ADVERTISERS, REPORT_TYPE_LABEL, defaultProfileFor, loadExtraAdvertisers, loadProfiles, loadAllGeneratedReports, type ReportType, type GeneratedReport } from '../../features/reports/reportCore';
 import { buildMonthlyReportData, generateMonthlyInsights, type MonthlyReportData } from '../../utils/monthlyReportData';
 import { loadSavedMonthlyReports, saveMonthlyReport, deleteMonthlyReport, duplicateMonthlyReport, type SavedMonthlyReport } from '../../utils/monthlyReportStore';
@@ -17,7 +17,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useAdvertisers } from '../../hooks/useAdvertisers';
 import { ReportMailDialog, type ReportMailDraft } from './ReportMailDialog';
 import { blobToBase64 } from '../../utils/blobToBase64';
-import { matchesAdvertiserFilter } from '../../utils/advertiserMatch';
+import { advertiserForFilter, matchesAdvertiserFilter } from '../../utils/advertiserMatch';
+import { claudeDraftTime, claudeDraftsApi } from '../../utils/claudeDraftsApi';
 
 /** '2026-12' → '2026년 12월' */
 function monthLabel(month: string) {
@@ -101,7 +102,9 @@ function createInsightFooterCanvas(title: string, text: string, pageNumber: numb
 export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'report' | 'proposal' | 'both' } = {}) {
   const allAdvertisers = Array.from(new Set([...BASE_ADVERTISERS, ...loadExtraAdvertisers()]));
   const { filterValue } = useAdvertiserFilter();
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
+  // 클로드 초안(직원 전용)은 광고주 계정에는 버튼도 보이지 않습니다. 서버도 거절합니다.
+  const isStaffUser = Boolean(user && !user.isAdvertiserAccount);
   const [apiAdvertisers] = useAdvertisers();
   // 비어드민: API에서 불러온 광고주 목록 사용, 어드민: 기존 목록
   const advertiserOptions = !isAdmin && apiAdvertisers.length > 0
@@ -125,6 +128,8 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
   const [data, setData] = useState<MonthlyReportData | null>(null);
   const [insights, setInsights] = useState<string[]>([]);
   const [aiInsightLoading, setAiInsightLoading] = useState(false);
+  const [claudeInsightLoading, setClaudeInsightLoading] = useState(false);
+  const [insightNotice, setInsightNotice] = useState('');
   const [proposal, setProposal] = useState<NextMonthProposalData | null>(null);
   const [proposalInsights, setProposalInsights] = useState<string[]>([]);
   const [aiProposalLoading, setAiProposalLoading] = useState(false);
@@ -264,6 +269,27 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
       setPdfStatus(e instanceof Error ? e.message : 'AI 인사이트 생성에 실패했습니다.');
     } finally {
       setAiInsightLoading(false);
+    }
+  };
+  /** 직원이 Claude(HOWTOM 연결)로 저장해 둔 이 광고주·이 달의 보고서 문장 중 가장 최근 것을 넣습니다. 사이트 AI 키를 쓰지 않아요. */
+  const loadClaudeInsights = async () => {
+    if (!data) return;
+    const advertiser = advertiserForFilter(apiAdvertisers, data.advertiserName);
+    if (!advertiser) { setInsightNotice(`'${data.advertiserName}'을(를) 유니버스 광고주 목록에서 찾지 못했어요.`); return; }
+    setClaudeInsightLoading(true); setInsightNotice('');
+    try {
+      const [latest] = await claudeDraftsApi.list({ advertiserId: String(advertiser.id), kind: 'report-insights', month: data.month });
+      if (!latest?.lines?.length) {
+        setInsightNotice(`${monthLabel(data.month)} 클로드 문장이 아직 없어요. Claude에서 "${advertiser.name} ${Number(data.month.slice(5))}월 보고서 인사이트 써서 유니버스에 저장해줘"라고 부탁해 주세요.`);
+        return;
+      }
+      if (insights.length && !window.confirm('지금 문구를 클로드가 저장한 문장으로 바꿀까요?')) return;
+      setInsights(latest.lines);
+      setInsightNotice(`클로드가 ${claudeDraftTime(latest.createdAt)}에 저장한 문장 ${latest.lines.length}개를 넣었어요. 숫자를 한 번 더 확인해 주세요.`);
+    } catch (e) {
+      setInsightNotice(e instanceof Error ? e.message : '클로드 문장을 불러오지 못했어요.');
+    } finally {
+      setClaudeInsightLoading(false);
     }
   };
   const regenerateProposalInsightsWithAi = async () => {
@@ -717,6 +743,7 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
               <h4 style={{ fontSize: 14, fontWeight: 700, margin: 0 }}>퍼포먼스 마케터 Insight 편집</h4>
               <button className="btn secondary sm" onClick={regenerateInsights}><RefreshCw size={13} /> 자동 문구 다시 생성</button>
               <button className="btn secondary sm" onClick={() => void regenerateInsightsWithAi()} disabled={aiInsightLoading} title="화면에 표시된 숫자를 근거로 AI가 자연어 인사이트를 작성합니다."><RefreshCw size={13} /> {aiInsightLoading ? 'AI 작성 중...' : 'AI로 다시 쓰기'}</button>
+              {isStaffUser && <button className="btn secondary sm" onClick={() => void loadClaudeInsights()} disabled={claudeInsightLoading} title="Claude에서 HOWTOM 연결로 저장한 이 광고주·이 달의 문장을 넣습니다(보고서 > 클로드 초안)."><Sparkles size={13} /> {claudeInsightLoading ? '불러오는 중...' : '클로드 문장 불러오기'}</button>}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {insights.map((line, i) => (
@@ -728,6 +755,7 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
             </div>
             <button className="btn secondary sm" style={{ marginTop: 8 }} onClick={addInsight}><Plus size={13} /> 인사이트 추가</button>
             <p className="footnote" style={{ marginTop: 8 }}>여기서 수정한 문구가 아래 미리보기와 PDF에 그대로 반영됩니다. "보고서 저장"을 눌러야 다음에 다시 열었을 때도 유지됩니다.</p>
+            {insightNotice && <p className="footnote" role="status" style={{ marginTop: 6, color: 'var(--accent-hover)' }}>{insightNotice}</p>}
           </div>
 
           <div ref={pagesRef} className="monthly-pages-preview">

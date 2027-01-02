@@ -1987,6 +1987,21 @@ CREATE INDEX IF NOT EXISTS idx_ad_plans_adv ON ad_plans(tenant_id, advertiser_id
 ALTER TABLE ad_plans ADD COLUMN IF NOT EXISTS share_token TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_plans_share ON ad_plans(share_token) WHERE share_token IS NOT NULL;
 
+-- 보고서 > 클로드 초안(2027-01-02). 직원이 Claude(HOWTOM 연결)로 만든 월간 보고서 문장·광고 문구를 저장합니다. 직원 전용, 사이트 AI 키를 쓰지 않음.
+CREATE TABLE IF NOT EXISTS claude_drafts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('report-insights', 'ad-copy')),
+  month TEXT,
+  title TEXT NOT NULL,
+  body JSONB NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_claude_drafts_adv ON claude_drafts(tenant_id, advertiser_id, kind, created_at DESC);
+
 -- 광고주 계정의 매체 연결 요청(2027-01-02). 광고주가 '내 계정 > 매체 연결'에서 메타·구글·카카오모먼트 계정 번호를 보내면
 -- 여기 쌓이고, 직원이 광고주 > 매체 연결 요청에서 승인해야 media_accounts에 연결됩니다(회사 공용 로그인이라 남의 계정을 막으려고).
 -- 네이버는 광고주 본인 키로 바로 연결하므로 이 표를 쓰지 않습니다.
