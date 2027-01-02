@@ -4,7 +4,7 @@ import { apiFetch } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_CAMPAIGN_TYPE_RULES, isUncustomizedCampaignTypeRules, missingDefaultCampaignTypeRules, resolveCampaignTypeRules } from '../ai/campaignTypeRules';
 import {
-  BarChart3, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, KeyRound, Plus, Save, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
+  BarChart3, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, KeyRound, Mail, Plus, Save, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { MediaLogo } from '../components/MediaLogo';
@@ -18,6 +18,7 @@ import { CompanyMailSenderPanel } from '../control/CompanyMailSenderPanel';
 import { ClaudeConnectionPanel } from '../control/ClaudeConnectionPanel';
 import { MyProfilePanel } from '../control/MyProfilePanel';
 import { TeamMembersPanel } from '../control/TeamMembersPanel';
+import { MailPanel } from '../control/MailPanel';
 import { ControlEmpty, ControlKpi, ControlPanel, ControlStatus, BackendBadge } from '../control/ControlUi';
 import {
   loadControlUiSettings,
@@ -32,6 +33,7 @@ const SETTINGS_SECTIONS = [
   ['account','내 정보','프로필, 역할, 담당 광고주와 계정 상태를 확인합니다.',UserRound],
   ['company','회사 정보','회사 기본 정보와 보고서·포털 공통 표시 정보를 관리합니다.',Building2],
   ['team','팀원 관리','팀원을 초대하고 역할·담당 광고주 범위를 정해요. 퇴사자는 사용 중지하면 바로 로그아웃돼요.',Users],
+  ['mail','메일 발송','광고주·팀원에게 가는 초대·알림 메일의 발송 설정, 발송 기록, 수신 거부를 봐요.',Mail],
   ['integrations','매체 계정 연동','광고 매체·판매처·구글 시트·GA4가 지금 어디에 연결돼 있는지 보고 연결 화면으로 가요.',Database],
   ['content','콘텐츠 설정','콘텐츠 제작 기본값과 검토 정책을 관리합니다.',Sparkles],
   ['ai','AI 설정','AI 사용 정책, 비용 한도와 Provider 연결 준비 상태를 관리합니다.',Bot],
@@ -61,6 +63,7 @@ function renderSection(key:ControlSettingsKey){
   if(key==='account')return <AccountSettings/>;
   if(key==='company')return <CompanySettings/>;
   if(key==='team')return <TeamSettings/>;
+  if(key==='mail')return <MailPanel/>;
   if(key==='integrations')return <IntegrationSettings/>;
   if(key==='content')return <SimpleSettings kind="content"/>;
   if(key==='ai')return <SimpleSettings kind="ai"/>;
