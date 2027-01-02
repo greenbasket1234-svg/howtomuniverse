@@ -24,6 +24,19 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-advertiser-media-connect',
+    date: '2027-01-02',
+    time: '12:30',
+    type: '추가',
+    area: '내 계정 > 매체 연결 · 광고주 > 광고주 목록',
+    title: '광고주가 자기 매체 계정을 직접 연결',
+    details: [
+      "광고주 계정의 '내 계정'에 '매체 연결'을 넣었어요. 네이버 검색광고는 본인 CUSTOMER_ID·API Key·Secret Key를 넣으면 네이버에 확인한 뒤 바로 연결돼요(키는 암호화해 저장하고 다시 보여주지 않아요).",
+      "메타·구글 애즈·카카오모먼트는 계정 번호로 연결을 요청하고, 직원이 광고주 목록 > '매체 연결 요청'에서 승인해야 연결돼요(회사 공용 로그인이라 남의 계정을 막으려고).",
+      '같은 매체 계정이 다른 광고주에 이미 연결돼 있으면 연결하지 않아요. 연결·요청은 업무 알림방에 알림이 가요.',
+    ],
+  },
+  {
     id: '2027-01-02-report-tabs-merge',
     date: '2027-01-02',
     time: '11:30',

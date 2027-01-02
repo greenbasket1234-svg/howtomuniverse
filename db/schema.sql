@@ -1986,3 +1986,24 @@ CREATE INDEX IF NOT EXISTS idx_ad_plans_adv ON ad_plans(tenant_id, advertiser_id
 -- 로그인 없이 보는 공유 링크(/plan/<토큰>). 비어 있으면 링크가 없습니다.
 ALTER TABLE ad_plans ADD COLUMN IF NOT EXISTS share_token TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_plans_share ON ad_plans(share_token) WHERE share_token IS NOT NULL;
+
+-- 광고주 계정의 매체 연결 요청(2027-01-02). 광고주가 '내 계정 > 매체 연결'에서 메타·구글·카카오모먼트 계정 번호를 보내면
+-- 여기 쌓이고, 직원이 광고주 > 매체 연결 요청에서 승인해야 media_accounts에 연결됩니다(회사 공용 로그인이라 남의 계정을 막으려고).
+-- 네이버는 광고주 본인 키로 바로 연결하므로 이 표를 쓰지 않습니다.
+CREATE TABLE IF NOT EXISTS media_connect_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL,                 -- meta | google | kakao
+  account_id TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected | cancelled
+  requested_by_id TEXT,
+  requested_by_name TEXT,
+  decided_by_name TEXT,
+  decided_at TIMESTAMPTZ,
+  reject_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_media_connect_requests_tenant ON media_connect_requests(tenant_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_media_connect_requests_adv ON media_connect_requests(advertiser_id, created_at DESC);

@@ -3380,3 +3380,22 @@ body{font-size:15.5px;line-height:1.55}
 .form-grid.bl-grid-2>*,.form-grid.bl-grid-4>*{min-width:0}
 .form-grid.bl-grid-2>label>:is(input,select,textarea),.form-grid.bl-grid-4>label>select{width:100%;min-width:0}
 @media(max-width:700px){.form-grid.bl-grid-2{grid-template-columns:minmax(0,1fr)}.form-grid.bl-grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ---------- 내 계정 > 매체 연결 · 광고주 > 매체 연결 요청 (2027-01-02) ---------- */
+.mmc-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+.mmc-card{padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.mmc-card h3{margin:0;font-size:16px}
+.mmc-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.mmc-head p{margin:4px 0 0;color:#475569;font-size:14px}
+.mmc-head small{display:block;margin-top:3px;color:#94a3b8;font-size:12px}
+.mmc-head small.mmc-warn{color:#b45309}
+.mmc-ok{color:#16a34a;flex-shrink:0}
+.mmc-form{display:flex;flex-direction:column;gap:8px}
+.mmc-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#475569}
+.mmc-form input{border:1px solid #dbe3ee;border-radius:9px;padding:9px 10px;font-size:14px;min-height:38px;min-width:0}
+.mmc-help{margin:0;color:#64748b;font-size:12.5px;line-height:1.5}
+.mmc-error{border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:10px;padding:9px 11px;font-size:13px}
+.mmc-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.mmc-pending{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:8px 10px;font-size:13px;color:#475569}
+.mmc-history{margin:0;padding-left:18px;color:#475569;font-size:13px;line-height:1.7}
+@media(max-width:700px){.mmc-list{grid-template-columns:1fr}}

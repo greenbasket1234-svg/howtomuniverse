@@ -321,6 +321,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         // 접속 화면 미리보기는 광고주 대시보드의 '광고주 화면 미리보기' 카드로 열어요.
         { key: 'advertiser-portal-accounts', label: '로그인 계정', path: '/advertisers/portal-accounts' },
         { key: 'admin-advertisers', label: '광고주 계정 관리', path: '/admin/advertisers' },
+        // 2027-01-02: 광고주가 내 계정 > 매체 연결에서 보낸 메타·구글·카카오 연결 요청을 승인·거절합니다.
+        { key: 'advertiser-media-requests', label: '매체 연결 요청', path: '/advertisers/media-requests' },
       ] },
       { key: 'advertiser-subscription', label: '계약·구독', path: '/advertisers/subscription', icon: 'settlement' },
       { key: 'advertiser-approval', label: '승인·공유 자료', path: '/advertisers/approvals', icon: 'approval', tabs: [

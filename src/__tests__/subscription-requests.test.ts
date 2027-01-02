@@ -118,6 +118,6 @@ describe('계약·구독의 메타 잠재고객 스위치', () => {
 describe('광고주 계정의 구독·플랜 메뉴', () => {
   it('내 계정 > 구독·플랜으로 /my-plan에 간다', () => {
     expect(MY_PLAN_GROUP.label).toBe('내 계정');
-    expect(MY_PLAN_GROUP.items.map(i => [i.label, i.path])).toEqual([['구독·플랜', '/my-plan']]);
+    expect(MY_PLAN_GROUP.items.map(i => [i.label, i.path])).toEqual([['구독·플랜', '/my-plan'], ['매체 연결', '/my-media']]);
   });
 });

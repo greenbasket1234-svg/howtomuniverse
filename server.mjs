@@ -13,6 +13,7 @@ import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { normalizeMetaAccountIdList, accountIdsOfRow, splitAccountIds, mergeDailyRowsByDate, metaAccountLabel, accountFailureMessage, bareMetaAccountId } from './lib/metaAccounts.mjs';
 import { verificationTarget, verifyAccount } from './lib/accountVerify.mjs';
+import { MEDIA_CONNECT_LABEL, SELF_KEY_CHANNELS, REQUEST_CHANNELS, normalizeNaverSelfInput, normalizeConnectRequestInput, findOtherAdvertiserWithAccount, DUPLICATE_ACCOUNT_MESSAGE, accountIdHint, accountIdsAfterApproval, createAttemptLimiter } from './lib/mediaConnect.mjs';
 import { SCHEDULE_METRIC_KEYS, scheduleUnitLabel, canToggleUnit, cleanScheduleMetrics, scheduleMetricLine, resolveScheduleResult } from './lib/aiSchedule.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
 import { CAMPAIGN_LIST_CONCURRENCY, collectCampaignParts, mergeCampaignParts, dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
@@ -586,6 +587,8 @@ if (pgPool) {
 
 const ENCRYPTION_KEY_HEX = process.env.SECRET_ENCRYPTION_KEY || '';
 const ENCRYPTION_KEY = ENCRYPTION_KEY_HEX.length === 64 ? Buffer.from(ENCRYPTION_KEY_HEX, 'hex') : null;
+/** 광고주 계정의 네이버 키 확인 시도 제한(광고주 한 곳당 한 시간에 10번) */
+const myMediaNaverLimiter = createAttemptLimiter({ max: 10 });
 function encryptSecret(plaintext) {
   if (!plaintext || !ENCRYPTION_KEY) return null;
   const iv = crypto.randomBytes(12);
@@ -13239,6 +13242,159 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         await pgPool.query(`UPDATE automation_notifications SET read_at=now() WHERE ${clauses.join(' AND ')}`, params);
         return sendJson(res, 200, { ok: true });
       }
+    }
+
+    // ── 광고주 계정의 매체 연결 (내 계정 > 매체 연결, 2027-01-02) ───────────────────────
+    // 네이버는 광고주 본인 키로 확인이 통과하면 바로 연결하고, 메타·구글·카카오는 요청만 받아 직원이 승인합니다.
+    // 같은 매체 계정이 다른 광고주에 연결돼 있으면 어느 쪽이든 막습니다. 키 원문은 돌려주지 않습니다(lib/mediaConnect.mjs).
+    if (pathname === '/api/my-media' || pathname.startsWith('/api/my-media/')) {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!pgPool) return sendJson(res, 503, { error: 'DB가 연결되지 않았습니다.' });
+      const ownIds = requester.isAdvertiserAccount && Array.isArray(requester.advertiserIds) ? requester.advertiserIds : [];
+      if (ownIds.length !== 1) return sendJson(res, 403, { error: '광고주 계정에서만 쓸 수 있어요.' });
+      const advertiserId = String(ownIds[0]);
+      const tenantId = await getCurrentTenantId();
+      const advRow = (await pgPool.query(`SELECT name FROM advertisers WHERE id=$1 AND tenant_id=$2`, [advertiserId, tenantId])).rows[0];
+      if (!advRow) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      const actor = { actorId: requester.id, actorName: actorNameOf(requester) };
+      const channelsInTenant = async channel => (await pgPool.query(
+        `SELECT advertiser_id, account_id, extra_account_ids, status FROM media_accounts WHERE tenant_id=$1 AND channel=$2`, [tenantId, channel])).rows;
+
+      if (req.method === 'GET' && pathname === '/api/my-media') {
+        const rows = (await pgPool.query(
+          `SELECT channel, status, account_id, extra_account_ids, last_synced_at, last_sync_error FROM media_accounts WHERE tenant_id=$1 AND advertiser_id=$2`,
+          [tenantId, advertiserId])).rows;
+        const byChannel = new Map(rows.map(r => [r.channel, r]));
+        const requests = (await pgPool.query(
+          `SELECT id, channel, account_id, note, status, reject_reason, created_at, decided_at FROM media_connect_requests
+            WHERE tenant_id=$1 AND advertiser_id=$2 ORDER BY created_at DESC LIMIT 20`, [tenantId, advertiserId])).rows;
+        return sendJson(res, 200, {
+          advertiserName: advRow.name,
+          encryptionReady: Boolean(ENCRYPTION_KEY),
+          channels: [...SELF_KEY_CHANNELS, ...REQUEST_CHANNELS].map(channel => {
+            const r = byChannel.get(channel);
+            const ids = r && r.status === 'connected' ? accountIdsOfRow(r) : [];
+            return {
+              channel, label: MEDIA_CONNECT_LABEL[channel], mode: SELF_KEY_CHANNELS.includes(channel) ? 'key' : 'request',
+              connected: ids.length > 0, accountHints: ids.map(accountIdHint),
+              lastSyncedAt: r?.last_synced_at || null, lastSyncError: r?.last_sync_error ? String(r.last_sync_error).slice(0, 300) : null,
+            };
+          }),
+          requests: requests.map(r => ({ id: String(r.id), channel: r.channel, label: MEDIA_CONNECT_LABEL[r.channel] || r.channel, accountId: r.account_id, note: r.note || '', status: r.status, rejectReason: r.reject_reason || null, createdAt: r.created_at, decidedAt: r.decided_at })),
+        });
+      }
+
+      if (req.method === 'PUT' && pathname === '/api/my-media/naver') {
+        if (!ENCRYPTION_KEY) return sendJson(res, 503, { error: '지금은 키를 안전하게 저장할 수 없어요. 담당자에게 알려 주세요.' });
+        if (!myMediaNaverLimiter.allow(advertiserId)) return sendJson(res, 429, { error: '확인을 너무 여러 번 시도했어요. 한 시간 뒤에 다시 해 주세요.' });
+        const { value, error } = normalizeNaverSelfInput(await readJson(req));
+        if (error) return sendJson(res, 400, { error });
+        if (findOtherAdvertiserWithAccount(await channelsInTenant('naver'), { channel: 'naver', accountId: value.customerId, advertiserId })) {
+          await addLog({ action: 'media_self_connect_blocked', advertiserId, advertiserName: advRow.name, channel: 'naver', reason: 'duplicate', ...actor });
+          return sendJson(res, 409, { error: DUPLICATE_ACCOUNT_MESSAGE });
+        }
+        try { await verifyAccount({ channel: 'naver', accountId: value.customerId, apiKey: value.apiKey, secretKey: value.secretKey }, accountCheckers(tenantId)); }
+        catch (err) { return sendJson(res, 400, { error: err?.message || '네이버 계정을 확인하지 못했어요.' }); }
+        await pgPool.query(
+          `INSERT INTO media_accounts (tenant_id, advertiser_id, channel, status, account_id, api_key_encrypted, secret_key_encrypted, extra_account_ids)
+           VALUES ($1,$2,'naver','connected',$3,$4,$5,'{}')
+           ON CONFLICT (advertiser_id, channel) DO UPDATE SET status='connected', account_id=EXCLUDED.account_id,
+             api_key_encrypted=EXCLUDED.api_key_encrypted, secret_key_encrypted=EXCLUDED.secret_key_encrypted, last_sync_error=NULL`,
+          [tenantId, advertiserId, value.customerId, encryptSecret(value.apiKey), encryptSecret(value.secretKey)]);
+        await addLog({ action: 'channel_connected', advertiserId, advertiserName: advRow.name, channel: 'naver', via: 'advertiser_self', ...actor });
+        chatApi.postAlert({ title: `${advRow.name}이(가) 네이버 검색광고를 직접 연결했어요`, lines: [`연결한 사람: ${actor.actorName}`, '키 확인은 통과했어요. 다음 자동 수집부터 성과가 들어와요.'], link: '/advertisers' }).catch(() => {});
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/my-media/requests') {
+        const { value, error } = normalizeConnectRequestInput(await readJson(req));
+        if (error) return sendJson(res, 400, { error });
+        if (findOtherAdvertiserWithAccount(await channelsInTenant(value.channel), { channel: value.channel, accountId: value.accountId, advertiserId })) {
+          await addLog({ action: 'media_self_connect_blocked', advertiserId, advertiserName: advRow.name, channel: value.channel, reason: 'duplicate', ...actor });
+          return sendJson(res, 409, { error: DUPLICATE_ACCOUNT_MESSAGE });
+        }
+        const dup = await pgPool.query(`SELECT 1 FROM media_connect_requests WHERE tenant_id=$1 AND advertiser_id=$2 AND channel=$3 AND account_id=$4 AND status='pending'`,
+          [tenantId, advertiserId, value.channel, value.accountId]);
+        if (dup.rows.length) return sendJson(res, 409, { error: '같은 계정으로 보낸 요청이 이미 확인을 기다리고 있어요.' });
+        const pending = await pgPool.query(`SELECT count(*)::int AS n FROM media_connect_requests WHERE tenant_id=$1 AND advertiser_id=$2 AND status='pending'`, [tenantId, advertiserId]);
+        if ((pending.rows[0]?.n || 0) >= 10) return sendJson(res, 429, { error: '확인을 기다리는 요청이 많아요. 담당자가 처리한 뒤 다시 보내 주세요.' });
+        const ins = await pgPool.query(
+          `INSERT INTO media_connect_requests (tenant_id, advertiser_id, channel, account_id, note, requested_by_id, requested_by_name)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+          [tenantId, advertiserId, value.channel, value.accountId, value.note || null, String(actor.actorId || ''), actor.actorName]);
+        await addLog({ action: 'media_connect_requested', advertiserId, advertiserName: advRow.name, channel: value.channel, accountId: value.accountId, ...actor });
+        chatApi.postAlert({ title: `${advRow.name}이(가) ${MEDIA_CONNECT_LABEL[value.channel]} 연결을 요청했어요`, lines: [`계정 번호: ${value.accountId}`, `요청한 사람: ${actor.actorName}`, '광고주 > 광고주 목록 > 매체 연결 요청에서 확인해 주세요.'], link: '/advertisers/media-requests' }).catch(() => {});
+        return sendJson(res, 201, { id: String(ins.rows[0].id) });
+      }
+
+      const cancelMatch = pathname.match(/^\/api\/my-media\/requests\/([0-9a-fA-F-]{36})$/);
+      if (req.method === 'DELETE' && cancelMatch) {
+        const r = await pgPool.query(`UPDATE media_connect_requests SET status='cancelled', decided_at=now(), decided_by_name=$4
+           WHERE id=$1 AND tenant_id=$2 AND advertiser_id=$3 AND status='pending' RETURNING id`, [cancelMatch[1], tenantId, advertiserId, actor.actorName]);
+        if (!r.rows.length) return sendJson(res, 404, { error: '취소할 수 있는 요청이 없어요.' });
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+    }
+
+    // 직원: 광고주가 보낸 매체 연결 요청 확인·승인·거절 (광고주 > 광고주 목록 > 매체 연결 요청)
+    if (pathname === '/api/media-connect-requests' || pathname.startsWith('/api/media-connect-requests/')) {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (requester.isAdvertiserAccount) return sendJson(res, 403, { error: '직원만 쓸 수 있어요.' });
+      if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
+      if (!pgPool) return sendJson(res, 503, { error: 'DB가 연결되지 않았습니다.' });
+      const tenantId = await getCurrentTenantId();
+
+      if (req.method === 'GET' && pathname === '/api/media-connect-requests') {
+        const status = new URL(req.url, 'http://x').searchParams.get('status') === 'all' ? null : 'pending';
+        const rows = (await pgPool.query(
+          `SELECT r.*, a.name AS advertiser_name, m.account_id AS current_account_id, m.extra_account_ids AS current_extra_ids, m.status AS current_status
+             FROM media_connect_requests r JOIN advertisers a ON a.id = r.advertiser_id
+             LEFT JOIN media_accounts m ON m.advertiser_id = r.advertiser_id AND m.channel = r.channel
+            WHERE r.tenant_id=$1 ${status ? "AND r.status='pending'" : ''} ORDER BY r.created_at DESC LIMIT 100`, [tenantId])).rows
+          .filter(r => canAccessAdvertiser(requester, String(r.advertiser_id)));
+        return sendJson(res, 200, { items: rows.map(r => ({
+          id: String(r.id), advertiserId: String(r.advertiser_id), advertiserName: r.advertiser_name, channel: r.channel, label: MEDIA_CONNECT_LABEL[r.channel] || r.channel,
+          accountId: r.account_id, note: r.note || '', status: r.status, requestedByName: r.requested_by_name, createdAt: r.created_at,
+          decidedByName: r.decided_by_name, decidedAt: r.decided_at, rejectReason: r.reject_reason,
+          currentAccountIds: r.current_status === 'connected' ? accountIdsOfRow({ account_id: r.current_account_id, extra_account_ids: r.current_extra_ids }) : [],
+        })) });
+      }
+
+      const m = pathname.match(/^\/api\/media-connect-requests\/([0-9a-fA-F-]{36})\/(approve|reject)$/);
+      if (req.method !== 'POST' || !m) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      const item = (await pgPool.query(`SELECT r.*, a.name AS advertiser_name FROM media_connect_requests r JOIN advertisers a ON a.id = r.advertiser_id WHERE r.id=$1 AND r.tenant_id=$2`, [m[1], tenantId])).rows[0];
+      if (!item) return sendJson(res, 404, { error: '요청을 찾을 수 없어요.' });
+      const advertiserId = String(item.advertiser_id);
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주를 다룰 권한이 없습니다.' });
+      if (item.status !== 'pending') return sendJson(res, 409, { error: '이미 처리된 요청이에요.' });
+      const actorName = actorNameOf(requester);
+
+      if (m[2] === 'reject') {
+        const body = await readJson(req);
+        const reason = String(body?.reason ?? '').trim().slice(0, 300) || null;
+        await pgPool.query(`UPDATE media_connect_requests SET status='rejected', decided_by_name=$2, decided_at=now(), reject_reason=$3 WHERE id=$1 AND status='pending'`, [item.id, actorName, reason]);
+        await addLog({ action: 'media_connect_rejected', advertiserId, advertiserName: item.advertiser_name, channel: item.channel, accountId: item.account_id, reason, actorId: requester.id, actorName });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      const others = (await pgPool.query(`SELECT advertiser_id, account_id, extra_account_ids FROM media_accounts WHERE tenant_id=$1 AND channel=$2`, [tenantId, item.channel])).rows;
+      if (findOtherAdvertiserWithAccount(others, { channel: item.channel, accountId: item.account_id, advertiserId })) return sendJson(res, 409, { error: '이 매체 계정은 이미 다른 광고주에 연결돼 있어요. 그 연결을 먼저 정리해 주세요.' });
+      try { await verifyAccount({ channel: item.channel, accountIds: [item.account_id] }, accountCheckers(tenantId)); }
+      catch (err) { return sendJson(res, 400, { error: err?.message || '계정을 확인하지 못했어요.' }); }
+      const current = (await pgPool.query(`SELECT status, account_id, extra_account_ids FROM media_accounts WHERE advertiser_id=$1 AND channel=$2`, [advertiserId, item.channel])).rows[0] || null;
+      const ids = accountIdsAfterApproval(item.channel, current, item.account_id);
+      const split = splitAccountIds(ids);
+      await pgPool.query(
+        `INSERT INTO media_accounts (tenant_id, advertiser_id, channel, status, account_id, extra_account_ids)
+         VALUES ($1,$2,$3,'connected',$4,$5::text[])
+         ON CONFLICT (advertiser_id, channel) DO UPDATE SET status='connected', account_id=EXCLUDED.account_id, extra_account_ids=EXCLUDED.extra_account_ids, last_sync_error=NULL`,
+        [tenantId, advertiserId, item.channel, split.account_id, split.extra_account_ids]);
+      await pgPool.query(`UPDATE media_connect_requests SET status='approved', decided_by_name=$2, decided_at=now() WHERE id=$1`, [item.id, actorName]);
+      await addLog({ action: 'channel_connected', advertiserId, advertiserName: item.advertiser_name, channel: item.channel, via: 'advertiser_request', accountId: item.account_id, actorId: requester.id, actorName });
+      return sendJson(res, 200, { ok: true, accountIds: ids });
     }
 
     // ── 광고주 AI 키 연결 (설정 > AI 사용량) ─────────────────────────────────

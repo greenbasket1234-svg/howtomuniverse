@@ -17,7 +17,11 @@ import { useChat } from '../features/chat/ChatProvider';
 /** 광고주 계정(유료 플랜 확인 대상)에게만 보이는 '내 계정 > 구독·플랜' 메뉴. 구독 상품을 비교하고 신청합니다. */
 export const MY_PLAN_GROUP: UniverseMenuGroup = {
   key: 'settings', label: '내 계정', path: '/my-plan', planet: 'mercury',
-  items: [{ key: 'my-plan', label: '구독·플랜', path: '/my-plan', icon: 'settlement' }],
+  items: [
+    { key: 'my-plan', label: '구독·플랜', path: '/my-plan', icon: 'settlement' },
+    // 2027-01-02: 광고주가 자기 매체 계정을 연결(네이버는 본인 키로 바로, 메타·구글·카카오는 요청 후 직원 승인)
+    { key: 'my-media', label: '매체 연결', path: '/my-media', icon: 'link' },
+  ],
 };
 
 /** 직원(구독 상품 관리 권한): 광고주가 보낸 구독 신청 대기 건수. 계약·구독 메뉴 옆 숫자로 보여줍니다. */
