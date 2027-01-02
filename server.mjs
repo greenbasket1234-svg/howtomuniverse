@@ -67,6 +67,7 @@ import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_T
 import { MESSAGE_CRM_SCHEMA_SQL, CRM_VARIABLES, CRM_SEND_BATCH, CRM_CUSTOMER_PAGE, CRM_PLAN_REQUIRED, adSendAllowedAt, buildOutgoingMessage, recipientStatusFromCode, settingsRowToJson, parseSettingsInput, customerRowToJson, parseCustomerInput, parseCustomerImport, normalizeTags, customersFromLeads, templateRowToJson, parseTemplateInput, audienceWhere, campaignRowToJson, parseCampaignInput, approvalBlocker, recipientRowToJson } from './lib/messageCrm.mjs';
 import { createSolapiProvider } from './lib/messageCrmProvider.mjs';
 import { COMPETITOR_BOARD_SCHEMA_SQL, BOARD_FREE_LIMITS, BOARD_MAX, BOARD_PLAN_REQUIRED, BOARD_SUMMARY_SYSTEM, LONG_RUNNING_DAYS, RECHECK_AFTER_DAYS, boardLimitError, boardItemToJson, buildStudioParams, buildSummaryPrompt, canSeeCompetitorRow, competitorToJson, decodeShot, parseBoardItemInput, parseCompetitorInput, parseSummary } from './lib/competitorBoard.mjs';
+import { createAdTalkApi } from './lib/adTalk.mjs';
 import { ADVERTISER_APPROVALS_TABLE_SQL, APPROVAL_LIST_LIMIT, APPROVAL_TARGET_LABEL, parseApprovalCreate, parseApprovalDecision, approvalRowToJson } from './lib/advertiserApprovals.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
@@ -480,6 +481,37 @@ const taskApi = createTaskApi({
   chat: chatApi,
   notifyUsers: async (keys, message) => notifyUsers(await getCurrentTenantId(), keys, message),
   tenantId: () => getCurrentTenantId(),
+});
+// 광고 소통방(일반 관리): 광고주와 담당 매니저가 요청을 남기고 글을 주고받습니다.
+const adTalkApi = createAdTalkApi({
+  pool: () => pgPool,
+  tenantId: () => getCurrentTenantId(),
+  sendJson: (res, status, body) => sendJson(res, status, body),
+  readJson: req => readJson(req),
+  securityHeaders: SECURITY_HEADERS,
+  canAccess: (user, advertiserId) => Boolean(advertiserId) && canAccessAdvertiser(user, advertiserId),
+  scopeOf: user => advertiserScopeOf(user),
+  userKey: user => userKeyOf(user),
+  userName: user => actorNameOf(user),
+  addLog: entry => addLog(entry),
+  // 광고주 → 직원: 이 광고주의 담당자에게. 담당자가 없으면 광고주 관리 권한이 있는 직원과 대표에게.
+  notifyStaff: async ({ item, kindLabel, message, actorName, isNew }) => {
+    const tenantId = await getCurrentTenantId();
+    const managers = await pgPool.query('SELECT user_id::text AS key FROM advertiser_managers WHERE tenant_id = $1 AND advertiser_id = $2', [tenantId, item.advertiserId]);
+    const keys = managers.rows.length ? managers.rows.map(x => x.key) : await userKeysWithPermission(tenantId, 'advertisers.manage');
+    await notifyUsers(tenantId, keys, message);
+    // 새 요청은 사내 채팅 업무 알림방에도 남겨요(휴대폰 알림은 위에서 받은 사람에게 또 보내지 않아요).
+    if (isNew) await chatApi.postAlert({ title: `새 광고주 요청 · ${item.advertiserName} · ${kindLabel}`, lines: [item.title, actorName ? `올린 사람: ${actorName}` : ''], link: message.url, skipPushKeys: keys });
+  },
+  // 직원 → 광고주: 알림을 켠 브라우저로. 확인을 요청할 때는 승인 요청과 같은 메일도 보냅니다(광고주별 메일 알림 스위치·수신 거부를 따름).
+  notifyAdvertiser: async ({ item, kindLabel, message, actorName, mail, messageId, note, requester }) => {
+    const tenantId = await getCurrentTenantId();
+    await notifyUsers(tenantId, await advertiserAccountKeys(tenantId, item.advertiserId), message);
+    if (mail) await sendAdvertiserNotice({
+      tenantId, advertiserId: item.advertiserId, kind: 'approval_request', dedupeBase: `talk-${messageId}`, requester,
+      build: ({ companyName, advertiserName, unsubUrl }) => buildApprovalRequestEmail({ companyName, advertiserName, targetLabel: kindLabel, title: item.title, note, requesterName: actorName, url: `${APP_BASE_URL}${message.url}`, unsubUrl }),
+    });
+  },
 });
 // 2단계 통합 대시보드(회사 전체 > 통합 대시보드). 사업별 어댑터가 원본을 읽고, 권한대로 걸러 보냅니다.
 const dashboardAdapters = [
@@ -15015,7 +15047,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 200, rows);
     }
 
-    // ---- 광고 캘린더 (schedule-slots, PostgreSQL) --------------------------------------
+    // ---- 광고 소통방: 요청과 대화 --------------------------------------
+    if ((pathname === '/api/ad-talk' || pathname.startsWith('/api/ad-talk/')) && await adTalkApi.handle(req, res, pathname, req.requester)) return;
+    // ---- 광고 소통방 > 일정 (schedule-slots, PostgreSQL) --------------------------------------
+    // 광고주 계정은 일정을 보기만 합니다. 바꾸고 싶은 것은 소통방 요청으로 남깁니다(2027-01-02).
+    if (pathname.startsWith('/api/schedule-slots/') && req.method !== 'GET' && req.requester?.isAdvertiserAccount) {
+      return sendJson(res, 403, { error: '일정은 담당자가 관리해요. 바꾸고 싶은 일정은 광고 소통방에 요청으로 남겨 주세요.' });
+    }
     if (req.method === 'GET' && pathname === '/api/schedule-slots') {
       const tenantId = await getCurrentTenantId();
       const r = await pgPool.query(`SELECT id, data FROM schedule_slots WHERE tenant_id=$1`, [tenantId]);

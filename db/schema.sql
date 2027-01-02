@@ -2007,3 +2007,51 @@ CREATE TABLE IF NOT EXISTS media_connect_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_media_connect_requests_tenant ON media_connect_requests(tenant_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_media_connect_requests_adv ON media_connect_requests(advertiser_id, created_at DESC);
+
+-- 광고 소통방: 광고주와 담당 매니저의 요청과 대화 (lib/adTalk.mjs와 같은 내용)
+CREATE TABLE IF NOT EXISTS ad_talk_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  platform TEXT,
+  due_on DATE,
+  budget_type TEXT,
+  budget_amount BIGINT,
+  status TEXT NOT NULL DEFAULT 'requested',
+  from_advertiser BOOLEAN NOT NULL,
+  created_by TEXT NOT NULL,
+  created_by_name TEXT,
+  last_from_advertiser BOOLEAN NOT NULL,
+  last_message_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ad_talk_requests_adv ON ad_talk_requests(tenant_id, advertiser_id, last_message_at DESC);
+CREATE TABLE IF NOT EXISTS ad_talk_messages (
+  id BIGSERIAL PRIMARY KEY,
+  request_id UUID NOT NULL REFERENCES ad_talk_requests(id) ON DELETE CASCADE,
+  from_advertiser BOOLEAN NOT NULL,
+  author_key TEXT NOT NULL,
+  author_name TEXT,
+  body TEXT NOT NULL DEFAULT '',
+  status_to TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ad_talk_messages_request ON ad_talk_messages(request_id, id);
+CREATE TABLE IF NOT EXISTS ad_talk_files (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id BIGINT NOT NULL REFERENCES ad_talk_messages(id) ON DELETE CASCADE,
+  request_id UUID NOT NULL REFERENCES ad_talk_requests(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  data BYTEA NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ad_talk_files_request ON ad_talk_files(request_id);
+CREATE TABLE IF NOT EXISTS ad_talk_reads (
+  request_id UUID NOT NULL REFERENCES ad_talk_requests(id) ON DELETE CASCADE,
+  user_key TEXT NOT NULL,
+  read_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (request_id, user_key)
+);

@@ -12,6 +12,7 @@ import { useAutomationPlan } from '../utils/automationPlan';
 import { CLICK_GUARD_PLAN_NOTICE, LEADS_PLAN_NOTICE } from '../features/paidPlan/PaidPlanNotice';
 import { adRequestsApi, LEDGER_REQUESTS_CHANGED } from '../control/adRequestsApi';
 import { loadHubMe } from '../control/hubApi';
+import { useAdTalkUnread } from '../utils/adTalkApi';
 import { useChat } from '../features/chat/ChatProvider';
 
 /** 광고주 계정(유료 플랜 확인 대상)에게만 보이는 '내 계정 > 구독·플랜' 메뉴. 구독 상품을 비교하고 신청합니다. */
@@ -153,6 +154,8 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
   const chat = useChat();
   const chatAllowed = Boolean(chat.me?.enabled && chat.me.allowed);
   const chatTotal = chat.total;
+  // 광고 소통방: 상대가 남긴 글 중 아직 안 본 요청 수(광고주 계정·직원 모두)
+  const talkUnread = useAdTalkUnread(Boolean(user));
   const pendingRequests = usePendingSubscriptionRequests(Boolean(user && !plan.gated && !user.isAdvertiserAccount && hasPermission('admin.plans.manage')));
 
   // 관리자 > 메뉴 노출 설정을 실제로 반영합니다. 라우트 자체는 지우지 않고 사이드바
@@ -222,6 +225,7 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .map(item => (item.key === 'click-guard' && clickGuardLocked ? { ...item, locked: true, lockNotice: CLICK_GUARD_PLAN_NOTICE } : item))
         .map(item => (item.key === 'advertiser-subscription' && pendingRequests > 0 ? { ...item, badge: String(pendingRequests) } : item))
         .map(item => (item.key === 'my-approvals' && (pendingApprovals ?? 0) > 0 ? { ...item, badge: String(pendingApprovals) } : item))
+        .map(item => (item.key === 'operations-calendar' && talkUnread > 0 ? { ...item, badge: talkUnread > 99 ? '99+' : String(talkUnread) } : item))
         .map(item => (item.key === 'work-requests' && pendingLedgerRequests > 0 ? { ...item, badge: String(pendingLedgerRequests) } : item))
         .map(item => (item.key === 'work-chat' && chatTotal > 0 ? { ...item, badge: chatTotal > 99 ? '99+' : String(chatTotal) } : item))
         // 근태관리 > 사무실 IP는 인사 담당만, 처리 기다리는 지출요청·연차 수는 인사 담당에게 숫자로
@@ -229,5 +233,5 @@ export function useVisibleMenuGroups(): UniverseMenuGroup[] {
         .map(item => (item.key === 'expense-requests' && pendingHr.expenses > 0 ? { ...item, badge: String(pendingHr.expenses) } : item))
         .map(item => (item.key === 'attendance' && pendingHr.leaves > 0 ? { ...item, badge: String(pendingHr.leaves) } : item)),
     }));
-  }, [isAdmin, staff, canSettle, canDashboard, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests, pendingApprovals, hubUnits, chatAllowed, chatTotal]);
+  }, [isAdmin, staff, canSettle, canDashboard, hrManager, pendingHr, menuVisibility, user?.isAdvertiserAccount, advertiserGroups, paidLocked, leadsLocked, clickGuardLocked, plan.gated, pendingRequests, pendingLedgerRequests, pendingApprovals, talkUnread, hubUnits, chatAllowed, chatTotal]);
 }

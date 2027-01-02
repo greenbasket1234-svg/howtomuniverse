@@ -40,6 +40,7 @@ import { CampaignManagementPage } from './pages/CampaignManagementPage';
 import { AiSchedulerPage } from './pages/AiSchedulerPage';
 import { SupportHubPage, SupportKnowledgePage, SupportSalesPage, SupportOpsPage, SupportNewsPage, SupportSecurityPage } from './pages/SupportCenterPages';
 import { ConversionFunnelPage } from './pages/ConversionFunnelPage';
+import { AdTalkPage } from './pages/AdTalkPage';
 import { ScheduleSlotsPage } from './pages/ScheduleSlotsPage';
 import { WeatherSeasonCalendarPage } from './pages/WeatherSeasonCalendarPage';
 import { DataSyncPage } from './pages/DataSyncPage';
@@ -161,7 +162,7 @@ export default function App(){
     <Route path="project-tasks" element={<ProjectTasksPage/>}/>
     <Route path="commission-settlement" element={<SettlementGate><CommissionSettlementPage/></SettlementGate>}/>
     <Route path="notification-send" element={<Navigate to="/automation/notifications" replace/>}/>
-    <Route path="operations-calendar" element={<CalendarHubLayout/>}><Route index element={<Navigate to="schedule" replace/>}/><Route path="schedule" element={<ScheduleSlotsPage/>}/><Route path="weather" element={<WeatherSeasonCalendarPage/>}/></Route>
+    <Route path="operations-calendar" element={<CalendarHubLayout/>}><Route index element={<Navigate to="talk" replace/>}/><Route path="talk" element={<AdTalkPage/>}/><Route path="schedule" element={<ScheduleSlotsPage/>}/><Route path="weather" element={<WeatherSeasonCalendarPage/>}/></Route>
     <Route path="brands-budget" element={<BrandsBudgetPage/>}/>
     <Route path="automation" element={<AutomationHubLayout/>}><Route index element={<Navigate to="overview" replace/>}/><Route path="overview" element={<AutomationOverviewPage/>}/><Route path="scheduled-jobs" element={<ScheduledJobsPage/>}/><Route path="data-collection" element={<DataAutoCollectionPage/>}/><Route path="report-generation" element={<ReportAutomationPage/>}/><Route path="ad-copy" element={<AdCopyAutomationPage/>}/><Route path="notifications" element={<NotificationAutomationPage/>}/><Route path="workflows" element={<WorkflowsPage/>}/><Route path="execution-logs" element={<ExecutionLogsPage/>}/><Route path="rules" element={<AutomationRulesPage/>}/><Route path="alerts" element={<Navigate to="/automation/execution-logs" replace/>}/></Route>
     <Route path="ad-accounts" element={<AdAccountsHubLayout/>}><Route index element={<Navigate to="connections" replace/>}/><Route path="connections" element={<AdAccountsPage/>}/><Route path="data-sync" element={<DataSyncPage/>}/></Route>

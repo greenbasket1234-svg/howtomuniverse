@@ -77,6 +77,8 @@ export type UniverseMenuGroup = {
  */
 export const HQ_GROUP_KEY = 'work';
 export const HQ_NAME = 'HOWTOM HQ';
+/** 광고주와 담당 매니저가 요청하고 이야기하는 메뉴(예전 '광고 캘린더')의 이름. 바꿀 때는 여기만 고치면 됩니다. */
+export const AD_TALK_NAME = '광고 소통방';
 
 /**
  * 2026-12-28: 하우투카·HOWTO PLAY·그린바스켓(서비스)도 유니버스 왼쪽 메뉴에서 빼고 HOWTOM HQ 메뉴의 "서비스" 묶음으로 옮겼습니다.
@@ -222,7 +224,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'kpi-goals', label: 'KPI 관리', path: '/kpi-goals' },
         { key: 'brands-budget', label: '브랜드 예산', path: '/brands-budget' },
       ] },
-      { key: 'operations-calendar', label: '광고 캘린더', path: '/operations-calendar/schedule', prefixPath: '/operations-calendar', icon: 'schedule-slots' },
+      // 2027-01-02: '광고 캘린더'를 광고주와 요청·대화하는 곳으로 넓힘. 첫 화면은 요청·소통, 달력은 안쪽 '일정' 탭. key는 저장된 메뉴 설정과 맞추려고 그대로 둡니다.
+      { key: 'operations-calendar', label: AD_TALK_NAME, path: '/operations-calendar/talk', prefixPath: '/operations-calendar', icon: 'schedule-slots' },
       // 2026-12-22: 광고주 계정이 직접 승인·수정 요청하고 공유받은 자료를 받는 곳. 직원은 광고주 > 승인·공유 자료에서 같은 화면을 씁니다.
       { key: 'my-approvals', label: '승인·공유 자료', path: '/advertisers/approvals', icon: 'approval', advertiserOnly: true, tabs: [
         { key: 'my-approvals', label: '승인 요청', path: '/advertisers/approvals' },
