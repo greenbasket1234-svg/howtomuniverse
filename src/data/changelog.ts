@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-insight-picker',
+    date: '2027-01-02',
+    time: '21:10',
+    type: '개선',
+    area: '성과 보기 > 보고서 > 광고 보고서(월간)',
+    title: '인사이트 추가에서 클로드 문장 고르기',
+    details: [
+      '월간 보고서 Insight 편집의 [+ 인사이트 추가]를 누르면 이 광고주·이 달에 Claude가 저장한 문장 목록이 열려요. 원하는 문장만 [넣기]로 넣고, 직접 쓰려면 [빈 줄 추가]를 눌러요.',
+      '그 달 문장이 없고 다른 달 문장이 있으면 어느 달에 있는지 알려 줘요. 광고주 계정은 예전처럼 빈 줄만 더해요.',
+    ],
+  },
+  {
     id: '2027-01-02-monthly-report-advertiser',
     date: '2027-01-02',
     time: '20:45',

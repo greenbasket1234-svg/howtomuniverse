@@ -96,3 +96,20 @@ describe('Claude 연결의 초안 도구', () => {
     expect(out).toMatchObject({ count: 1, drafts: [{ draft_id: 'd1', lines: ['a'] }] });
   });
 });
+
+describe('월간 보고서 인사이트 추가에서 클로드 문장 고르기', () => {
+  it('여러 초안의 문장을 최근 것부터 한 줄씩, 같은 문장은 한 번만 보여줘요', async () => {
+    const { claudeInsightChoices } = await import('../utils/claudeDraftsApi');
+    const d = (id: string, at: string, lines: string[]) => ({ id, advertiserId: ADV, advertiserName: '알파', kind: 'report-insights', kindLabel: '', month: '2026-12', title: 't', note: '', createdBy: null, createdAt: at, lines }) as never;
+    expect(claudeInsightChoices([d('2', 't2', ['새 문장', '겹침']), d('1', 't1', ['겹침', '예전 문장', ''])]))
+      .toEqual([{ text: '새 문장', savedAt: 't2' }, { text: '겹침', savedAt: 't2' }, { text: '예전 문장', savedAt: 't1' }]);
+    expect(claudeInsightChoices([])).toEqual([]);
+  });
+  it('고른 문장을 끝에 넣고, 빈 안내 줄은 빼고, 같은 문장은 두 번 넣지 않아요', async () => {
+    const { addPickedInsight } = await import('../utils/claudeDraftsApi');
+    const P = '새 인사이트를 입력하세요.';
+    expect(addPickedInsight(['기존', P], '클로드', P)).toEqual(['기존', '클로드']);
+    expect(addPickedInsight(['기존', '클로드'], '클로드', P)).toEqual(['기존', '클로드']);
+    expect(addPickedInsight([], '클로드', P)).toEqual(['클로드']);
+  });
+});

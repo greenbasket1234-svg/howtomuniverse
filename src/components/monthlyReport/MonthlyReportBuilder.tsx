@@ -18,7 +18,9 @@ import { useAdvertisers } from '../../hooks/useAdvertisers';
 import { ReportMailDialog, type ReportMailDraft } from './ReportMailDialog';
 import { blobToBase64 } from '../../utils/blobToBase64';
 import { advertiserForFilter, matchesAdvertiserFilter } from '../../utils/advertiserMatch';
-import { claudeDraftTime, claudeDraftsApi } from '../../utils/claudeDraftsApi';
+import { addPickedInsight, claudeDraftTime, claudeDraftsApi, claudeInsightChoices } from '../../utils/claudeDraftsApi';
+
+const NEW_INSIGHT_PLACEHOLDER = '새 인사이트를 입력하세요.';
 
 /** '2026-12' → '2026년 12월' */
 function monthLabel(month: string) {
@@ -134,6 +136,10 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
   const [aiInsightLoading, setAiInsightLoading] = useState(false);
   const [claudeInsightLoading, setClaudeInsightLoading] = useState(false);
   const [insightNotice, setInsightNotice] = useState('');
+  /** '+ 인사이트 추가'를 누르면 여는 고르기 칸. null이면 닫힘, lines가 null이면 불러오는 중 */
+  const [insightPicker, setInsightPicker] = useState<{ lines: { text: string; savedAt: string }[] | null; empty?: string } | null>(null);
+  // 다른 광고주·달로 보고서를 다시 만들면 고르기 칸을 닫습니다(예전 달 문장이 남지 않게).
+  useEffect(() => { setInsightPicker(null); }, [data]);
   const [proposal, setProposal] = useState<NextMonthProposalData | null>(null);
   const [proposalInsights, setProposalInsights] = useState<string[]>([]);
   const [aiProposalLoading, setAiProposalLoading] = useState(false);
@@ -254,8 +260,22 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
     setInsights(prev => prev.filter((_, i) => i !== index));
   };
   const addInsight = () => {
-    setInsights(prev => [...prev, '새 인사이트를 입력하세요.']);
+    setInsights(prev => [...prev, NEW_INSIGHT_PLACEHOLDER]);
   };
+  /** '+ 인사이트 추가': 직원은 Claude가 저장한 문장 중에서 골라 넣거나 빈 줄을 더하고, 광고주 계정은 예전처럼 빈 줄을 더합니다. */
+  const openInsightPicker = async () => {
+    if (!isStaffUser) { addInsight(); return; }
+    setInsightNotice('');
+    setInsightPicker({ lines: null });
+    try {
+      const { drafts, howTo } = await claudeInsightDrafts();
+      const lines = claudeInsightChoices(drafts);
+      setInsightPicker({ lines, empty: lines.length ? undefined : howTo });
+    } catch (e) {
+      setInsightPicker({ lines: [], empty: e instanceof Error ? e.message : '클로드 문장을 불러오지 못했어요.' });
+    }
+  };
+  const pickInsight = (text: string) => setInsights(prev => addPickedInsight(prev, text, NEW_INSIGHT_PLACEHOLDER));
   const regenerateInsights = () => {
     if (!data) return;
     setInsights(generateMonthlyInsights(data));
@@ -275,18 +295,29 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
       setAiInsightLoading(false);
     }
   };
+  /** 이 광고주·이 달에 Claude(HOWTOM 연결)로 저장한 보고서 문장(최근 것부터). 광고주를 못 찾으면 안내 문장을 던집니다. */
+  const claudeInsightDrafts = async () => {
+    if (!data) return { drafts: [], howTo: '' };
+    const advertiser = advertiserForFilter(apiAdvertisers, data.advertiserName);
+    if (!advertiser) throw new Error(`'${data.advertiserName}'을(를) 유니버스 광고주 목록에서 찾지 못했어요.`);
+    const drafts = (await claudeDraftsApi.list({ advertiserId: String(advertiser.id), kind: 'report-insights', month: data.month })).filter(d => d.lines?.length);
+    let howTo = `${monthLabel(data.month)} 클로드 문장이 아직 없어요. Claude에서 "${advertiser.name} ${Number(data.month.slice(5))}월 보고서 인사이트 써서 유니버스에 저장해줘"라고 부탁해 주세요.`;
+    if (!drafts.length) {
+      // 다른 달에 저장한 문장이 있으면 보고 연월을 바꾸면 된다고 알려 줍니다.
+      const otherMonths = Array.from(new Set((await claudeDraftsApi.list({ advertiserId: String(advertiser.id), kind: 'report-insights' }))
+        .map(d => d.month).filter((m): m is string => Boolean(m) && m !== data.month))).slice(0, 3);
+      if (otherMonths.length) howTo = `${monthLabel(data.month)}에 저장한 클로드 문장은 없고, ${otherMonths.map(monthLabel).join('·')} 문장이 있어요. 위에서 보고 연월을 그 달로 바꾸고 보고서를 다시 만든 뒤 눌러 주세요.`;
+    }
+    return { drafts, howTo };
+  };
   /** 직원이 Claude(HOWTOM 연결)로 저장해 둔 이 광고주·이 달의 보고서 문장 중 가장 최근 것을 넣습니다. 사이트 AI 키를 쓰지 않아요. */
   const loadClaudeInsights = async () => {
     if (!data) return;
-    const advertiser = advertiserForFilter(apiAdvertisers, data.advertiserName);
-    if (!advertiser) { setInsightNotice(`'${data.advertiserName}'을(를) 유니버스 광고주 목록에서 찾지 못했어요.`); return; }
     setClaudeInsightLoading(true); setInsightNotice('');
     try {
-      const [latest] = await claudeDraftsApi.list({ advertiserId: String(advertiser.id), kind: 'report-insights', month: data.month });
-      if (!latest?.lines?.length) {
-        setInsightNotice(`${monthLabel(data.month)} 클로드 문장이 아직 없어요. Claude에서 "${advertiser.name} ${Number(data.month.slice(5))}월 보고서 인사이트 써서 유니버스에 저장해줘"라고 부탁해 주세요.`);
-        return;
-      }
+      const { drafts, howTo } = await claudeInsightDrafts();
+      const latest = drafts[0];
+      if (!latest?.lines?.length) { setInsightNotice(howTo); return; }
       if (insights.length && !window.confirm('지금 문구를 클로드가 저장한 문장으로 바꿀까요?')) return;
       setInsights(latest.lines);
       setInsightNotice(`클로드가 ${claudeDraftTime(latest.createdAt)}에 저장한 문장 ${latest.lines.length}개를 넣었어요. 숫자를 한 번 더 확인해 주세요.`);
@@ -754,7 +785,31 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
                 </div>
               ))}
             </div>
-            <button className="btn secondary sm" style={{ marginTop: 8 }} onClick={addInsight}><Plus size={13} /> 인사이트 추가</button>
+            <button className="btn secondary sm" style={{ marginTop: 8 }} onClick={() => void openInsightPicker()} aria-expanded={Boolean(insightPicker)}><Plus size={13} /> 인사이트 추가</button>
+            {insightPicker && (
+              <div className="insight-picker" role="region" aria-label="넣을 인사이트 고르기" style={{ marginTop: 8, padding: 12, border: '1px solid #dfe4ec', borderRadius: 10, background: '#fafbfd' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <b style={{ fontSize: 13 }}><Sparkles size={13} /> 클로드가 저장한 {data ? monthLabel(data.month) : ''} 문장</b>
+                  <button className="icon-btn" title="닫기" onClick={() => setInsightPicker(null)}><X size={15} /></button>
+                </div>
+                {insightPicker.lines === null && <p className="footnote" style={{ margin: 0 }}>불러오는 중…</p>}
+                {insightPicker.lines?.length === 0 && <p className="footnote" style={{ margin: 0 }}>{insightPicker.empty}</p>}
+                {insightPicker.lines && insightPicker.lines.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {insightPicker.lines.map(l => {
+                      const added = insights.includes(l.text);
+                      return (
+                        <div key={l.text} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '8px 10px', border: '1px solid #eef1f5', borderRadius: 8, background: '#fff' }}>
+                          <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.6 }}>{l.text}<small style={{ display: 'block', color: '#8a94a6', marginTop: 2 }}>{claudeDraftTime(l.savedAt)} 저장</small></span>
+                          <button className="btn secondary sm" disabled={added} onClick={() => pickInsight(l.text)}>{added ? '넣음' : '넣기'}</button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <button className="btn secondary sm" style={{ marginTop: 8 }} onClick={() => { addInsight(); setInsightPicker(null); }}><Plus size={13} /> 빈 줄 추가(직접 쓰기)</button>
+              </div>
+            )}
             <p className="footnote" style={{ marginTop: 8 }}>여기서 수정한 문구가 아래 미리보기와 PDF에 그대로 반영됩니다. "보고서 저장"을 눌러야 다음에 다시 열었을 때도 유지됩니다.</p>
             {insightNotice && <p className="footnote" role="status" style={{ marginTop: 6, color: 'var(--accent-hover)' }}>{insightNotice}</p>}
           </div>

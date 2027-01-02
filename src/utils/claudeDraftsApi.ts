@@ -32,3 +32,20 @@ export function claudeDraftTime(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
+
+/** 월간 보고서 '+ 인사이트 추가'에서 고를 문장: 저장한 초안들(최근 것부터)의 문장을 한 줄씩, 같은 문장은 한 번만. */
+export function claudeInsightChoices(drafts: ClaudeDraft[]): { text: string; savedAt: string }[] {
+  const seen = new Set<string>();
+  const out: { text: string; savedAt: string }[] = [];
+  for (const d of drafts) for (const text of d.lines || []) {
+    if (!text || seen.has(text)) continue;
+    seen.add(text); out.push({ text, savedAt: d.createdAt });
+  }
+  return out;
+}
+
+/** 고른 문장을 끝에 넣습니다. 아직 쓰지 않은 빈 안내 줄은 빼고, 이미 있는 문장은 두 번 넣지 않아요. */
+export function addPickedInsight(lines: string[], text: string, placeholder: string): string[] {
+  const kept = lines.filter(line => line !== placeholder);
+  return kept.includes(text) ? kept : [...kept, text];
+}
