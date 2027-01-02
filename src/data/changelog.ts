@@ -24,6 +24,18 @@ export const CHANGELOG_TYPES: ChangelogType[] = ['추가', '변경', '개선', '
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    id: '2027-01-02-account-issue-badge',
+    date: '2027-01-02',
+    time: '09:45',
+    type: '수정',
+    area: '광고주 > 광고주 목록 > 로그인 계정',
+    title: "계정 발급 카드의 낡은 '백엔드 연결 후' 표시와 설명을 고침",
+    details: [
+      '계정 발급은 이미 서버에서 바로 동작해서 표시를 뺐어요.',
+      "발급할 때는 메일이 가지 않는다는 점과, 새 광고주는 목록 등록의 '초대 링크 만들기'로 직접 비밀번호를 정하게 할 수 있다는 안내로 바꿨어요.",
+    ],
+  },
+  {
     id: '2027-01-02-ad-plans',
     date: '2027-01-02',
     time: '08:20',

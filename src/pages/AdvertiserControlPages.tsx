@@ -172,7 +172,7 @@ export function AdvertiserAccountsAdminPage(){
   return <div className="ctrl-page">
     <PageHeader title="광고주 로그인 계정" description="광고주 본인이 로그인해서 자기 데이터만 보는 계정입니다. 회사 직원 계정(설정 > 팀원 관리)과는 따로 관리해요."/>
     <PendingSignupsPanel signups={signups} onChanged={reload}/>
-    <ControlPanel title="계정 발급" description="이메일·이름·초기 비밀번호를 정해서 발급하면, 그 계정으로 광고주 포털에 바로 로그인할 수 있습니다(이메일 발송 인프라가 없어 초기 비밀번호를 직접 전달해주세요)." actions={<BackendBadge/>}>
+    <ControlPanel title="계정 발급" description="광고주와 이메일·이름·초기 비밀번호를 정해서 발급하면, 그 계정으로 바로 로그인할 수 있어요. 발급할 때 메일은 가지 않으니 초기 비밀번호는 직접 전달해 주세요. 새 광고주를 받을 때는 목록 등록의 '초대 링크 만들기'로 광고주가 직접 비밀번호를 정하게 할 수 있어요.">
       {formError&&<div className="ctrl-form-error">{formError}</div>}
       <div className="ctrl-inline-form">
         <AdvertiserSelect value={advertiserId} onChange={setAdvertiserId}/>
