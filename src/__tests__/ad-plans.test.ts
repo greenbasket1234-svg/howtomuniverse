@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AD_PLAN_CONTENT_MAX, adPlanForViewer, canEditAdPlans, canPublishAdPlans, canReadAdPlans, normalizeAdPlan } from '../../lib/adPlans.mjs';
 import { adPlanAiState, adPlanUserPrompt, collectAdPlanData, hasAdPlanData, normalizeAdPlanRequest, summarizeReportSheet } from '../../lib/adPlanAi.mjs';
+import { SHARE_PATH, newShareToken, renderPlanHtml, shareGonePage, sharePlanPage } from '../../lib/adPlanShare.mjs';
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys } from '../data/advertiserMenu';
 import { withAdPlansKey } from '../utils/adPlansApi';
 import { parseInline, parsePlan } from '../utils/planMarkdown';
@@ -92,5 +93,31 @@ describe('기획안 AI 초안', () => {
     const prompt = adPlanUserPrompt({ request: '3억으로', data: {}, current: { title: '제목', content: '본문', internalNote: '' } });
     expect(prompt).toContain('3억으로'); expect(prompt).toContain('지금 기획안 본문:\n본문');
     expect(adPlanUserPrompt({ request: 'x', data: {}, current: null })).not.toContain('지금 기획안');
+  });
+});
+
+describe('기획안 공유 링크', () => {
+  const token = newShareToken();
+  const shared = { published_title: '3월 "매출" <b>기획안</b>', published_content: '## 목표\n\n| 월 | 매출 |\n| --- | --- |\n| 1월 | 1억 원 |\n\n<script>alert(1)</script> [x](javascript:alert(1)) [시트](https://example.com/?a=1&b="2")\n\n- [x] 끝', published_at: '2027-01-02T00:00:00Z', advertiser_name: '테스트 & 농장' };
+  it('카톡 미리보기용 제목을 넣고, 본문과 제목의 태그는 실행되지 않게 바꿔요', () => {
+    const html = sharePlanPage(shared, { origin: 'https://x.test', token });
+    expect(html).toContain('<meta property="og:title" content="3월 &quot;매출&quot; &lt;b&gt;기획안&lt;/b&gt;">');
+    expect(html).toContain('content="https://x.test/app-icon-512.png"');
+    expect(html).toContain('<td class="num">1억 원</td>');
+    expect(html).not.toMatch(/<script|javascript:|<b>/);
+    expect(renderPlanHtml(shared.published_content)).toContain('href="https://example.com/?a=1&amp;b=&quot;2&quot;"');
+    expect(html).toContain('noindex');
+  });
+  it('주소는 추측할 수 없게 길고, 다른 모양은 받지 않아요', () => {
+    expect(`/plan/${token}`).toMatch(SHARE_PATH);
+    for (const bad of ['/plan/', '/plan/abc', `/plan/${token}x`, `/plan/${token}/../x`]) expect(bad).not.toMatch(SHARE_PATH);
+    expect(newShareToken()).not.toBe(token);
+    expect(shareGonePage()).not.toContain('og:title');
+  });
+  it('공유 주소는 직원에게만, 공개 중일 때만 보내요', () => {
+    const r = { ...row, share_token: token };
+    expect(adPlanForViewer(r, { isOwner: true }, { withContent: true })).toMatchObject({ sharePath: `/plan/${token}` });
+    expect(adPlanForViewer({ ...r, published_at: null }, { isOwner: true }, { withContent: true })).toMatchObject({ sharePath: null });
+    expect(JSON.stringify(adPlanForViewer(r, { isAdvertiserAccount: true }, { withContent: true }))).not.toContain(token);
   });
 });

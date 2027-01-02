@@ -77,6 +77,7 @@ import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs'
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
 import { AD_PLAN_AI_SCHEMA, AD_PLAN_AI_SYSTEM, adPlanAiState, adPlanUserPrompt, collectAdPlanData, hasAdPlanData, normalizeAdPlanRequest } from './lib/adPlanAi.mjs';
+import { SHARE_HEADERS, SHARE_PATH, newShareToken, shareGonePage, sharePlanPage } from './lib/adPlanShare.mjs';
 import { AD_PLAN_SCHEMA_SQL, adPlanForViewer, canEditAdPlans, canPublishAdPlans, canReadAdPlans, normalizeAdPlan } from './lib/adPlans.mjs';
 import { CONFIRMED_REPORT_SCHEMA_SQL, canConfirmReports, canReadConfirmedReports, normalizeConfirmedReport } from './lib/confirmedReports.mjs';
 import { DAILY_REPORT_LEVELS, DAILY_REPORT_SCHEMA_SQL, dailyReportCumulativeFrom, dailyReportRange, dailyReportWarnings, normalizeDailyReportSettings, normalizeDailyReportText } from './lib/dailyReport.mjs';
@@ -10803,7 +10804,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
       if (!canReadAdPlans(requester)) return sendJson(res, 403, { error: '기획안을 볼 권한이 없어요.' });
       const [id = '', action = '', ...rest] = pathname.slice('/api/ad-plans/'.length).split('/');
-      if (rest.length || (id && !/^[0-9a-f-]{36}$/i.test(id)) || (action && !['publish', 'ai', 'restore'].includes(action))) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      if (rest.length || (id && !/^[0-9a-f-]{36}$/i.test(id)) || (action && !['publish', 'share', 'ai', 'restore'].includes(action))) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
       if (req.method !== 'GET' && !canEditAdPlans(requester)) return sendJson(res, 403, { error: '기획안은 제안서 작성 권한이 있는 직원만 고칠 수 있어요.' });
       await ensureAdPlanTable();
       const tenantId = await getCurrentTenantId();
@@ -10825,7 +10826,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           if (!['POST', 'DELETE'].includes(req.method)) return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
           if (!canPublishAdPlans(requester)) return sendJson(res, 403, { error: '광고주에게 공개하는 일은 보고서 생성 권한이 있는 직원만 할 수 있어요.' });
           if (req.method === 'DELETE') {
-            await pgPool.query('UPDATE ad_plans SET published_title=NULL, published_content=NULL, published_revision=NULL, published_by=NULL, published_at=NULL WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+            await pgPool.query('UPDATE ad_plans SET published_title=NULL, published_content=NULL, published_revision=NULL, published_by=NULL, published_at=NULL, share_token=NULL WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
             await log('ad_plan_unpublished');
           } else {
             if (adPlanAiState(found).status === 'running') return sendJson(res, 409, { error: 'AI가 만들고 있어요. 끝난 뒤에 확인하고 공개해 주세요.' });
@@ -10836,6 +10837,20 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
               WHERE id=$1 AND tenant_id=$2 AND revision=$3`, [id, tenantId, Number.isInteger(body?.revision) ? body.revision : -1, actorName || null]);
             if (!done.rowCount) return sendJson(res, 409, CONFLICT);
             await log('ad_plan_published');
+          }
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        // 로그인 없이 보는 링크 만들기·끄기. 이미 있으면 같은 링크를 돌려주고, 끄면 그 주소는 다시 열리지 않습니다.
+        if (action === 'share') {
+          if (!['POST', 'DELETE'].includes(req.method)) return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+          if (!canPublishAdPlans(requester)) return sendJson(res, 403, { error: '공유 링크는 보고서 생성 권한이 있는 직원만 만들거나 끌 수 있어요.' });
+          if (req.method === 'DELETE') {
+            await pgPool.query('UPDATE ad_plans SET share_token=NULL WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+            await log('ad_plan_share_off');
+          } else {
+            if (!found.published_at) return sendJson(res, 400, { error: '먼저 광고주에게 공개한 뒤 링크를 만들 수 있어요.' });
+            const made = await pgPool.query('UPDATE ad_plans SET share_token=$3 WHERE id=$1 AND tenant_id=$2 AND published_at IS NOT NULL AND share_token IS NULL', [id, tenantId, newShareToken()]);
+            if (made.rowCount) await log('ad_plan_share_on');
           }
           return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
         }
@@ -15667,6 +15682,24 @@ async function runAdPlanAi({ requester, tenantId, id, startedAt, actorName }) {
   }
 }
 
+/** 운영 기획안 공유 페이지(/plan/<토큰>). 로그인 없이 열리므로 공개본에 필요한 칸만 읽습니다. */
+async function handleSharedPlan(req, res, pathname) {
+  if (pathname !== '/plan' && !pathname.startsWith('/plan/')) return false;
+  const send = (status, html) => { res.writeHead(status, { ...SECURITY_HEADERS, ...SHARE_HEADERS }); res.end(req.method === 'HEAD' ? undefined : html); return true; };
+  if (!['GET', 'HEAD'].includes(req.method)) return send(405, shareGonePage());
+  const token = pathname.match(SHARE_PATH)?.[1];
+  if (!token || !pgPool) return send(404, shareGonePage());
+  try {
+    await ensureAdPlanTable();
+    const row = (await pgPool.query(`SELECT p.published_title, p.published_content, p.published_at, a.name AS advertiser_name
+      FROM ad_plans p JOIN advertisers a ON a.id=p.advertiser_id WHERE p.share_token=$1 AND p.published_at IS NOT NULL`, [token])).rows[0];
+    return row ? send(200, sharePlanPage(row, { origin: CONNECTOR_ORIGIN, token })) : send(404, shareGonePage());
+  } catch (error) {
+    console.error('[운영 기획안 공유]', error?.message || error);
+    return send(503, shareGonePage().replace('공유가 끝났거나 주소가 잘못됐어요. 담당자에게 새 링크를 요청해 주세요.', '잠시 문제가 생겼어요. 조금 뒤 다시 열어 주세요.'));
+  }
+}
+
 let confirmedReportTableReady = null;
 /** 보고서 > 일간 광고 데이터: 직원이 확정해 광고주에게 보여주는 보고서 테이블 */
 async function ensureConfirmedReportTable() {
@@ -17681,6 +17714,7 @@ http.createServer(async (req,res)=>{
   }
   if (await handleConnector(req, res, pathname)) return;
   if (pathname === '/mail/unsubscribe') return handleMailUnsubscribe(req, res);
+  if (await handleSharedPlan(req, res, pathname)) return;
   if (pathname.startsWith('/api/')) return handleApi(req, res, pathname);
   let file = path.join(root, pathname === '/' ? 'index.html' : pathname);
   if (!file.startsWith(root)) { res.writeHead(403, SECURITY_HEADERS); return res.end('Forbidden'); }

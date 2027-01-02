@@ -9,7 +9,7 @@ export type AdPlanMeta = {
   hasUnpublishedChanges?: boolean;
   aiStatus?: 'running' | 'done' | 'failed' | null; aiError?: string | null; aiRequest?: string | null;
 };
-export type AdPlan = AdPlanMeta & { content: string; internalNote?: string; /** AI가 고치기 전 내용이 남아 있음 */ canRestore?: boolean };
+export type AdPlan = AdPlanMeta & { content: string; internalNote?: string; /** AI가 고치기 전 내용이 남아 있음 */ canRestore?: boolean; /** 로그인 없이 보는 공유 주소(/plan/…). 링크가 없으면 null */ sharePath?: string | null };
 export type AdPlanInput = { title: string; content: string; internalNote: string };
 
 const one = (r: { plan: AdPlan }) => r.plan;
@@ -23,6 +23,8 @@ export const adPlansApi = {
   requestChange: (id: string, revision: number, request: string) => apiFetch<{ plan: AdPlan }>(`/ad-plans/${id}/ai`, { method: 'POST', body: JSON.stringify({ revision, request }) }).then(one),
   restore: (id: string, revision: number) => apiFetch<{ plan: AdPlan }>(`/ad-plans/${id}/restore`, { method: 'POST', body: JSON.stringify({ revision }) }).then(one),
   publish: (id: string, revision: number) => apiFetch<{ plan: AdPlan }>(`/ad-plans/${id}/publish`, { method: 'POST', body: JSON.stringify({ revision }) }).then(one),
+  share: (id: string) => apiFetch<{ plan: AdPlan }>(`/ad-plans/${id}/share`, { method: 'POST' }).then(one),
+  unshare: (id: string) => apiFetch<{ plan: AdPlan }>(`/ad-plans/${id}/share`, { method: 'DELETE' }).then(one),
   unpublish: (id: string) => apiFetch<{ plan: AdPlan }>(`/ad-plans/${id}/publish`, { method: 'DELETE' }).then(one),
   remove: (id: string) => apiFetch<{ ok: true }>(`/ad-plans/${id}`, { method: 'DELETE' }),
 };
