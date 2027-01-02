@@ -1,8 +1,6 @@
 import { loadProfiles } from '../../features/reports/reportCore';
 import { buildMonthlyReportData, generateMonthlyInsights } from '../../utils/monthlyReportData';
-import { buildNextMonthProposal } from '../../utils/nextMonthProposal';
 import { loadActualMonthlyReports, saveMonthlyReport } from '../../utils/monthlyReportStore';
-import { loadSavedProposals, saveProposal } from '../../utils/nextMonthProposalStore';
 import { loadBrandSettings } from '../../utils/reportBrandSettings';
 import { createRun, finishRun } from '../execution/executionStore';
 import { removeAutomationJob, upsertAutomationJob } from '../automationStore';
@@ -102,12 +100,7 @@ export function generateReportsNow(config: ReportAutomationConfig, month = previ
       const saved = saveMonthlyReport(existing?.id ?? null, config.advertiserName, month, monthlyData, generateMonthlyInsights(monthlyData), loadBrandSettings(config.advertiserName), `${config.advertiserName} ${month} 월간 보고서 · 자동화 초안`);
       if (saved) outputs.monthlyReportId = saved.id;
     }
-    if (config.types.includes('proposal')) {
-      const proposalData = buildNextMonthProposal(monthlyData);
-      const existing = loadSavedProposals().find(x => !x.isSample && x.advertiserName === config.advertiserName && x.sourceMonth === month);
-      const saved = saveProposal(existing?.id ?? null, config.advertiserName, month, proposalData.targetMonth, proposalData, proposalData.proposals, false, `${config.advertiserName} ${proposalData.targetMonth} 다음달 제안서 · 자동화 초안`);
-      if (saved) outputs.proposalId = saved.id;
-    }
+    // 2027-01-02: 다음달 제안서 메뉴를 빼서, 예전 설정에 제안서('proposal')가 남아 있어도 더는 만들지 않습니다.
     return finishRun(run.runId, { status: 'success', outputSummary: outputs, steps: [
       { stepId: 'readiness', name: '데이터 준비 상태 확인', status: 'success' },
       { stepId: 'generate', name: '기존 보고서 생성 엔진 호출', status: 'success' },

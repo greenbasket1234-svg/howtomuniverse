@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../../hooks/useApi';
-import { Link } from 'react-router-dom';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { FileText, RefreshCw, Download, Save, Trash2, Copy, FolderOpen, Plus, TrendingUp, X, ShieldCheck, AlertTriangle, CheckCircle2, Mail } from 'lucide-react';
@@ -130,6 +129,8 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
   const [proposalInsights, setProposalInsights] = useState<string[]>([]);
   const [aiProposalLoading, setAiProposalLoading] = useState(false);
   const [viewMode, setViewMode] = useState<'report' | 'proposal'>(focusMode === 'proposal' ? 'proposal' : 'report');
+  // 2027-01-02: 다음달 제안서 메뉴를 뺐습니다. 월간 보고서 화면(focusMode 'report')에서는 제안서 버튼·목록을 보이지 않습니다.
+  const proposalOn = focusMode !== 'report';
   const [pdfStatus, setPdfStatus] = useState('');
   // 회사 주소로 메일 보내기: 대표가 켰고 회사 직원일 때만 버튼을 보여줍니다(광고주 계정은 서버가 거절).
   const [mailEnabled, setMailEnabled] = useState(false);
@@ -542,7 +543,6 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
       <div className="daily-report-section-head">
         <div><h3>{focusMode === 'proposal' ? '다음달 제안서 만들기' : focusMode === 'report' ? '월간 광고분석 보고서 만들기' : '월간 보고서 만들기'}</h3><p>{focusMode === 'proposal' ? '광고주와 기준이 될 월(이번 달 실적)을 고르면, 그 실적을 토대로 다음달 예산 제안·매체별 KPI·강점과 보완점·인사이트가 담긴 다음달 제안서를 자동으로 만듭니다. PDF에는 모든 장 하단에 페이지별 다음달 제안이 들어갑니다.' : focusMode === 'report' ? '광고주와 보고 월을 고르면 저장된 실제 데이터로 전월 대비 KPI·매체별 성과표·차트·인사이트가 담긴 월간 광고분석 보고서를 자동으로 만듭니다. PDF에는 모든 장 하단에 페이지별 퍼포먼스 마케터 Insight가 들어갑니다.' : '광고주와 보고 월을 고르면 저장된 실제 데이터로 월간 성과 보고서를 만들고, 그 결과를 토대로 다음달 KPI·매체별 기대 성과·예산 운영안·차트·인사이트가 포함된 다음달 제안서까지 자동으로 생성합니다. 두 PDF 모두 모든 장 하단에 페이지별 퍼포먼스 마케터 Insight 또는 다음달 제안이 들어갑니다.'}</p></div>
       </div>
-      {focusMode !== 'both' && <div className="channel-switch-tabs" style={{ marginBottom: 14 }}><Link to="/monthly-reports" className={focusMode === 'report' ? 'active' : ''}>월간 보고서</Link><Link to="/next-month-proposal" className={focusMode === 'proposal' ? 'active' : ''}>다음달 제안서</Link></div>}
       <div className="form-grid">
         <label className="field-label">광고주
           {!isAdmin
@@ -580,7 +580,7 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
       )}
       <div className="modal-actions" style={{ justifyContent: 'flex-start', marginTop: 12, flexWrap: 'wrap' }}>
         <button className="btn primary" onClick={generate}><RefreshCw size={15} /> 월간 보고서 생성</button>
-        {data && <button className="btn primary" onClick={generateProposal}><TrendingUp size={15} /> 다음달 제안서 만들기</button>}
+        {proposalOn && data && <button className="btn primary" onClick={generateProposal}><TrendingUp size={15} /> 다음달 제안서 만들기</button>}
         {data && <button className="btn secondary" onClick={saveReport}><Save size={15} /> {savedReportId ? '수정 저장' : '보고서 저장'}</button>}
         <button className="btn secondary" onClick={() => { setSavedList(loadSavedMonthlyReports()); setShowList(v => !v); }}><FolderOpen size={15} /> 저장된 월간 보고서 ({savedList.length})</button>
         {data && <button className="btn secondary" onClick={() => setShowBrand(v => !v)}>표지 · 브랜드 설정</button>}
@@ -590,7 +590,7 @@ export function MonthlyReportBuilder({ focusMode = 'both' }: { focusMode?: 'repo
         {proposal && viewMode === 'proposal' && mailEnabled && <button className="btn secondary" onClick={() => saveProposalPdf(true)} disabled={saving}><Mail size={15} /> 메일로 보내기</button>}
         {proposal && viewMode === 'proposal' && <button className="btn secondary" onClick={() => setShowValidation(true)}><ShieldCheck size={15} /> 보고서 최종 검증</button>}
         {proposal && viewMode === 'proposal' && <button className="btn secondary" onClick={saveProposalToList}><Save size={15} /> 제안서 저장</button>}
-        <button className="btn secondary" onClick={() => { setSavedProposalList(loadSavedProposals()); setShowProposalList(v => !v); }}><FolderOpen size={15} /> 저장된 다음달 제안서 ({savedProposalList.length})</button>
+        {proposalOn && <button className="btn secondary" onClick={() => { setSavedProposalList(loadSavedProposals()); setShowProposalList(v => !v); }}><FolderOpen size={15} /> 저장된 다음달 제안서 ({savedProposalList.length})</button>}
       </div>
       {mailDraft && <ReportMailDialog draft={mailDraft} onClose={() => setMailDraft(null)} onSent={count => { setMailDraft(null); setPdfStatus(`${count}명에게 메일을 보냈습니다.`); setTimeout(() => setPdfStatus(''), 5000); }} />}
       {pdfStatus && <div className="daily-report-notice"><FileText size={16} />{pdfStatus}</div>}

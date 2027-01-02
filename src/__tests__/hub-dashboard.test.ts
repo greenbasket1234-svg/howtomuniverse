@@ -222,7 +222,7 @@ describe('보고 체크는 보고서 탭으로(직원만)', async () => {
   const { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys } = await import('../data/advertiserMenu');
   const report = universeMenuGroups.flatMap(g => g.items).find(i => i.key === 'report-center')!;
   it('보고서 탭에 보고 체크가 있고, 주소는 예전 그대로', () => {
-    expect(report.tabs!.map(t => t.label)).toEqual(['데일리 보고', '시트 데일리 보고', '보고 체크', '일간 광고 데이터', '통합 보고서', '월간 보고서', '다음달 제안서']);
+    expect(report.tabs!.map(t => t.label)).toEqual(['데일리 보고', '시트 데일리 보고', '보고 체크', '광고 보고서', '운영 기획안']);
     expect(report.tabs!.find(t => t.key === 'report-checks')).toMatchObject({ path: '/work/report-checks', staffOnly: true });
     expect(activeUniverseGroup('/work/report-checks')).toBe('insights');
     expect(universeMenuTabsFor('/work/report-checks')?.map(t => t.key)).toContain('daily-report');

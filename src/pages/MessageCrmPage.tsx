@@ -10,7 +10,7 @@ import { matchesAdvertiserFilter } from '../utils/advertiserMatch';
 import { toastSaved, toastSaveError } from '../utils/saveToast';
 import { metaLeadsApi, type MetaLeadForm } from '../utils/metaLeadsApi';
 import {
-  messageCrmApi, isCrmPlanError, adWindowOk,
+  messageCrmApi, isCrmPlanError, adWindowOk, isAdKind, isSmsKind, smsBytes, CRM_KIND_SHORT,
   type CrmCampaign, type CrmCustomerList, type CrmKind, type CrmMetaPreview, type CrmOverview, type CrmProviderCheck, type CrmRecipient, type CrmTemplate,
 } from '../utils/messageCrmApi';
 
@@ -318,7 +318,7 @@ function TemplatesTab({ advertiserId, overview }: { advertiserId: string; overvi
     <>
       <Card title="메시지 템플릿" right={overview.canEdit && <button className="btn primary sm" onClick={() => setEditing({ value: { ...EMPTY_TEMPLATE } })}><Plus size={14} /> 새 템플릿</button>}>
         <div style={{ ...muted, marginTop: 4 }}>
-          알림톡은 주문·예약 안내 같은 정보성 문구만 쓸 수 있고, 카카오 심사를 통과해야 보내요. 광고는 브랜드 메시지로 보내고,
+          알림톡은 주문·예약 안내 같은 정보성 문구만 쓸 수 있고, 카카오 심사를 통과해야 보내요. 광고는 브랜드 메시지나 광고 문자로 보내고,
           본문은 (광고)로 시작해야 해요. 수신거부 문구는 보낼 때 연동 설정의 문구를 끝에 자동으로 붙여요. 치환 문구: {overview.variables.join(', ')}
         </div>
         {error && <div style={{ color: '#dc2626', fontSize: 13, marginTop: 8 }}>{error}</div>}
@@ -326,21 +326,24 @@ function TemplatesTab({ advertiserId, overview }: { advertiserId: string; overvi
           <div style={{ marginTop: 12, borderTop: '1px solid #e2e8f0', paddingTop: 12 }}>
             <div className="form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
               <label className="field-label">종류
-                <select value={v.kind} disabled={Boolean(editing?.id)} onChange={e => set({ kind: e.target.value as CrmKind, body: e.target.value === 'brand' && !v.body ? '(광고) ' : v.body })}>
+                <select value={v.kind} disabled={Boolean(editing?.id)} onChange={e => set({ kind: e.target.value as CrmKind, body: isAdKind(e.target.value as CrmKind) && !v.body ? '(광고) ' : v.body, ...(isSmsKind(e.target.value as CrmKind) ? { buttonName: '', buttonUrl: '' } : {}) })}>
                   <option value="alimtalk">알림톡 (정보성, 카카오 심사)</option>
                   <option value="brand">브랜드 메시지 (광고, 채널 친구 + 수신 동의 고객)</option>
+                  <option value="sms">안내 문자 (정보성)</option>
+                  <option value="sms_ad">광고 문자 (수신 동의 고객)</option>
                 </select>
               </label>
               <label className="field-label">템플릿 이름<input value={v.name} onChange={e => set({ name: e.target.value })} placeholder="예: 주문 접수 안내" /></label>
             </div>
-            <label className="field-label" style={{ marginTop: 8 }}>본문 ({v.body.length.toLocaleString('ko-KR')}/{v.kind === 'brand' ? '1,300' : '1,000'}자)
-              <textarea rows={6} value={v.body} onChange={e => set({ body: e.target.value })} placeholder={v.kind === 'brand' ? '(광고) #{이름}님, 이번 주 한정 할인 소식이에요.' : '#{이름}님, 주문이 접수됐어요.'} />
+            <label className="field-label" style={{ marginTop: 8 }}>본문 ({isSmsKind(v.kind) ? `${num(smsBytes(v.body))}바이트, 90까지 단문 · 2,000까지 장문` : `${num(v.body.length)}/${v.kind === 'brand' ? '1,300' : '1,000'}자`})
+              <textarea rows={6} value={v.body} onChange={e => set({ body: e.target.value })} placeholder={v.kind === 'sms_ad' ? '(광고) 가게 이름과 연락처, 할인 소식' : v.kind === 'sms' ? '예약하신 날짜가 내일이에요.' : v.kind === 'brand' ? '(광고) #{이름}님, 이번 주 한정 할인 소식이에요.' : '#{이름}님, 주문이 접수됐어요.'} />
             </label>
-            {v.kind === 'brand' && overview.settings.optOutLine && <div style={{ ...muted, marginTop: 4 }}>보낼 때 끝에 붙는 문구: {overview.settings.optOutLine}</div>}
-            <div className="form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, marginTop: 8 }}>
+            {isSmsKind(v.kind) && <div style={{ ...muted, marginTop: 4 }}>문자에는 이름 치환, 이모지, 버튼을 쓸 수 없어요. 주소는 본문에 적어 주세요. 할인·이벤트처럼 광고가 섞이면 광고 문자로 보내야 해요.</div>}
+            {isAdKind(v.kind) && overview.settings.optOutLine && <div style={{ ...muted, marginTop: 4 }}>보낼 때 끝에 붙는 문구: {overview.settings.optOutLine}</div>}
+            {!isSmsKind(v.kind) && <div className="form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, marginTop: 8 }}>
               <label className="field-label">버튼 이름 (선택, 14자)<input value={v.buttonName} onChange={e => set({ buttonName: e.target.value })} placeholder="자세히 보기" /></label>
               <label className="field-label">버튼 주소<input value={v.buttonUrl} onChange={e => set({ buttonUrl: e.target.value })} placeholder="https://" /></label>
-            </div>
+            </div>}
             {v.kind === 'alimtalk' && (
               <div className="form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, marginTop: 8 }}>
                 <label className="field-label">심사 상태
@@ -414,9 +417,13 @@ function SendTab({ advertiserId, overview, onRequested }: { advertiserId: string
     void messageCrmApi.audienceCount(advertiserId, template.kind, pickedTags).then(r => setCount(r.count)).catch(() => setCount(null));
   }, [advertiserId, template, pickedTags]);
   const scheduledDate = when === 'later' && scheduledAt ? new Date(scheduledAt) : null;
-  const timeProblem = template?.kind === 'brand' && scheduledDate && !adWindowOk(scheduledDate) ? '광고 메시지는 한국 시간 오전 8시부터 오후 8시 50분 사이에만 보낼 수 있어요.' : '';
-  const optOutProblem = template?.kind === 'brand' && !overview.settings.optOutValid ? '연동 설정에 무료 수신거부 문구가 없어 광고 메시지를 요청할 수 없어요.' : '';
-  const price = template ? (template.kind === 'brand' ? overview.settings.brandPrice : overview.settings.alimtalkPrice) : null;
+  const timeProblem = template && isAdKind(template.kind) && scheduledDate && !adWindowOk(scheduledDate) ? '광고 메시지는 한국 시간 오전 8시부터 오후 8시 50분 사이에만 보낼 수 있어요.' : '';
+  const senderProblem = template && isSmsKind(template.kind) && !overview.settings.smsSender ? '연동 설정에 문자 발신번호가 없어 문자를 요청할 수 없어요.' : '';
+  const optOutProblem = template && isAdKind(template.kind) && !overview.settings.optOutValid ? '연동 설정에 무료 수신거부 문구가 없어 광고 메시지를 요청할 수 없어요.' : '';
+  const fullBody = template ? `${template.body}${isAdKind(template.kind) && overview.settings.optOutLine && !template.body.includes(overview.settings.optOutLine) ? `\n\n${overview.settings.optOutLine}` : ''}` : '';
+  const longText = smsBytes(fullBody) > 90;
+  const price = !template ? null : isSmsKind(template.kind) ? (longText ? overview.settings.lmsPrice : overview.settings.smsPrice) : template.kind === 'brand' ? overview.settings.brandPrice : overview.settings.alimtalkPrice;
+  const problem = senderProblem || timeProblem || optOutProblem;
   const submit = async () => {
     if (!template) return;
     setBusy(true);
@@ -437,7 +444,7 @@ function SendTab({ advertiserId, overview, onRequested }: { advertiserId: string
         <label className="field-label">템플릿
           <select value={templateId} onChange={e => setTemplateId(e.target.value)}>
             <option value="">골라 주세요</option>
-            {templates.map(t => <option key={t.templateId} value={t.templateId}>[{t.kind === 'brand' ? '광고' : '알림톡'}] {t.name}</option>)}
+            {templates.map(t => <option key={t.templateId} value={t.templateId}>[{CRM_KIND_SHORT[t.kind]}] {t.name}</option>)}
           </select>
         </label>
         <label className="field-label">발송 이름 (선택)<input value={title} onChange={e => setTitle(e.target.value)} placeholder={template?.name || '예: 12월 재구매 안내'} /></label>
@@ -445,7 +452,7 @@ function SendTab({ advertiserId, overview, onRequested }: { advertiserId: string
       {template && (
         <>
           <div style={{ marginTop: 10, background: '#f8fafc', borderRadius: 8, padding: 12, whiteSpace: 'pre-wrap', fontSize: 13 }}>
-            {template.body}{template.kind === 'brand' && overview.settings.optOutLine && !template.body.includes(overview.settings.optOutLine) ? `\n\n${overview.settings.optOutLine}` : ''}
+            {fullBody}
             {template.buttonName && <div style={{ marginTop: 8 }}><Badge tone="accent">{template.buttonName}</Badge></div>}
           </div>
           <div style={{ marginTop: 12 }}>
@@ -459,9 +466,10 @@ function SendTab({ advertiserId, overview, onRequested }: { advertiserId: string
               ))}
             </div>
             <div style={{ fontSize: 13, marginTop: 6 }}>
-              {pickedTags.length ? '고른 태그 중 하나라도 있는 고객' : '모든 고객'} 중 {template.kind === 'brand' ? '광고 수신에 동의하고 수신거부하지 않은' : '수신거부하지 않은'} 고객 <b>{count === null ? '…' : `${num(count)}명`}</b>
+              {pickedTags.length ? '고른 태그 중 하나라도 있는 고객' : '모든 고객'} 중 {isAdKind(template.kind) ? '광고 수신에 동의하고 수신거부하지 않은' : '수신거부하지 않은'} 고객 <b>{count === null ? '…' : `${num(count)}명`}</b>
               {count !== null && <span style={{ color: '#64748b' }}> · 예상 비용 {price === null ? '단가 미설정' : `최대 ${num(Math.round(price * count))}원`}</span>}
             </div>
+            {isSmsKind(template.kind) && <div style={{ ...muted, marginTop: 4 }}>{longText ? '90바이트를 넘어 장문(LMS)으로 나가요.' : '단문(SMS)으로 나가요.'}</div>}
             {template.kind === 'brand' && <div style={{ ...muted, marginTop: 4 }}>브랜드 메시지는 카카오 채널을 친구로 추가한 고객에게만 도착해요. 친구가 아니면 실패로 남고 문자로 대신 보내지 않아요.</div>}
           </div>
           <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginTop: 12, flexWrap: 'wrap', fontSize: 13 }}>
@@ -469,9 +477,9 @@ function SendTab({ advertiserId, overview, onRequested }: { advertiserId: string
             <label><input type="radio" checked={when === 'later'} onChange={() => setWhen('later')} /> 예약</label>
             {when === 'later' && <input type="datetime-local" value={scheduledAt} onChange={e => setScheduledAt(e.target.value)} />}
           </div>
-          {template.kind === 'brand' && when === 'now' && !overview.adWindowOpen && <div style={{ fontSize: 13, color: '#b45309', marginTop: 6 }}>지금은 광고 발송 시간(08:00~20:50)이 아니라, 승인도 그 시간 안에 해야 나가요. 예약을 권해요.</div>}
-          {(timeProblem || optOutProblem) && <div style={{ fontSize: 13, color: '#dc2626', marginTop: 6 }}>{timeProblem || optOutProblem}</div>}
-          <button className="btn primary" style={{ marginTop: 12 }} disabled={busy || !count || Boolean(timeProblem || optOutProblem) || (when === 'later' && !scheduledAt)} onClick={() => void submit()}>
+          {isAdKind(template.kind) && when === 'now' && !overview.adWindowOpen && <div style={{ fontSize: 13, color: '#b45309', marginTop: 6 }}>지금은 광고 발송 시간(08:00~20:50)이 아니라, 승인도 그 시간 안에 해야 나가요. 예약을 권해요.</div>}
+          {problem && <div style={{ fontSize: 13, color: '#dc2626', marginTop: 6 }}>{problem}</div>}
+          <button className="btn primary" style={{ marginTop: 12 }} disabled={busy || !count || Boolean(problem) || (when === 'later' && !scheduledAt)} onClick={() => void submit()}>
             <Send size={15} /> {busy ? '요청 중…' : '발송 요청'}
           </button>
         </>
@@ -496,7 +504,7 @@ function HistoryTab({ advertiserId, overview }: { advertiserId: string; overview
   };
   const act = async (c: CrmCampaign, action: 'approve' | 'reject' | 'cancel' | 'refresh') => {
     let note: string | undefined;
-    if (action === 'approve' && !confirm(`'${c.title}'을(를) ${c.scheduledAt ? `${fmtTime(c.scheduledAt)}에` : '지금'} 보낼까요? 승인하면 실제 고객에게 카카오 메시지가 나가고 비용이 생겨요.`)) return;
+    if (action === 'approve' && !confirm(`'${c.title}'을(를) ${c.scheduledAt ? `${fmtTime(c.scheduledAt)}에` : '지금'} 보낼까요? 승인하면 실제 고객에게 메시지가 나가고 비용이 생겨요.`)) return;
     if (action === 'reject') { const r = prompt('반려 이유 (광고주에게 보여요)'); if (r === null) return; note = r; }
     if (action === 'cancel' && !confirm(`'${c.title}' 발송을 취소할까요?`)) return;
     setBusy(c.campaignId + action);
@@ -533,7 +541,7 @@ function HistoryTab({ advertiserId, overview }: { advertiserId: string; overview
                       {c.decisionNote && <small style={{ display: 'block', color: '#b45309' }}>{c.decisionNote}</small>}
                       {c.lastError && <small style={{ display: 'block', color: '#dc2626' }}>{c.lastError}</small>}
                     </td>
-                    <td>{c.kind === 'brand' ? '광고' : '알림톡'}</td>
+                    <td>{CRM_KIND_SHORT[c.kind]}</td>
                     <td><Badge tone={CAMPAIGN_TONE[c.status] ?? 'neutral'}>{c.statusLabel}</Badge></td>
                     <td>{c.scheduledAt ? fmtTime(c.scheduledAt) : '승인 즉시'}</td>
                     <td style={{ textAlign: 'right' }}>{c.recipientCount ? num(c.recipientCount) : '-'}</td>
@@ -583,8 +591,8 @@ function HistoryTab({ advertiserId, overview }: { advertiserId: string; overview
 
 function SettingsTab({ advertiserId, overview, reload }: { advertiserId: string; overview: CrmOverview; reload: () => void }) {
   const s = overview.settings;
-  const [v, setV] = useState({ pfId: s.pfId, channelName: s.channelName, optOutLine: s.optOutLine, alimtalkPrice: s.alimtalkPrice ?? '', brandPrice: s.brandPrice ?? '' });
-  useEffect(() => { setV({ pfId: s.pfId, channelName: s.channelName, optOutLine: s.optOutLine, alimtalkPrice: s.alimtalkPrice ?? '', brandPrice: s.brandPrice ?? '' }); }, [s]);
+  const [v, setV] = useState({ pfId: s.pfId, channelName: s.channelName, optOutLine: s.optOutLine, alimtalkPrice: s.alimtalkPrice ?? '', brandPrice: s.brandPrice ?? '', smsSender: s.smsSender, smsPrice: s.smsPrice ?? '', lmsPrice: s.lmsPrice ?? '' });
+  useEffect(() => { setV({ pfId: s.pfId, channelName: s.channelName, optOutLine: s.optOutLine, alimtalkPrice: s.alimtalkPrice ?? '', brandPrice: s.brandPrice ?? '', smsSender: s.smsSender, smsPrice: s.smsPrice ?? '', lmsPrice: s.lmsPrice ?? '' }); }, [s]);
   const save = async () => {
     try { await messageCrmApi.saveSettings(advertiserId, v); toastSaved('연동 설정을 저장했어요.'); reload(); } catch (err) { toastSaveError(err); }
   };
@@ -605,7 +613,7 @@ function SettingsTab({ advertiserId, overview, reload }: { advertiserId: string;
           {overview.provider.configured && overview.canApprove && <button className="btn secondary sm" style={{ marginLeft: 8 }} disabled={checking} onClick={() => void runCheck()}>{checking ? '확인 중' : '연결 확인'}</button>}
           {check && (
             <div style={{ marginTop: 10 }}>
-              <div>우리 계정 단가: 알림톡 {won(check.costs.alimtalk)}, 브랜드 메시지(텍스트) {won(check.costs.brand)}</div>
+              <div>우리 계정 단가: 알림톡 {won(check.costs.alimtalk)}, 브랜드 메시지(텍스트) {won(check.costs.brand)}, 단문 {won(check.costs.sms)}, 장문 {won(check.costs.lms)}</div>
               {check.channels.length === 0 && <div style={{ ...muted, marginTop: 6 }}>등록된 카카오 채널이 없어요. {overview.provider.label} 화면에서 채널을 먼저 등록해 주세요.</div>}
               {check.channels.map(c => (
                 <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
@@ -613,6 +621,13 @@ function SettingsTab({ advertiserId, overview, reload }: { advertiserId: string;
                   {c.usable
                     ? <button className="btn secondary sm" onClick={() => setV({ ...v, pfId: c.id, channelName: c.channelId || c.name })}>이 채널 쓰기</button>
                     : <Badge tone="warning">보낼 수 없는 상태</Badge>}
+                </div>
+              ))}
+              {check.senders.length === 0 && <div style={{ ...muted, marginTop: 6 }}>등록된 문자 발신번호가 없어요. {overview.provider.label} 화면에서 번호를 먼저 등록해 주세요.</div>}
+              {check.senders.map(n => (
+                <div key={n.number} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                  <span>발신번호 {n.number} {n.name} {n.status && <small style={{ color: '#64748b' }}>({n.status})</small>}</span>
+                  <button className="btn secondary sm" onClick={() => setV({ ...v, smsSender: n.number })}>이 번호 쓰기</button>
                 </div>
               ))}
             </div>
@@ -629,6 +644,9 @@ function SettingsTab({ advertiserId, overview, reload }: { advertiserId: string;
           </label>
           <label className="field-label">알림톡 건당 단가(원, 광고주 청구 기준)<input value={String(v.alimtalkPrice)} disabled={ro} onChange={e => setV({ ...v, alimtalkPrice: e.target.value })} placeholder="예: 9" /></label>
           <label className="field-label">브랜드 메시지 건당 단가(원)<input value={String(v.brandPrice)} disabled={ro} onChange={e => setV({ ...v, brandPrice: e.target.value })} placeholder="예: 20" /></label>
+          <label className="field-label">문자 발신번호 (센드온에 등록된 번호)<input value={v.smsSender} disabled={ro} onChange={e => setV({ ...v, smsSender: e.target.value })} placeholder="예: 0212345678" /></label>
+          <label className="field-label">단문(SMS) 건당 단가(원)<input value={String(v.smsPrice)} disabled={ro} onChange={e => setV({ ...v, smsPrice: e.target.value })} placeholder="예: 10" /></label>
+          <label className="field-label">장문(LMS) 건당 단가(원)<input value={String(v.lmsPrice)} disabled={ro} onChange={e => setV({ ...v, lmsPrice: e.target.value })} placeholder="예: 30" /></label>
         </div>
         {!s.optOutValid && <div style={{ fontSize: 13, color: '#b45309', marginTop: 8 }}>수신거부 문구가 없으면 광고 메시지를 보낼 수 없어요. 080 무료 수신거부 번호를 넣어 주세요.</div>}
         {!ro && <button className="btn primary" style={{ marginTop: 10 }} onClick={() => void save()}>저장</button>}

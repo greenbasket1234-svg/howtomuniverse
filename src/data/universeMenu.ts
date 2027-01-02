@@ -77,6 +77,8 @@ export type UniverseMenuGroup = {
  */
 export const HQ_GROUP_KEY = 'work';
 export const HQ_NAME = 'HOWTOM HQ';
+/** 광고주와 담당 매니저가 요청하고 이야기하는 메뉴(예전 '광고 캘린더')의 이름. 바꿀 때는 여기만 고치면 됩니다. */
+export const AD_TALK_NAME = '광고 소통방';
 
 /**
  * 2026-12-28: 하우투카·HOWTO PLAY·그린바스켓(서비스)도 유니버스 왼쪽 메뉴에서 빼고 HOWTOM HQ 메뉴의 "서비스" 묶음으로 옮겼습니다.
@@ -207,10 +209,10 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'sheet-report', label: '시트 데일리 보고', path: '/sheet-report' },
         // 2026-12-26: 회사 업무에 있던 보고 체크를 보고서 탭으로 옮김. 예전처럼 회사 직원에게만 보이고, 주소(/work/report-checks)는 그대로입니다.
         { key: 'report-checks', label: '보고 체크', path: '/work/report-checks', staffOnly: true },
-        { key: 'ad-data', label: '일간 광고 데이터', path: '/reports' },
-        { key: 'report-center', label: '통합 보고서', path: '/report-center', prefixPath: '/report-center' },
-        { key: 'monthly-reports', label: '월간 보고서', path: '/monthly-reports' },
-        { key: 'next-month-proposal', label: '다음달 제안서', path: '/next-month-proposal' },
+        // 2027-01-02: 일간 광고 데이터·통합 보고서·월간 보고서를 한 탭으로 합침(화면 안에서 일간·기간별·월간 선택). 다음달 제안서 탭은 뺌.
+        { key: 'report-center', label: '광고 보고서', path: '/report-center', prefixPath: '/report-center' },
+        // 2027-01-02: 직원이 쓰고 공개하는 기획안. 광고주 계정에는 공개한 기획안이 있을 때만 탭이 보입니다(useVisibleMenuGroups).
+        { key: 'ad-plans', label: '운영 기획안', path: '/ad-plans' },
       ] },
       // 소재 화면 안에도 라이브러리/성과/피로도/재등록 탭이 있습니다(CreativeHubLayout). 키워드 화면도 안에 성과/분석 탭이 있습니다.
       { key: 'creative-library', label: '소재·키워드', path: '/creatives/library', prefixPath: '/creatives', icon: 'creative-library', tabs: [
@@ -222,7 +224,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'kpi-goals', label: 'KPI 관리', path: '/kpi-goals' },
         { key: 'brands-budget', label: '브랜드 예산', path: '/brands-budget' },
       ] },
-      { key: 'operations-calendar', label: '광고 캘린더', path: '/operations-calendar/schedule', prefixPath: '/operations-calendar', icon: 'schedule-slots' },
+      // 2027-01-02: '광고 캘린더'를 광고주와 요청·대화하는 곳으로 넓힘. 첫 화면은 요청·소통, 달력은 안쪽 '일정' 탭. key는 저장된 메뉴 설정과 맞추려고 그대로 둡니다.
+      { key: 'operations-calendar', label: AD_TALK_NAME, path: '/operations-calendar/talk', prefixPath: '/operations-calendar', icon: 'schedule-slots' },
       // 2026-12-22: 광고주 계정이 직접 승인·수정 요청하고 공유받은 자료를 받는 곳. 직원은 광고주 > 승인·공유 자료에서 같은 화면을 씁니다.
       { key: 'my-approvals', label: '승인·공유 자료', path: '/advertisers/approvals', icon: 'approval', advertiserOnly: true, tabs: [
         { key: 'my-approvals', label: '승인 요청', path: '/advertisers/approvals' },
@@ -278,8 +281,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
       // 부정클릭차단(2026-12-16): 네이버 검색광고·구글 광고의 의심 IP 자동 차단. 광고주 계정은 '부정클릭차단' 구독이 있어야 씁니다.
       // 2026-12-31: 색 있는 매체 로고(네이버·구글)가 다른 메뉴보다 튀어서, 다른 메뉴처럼 한 가지 색 선 아이콘(방패)으로 바꿨습니다.
       { key: 'click-guard', label: '부정클릭차단', path: '/click-guard', icon: 'click-guard' },
-      // 백링크 자동화(2026-12-18): 우리 소유 채널에 광고주 링크가 든 AI 글을 나눠 올립니다. 회사 직원 전용(서버도 막습니다).
-      { key: 'backlinks', label: '백링크 자동화', path: '/backlinks', icon: 'link' },
+      // AI 생성형 홈페이지 만들기(2027-01-01): 제작 서비스 소개 화면. 광고주가 보고 매니저에게 문의를 남깁니다(설정 > 홈페이지 문의에 쌓임).
+      { key: 'ai-homepage', label: 'AI 생성형 홈페이지 만들기', path: '/ai-homepage', icon: 'homepage' },
     ],
   },
   {
@@ -317,16 +320,17 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'advertiser-management', label: '목록 등록', path: '/advertisers' },
         { key: 'advertiser-dashboard', label: '광고주 대시보드', path: '/advertisers/dashboard' },
         { key: 'advertiser-owner', label: '담당자', path: '/advertisers/contacts' },
+        // 2027-01-02: 따로 있던 '포털 계정' 메뉴를 여기 탭으로 옮겼습니다(가입 승인 대기·계정 발급·사용 중지·로그아웃 그대로, key·주소도 그대로).
+        // 접속 화면 미리보기는 광고주 대시보드의 '광고주 화면 미리보기' 카드로 열어요.
+        { key: 'advertiser-portal-accounts', label: '로그인 계정', path: '/advertisers/portal-accounts' },
         { key: 'admin-advertisers', label: '광고주 계정 관리', path: '/admin/advertisers' },
+        // 2027-01-02: 광고주가 내 계정 > 매체 연결에서 보낸 메타·구글·카카오 연결 요청을 승인·거절합니다.
+        { key: 'advertiser-media-requests', label: '매체 연결 요청', path: '/advertisers/media-requests' },
       ] },
       { key: 'advertiser-subscription', label: '계약·구독', path: '/advertisers/subscription', icon: 'settlement' },
       { key: 'advertiser-approval', label: '승인·공유 자료', path: '/advertisers/approvals', icon: 'approval', tabs: [
         { key: 'advertiser-approval', label: '승인 요청', path: '/advertisers/approvals' },
         { key: 'advertiser-share', label: '공유 자료', path: '/advertisers/shared-materials' },
-      ] },
-      { key: 'advertiser-portal-accounts', label: '포털 계정', path: '/advertisers/portal-accounts', icon: 'dashboard', tabs: [
-        { key: 'advertiser-portal-accounts', label: '포털 계정', path: '/advertisers/portal-accounts' },
-        { key: 'advertiser-portal', label: '접속 화면 미리보기', path: '/advertisers/portal-preview' },
       ] },
       { key: 'advertiser-activity', label: '활동 기록', path: '/advertisers/activity', icon: 'history' },
     ],
@@ -403,11 +407,8 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'settings-integrations', label: '매체 계정 연동', path: '/settings/control/integrations' },
         { key: 'data-auto-collection', label: '데이터 자동 수집', path: '/automation/data-collection' },
       ] },
-      { key: 'settings-metrics', label: '보고서·알림·화면', path: '/settings/control/reports', icon: 'target', tabs: [
-        { key: 'settings-report', label: '보고서', path: '/settings/control/reports' },
-        { key: 'settings-notifications', label: '알림', path: '/settings/control/notifications' },
-        { key: 'settings-display', label: '화면', path: '/settings/control/display' },
-      ] },
+      // 2027-01-02: '보고서·알림·화면'을 뺐습니다. 보고서 탭은 바로가기뿐이라(제안 계산 기준은 다음달 제안서 버튼으로 옮김),
+      // 알림·화면 탭은 브라우저에 저장만 되고 어디에서도 쓰이지 않아서요. 알림 규칙은 알림 자동화에서 관리합니다.
       { key: 'settings-ai', label: 'AI·콘텐츠·자동화', path: '/settings/control/ai', icon: 'automation-rules', tabs: [
         { key: 'settings-ai', label: 'AI 설정', path: '/settings/control/ai' },
         { key: 'admin-ai-usage', label: 'AI 사용량', path: '/admin/ai-usage' },
@@ -420,11 +421,7 @@ export const universeMenuGroups: UniverseMenuGroup[] = [
         { key: 'admin-payments', label: '결제 내역', path: '/admin/payments' },
       ] },
       { key: 'settings-inquiries', label: '홈페이지 문의', path: '/settings/inquiries', icon: 'alerts-logs' },
-      { key: 'settings-storage', label: '저장 공간·백업', path: '/settings/control/storage', icon: 'folder', tabs: [
-        { key: 'settings-storage', label: '저장 공간', path: '/settings/control/storage' },
-        { key: 'admin-storage', label: '사용량', path: '/admin/storage' },
-        { key: 'admin-backup', label: '데이터 백업', path: '/admin/backup' },
-      ] },
+      // 2027-01-02: '저장 공간·백업'(저장 공간·사용량·데이터 백업)을 뺐습니다. 브라우저 값만 보여 주고, 백업도 브라우저 설정만 받아서요.
       { key: 'admin-home', label: '시스템', path: '/admin', icon: 'settings', tabs: [
         { key: 'admin-home', label: '관리자 현황', path: '/admin' },
         { key: 'admin-system', label: '시스템 설정', path: '/admin/system' },

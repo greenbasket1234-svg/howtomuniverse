@@ -1,12 +1,17 @@
 import { apiFetch } from '../hooks/useApi';
 
 /** 플러스 서비스 > 카카오 메시지 CRM (서버 /api/message-crm, lib/messageCrm.mjs와 같은 모양) */
-export type CrmKind = 'alimtalk' | 'brand';
+export type CrmKind = 'alimtalk' | 'brand' | 'sms' | 'sms_ad';
+export const CRM_KIND_SHORT: Record<CrmKind, string> = { alimtalk: '알림톡', brand: '브랜드 메시지', sms: '안내 문자', sms_ad: '광고 문자' };
+export const isAdKind = (k: CrmKind) => k === 'brand' || k === 'sms_ad';
+export const isSmsKind = (k: CrmKind) => k === 'sms' || k === 'sms_ad';
+/** 문자 길이(바이트). 서버 smsBytes와 같은 기준: 90까지 단문, 넘으면 장문 */
+export const smsBytes = (text: string) => [...text].reduce((n, ch) => n + ((ch.codePointAt(0) ?? 0) < 128 ? 1 : 2), 0);
 export type CrmProviderStatus = { name: string; label: string; configured: boolean; missing: string[] };
-export type CrmProviderCheck = { channels: { id: string; channelId: string; name: string; usable: boolean }[]; costs: { alimtalk: number | null; brand: number | null } };
+export type CrmProviderCheck = { channels: { id: string; channelId: string; name: string; usable: boolean }[]; costs: { alimtalk: number | null; brand: number | null; sms: number | null; lms: number | null }; senders: { number: string; name: string; status: string }[] };
 export type CrmSettings = {
   pfId: string; channelName: string; optOutLine: string; optOutValid: boolean;
-  alimtalkPrice: number | null; brandPrice: number | null; updatedAt: string | null;
+  alimtalkPrice: number | null; brandPrice: number | null; smsSender: string; smsPrice: number | null; lmsPrice: number | null; updatedAt: string | null;
 };
 export type CrmOverview = {
   advertiserName: string;

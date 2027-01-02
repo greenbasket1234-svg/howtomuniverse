@@ -21,8 +21,9 @@ export const advertiserAccountApi = {
     apiFetch<{ ok: true; email: string; advertiser_name: string }>(`/advertiser-accounts/signups/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ advertiserId }) }),
   list: (advertiserId?: string) =>
     apiFetch<{ items: AdvertiserAccountRow[] }>(`/advertiser-accounts${advertiserId ? `?advertiserId=${encodeURIComponent(advertiserId)}` : ''}`).then(r => r.items),
-  create: (input: { advertiserId: string; email: string; name: string; initialPassword: string }) =>
-    apiFetch<AdvertiserAccountRow>('/advertiser-accounts', { method: 'POST', body: JSON.stringify(input) }),
+  // sendNotice: 로그인 아이디·주소만 안내 메일로 보내기(비밀번호는 메일에 넣지 않음). 메일 발송이 켜져 있을 때만 나가요.
+  create: (input: { advertiserId: string; email: string; name: string; initialPassword: string; sendNotice?: boolean }) =>
+    apiFetch<AdvertiserAccountRow & { emailSent?: boolean; emailError?: string }>('/advertiser-accounts', { method: 'POST', body: JSON.stringify(input) }),
   patch: (id: string, patch: Partial<{ status: 'active' | 'disabled'; resetPassword: string; advertiserId: string }>) =>
     apiFetch<{ ok: true }>(`/advertiser-accounts/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   // 모든 기기에서 로그아웃(계정은 그대로).

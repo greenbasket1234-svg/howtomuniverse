@@ -177,7 +177,7 @@ export function TeamMembersPanel() {
 
     <ControlPanel title={`팀원 (${listUsers.length + (owner ? 1 : 0)}명)`} description="회사 직원 계정만 보여요. 사용 중지하면 그 팀원은 모든 기기에서 즉시 로그아웃되고 다시 로그인할 수 없어요. 퇴사자는 사용 중지해 두면 기록은 남고 접근만 막혀요.">
       {error && <div className="ctrl-form-error">{error}</div>}
-      <p className="ctrl-muted team-mail-hint">광고주가 로그인하는 계정은 <Link to="/advertisers/portal-accounts">광고주 &gt; 포털 계정</Link>에서 발급·사용 중지·로그아웃·삭제해요.</p>
+      <p className="ctrl-muted team-mail-hint">광고주가 로그인하는 계정은 <Link to="/advertisers/portal-accounts">광고주 &gt; 광고주 목록 &gt; 로그인 계정</Link>에서 발급·사용 중지·로그아웃·삭제해요.</p>
       <div className="ctrl-table-wrap"><table className="ctrl-table"><thead><tr><th>팀원</th><th>역할</th><th>담당 광고주</th><th>상태</th><th>최근 로그인</th><th>관리</th></tr></thead><tbody>
         {!loading && owner && <tr>
           <td><b>{owner.name}</b>{owner.title && <small className="ctrl-cell-sub">{owner.title}</small>}<small className="ctrl-cell-sub">{owner.email}</small><small className="ctrl-cell-sub">최초 관리자</small>{me?.isOwner && <small className="ctrl-cell-sub">나</small>}</td>

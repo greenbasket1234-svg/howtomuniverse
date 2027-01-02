@@ -9,6 +9,7 @@ import { subscriptionApi, type AdvertiserSubscriptionRow } from '../utils/subscr
 import { advertiserGroupsFromKeys, defaultAdvertiserMenuKeys, readMenuKeys } from '../data/advertiserMenu';
 import { tierFromPlanName } from './AdvertiserMenuAccess';
 import { advertiserAccountApi, type AdvertiserAccountRow, type PendingSignupRow } from '../control/advertiserAccountApi';
+import { mailApi } from '../control/teamApi';
 import { PendingSignupsPanel } from '../control/PendingSignupsPanel';
 import { advertiserVisibleFeatures, FEATURE_CATALOG } from '../control/permissionEngine';
 import {
@@ -27,7 +28,7 @@ import { usePendingApprovalCount } from '../control/advertiserApprovalsApi';
 import { AdvertiserSharedMaterialsPanel } from '../control/AdvertiserSharedMaterialsPanel';
 import { useSharedAssetCount } from '../control/assetSharesApi';
 import { AdLedgerPanel } from '../control/AdLedgerPanel';
-import { BackendBadge, ControlEmpty, ControlKpi, ControlPanel, ControlStatus, DemoBadge } from '../control/ControlUi';
+import { ControlEmpty, ControlKpi, ControlPanel, ControlStatus, DemoBadge } from '../control/ControlUi';
 
 function useControlRevision(){
   const [v,setV]=useState(0);
@@ -111,6 +112,9 @@ export function AdvertiserAccountsAdminPage(){
   const [accounts,setAccounts]=useState<AdvertiserAccountRow[]>([]);
   const [loading,setLoading]=useState(true);
   const [email,setEmail]=useState('');const [name,setName]=useState('');const [initialPassword,setInitialPassword]=useState('');
+  // 메일 발송(회사 주소)이 켜져 있으면 발급할 때 로그인 안내 메일을 보낼 수 있어요. 비밀번호는 메일에 넣지 않아요.
+  const [mailReady,setMailReady]=useState(false);const [sendNotice,setSendNotice]=useState(true);
+  useEffect(()=>{mailApi.configured().then(r=>setMailReady(Boolean(r.configured))).catch(()=>setMailReady(false));},[]);
   const [formError,setFormError]=useState('');
   const [notice,setNotice]=useState('');
   const [editingId,setEditingId]=useState<string|null>(null);
@@ -139,9 +143,13 @@ export function AdvertiserAccountsAdminPage(){
     if(!email.trim()||!name.trim()){setFormError('이메일과 이름을 입력하세요.');return;}
     if(initialPassword.length<8){setFormError('초기 비밀번호는 8자 이상이어야 합니다.');return;}
     try{
-      await advertiserAccountApi.create({advertiserId,email:email.trim(),name:name.trim(),initialPassword});
+      const r=await advertiserAccountApi.create({advertiserId,email:email.trim(),name:name.trim(),initialPassword,sendNotice:mailReady&&sendNotice});
       setEmail('');setName('');setInitialPassword('');
-      setNotice('계정을 발급했습니다. 이메일과 초기 비밀번호를 광고주에게 직접 전달해주세요.');
+      setNotice(r.emailSent
+        ?'계정을 발급하고 로그인 안내 메일을 보냈어요. 초기 비밀번호는 메일에 넣지 않았으니 광고주에게 직접 전달해 주세요.'
+        :mailReady&&sendNotice
+          ?'계정은 발급했지만 안내 메일을 보내지 못했어요(설정 > 메일 발송 기록에서 이유를 볼 수 있어요). 이메일과 초기 비밀번호를 광고주에게 직접 전달해 주세요.'
+          :'계정을 발급했습니다. 이메일과 초기 비밀번호를 광고주에게 직접 전달해주세요.');
       await reload();
     }catch(e){ setFormError(e instanceof Error?e.message:'발급에 실패했습니다.'); }
   };
@@ -170,9 +178,11 @@ export function AdvertiserAccountsAdminPage(){
   };
 
   return <div className="ctrl-page">
-    <PageHeader title="광고주 포털 계정" description="광고주 본인이 로그인해서 자기 데이터만 보는 계정입니다. 회사 직원 계정(설정 > 팀원 관리)과는 따로 관리해요."/>
+    <PageHeader title="광고주 로그인 계정" description="광고주 본인이 로그인해서 자기 데이터만 보는 계정입니다. 회사 직원 계정(설정 > 팀원 관리)과는 따로 관리해요."/>
     <PendingSignupsPanel signups={signups} onChanged={reload}/>
-    <ControlPanel title="계정 발급" description="이메일·이름·초기 비밀번호를 정해서 발급하면, 그 계정으로 광고주 포털에 바로 로그인할 수 있습니다(이메일 발송 인프라가 없어 초기 비밀번호를 직접 전달해주세요)." actions={<BackendBadge/>}>
+    <ControlPanel title="계정 발급" description={mailReady
+      ?"광고주와 이메일·이름·초기 비밀번호를 정해서 발급하면, 그 계정으로 바로 로그인할 수 있어요. 안내 메일에는 로그인 아이디와 주소만 들어가고 초기 비밀번호는 들어가지 않으니 직접 전달해 주세요. 새 광고주를 받을 때는 목록 등록의 '초대 링크 만들기'로 광고주가 직접 비밀번호를 정하게 할 수 있어요."
+      :"광고주와 이메일·이름·초기 비밀번호를 정해서 발급하면, 그 계정으로 바로 로그인할 수 있어요. 메일 발송이 꺼져 있어 발급할 때 메일은 가지 않으니 초기 비밀번호는 직접 전달해 주세요. 새 광고주를 받을 때는 목록 등록의 '초대 링크 만들기'로 광고주가 직접 비밀번호를 정하게 할 수 있어요."}>
       {formError&&<div className="ctrl-form-error">{formError}</div>}
       <div className="ctrl-inline-form">
         <AdvertiserSelect value={advertiserId} onChange={setAdvertiserId}/>
@@ -181,6 +191,7 @@ export function AdvertiserAccountsAdminPage(){
         <input value={initialPassword} onChange={e=>setInitialPassword(e.target.value)} placeholder="초기 비밀번호(8자 이상)" type="text"/>
         <button className="btn primary" onClick={addAccount}><Plus size={14}/> 발급</button>
       </div>
+      {mailReady&&<label className="team-invite-alt" style={{display:'flex',alignItems:'center',gap:8,marginTop:10}}><input type="checkbox" checked={sendNotice} onChange={e=>setSendNotice(e.target.checked)}/> 로그인 안내 메일 보내기(아이디·로그인 주소만, 비밀번호는 빼고)</label>}
     </ControlPanel>
     <ControlPanel title={`발급된 계정 (${accounts.length}개)`} description="사용 중지하면 그 계정은 모든 기기에서 즉시 로그아웃되고 다시 로그인할 수 없어요.">
       {notice&&<div className="ctrl-notice">{notice}</div>}
@@ -217,5 +228,5 @@ export function AdvertiserPortalPreviewPage(){
   const menuGroups=subscription?advertiserGroupsFromKeys(readMenuKeys(subscription.entitlements)??defaultAdvertiserMenuKeys(tierFromPlanName(subscription.plan_name))):[];
   const paidOpen=Boolean(subscription&&subscription.status!=='cancelled'&&subscription.status!=='paused'&&subscription.entitlements?.automationEnabled===true);
   const menuCount=menuGroups.reduce((n,g)=>n+g.items.length,0);void fallback;
-  return <div className="ctrl-page"><PageHeader title="광고주 접속 화면" description="실제 외부 로그인 전 광고주별 권한과 구독에 따른 포털 화면을 미리 확인합니다."/><div className="ctrl-toolbar"><AdvertiserSelect value={advertiserId} onChange={v=>{setAdvertiserId(v);const w=ensureAdvertiserWorkspaces().find(x=>x.advertiserId===v);if(w&&!w.portalEnabled)patchAdvertiserWorkspace(v,{portalEnabled:true})}}/><DemoBadge/><BackendBadge/><span className="ctrl-muted">이 화면은 미리보기이며 실제 광고주 인증 세션이 아닙니다.</span></div><div className="ctrl-portal-preview card"><aside aria-label="광고주 좌측 메뉴 미리보기"><HowtomBrandMark/><div className="hx-preview-account"><strong>{advertiser?.name}</strong><small>{subscription?.plan_name||'구독 미설정'}</small></div><nav>{menuGroups.map(g=><div key={g.key} className="hx-preview-menu-group"><small>{g.label}</small>{g.items.map(item=><button key={item.key} type="button" title={item.paid&&!paidOpen?'유니버스 PRO가 없어 누르면 안내가 떠요':undefined}>{item.label.replace(/\s*↗\s*$/,'')}{item.paid&&!paidOpen&&<Lock size={12} aria-label="유료" style={{marginLeft:4,verticalAlign:'-1px'}}/>}</button>)}</div>)}</nav></aside><main><header><div><small>광고주 포털 미리보기</small><h2>{advertiser?.name}</h2></div><ControlStatus tone="info">Preview Mode</ControlStatus></header><div className="ctrl-kpi-grid small"><ControlKpi label="허용 메뉴" value={`${menuCount}개`}/><ControlKpi label="공유 자료" value={shared==null?'-':`${shared}건`}/><ControlKpi label="승인 대기" value={approvals==null?'-':`${approvals}건`}/><ControlKpi label="연결 매체" value={`${advertiser?.links.filter(l=>l.status==='연결됨').length||0}개`}/></div><div className="ctrl-portal-message"><h3>실제 광고 성과 데이터는 기존 HOWTOM 분석 화면을 사용합니다.</h3><p>포털 Ver.1은 권한·구독·공유·승인 동선을 검증하는 프론트엔드 미리보기입니다. 실제 외부 계정 로그인과 데이터 격리는 백엔드 구축 단계에서 서버 권한으로 강제합니다.</p></div></main></div></div>
+  return <div className="ctrl-page"><PageHeader title="광고주 접속 화면" description="광고주 계정이 로그인하면 보게 될 메뉴를 광고주별 구독과 메뉴 설정 기준으로 미리 확인합니다."/><div className="ctrl-toolbar"><AdvertiserSelect value={advertiserId} onChange={v=>{setAdvertiserId(v);const w=ensureAdvertiserWorkspaces().find(x=>x.advertiserId===v);if(w&&!w.portalEnabled)patchAdvertiserWorkspace(v,{portalEnabled:true})}}/><span className="ctrl-muted">이 화면은 미리보기라 실제 광고주로 로그인한 화면은 아니에요.</span></div><div className="ctrl-portal-preview card"><aside aria-label="광고주 좌측 메뉴 미리보기"><HowtomBrandMark/><div className="hx-preview-account"><strong>{advertiser?.name}</strong><small>{subscription?.plan_name||'구독 미설정'}</small></div><nav>{menuGroups.map(g=><div key={g.key} className="hx-preview-menu-group"><small>{g.label}</small>{g.items.map(item=><button key={item.key} type="button" title={item.paid&&!paidOpen?'유니버스 PRO가 없어 누르면 안내가 떠요':undefined}>{item.label.replace(/\s*↗\s*$/,'')}{item.paid&&!paidOpen&&<Lock size={12} aria-label="유료" style={{marginLeft:4,verticalAlign:'-1px'}}/>}</button>)}</div>)}</nav></aside><main><header><div><small>광고주 포털 미리보기</small><h2>{advertiser?.name}</h2></div><ControlStatus tone="info">Preview Mode</ControlStatus></header><div className="ctrl-kpi-grid small"><ControlKpi label="허용 메뉴" value={`${menuCount}개`}/><ControlKpi label="공유 자료" value={shared==null?'-':`${shared}건`}/><ControlKpi label="승인 대기" value={approvals==null?'-':`${approvals}건`}/><ControlKpi label="연결 매체" value={`${advertiser?.links.filter(l=>l.status==='연결됨').length||0}개`}/></div><div className="ctrl-portal-message"><h3>실제 광고 성과 데이터는 기존 HOWTOM 분석 화면을 사용합니다.</h3><p>광고주 로그인과 자기 광고주 데이터만 보이게 막는 일은 이미 서버에서 하고 있어요. 이 화면은 메뉴 구성을 미리 보는 용도예요.</p></div></main></div></div>
 }

@@ -1,4 +1,4 @@
-import { universeMenuGroups, type UniverseMenuGroup, type UniverseMenuItem } from './universeMenu';
+import { AD_TALK_NAME, universeMenuGroups, type UniverseMenuGroup, type UniverseMenuItem } from './universeMenu';
 
 /**
  * 광고주 계정에게 열어줄 수 있는 메뉴 목록입니다.
@@ -37,14 +37,17 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'media-analysis', label: '대시보드 · 매체별', minTier: 2 },
       { key: 'integrated-performance', label: '대시보드 · 통합 분석', minTier: 2 },
       { key: 'campaign-analysis', label: '대시보드 · 캠페인 분석', minTier: 2 },
-      { key: 'report-center', label: '보고서 · 보고서', minTier: 1 },
-      { key: 'ad-data', label: '보고서 · 일간 광고 데이터', minTier: 1 },
+      { key: 'report-center', label: '보고서 · 광고 보고서 (기간별)', minTier: 1 },
+      // 2027-01-02: 일간 광고 데이터는 광고 보고서 탭 안의 '일간'으로 합쳐졌어요. 예전에 저장된 체크가 그대로 통하도록 key는 그대로 둡니다.
+      { key: 'ad-data', label: '보고서 · 광고 보고서 (일간)', minTier: 1, menuKey: 'report-center' },
+      // 2027-01-02: 직원이 공개한 기획안만 보는 화면(/api/ad-plans가 자기 광고주의 공개본만 돌려줌). 체크와 상관없이 공개한 기획안이 있을 때만 보입니다(useVisibleMenuGroups).
+      { key: 'ad-plans', label: '보고서 · 운영 기획안 (공개한 것이 있을 때만)', minTier: 1 },
       { key: 'creatives', label: '소재·키워드 · 소재', minTier: 1, menuKey: 'creative-library' },
       { key: 'creative-analysis', label: '소재·키워드 · 소재 분석', minTier: 2 },
       { key: 'keywords', label: '소재·키워드 · 키워드', minTier: 1 },
       { key: 'kpi-goals', label: 'KPI·예산 · KPI 관리', minTier: 1 },
-      // 2026-12-16: 광고주 계정에 광고 캘린더(일정 이벤트)를 항상 보여줍니다.
-      { key: 'operations-calendar', label: '광고 캘린더 · 일정 이벤트', minTier: 1, always: true },
+      // 2026-12-16: 광고주 계정에 항상 보여줍니다. 2027-01-02: 광고 캘린더가 광고 소통방(요청·소통 + 일정)이 됐어요.
+      { key: 'operations-calendar', label: `${AD_TALK_NAME} · 요청, 일정`, minTier: 1, always: true },
       // 2026-12-22: 광고주가 직접 승인·수정 요청하고 공유받은 자료를 받는 화면. 서버가 자기 광고주 것만 돌려줍니다
       // (/api/advertiser-approvals, /api/asset-shares). 광고주 계정에 항상 보여요.
       { key: 'approvals', label: '승인·공유 자료 · 승인 요청', minTier: 1, menuKey: 'my-approvals', always: true },
@@ -76,6 +79,8 @@ export const ADVERTISER_MENU_CATALOG: AdvertiserMenuGroup[] = [
       { key: 'message-crm-settings', label: '카카오 메시지 CRM · 연동 설정 (유료)', minTier: 2, paid: true },
       // 부정클릭차단: 광고주 계정에 항상 보이고, '부정클릭차단' 구독이 없으면 잠겨서 구독 안내가 뜹니다.
       { key: 'click-guard', label: '부정클릭차단 (구독)', minTier: 1, always: true },
+      // AI 생성형 홈페이지 만들기: 소개와 문의 화면이라 광고주 계정에 항상 보입니다.
+      { key: 'ai-homepage', label: 'AI 생성형 홈페이지 만들기 (소개·문의)', minTier: 1, always: true },
     ],
   },
   {

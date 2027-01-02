@@ -15,7 +15,7 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     const groups = advertiserGroupsFromKeys(['dashboard', 'campaigns', 'keywords', 'creatives', 'report-center']);
     expect(groups.map(g => g.label)).toEqual(['일반 관리', 'AI 광고 관리', '플러스 서비스', '콘텐츠·인사이트']);
     const general = groups[0].items;
-    expect(general.map(i => i.label)).toEqual(['대시보드', '보고서', '소재·키워드', '광고 캘린더', '승인·공유 자료']);
+    expect(general.map(i => i.label)).toEqual(['대시보드', '보고서', '소재·키워드', '광고 소통방', '승인·공유 자료']);
     // 대시보드는 전체·캠페인 관리 탭만 (매체별·분석 탭은 빠짐)
     expect(general[0].path).toBe('/dashboard');
     expect(general[0].tabs?.map(t => t.key)).toEqual(['dashboard', 'campaigns']);
@@ -26,7 +26,7 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     expect(general[2].tabs?.map(t => t.key)).toEqual(['creative-library', 'keywords']);
     // 유료 메뉴는 체크와 상관없이 항상 보인다(AI 진단은 INSIGHT 등급부터라 여기엔 없음)
     expect(groups[1].items.map(i => i.label)).toEqual(['AI 오늘의 조치', 'AI 예약 비서', 'AI 예산 추천', '자동화 규칙']);
-    expect(groups[2].items.map(i => i.label)).toEqual(['고객 DB', '카카오 메시지 CRM', '부정클릭차단']);
+    expect(groups[2].items.map(i => i.label)).toEqual(['고객 DB', '카카오 메시지 CRM', '부정클릭차단', 'AI 생성형 홈페이지 만들기']);
   });
 
   it('직원 전용 메뉴(광고주·설정, 광고주별 대시보드, DB 데이터)는 광고주 계정에 나오지 않는다', () => {
@@ -67,7 +67,7 @@ describe('광고주 계정 좌측 메뉴 = 관리자 메뉴와 같은 이름·�
     expect(items.find(i => i.key === 'budget-recommendations')?.paid).toBe(true);
   });
 
-  it('광고 캘린더는 일반 관리에, 고객 DB는 플러스 서비스에 체크 없이 보인다', () => {
+  it('광고 소통방은 일반 관리에, 고객 DB는 플러스 서비스에 체크 없이 보인다', () => {
     const groups = advertiserGroupsFromKeys(['dashboard', 'kpi-goals']);
     const general = groups.find(g => g.key === 'insights')!.items.map(i => i.key);
     expect(general.indexOf('operations-calendar')).toBe(general.indexOf('kpi-goals') + 1);

@@ -4,7 +4,7 @@
 const BMW = ['BMW', { url: 'https://www.bmw.co.kr/content/dam/bmw/marketKR/bmw_co_kr/Pricelist/pricelist_dec2026.pdf.asset.1796788790193.pdf', date: '2026-12', src: 'BMW 코리아 공식 가격표' }];
 const BENZ = ['벤츠', { url: 'https://insightbenz.co.kr/offers.html', date: '2026-11-17', src: '벤츠 판매사 직원이 공개한 가격표' }];
 const PORSCHE = ['포르쉐', { url: 'https://www.porsche.com/korea/ko/models', date: '2026-12-24', src: '포르쉐코리아 홈페이지' }];
-const TESLA = ['테슬라', { url: 'https://web.getcha.kr/articles/trend-tesla-model3-modely-2027-v2l', date: '2026-10-22', src: '자동차 매체 겟차가 정리한 가격' }];
+const TESLA = ['테슬라', { url: 'https://www.etnews.com/20270101000105', date: '2027-01-01', src: '테슬라코리아 가격 조정(전자신문 보도)' }];
 const POLESTAR3 = ['폴스타', { url: 'https://www.polestar.com/kr/news/polestar-3-my27-launch', date: '2026-07-02', src: '폴스타코리아 공식 발표' }];
 const POLESTAR4 = ['폴스타', { url: 'https://www.polestar.com/kr/news/my27-polestar-4', date: '2026-06-10', src: '폴스타코리아 공식 발표' }];
 
@@ -116,9 +116,9 @@ export const IMPORTS = {
   pcayennee: car(PORSCHE, '카이엔 일렉트릭', '준대형 전기 SUV', 'suv', { 전기: [['카이엔', 14370], ['카이엔 S', 16520], ['카이엔 터보', 19100], ['쿠페', 14830], ['S 쿠페', 16860], ['터보 쿠페', 19240]] }),
 
   // ── 테슬라 ──
-  tesla3: car(TESLA, '모델3', '중형 전기 세단', 'sedan', { 전기: [['RWD', 4699], ['프리미엄 롱레인지 RWD', 5999], ['퍼포먼스 AWD', 6999]] }),
-  teslay: car(TESLA, '모델Y', '중형 전기 SUV', 'suvS', { 전기: [['프리미엄 RWD', 4999], ['프리미엄 롱레인지 AWD', 6699]] }),
-  teslayl: car(TESLA, '모델Y L', '전기 SUV, 6인승', 'suv', { 전기: [['프리미엄 AWD', 7299]] }, { seat: [['6인승', 0]] }),
+  tesla3: car(TESLA, '모델3', '중형 전기 세단', 'sedan', { 전기: [['RWD', 4699], ['프리미엄 롱레인지 RWD', 6109], ['퍼포먼스 AWD', 7169]] }),
+  teslay: car(TESLA, '모델Y', '중형 전기 SUV', 'suvS', { 전기: [['프리미엄 RWD', 4999], ['프리미엄 롱레인지 AWD', 6859]] }),
+  teslayl: car(TESLA, '모델Y L', '전기 SUV, 6인승', 'suv', { 전기: [['프리미엄 AWD', 7469]] }, { seat: [['6인승', 0]] }),
 
   // ── 폴스타 ──
   polestar3: car(POLESTAR3, '폴스타3', '준대형 전기 SUV', 'suv', { 전기: [['리어 모터', 7790], ['듀얼 모터', 8590], ['퍼포먼스', 9990]] }, { opt: [['플러스 팩', [700, 700, 700]]] }),

@@ -4,11 +4,10 @@ import { apiFetch } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_CAMPAIGN_TYPE_RULES, isUncustomizedCampaignTypeRules, missingDefaultCampaignTypeRules, resolveCampaignTypeRules } from '../ai/campaignTypeRules';
 import {
-  BarChart3, Bell, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, HardDrive, KeyRound, Monitor, Plus, Save, Settings2, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
+  BarChart3, Bot, Building2, ChevronLeft, Database, FileSpreadsheet, FileText, KeyRound, Mail, Plus, Save, ShieldCheck, Sparkles, Store, UserRound, Users, WalletCards, Workflow,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { MediaLogo } from '../components/MediaLogo';
-import { loadAssets } from '../utils/assetStore';
 import { subscriptionApi } from '../utils/subscriptionApi';
 import { runSave, toastSaved, toastSaveError } from '../utils/saveToast';
 import { KakaoLoginPanel } from '../control/KakaoLoginPanel';
@@ -19,6 +18,7 @@ import { CompanyMailSenderPanel } from '../control/CompanyMailSenderPanel';
 import { ClaudeConnectionPanel } from '../control/ClaudeConnectionPanel';
 import { MyProfilePanel } from '../control/MyProfilePanel';
 import { TeamMembersPanel } from '../control/TeamMembersPanel';
+import { MailPanel } from '../control/MailPanel';
 import { ControlEmpty, ControlKpi, ControlPanel, ControlStatus, BackendBadge } from '../control/ControlUi';
 import {
   loadControlUiSettings,
@@ -33,14 +33,11 @@ const SETTINGS_SECTIONS = [
   ['account','내 정보','프로필, 역할, 담당 광고주와 계정 상태를 확인합니다.',UserRound],
   ['company','회사 정보','회사 기본 정보와 보고서·포털 공통 표시 정보를 관리합니다.',Building2],
   ['team','팀원 관리','팀원을 초대하고 역할·담당 광고주 범위를 정해요. 퇴사자는 사용 중지하면 바로 로그아웃돼요.',Users],
-  ['display','화면 설정','시작 화면, 화면 밀도와 날짜 표시 방식을 설정합니다.',Monitor],
-  ['notifications','알림 설정','내부 알림 수신과 자동화 알림 기본 동작을 관리합니다.',Bell],
+  ['mail','메일 발송','광고주·팀원에게 가는 초대·알림 메일의 발송 설정, 발송 기록, 수신 거부를 봐요.',Mail],
   ['integrations','매체 계정 연동','광고 매체·판매처·구글 시트·GA4가 지금 어디에 연결돼 있는지 보고 연결 화면으로 가요.',Database],
-  ['reports','보고서 설정','보고서·제안서의 회사 정보와 외부 연동 기준을 관리합니다.',Settings2],
   ['content','콘텐츠 설정','콘텐츠 제작 기본값과 검토 정책을 관리합니다.',Sparkles],
   ['ai','AI 설정','AI 사용 정책, 비용 한도와 Provider 연결 준비 상태를 관리합니다.',Bot],
   ['automation','자동화 설정','자동화 기본 시간대, 승인과 실패 처리 정책을 관리합니다.',Workflow],
-  ['storage','저장 공간','브라우저 자산과 향후 클라우드 저장 공간 사용량을 확인합니다.',HardDrive],
   ['subscription','구독 결제','HOWTOM 사용 상품과 결제 연결 상태를 확인합니다.',WalletCards],
   ['security','보안','세션·민감정보·2FA·SSO 정책과 서버 전환 기준을 관리합니다.',ShieldCheck],
 ] as const;
@@ -48,7 +45,6 @@ const SETTINGS_SECTIONS = [
 type ControlSettingsKey = typeof SETTINGS_SECTIONS[number][0];
 const defaultUi={startPage:'/home',displayDensity:'comfortable',dateFormat:'YYYY. M. D.',notifyInternal:true,notifyFailure:true,contentReviewRequired:true,aiMode:'manual',aiMonthlyBudget:30000,automationApproval:true,automationFailure:'notify'};
 function useRevision(){const [v,setV]=useState(0);useEffect(()=>{const f=()=>setV(x=>x+1);window.addEventListener('howtom:control-changed',f);return()=>window.removeEventListener('howtom:control-changed',f)},[]);return v}
-function bytes(v:number){if(v<1024)return `${v} B`;if(v<1024**2)return `${(v/1024).toFixed(1)} KB`;if(v<1024**3)return `${(v/1024**2).toFixed(1)} MB`;return `${(v/1024**3).toFixed(2)} GB`}
 
 export function PlatformSettingsHubPage(){
   return <div className="ctrl-page"><PageHeader title="설정" description="내 계정과 회사 운영 기준, 콘텐츠·AI·자동화·구독·보안 설정을 관리합니다."/><div className="ctrl-settings-grid">{SETTINGS_SECTIONS.map(([key,title,desc,Icon])=><Link className="card ctrl-settings-card" key={key} to={`/settings/control/${key}`}><div className="ctrl-settings-icon"><Icon size={20}/></div><div><strong>{title}</strong><p>{desc}</p></div><span>열기 →</span></Link>)}</div><div className="ctrl-setting-note"><b>운영 기준 설정 보존</b><span>설정 홈(/settings)과 각 설정 영역을 기준 화면으로 사용합니다. 보고서 지표 이름·직접 만든 지표·매체 목록은 보고서 관리의 3. 양식 설정 → 지표·매체 관리에서 바꿔요.</span></div></div>
@@ -60,21 +56,18 @@ export function PlatformSettingsSectionPage(){
   const meta=SETTINGS_SECTIONS.find(x=>x[0]===sectionKey);
   if(!meta)return <Navigate to="/settings" replace/>;
   const [,title,desc,Icon]=meta;
-  return <div className="ctrl-page"><div className="ctrl-back-row"><Link to="/settings"><ChevronLeft size={15}/> 설정</Link></div><PageHeader title={title} description={desc}/><div className="ctrl-toolbar"><Icon size={18}/>{['subscription','security'].includes(sectionKey||'')&&<BackendBadge/>}</div>{renderSection(sectionKey!)}</div>
+  return <div className="ctrl-page"><div className="ctrl-back-row"><Link to="/settings"><ChevronLeft size={15}/> 설정</Link></div><PageHeader title={title} description={desc}/><div className="ctrl-toolbar"><Icon size={18}/></div>{renderSection(sectionKey!)}</div>
 }
 
 function renderSection(key:ControlSettingsKey){
   if(key==='account')return <AccountSettings/>;
   if(key==='company')return <CompanySettings/>;
   if(key==='team')return <TeamSettings/>;
-  if(key==='display')return <SimpleSettings kind="display"/>;
-  if(key==='notifications')return <SimpleSettings kind="notifications"/>;
+  if(key==='mail')return <MailPanel/>;
   if(key==='integrations')return <IntegrationSettings/>;
-  if(key==='reports')return <ReportSettingsLinks/>;
   if(key==='content')return <SimpleSettings kind="content"/>;
   if(key==='ai')return <SimpleSettings kind="ai"/>;
   if(key==='automation')return <SimpleSettings kind="automation"/>;
-  if(key==='storage')return <StorageSettings/>;
   if(key==='subscription')return <SubscriptionSettings/>;
   return <SecuritySettings/>;
 }
@@ -114,10 +107,8 @@ function CompanySettings(){
 
 function TeamSettings(){ return <TeamMembersPanel/>; }
 
-function SimpleSettings({kind}:{kind:'display'|'notifications'|'content'|'ai'|'automation'}){
+function SimpleSettings({kind}:{kind:'content'|'ai'|'automation'}){
   const saved={...defaultUi,...loadControlUiSettings()} as typeof defaultUi;const [state,setState]=useState(saved);const patch=(key:keyof typeof state,value:any)=>setState(prev=>({...prev,[key]:value}));const save=()=>void runSave(()=>saveControlUiSettings(state as unknown as Record<string,unknown>));
-  if(kind==='display')return <ControlPanel title="화면 설정" description="HOWTOM UI 개인 환경 설정은 브라우저에 저장됩니다."><div className="ctrl-form-grid"><label>시작 화면<select value={state.startPage} onChange={e=>patch('startPage',e.target.value)}><option value="/home">통합 홈</option><option value="/dashboard">전체 대시보드</option><option value="/insights">인사이트</option></select></label><label>화면 밀도<select value={state.displayDensity} onChange={e=>patch('displayDensity',e.target.value)}><option value="comfortable">기본</option><option value="compact">컴팩트</option></select></label><label>날짜 표시<input value={state.dateFormat} onChange={e=>patch('dateFormat',e.target.value)}/></label></div><button className="btn primary" onClick={save}><Save size={14}/> 저장</button></ControlPanel>;
-  if(kind==='notifications')return <ControlPanel title="알림 기본 설정" description="알림 규칙 자체는 AI 자동화 → 알림 자동화에서 관리합니다."><div className="ctrl-toggle-list"><label><input type="checkbox" checked={state.notifyInternal} onChange={e=>patch('notifyInternal',e.target.checked)}/><span><b>HOWTOM 내부 알림</b><small>프론트에서 실제 사용할 수 있는 기본 알림 채널</small></span></label><label><input type="checkbox" checked={state.notifyFailure} onChange={e=>patch('notifyFailure',e.target.checked)}/><span><b>자동화 실패 알림</b><small>실패/데이터 수집 오류를 내부 알림으로 받습니다.</small></span></label></div><div className="ctrl-action-line"><button className="btn primary" onClick={save}><Save size={14}/> 저장</button><Link className="btn secondary" to="/automation/notifications">알림 자동화 열기</Link></div></ControlPanel>;
   if(kind==='content')return <ControlPanel title="콘텐츠 제작 기본값" description="광고·블로그·문서 제작의 공통 검토 정책입니다."><div className="ctrl-toggle-list"><label><input type="checkbox" checked={state.contentReviewRequired} onChange={e=>patch('contentReviewRequired',e.target.checked)}/><span><b>완료 전 담당자 검토 필수</b><small>AI/자동화 결과를 바로 발행하지 않고 Human-in-the-loop를 유지합니다.</small></span></label></div><button className="btn primary" onClick={save}><Save size={14}/> 저장</button></ControlPanel>;
   if(kind==='ai')return <AISettingsPanel/>; // replaced
   
@@ -210,9 +201,7 @@ function IntegrationSettings(){
     </ControlPanel></div>
   </div>;
 }
-function ReportSettingsLinks(){return <div className="ctrl-grid-2"><Link className="card ctrl-link-card" to="/sheet-report"><Settings2 size={20}/><strong>구글 시트 보고</strong><span>광고주 구글 시트로 보내는 일일 보고는 시트 데일리 보고에서 미리 보고 보내요.</span></Link><Link className="card ctrl-link-card" to="/settings/advanced/proposal-settings"><Settings2 size={20}/><strong>세부 운영 제안 계산 기준</strong><span>다음달 제안서의 예산 산정 기준을 관리합니다.</span></Link></div>}
 
-function StorageSettings(){const assets=loadAssets(true);const fileBytes=assets.reduce((s,a)=>s+(a.fileSize||0),0);let localBytes=0;for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k)localBytes+=(k.length+(localStorage.getItem(k)?.length||0))*2}return <><div className="ctrl-kpi-grid"><ControlKpi label="자산 인덱스" value={`${assets.length}개`}/><ControlKpi label="자산 메타 파일크기" value={bytes(fileBytes)} sub="파일크기 메타가 있는 항목만"/><ControlKpi label="localStorage 추정" value={bytes(localBytes)} sub="브라우저 문자열 기준"/><ControlKpi label="클라우드 저장" value="미연동" sub="R2/서버 연결 후 실측"/></div><ControlPanel title="저장 구조" description="실제 파일은 Asset Engine, Blob은 IndexedDB/향후 Object Storage로 분리합니다."><div className="ctrl-info-list"><div><span>브라우저 메타데이터</span><b>localStorage</b></div><div><span>로컬 Blob</span><b>IndexedDB</b></div><div><span>클라우드 Blob</span><BackendBadge/></div><div><span>광고주별 사용량 과금</span><BackendBadge/></div></div></ControlPanel></>}
 
 function SubscriptionSettings(){
   const [usageCount,setUsageCount]=useState<number|null>(null);
@@ -220,7 +209,7 @@ function SubscriptionSettings(){
   return <div className="ctrl-grid-2"><ControlPanel title="HOWTOM 내부 사용 상태" description="구독 한도는 서버에서 실시간으로 강제되지만, 실제 결제(PG)는 아직 연동되지 않았습니다."><div className="ctrl-info-list"><div><span>플랫폼 상태</span><ControlStatus tone="info">Pre-Revenue / Internal</ControlStatus></div><div><span>결제 수단</span><b>미연동</b></div><div><span>이번 달 기록된 AI/콘텐츠 사용 이벤트</span><b>{usageCount==null?'확인 중':`${usageCount}건`}</b></div><div><span>다음 결제</span><b>-</b></div></div></ControlPanel><ControlPanel title="결제 기능" description="실제 정기 결제는 구독 판매가 시작될 때 PG와 서버 Webhook을 연결합니다."><div className="ctrl-disabled-actions"><button className="btn secondary" disabled>상품 변경 (미구현)</button><button className="btn secondary" disabled>결제수단 등록 (미구현)</button></div><p className="ctrl-muted">광고주 계약·구독의 기능 한도 자체는 서버에서 실제로 집행되지만, 청구·결제는 아직 연결되지 않았습니다.</p></ControlPanel></div>
 }
 
-function SecuritySettings(){const original=loadSecurityPolicy();const [p,setP]=useState(original);return <div className="ctrl-grid-2"><ControlPanel title="프론트 보안 정책" description="서버 인증 전에도 비밀정보를 브라우저에 저장하지 않는 원칙을 유지합니다."><div className="ctrl-form-grid"><label>자동 로그아웃 기준(분)<input type="number" value={p.sessionTimeoutMinutes} onChange={e=>setP({...p,sessionTimeoutMinutes:Number(e.target.value)})}/></label><label>광고주 공유 승인<select value={p.requireApprovalForExternalShare?'yes':'no'} onChange={e=>setP({...p,requireApprovalForExternalShare:e.target.value==='yes'})}><option value="yes">승인 필요</option><option value="no">승인 생략</option></select></label></div><div className="ctrl-toggle-list"><label><input type="checkbox" checked={p.maskSensitiveInfo} onChange={e=>setP({...p,maskSensitiveInfo:e.target.checked})}/><span><b>민감정보 마스킹</b><small>계정·연락처 화면에서 최소 정보만 표시합니다.</small></span></label></div><button className="btn primary" onClick={()=>void runSave(()=>saveSecurityPolicy(p),'보안 정책이 저장되었습니다.')}><Save size={14}/> 정책 저장</button></ControlPanel><ControlPanel title="서버 보안 기능" description="실제 로그인·세션·2FA·SSO는 백엔드 회원 시스템 구축 단계에서 연결합니다."><div className="ctrl-info-list"><div><span>2단계 인증</span><BackendBadge/></div><div><span>네이버웍스 SSO</span><BackendBadge/></div><div><span>API Key / Secret</span><b>서버 Secret Store</b></div><div><span>감사로그</span><b>프론트 이벤트 → 서버 append-only 전환 예정</b></div></div></ControlPanel></div>}
+function SecuritySettings(){const original=loadSecurityPolicy();const [p,setP]=useState(original);return <div className="ctrl-grid-2"><ControlPanel title="프론트 보안 정책" description="서버 인증 전에도 비밀정보를 브라우저에 저장하지 않는 원칙을 유지합니다."><div className="ctrl-form-grid"><label>자동 로그아웃 기준(분)<input type="number" value={p.sessionTimeoutMinutes} onChange={e=>setP({...p,sessionTimeoutMinutes:Number(e.target.value)})}/></label><label>광고주 공유 승인<select value={p.requireApprovalForExternalShare?'yes':'no'} onChange={e=>setP({...p,requireApprovalForExternalShare:e.target.value==='yes'})}><option value="yes">승인 필요</option><option value="no">승인 생략</option></select></label></div><div className="ctrl-toggle-list"><label><input type="checkbox" checked={p.maskSensitiveInfo} onChange={e=>setP({...p,maskSensitiveInfo:e.target.checked})}/><span><b>민감정보 마스킹</b><small>계정·연락처 화면에서 최소 정보만 표시합니다.</small></span></label></div><button className="btn primary" onClick={()=>void runSave(()=>saveSecurityPolicy(p),'보안 정책이 저장되었습니다.')}><Save size={14}/> 정책 저장</button></ControlPanel><ControlPanel title="서버 보안 기능" description="로그인·세션·접속 기록은 서버에서 동작해요. 2단계 인증과 네이버웍스 SSO는 아직 없어요."><div className="ctrl-info-list"><div><span>로그인·세션</span><b>서버에서 동작</b></div><div><span>2단계 인증</span><b>아직 없음</b></div><div><span>네이버웍스 SSO</span><b>아직 없음</b></div><div><span>API 키·비밀번호</span><b>서버 환경 변수, 암호화 저장</b></div><div><span>감사 기록</span><b>서버 기록(수정·삭제 불가)</b></div></div></ControlPanel></div>}
 
 // ── AI 분석 지침 편집기 ───────────────────────────────────────────────────────
 type AIGuidelines = { customRules?: string[]; campaignTypeRules?: Record<string,string>; };

@@ -42,7 +42,7 @@ describe('하우투카 수입차', () => {
     for (const c of imports) {
       expect(new Set(c.trims).size, c.name).toBe(c.trims.length);
       c.trims.forEach((t: string, i: number) => expect(c.eng.filter((e: any) => e[1][i] > 3000), `${c.name} ${t}`).toHaveLength(1));
-      expect(c.url).toMatch(/^https:/); expect(c.date).toMatch(/^2026-\d\d/); expect(c.src).toBeTruthy(); expect(brandOf(c)).toBe(c.brand);
+      expect(c.url).toMatch(/^https:/); expect(c.date).toMatch(/^20\d\d-\d\d/); expect(c.date.slice(0, 7) <= new Date(Date.now() + 86400000).toISOString().slice(0, 7), `${c.name} 기준일이 미래`).toBe(true); expect(c.src).toBeTruthy(); expect(brandOf(c)).toBe(c.brand);
     }
   });
   it('브랜드를 붙인 이름으로 견적과 신청을 남긴다', () => {

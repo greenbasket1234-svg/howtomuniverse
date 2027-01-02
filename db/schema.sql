@@ -77,6 +77,8 @@ ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS autopost_pro_industry TEXT;
 -- invite_email은 초대한 이메일(입력을 마치면 비움). lib/advertiserInvites.mjs 참고.
 ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS onboarding_status TEXT NOT NULL DEFAULT 'active';
 ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS invite_email TEXT;
+-- 광고주별 메일 알림(확인 요청·공유 자료 메일) 켜기/끄기. lib/mailer.mjs 참고.
+ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS mail_notices_enabled BOOLEAN NOT NULL DEFAULT true;
 
 -- ============================================================
 -- ============================================================
@@ -1939,6 +1941,20 @@ CREATE TABLE IF NOT EXISTS crm_recipients (
   UNIQUE (campaign_id, customer_id)
 );
 CREATE INDEX IF NOT EXISTS idx_crm_recipients_campaign ON crm_recipients(campaign_id, status);
+-- 01-02 문자(SMS·LMS) 발송: lib/messageCrm.mjs의 MESSAGE_CRM_SMS_MIGRATION_SQL과 같아요
+ALTER TABLE crm_settings ADD COLUMN IF NOT EXISTS sms_sender TEXT;
+ALTER TABLE crm_settings ADD COLUMN IF NOT EXISTS sms_price NUMERIC(10,2);
+ALTER TABLE crm_settings ADD COLUMN IF NOT EXISTS lms_price NUMERIC(10,2);
+DO $$
+DECLARE t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['crm_templates','crm_campaigns'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = t::regclass AND conname = t || '_kind_check' AND pg_get_constraintdef(oid) LIKE '%sms_ad%') THEN
+      EXECUTE format('ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I', t, t || '_kind_check');
+      EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (kind IN (''alimtalk'',''brand'',''sms'',''sms_ad''))', t, t || '_kind_check');
+    END IF;
+  END LOOP;
+END $$;
 -- 12-31 보고서 > 일간 광고 데이터: 직원이 확정해 광고주가 보는 보고서. lib/confirmedReports.mjs와 같은 내용입니다.
 CREATE TABLE IF NOT EXISTS confirmed_reports (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1956,3 +1972,104 @@ CREATE TABLE IF NOT EXISTS confirmed_reports (
   UNIQUE (advertiser_id, month, report_type, period_type, period_start)
 );
 CREATE INDEX IF NOT EXISTS idx_confirmed_reports_adv ON confirmed_reports(tenant_id, advertiser_id, period_end DESC, confirmed_at DESC);
+-- 2027-01-02 보고서 > 운영 기획안: 직원이 쓰고 공개하면 광고주가 보는 기획안. lib/adPlans.mjs와 같은 내용입니다.
+CREATE TABLE IF NOT EXISTS ad_plans (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  internal_note TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT,
+  updated_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  published_title TEXT,
+  published_content TEXT,
+  published_revision INTEGER,
+  published_by TEXT,
+  published_at TIMESTAMPTZ,
+  ai_status TEXT,
+  ai_request TEXT,
+  ai_error TEXT,
+  ai_started_at TIMESTAMPTZ,
+  previous JSONB
+);
+CREATE INDEX IF NOT EXISTS idx_ad_plans_adv ON ad_plans(tenant_id, advertiser_id, updated_at DESC);
+-- 로그인 없이 보는 공유 링크(/plan/<토큰>). 비어 있으면 링크가 없습니다.
+ALTER TABLE ad_plans ADD COLUMN IF NOT EXISTS share_token TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_plans_share ON ad_plans(share_token) WHERE share_token IS NOT NULL;
+
+-- 광고주 계정의 매체 연결 요청(2027-01-02). 광고주가 '내 계정 > 매체 연결'에서 메타·구글·카카오모먼트 계정 번호를 보내면
+-- 여기 쌓이고, 직원이 광고주 > 매체 연결 요청에서 승인해야 media_accounts에 연결됩니다(회사 공용 로그인이라 남의 계정을 막으려고).
+-- 네이버는 광고주 본인 키로 바로 연결하므로 이 표를 쓰지 않습니다.
+CREATE TABLE IF NOT EXISTS media_connect_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL,                 -- meta | google | kakao
+  account_id TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected | cancelled
+  requested_by_id TEXT,
+  requested_by_name TEXT,
+  decided_by_name TEXT,
+  decided_at TIMESTAMPTZ,
+  reject_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_media_connect_requests_tenant ON media_connect_requests(tenant_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_media_connect_requests_adv ON media_connect_requests(advertiser_id, created_at DESC);
+
+-- 광고 소통방: 광고주와 담당 매니저의 요청과 대화 (lib/adTalk.mjs와 같은 내용)
+CREATE TABLE IF NOT EXISTS ad_talk_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  advertiser_id UUID NOT NULL REFERENCES advertisers(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  platform TEXT,
+  due_on DATE,
+  budget_type TEXT,
+  budget_amount BIGINT,
+  status TEXT NOT NULL DEFAULT 'requested',
+  from_advertiser BOOLEAN NOT NULL,
+  created_by TEXT NOT NULL,
+  created_by_name TEXT,
+  last_from_advertiser BOOLEAN NOT NULL,
+  last_message_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ad_talk_requests_adv ON ad_talk_requests(tenant_id, advertiser_id, last_message_at DESC);
+CREATE TABLE IF NOT EXISTS ad_talk_messages (
+  id BIGSERIAL PRIMARY KEY,
+  request_id UUID NOT NULL REFERENCES ad_talk_requests(id) ON DELETE CASCADE,
+  from_advertiser BOOLEAN NOT NULL,
+  author_key TEXT NOT NULL,
+  author_name TEXT,
+  body TEXT NOT NULL DEFAULT '',
+  status_to TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ad_talk_messages_request ON ad_talk_messages(request_id, id);
+CREATE TABLE IF NOT EXISTS ad_talk_files (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id BIGINT NOT NULL REFERENCES ad_talk_messages(id) ON DELETE CASCADE,
+  request_id UUID NOT NULL REFERENCES ad_talk_requests(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  data BYTEA NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ad_talk_files_request ON ad_talk_files(request_id);
+CREATE TABLE IF NOT EXISTS ad_talk_reads (
+  request_id UUID NOT NULL REFERENCES ad_talk_requests(id) ON DELETE CASCADE,
+  user_key TEXT NOT NULL,
+  read_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (request_id, user_key)
+);
+ALTER TABLE ad_talk_requests ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE ad_talk_requests ADD COLUMN IF NOT EXISTS deleted_by_name TEXT;
+ALTER TABLE ad_talk_requests ADD COLUMN IF NOT EXISTS deleted_from_advertiser BOOLEAN;
+ALTER TABLE ad_talk_messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;

@@ -13,6 +13,7 @@ import { campaignRuleDecision } from './lib/automationSchedule.mjs';
 import { verifyMetaTargetOwnership, ownershipDeniedMessage } from './lib/metaOwnership.mjs';
 import { normalizeMetaAccountIdList, accountIdsOfRow, splitAccountIds, mergeDailyRowsByDate, metaAccountLabel, accountFailureMessage, bareMetaAccountId } from './lib/metaAccounts.mjs';
 import { verificationTarget, verifyAccount } from './lib/accountVerify.mjs';
+import { MEDIA_CONNECT_LABEL, SELF_KEY_CHANNELS, REQUEST_CHANNELS, normalizeNaverSelfInput, normalizeConnectRequestInput, findOtherAdvertiserWithAccount, DUPLICATE_ACCOUNT_MESSAGE, accountIdHint, accountIdsAfterApproval, createAttemptLimiter } from './lib/mediaConnect.mjs';
 import { SCHEDULE_METRIC_KEYS, scheduleUnitLabel, canToggleUnit, cleanScheduleMetrics, scheduleMetricLine, resolveScheduleResult } from './lib/aiSchedule.mjs';
 import { CAMPAIGN_ADS_SUM_SQL, CAMPAIGN_ADS_INFO_SQL, CAMPAIGN_ADS_STATUS_SQL, mergeCampaignAds } from './lib/campaignAds.mjs';
 import { CAMPAIGN_LIST_CONCURRENCY, collectCampaignParts, mergeCampaignParts, dedupeCampaignsAcrossAdvertisers, campaignLoadFailure, explainEmptyCampaignAdvertisers } from './lib/campaignList.mjs';
@@ -27,12 +28,14 @@ import { normalizeRevenueBasis, monthsBetween, storeRevenueFromGrid, mergeStoreR
 import { REPORT_SHEET_PUSH_ACTION, REPORT_SHEET_SOURCES, REPORT_SHEET_CHANNELS, SHEET_READ_RANGE, DEFAULT_TAB_PATTERN, isMonth, isSourceKey, normalizeLabel, normalizeTabPattern, tabNameFor, parseSheetLayout, autoValuesFromMetrics, buildReportGrid, planSheetWrites, normalizeEditValue } from './lib/reportSheets.mjs';
 import { META_LEADS_SHEET_SYNC_ACTION, SHEET_SYNC_MINUTES, normalizeSheetColumns, sheetHeader, leadSheetRow, a1Range, syncWindow, newLeadsInOrder, serviceAccountFromEnv, serviceAccountJwt, sheetErrorMessage, parseSpreadsheetId, normalizeSheetName, isKstDate, suggestSheetMapping, detectMatchFormats, normalizeMatchFormats, normalizeSheetMapping, matchedSheetRow, formatCreatedAs, cellCreatedKey, nextEmptyRow, trimHeader, SHEET_RETRY_DELAYS_MS, isRetryableSheetStatus, isRepeatableSheetCall } from './lib/metaLeadSheets.mjs';
 import { SUBSCRIPTION_REQUEST_ACTION, publicPlan, mergePlanEntitlements, cleanRequestNote, requestView, decisionError } from './lib/subscriptionRequests.mjs';
+import { parseServiceInquiry } from './lib/serviceInquiries.mjs';
 import { CLICK_GUARD_TRACKER_JS, CLICK_GUARD_RUN_MINUTES, CLICK_GUARD_FEATURE_KEY, CLICK_GUARD_PLAN_REQUIRED, GOOGLE_IP_BLOCK_CHANNELS, normalizeClickGuardSettings, siteSettingsFromRow, normalizeIp, isPrivateOrLocalIp, clientIpFromRequest, parseCollectPayload, isBotUserAgent, findSuspiciousIps, blockCapacity, naverExclusionMap, googleBlockStatus, makeSiteKey, isClickGuardOnlyPlan, clickGuardAllowedFor } from './lib/clickGuard.mjs';
 import { KAKAO_MOMENT_API_BASE, KAKAO_AUTH_BASE, KAKAO_API_BASE, KAKAO_MOMENT_DEFAULT_SCOPE, KAKAO_MOMENT_CALLBACK_PATH, KAKAO_REPORT_INTERVAL_MS, KAKAO_ADGROUP_REPORT_BATCH, KAKAO_MAX_ADGROUPS, KAKAO_METRICS_GROUPS, toKakaoDate, splitDateRange, kakaoSyncPlan, parseKakaoReportRows, mergeRows, listContent, kakaoEntityStatus, normalizeKakaoAdAccount, normalizeKakaoAdAccountId, chunkList, buildKakaoAuthorizeUrl, kakaoTokenRequestBody, signKakaoState, verifyKakaoState, momentAccountsFromTokenInfo, kakaoErrorMessage, activeCampaignIds, KAKAO_WRITE_INTERVAL_MS, kakaoCampaignListStatus, kakaoOnOffRequest, KAKAO_MESSAGE_ADS_PATH, KAKAO_CHANNEL_PROFILES_PATH, KAKAO_MESSAGE_PAGE_SIZE, KAKAO_MESSAGE_MIN_DAYS, normalizeKakaoChannelProfiles, normalizeKakaoMessageAd, dedupeMessageAds, summarizeMessageAds, kstDate as kakaoKstDate, KAKAO_MESSAGE_ROW_PREFIX, KAKAO_MESSAGE_REST_PREFIX, kakaoMessageCampaignId, splitMessageCost, assignMessagesToRows, KAKAO_MESSAGE_REPORTS_PATH, buildMessageReportRequests, parseMessageConversions, attachMessageConversions } from './lib/kakaoMoment.mjs';
 import XLSX from 'xlsx';
 import { NAVER_KEYWORDS_COLLECTED_TODAY_SQL, TODAY_SYNC_MINUTES, TODAY_SYNC_FIRST_HOUR_KST, TODAY_SYNC_LAST_HOUR_KST, isTodaySyncSlot, scheduledSyncTimeoutMs, cooldownRemainingMs } from './lib/todaySync.mjs';
 import { GMAIL_SEND_SCOPE, GMAIL_SEND_URL, COMPANY_MAIL_TABLE_SQL, REPORT_MAIL_BODY_LIMIT, normalizeSenderInput, normalizeReportMail, normalizeReportPdf, canSendAs, buildMime, sendErrorText } from './lib/companyMailSend.mjs';
-import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteEmailContent, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
+import { createInviteToken, hashInviteToken, looksLikeInviteToken, inviteExpiresAt, inviteState, invitePath, inviteUrl, sessionRevoked, normalizeInviteScope, sendInviteEmail, inviteEmailContent, buildInviteEmail, buildAdvertiserInviteEmail, inviteMailConfigured, MANAGEABLE_STATUSES, INVITE_VALID_DAYS } from './lib/teamInvites.mjs';
+import { MAIL_LOG_LIMIT, NOTICE_KINDS, resendTransport, mailConfig, mailStatusView, isValidMailEmail, normalizeMailEmail, ensureMailTables, enqueueMail, deliverMail, sendDirectMail, processDueMail, requeueMail, isSuppressed, suppressEmail, unsuppressEmail, unsubscribeUrl, verifyUnsubscribeToken, unsubscribePage, mailRowToJson, buildApprovalRequestEmail, buildAssetSharedEmail, buildTestEmail, buildAccountIssuedEmail } from './lib/mailer.mjs';
 import { ONBOARDING_INVITED, ONBOARDING_ACTIVE, normalizeEmail, validateAdvertiserOnboarding, draftAdvertiserName } from './lib/advertiserInvites.mjs';
 import { planStaffApprovalScope, cleanRoleIds, advertiserIdForApproval, isReusableRejectedSignup, ROLE_REQUIRED_ERROR, ADVERTISER_REQUIRED_ERROR, PENDING_SIGNUP_FOR_ADVERTISER_MSG } from './lib/signupApproval.mjs';
 import { memberCoversAdvertiser, planManagerAssignment, addAdvertiserToScope, validateContactInput } from './lib/advertiserManagers.mjs';
@@ -59,12 +62,12 @@ import { buildMyProfile } from './lib/myProfile.mjs';
 import { planConsultUpdate, planLeadUpdate, planPartnerAccount, planPartnerLeadUpdate, rentcarLeadView, rentcarPartnerCanCall, rentcarPartnerLeadView } from './lib/rentcarLeads.mjs';
 // 부업(추천 파트너) 순수 로직은 견적 사이트와 같은 파일을 씁니다.
 import { PARTNER_LIST_SQL, confirmContract, createPartner, setContractStatus, updatePartner } from './rentcar/referral.mjs';
-import { BACKLINK_WORKER_MINUTES, BACKLINK_RECHECK_DAYS, MANUAL_PLATFORMS, BACKLINK_SYSTEM, BACKLINK_SCHEMA, normalizeUrl, normalizeJobInput, parseImages, planSchedule, pickAngle, buildArticlePrompt, sanitizeArticleHtml, countTargetLinks, ensureTargetLink, disclosureHtml, fillImagePlaceholders, pageHasTargetLink, wordpressApiBase, summarizePosts } from './lib/backlinks.mjs';
 import { ADVERTISER_ACTIVITY_ACTIONS, ADVERTISER_ACTIVITY_SQL, ACTIVITY_LOG_APPEND_ONLY_SQL, ACTIVITY_PAGE_SIZE, parseBeforeId, scopeChangeEntries, subscriptionChanges, describeAdvertiserActivity, userIdsInActivity } from './lib/advertiserActivity.mjs';
 import { ASSET_LIBRARY_SCHEMA_SQL, ASSET_FILE_MAX_BYTES, ASSET_BULK_MAX, ASSET_TYPE_LABEL, isAssetId, normalizeAsset, normalizeFolder, contentDisposition, shareRowToJson } from './lib/assetLibrary.mjs';
-import { MESSAGE_CRM_SCHEMA_SQL, CRM_VARIABLES, CRM_SEND_BATCH, CRM_CUSTOMER_PAGE, CRM_PLAN_REQUIRED, adSendAllowedAt, buildOutgoingMessage, recipientStatusFromCode, settingsRowToJson, parseSettingsInput, customerRowToJson, parseCustomerInput, parseCustomerImport, normalizeTags, customersFromLeads, templateRowToJson, parseTemplateInput, audienceWhere, campaignRowToJson, parseCampaignInput, approvalBlocker, recipientRowToJson } from './lib/messageCrm.mjs';
+import { MESSAGE_CRM_SCHEMA_SQL, MESSAGE_CRM_SMS_MIGRATION_SQL, CRM_KINDS, isAdKind, isSmsKind, unitPriceFor, CRM_VARIABLES, CRM_SEND_BATCH, CRM_CUSTOMER_PAGE, CRM_PLAN_REQUIRED, adSendAllowedAt, buildOutgoingMessage, recipientStatusFromCode, settingsRowToJson, parseSettingsInput, customerRowToJson, parseCustomerInput, parseCustomerImport, normalizeTags, customersFromLeads, templateRowToJson, parseTemplateInput, audienceWhere, campaignRowToJson, parseCampaignInput, approvalBlocker, recipientRowToJson } from './lib/messageCrm.mjs';
 import { createMessageCrmProvider } from './lib/messageCrmProvider.mjs';
 import { COMPETITOR_BOARD_SCHEMA_SQL, BOARD_FREE_LIMITS, BOARD_MAX, BOARD_PLAN_REQUIRED, BOARD_SUMMARY_SYSTEM, LONG_RUNNING_DAYS, RECHECK_AFTER_DAYS, boardLimitError, boardItemToJson, buildStudioParams, buildSummaryPrompt, canSeeCompetitorRow, competitorToJson, decodeShot, parseBoardItemInput, parseCompetitorInput, parseSummary } from './lib/competitorBoard.mjs';
+import { createAdTalkApi } from './lib/adTalk.mjs';
 import { ADVERTISER_APPROVALS_TABLE_SQL, APPROVAL_LIST_LIMIT, APPROVAL_TARGET_LABEL, parseApprovalCreate, parseApprovalDecision, approvalRowToJson } from './lib/advertiserApprovals.mjs';
 import { parsePayoutWorkbook, planRateImport } from './lib/settlementRates.mjs';
 import { normalizeSubscription, pushPayload, sendPush, generateVapidKeys } from './lib/webPush.mjs';
@@ -75,6 +78,9 @@ import { rentcarAlert, rentcarAlertMode } from './lib/rentcarAlert.mjs';
 import { HR_IMPORT_MAX, boardPostsToHr, planHrImport } from './lib/hrImport.mjs';
 import { REQUEST_KINDS, REQUEST_IMPORT_MAX, normalizeRequestInput, requestFromRow, planRequestApply, planRequestRates, normalizePartnerSetup, boardPostsToRequests, requestExportTable } from './lib/adRequests.mjs';
 import { REPORT_CHECK_SCHEMA_SQL, canUseReportChecks, canChooseReportCheckAdvertisers, kstDate, isMonth as isReportCheckMonth, isDate as isReportCheckDate, normalizeMemo as normalizeReportCheckMemo, buildReportCheckView, markReportChecked, unmarkReportChecked } from './lib/reportChecks.mjs';
+import { AD_PLAN_AI_SCHEMA, AD_PLAN_AI_SYSTEM, adPlanAiState, adPlanUserPrompt, collectAdPlanData, hasAdPlanData, normalizeAdPlanRequest } from './lib/adPlanAi.mjs';
+import { SHARE_HEADERS, SHARE_PATH, newShareToken, shareGonePage, sharePlanPage } from './lib/adPlanShare.mjs';
+import { AD_PLAN_SCHEMA_SQL, adPlanForViewer, canEditAdPlans, canPublishAdPlans, canReadAdPlans, normalizeAdPlan } from './lib/adPlans.mjs';
 import { CONFIRMED_REPORT_SCHEMA_SQL, canConfirmReports, canReadConfirmedReports, normalizeConfirmedReport } from './lib/confirmedReports.mjs';
 import { DAILY_REPORT_LEVELS, DAILY_REPORT_SCHEMA_SQL, dailyReportCumulativeFrom, dailyReportRange, dailyReportWarnings, normalizeDailyReportSettings, normalizeDailyReportText } from './lib/dailyReport.mjs';
 import { canViewLedger, canViewSettlement, SETTLEMENT_HISTORY_ACTIONS, canEditLedger, planLedgerCleanup, planBonusMigration, planBoardImport, parseBoardPaste, normalizeEntryInput, normalizePartnerInput, entryFromRow, changedFields, describeLedgerHistory, ledgerExportTable, LEDGER_HISTORY_ACTIONS, LEDGER_HISTORY_PAGE_SIZE } from './lib/adLedger.mjs';
@@ -476,6 +482,37 @@ const taskApi = createTaskApi({
   notifyUsers: async (keys, message) => notifyUsers(await getCurrentTenantId(), keys, message),
   tenantId: () => getCurrentTenantId(),
 });
+// 광고 소통방(일반 관리): 광고주와 담당 매니저가 요청을 남기고 글을 주고받습니다.
+const adTalkApi = createAdTalkApi({
+  pool: () => pgPool,
+  tenantId: () => getCurrentTenantId(),
+  sendJson: (res, status, body) => sendJson(res, status, body),
+  readJson: req => readJson(req),
+  securityHeaders: SECURITY_HEADERS,
+  canAccess: (user, advertiserId) => Boolean(advertiserId) && canAccessAdvertiser(user, advertiserId),
+  scopeOf: user => advertiserScopeOf(user),
+  userKey: user => userKeyOf(user),
+  userName: user => actorNameOf(user),
+  addLog: entry => addLog(entry),
+  // 광고주 → 직원: 이 광고주의 담당자에게. 담당자가 없으면 광고주 관리 권한이 있는 직원과 대표에게.
+  notifyStaff: async ({ item, kindLabel, message, actorName, isNew }) => {
+    const tenantId = await getCurrentTenantId();
+    const managers = await pgPool.query('SELECT user_id::text AS key FROM advertiser_managers WHERE tenant_id = $1 AND advertiser_id = $2', [tenantId, item.advertiserId]);
+    const keys = managers.rows.length ? managers.rows.map(x => x.key) : await userKeysWithPermission(tenantId, 'advertisers.manage');
+    await notifyUsers(tenantId, keys, message);
+    // 새 요청은 사내 채팅 업무 알림방에도 남겨요(휴대폰 알림은 위에서 받은 사람에게 또 보내지 않아요).
+    if (isNew) await chatApi.postAlert({ title: `새 광고주 요청 · ${item.advertiserName} · ${kindLabel}`, lines: [item.title, actorName ? `올린 사람: ${actorName}` : ''], link: message.url, skipPushKeys: keys });
+  },
+  // 직원 → 광고주: 알림을 켠 브라우저로. 확인을 요청할 때는 승인 요청과 같은 메일도 보냅니다(광고주별 메일 알림 스위치·수신 거부를 따름).
+  notifyAdvertiser: async ({ item, kindLabel, message, actorName, mail, messageId, note, requester }) => {
+    const tenantId = await getCurrentTenantId();
+    await notifyUsers(tenantId, await advertiserAccountKeys(tenantId, item.advertiserId), message);
+    if (mail) await sendAdvertiserNotice({
+      tenantId, advertiserId: item.advertiserId, kind: 'approval_request', dedupeBase: `talk-${messageId}`, requester,
+      build: ({ companyName, advertiserName, unsubUrl }) => buildApprovalRequestEmail({ companyName, advertiserName, targetLabel: kindLabel, title: item.title, note, requesterName: actorName, url: `${APP_BASE_URL}${message.url}`, unsubUrl }),
+    });
+  },
+});
 // 2단계 통합 대시보드(회사 전체 > 통합 대시보드). 사업별 어댑터가 원본을 읽고, 권한대로 걸러 보냅니다.
 const dashboardAdapters = [
   ...createUniverseAdapters({ ownerName: () => ADMIN_USER.name }),
@@ -582,6 +619,8 @@ if (pgPool) {
 
 const ENCRYPTION_KEY_HEX = process.env.SECRET_ENCRYPTION_KEY || '';
 const ENCRYPTION_KEY = ENCRYPTION_KEY_HEX.length === 64 ? Buffer.from(ENCRYPTION_KEY_HEX, 'hex') : null;
+/** 광고주 계정의 네이버 키 확인 시도 제한(광고주 한 곳당 한 시간에 10번) */
+const myMediaNaverLimiter = createAttemptLimiter({ max: 10 });
 function encryptSecret(plaintext) {
   if (!plaintext || !ENCRYPTION_KEY) return null;
   const iv = crypto.randomBytes(12);
@@ -4618,6 +4657,68 @@ async function advertiserAccountKeys(tenantId, advertiserId) {
     [tenantId, advertiserId]);
   return r.rows.map(x => x.key);
 }
+// ── 메일 보내기(보내기 전용, lib/mailer.mjs) ──────────────────────────
+const APP_BASE_URL = (process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr').replace(/\/+$/, '');
+let mailTablesReady = null;
+function ensureMailTablesOnce() {
+  if (!mailTablesReady) mailTablesReady = ensureMailTables(pgPool).catch(error => { mailTablesReady = null; throw error; });
+  return mailTablesReady;
+}
+async function mailCompanyName(tenantId) {
+  return (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
+}
+/** 초대 메일을 보내고 발송 기록에 남깁니다(본문은 저장하지 않음). 기록 테이블을 못 쓰면 예전 방식으로 보냅니다. */
+async function sendInviteEmailLogged({ to, name, companyName, url, inviterName, kind = 'team' }, { tenantId, advertiserId = null, requester = null } = {}) {
+  const send = await mailTransport();
+  if (!send) return { sent: false, reason: 'not_configured' };
+  try { await ensureMailTablesOnce(); }
+  catch (error) {
+    console.warn('[메일] 발송 기록 테이블을 쓸 수 없어 기록 없이 보냅니다:', error?.message || error);
+    return sendInvite({ to, name, companyName, url, inviterName, kind });
+  }
+  const content = kind === 'advertiser' ? buildAdvertiserInviteEmail({ companyName, url, inviterName }) : buildInviteEmail({ name, companyName, url, inviterName });
+  return sendDirectMail(pgPool, {
+    tenantId, kind: kind === 'advertiser' ? 'advertiser_invite' : 'team_invite', to, toName: name || null, advertiserId,
+    subject: content.subject, text: content.text, html: content.html,
+    createdBy: requester ? userKeyOf(requester) : null, createdByName: requester ? (actorNameOf(requester) || null) : null,
+  }, { send });
+}
+/**
+ * 광고주 포털 계정(활성)에게 알림 메일을 보냅니다. 광고주의 '메일 알림'이 꺼져 있거나, 수신 거부한 주소는 건너뛰어요.
+ * dedupeBase가 같으면(같은 요청·같은 자료) 같은 사람에게 두 번 가지 않아요. 실패해도 원래 요청 처리는 막지 않습니다.
+ */
+async function sendAdvertiserNotice({ tenantId, advertiserId, kind, dedupeBase, requester, build }) {
+  try {
+    if (!NOTICE_KINDS.has(kind) || !JWT_SECRET) return { queued: 0 };
+    const send = await mailTransport();
+    if (!send) return { queued: 0 };
+    await ensureMailTablesOnce();
+    const adv = await pgPool.query('SELECT name, mail_notices_enabled FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [String(advertiserId), tenantId]);
+    if (!adv.rows[0] || adv.rows[0].mail_notices_enabled === false) return { queued: 0 };
+    const people = await pgPool.query(
+      `SELECT DISTINCT lower(u.email) AS email, u.name FROM app_users u JOIN app_memberships m ON m.user_id = u.id AND m.tenant_id = u.tenant_id
+        WHERE u.tenant_id = $1 AND u.is_advertiser_account AND u.status = 'active' AND m.advertiser_ids IS NOT NULL AND $2 = ANY(m.advertiser_ids::text[])`,
+      [tenantId, String(advertiserId)]);
+    const companyName = await mailCompanyName(tenantId);
+    const ids = [];
+    for (const p of people.rows) {
+      if (!isValidMailEmail(p.email) || await isSuppressed(pgPool, tenantId, p.email)) continue;
+      const unsubUrl = unsubscribeUrl(APP_BASE_URL, tenantId, p.email, JWT_SECRET);
+      const content = build({ companyName, advertiserName: adv.rows[0].name, unsubUrl });
+      const q = await enqueueMail(pgPool, {
+        tenantId, kind, to: p.email, toName: p.name || null, advertiserId, subject: content.subject, text: content.text, html: content.html,
+        unsubUrl, dedupeKey: `${kind}:${dedupeBase}:${normalizeMailEmail(p.email)}`,
+        createdBy: requester ? userKeyOf(requester) : null, createdByName: requester ? (actorNameOf(requester) || null) : null,
+      });
+      if (q.id) ids.push(q.id);
+    }
+    for (const id of ids) await deliverMail(pgPool, id, { send }).catch(error => console.warn('[메일] 알림 발송 실패:', error?.message || error));
+    return { queued: ids.length };
+  } catch (error) {
+    console.warn('[메일] 알림 메일을 만들지 못했어요:', error?.message || error);
+    return { queued: 0, error: true };
+  }
+}
 /** 사람들에게 알림 보내기(구독한 브라우저마다). 실패해도 요청 처리는 막지 않아요. */
 async function notifyUsers(tenantId, userKeys, message, exceptKey = '') {
   try {
@@ -5031,6 +5132,19 @@ async function ensureSubscriptionRequestsTable() {
   await pgPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_subscription_requests_pending ON subscription_requests(advertiser_id) WHERE status = 'pending'`);
   await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_subscription_requests_tenant ON subscription_requests(tenant_id, status, created_at DESC)`);
   subscriptionRequestsTableReady = true;
+}
+/** 홈페이지 문의함 테이블. 홈페이지 서비스(homepage/server.mjs)가 먼저 만들었을 수도 있어 칸만 더합니다. */
+async function ensureHomepageInquiriesTable() {
+  await pgPool.query(`CREATE TABLE IF NOT EXISTS homepage_inquiries (
+    id BIGSERIAL PRIMARY KEY, company TEXT NOT NULL, phone TEXT NOT NULL, budget TEXT, message TEXT,
+    ip TEXT, user_agent TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  await pgPool.query(`ALTER TABLE homepage_inquiries
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'new',
+    ADD COLUMN IF NOT EXISTS memo TEXT,
+    ADD COLUMN IF NOT EXISTS handled_by TEXT,
+    ADD COLUMN IF NOT EXISTS handled_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS service TEXT,
+    ADD COLUMN IF NOT EXISTS advertiser_id UUID`);
 }
 async function ensureAdvertiserSubscription(tenantId, advertiserId) {
   const existing = await pgPool.query('SELECT * FROM advertiser_subscriptions WHERE advertiser_id = $1', [advertiserId]);
@@ -5688,7 +5802,7 @@ async function sendCompanyMail(settings, mail) {
   if (r.ok) return;
   if (r.status === 401) googleUserTokens.delete(`${GMAIL_SEND_SCOPE}|${settings.account_email}`);
   const data = await r.json().catch(() => ({}));
-  throw Object.assign(new Error(`Gmail 발송 실패 ${r.status}`), { send: sendErrorText(r.status, data) });
+  throw Object.assign(new Error(`Gmail 발송 실패 ${r.status}`), { send: sendErrorText(r.status, data), gmailStatus: r.status });
 }
 /** 초대 메일: 회사 주소가 켜져 있으면 그 주소로, 아니면 예전 방식(Resend)으로 보냅니다. 실패해도 초대는 유지됩니다. */
 async function sendInvite({ to, ...invite }) {
@@ -5703,6 +5817,34 @@ async function sendInvite({ to, ...invite }) {
 }
 async function inviteMailReady() {
   return inviteMailConfigured() || Boolean(await activeCompanyMail().catch(() => null));
+}
+/**
+ * 유니버스가 보내는 알림·초대 메일의 보내는 방법(lib/mailer.mjs가 씀).
+ * 회사 Google 주소가 켜져 있으면 그 주소(Gmail)로, 아니면 Resend 키가 있을 때 Resend로, 둘 다 없으면 null(안 보냄).
+ */
+async function mailTransport() {
+  const settings = await activeCompanyMail().catch(() => null);
+  if (settings) {
+    const send = async ({ to, subject, text, html, unsubUrl }) => {
+      const headers = unsubUrl ? [['List-Unsubscribe', `<${unsubUrl}>`], ['List-Unsubscribe-Post', 'List-Unsubscribe=One-Click']] : [];
+      try {
+        await sendCompanyMail(settings, { to: [to], subject, text, html, headers });
+        return { ok: true };
+      } catch (error) {
+        const message = String(error?.send || error?.message || error).slice(0, 300);
+        // 토큰을 못 받았으면 보내기 전에 멈춘 것 → 한도·일시 오류만 다시 보내요.
+        if (error?.google) { const st = Number(error.google.status) || 0; return { ok: false, retryable: st === 429 || st >= 500, error: message }; }
+        // Gmail이 답했을 때: 429는 안 보낸 것, 5xx는 나갔는지 모름, 나머지(4xx)는 설정·주소 문제.
+        if (error?.gmailStatus) { const st = error.gmailStatus; return { ok: false, retryable: st === 429, unknown: st >= 500, error: message }; }
+        return { ok: false, unknown: true, error: message };
+      }
+    };
+    send.idempotent = false;
+    send.via = 'company';
+    send.from = settings.from_name ? `${settings.from_name} <${settings.from_email}>` : settings.from_email;
+    return send;
+  }
+  return resendTransport();
 }
 async function companyMailOwnerState(tenantId) {
   const s = await companyMailSettings(tenantId);
@@ -5972,10 +6114,10 @@ async function findLoginAccount(email, password) {
   return row && row.password_hash && verifyUserPassword(password, row.password_hash) ? { row } : null;
 }
 
-/* ── Claude 연결(조회 전용 MCP 커넥터) ──────────────────────────────────
+/* ── Claude 연결(성과 조회 · 기획안 초안 저장 MCP 커넥터) ──────────────────────────────────
    직원이 Claude에서 유니버스 성과를 물어볼 수 있게 하는 연결입니다. 규칙과 도구 목록은 lib/claudeConnector.mjs에 있습니다.
    - /.well-known/oauth-*, /oauth/register, /oauth/authorize, /oauth/token: Claude가 직원 로그인을 받아 가는 절차
-   - /mcp: 조회. 요청마다 계정 상태·담당 광고주를 다시 읽으므로 권한을 바꾸면 바로 반영됩니다.
+   - /mcp: 성과 조회와 운영 기획안 초안 저장. 요청마다 계정 상태·담당 광고주를 다시 읽으므로 권한을 바꾸면 바로 반영됩니다.
    사용 중지·비밀번호 변경·"로그아웃시키기"를 하면 그 사람의 Claude 연결도 함께 끊깁니다. */
 const CONNECTOR_ORIGIN = (process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr').replace(/\/+$/, '');
 const CONNECTOR_ALLOWED_ORIGINS = new Set([CONNECTOR_ORIGIN, ...CONNECTOR_REDIRECT_URIS.map(u => new URL(u).origin)]);
@@ -6012,8 +6154,8 @@ async function connectorUser(conn) {
   return user && !user.isAdvertiserAccount ? user : null;
 }
 
-/** 그 사람 권한으로 유니버스 GET API를 서버 안에서 부릅니다. 토큰을 만들지 않고, 출퇴근 기록에도 남지 않습니다. */
-async function callApiAsUser(user, url) {
+/** 그 사람 권한으로 유니버스 API를 서버 안에서 부릅니다(기본 GET, 쓰기는 Claude 연결의 기획안 저장만 씀). 토큰을 만들지 않고, 출퇴근 기록에도 남지 않습니다. */
+async function callApiAsUser(user, url, { method = 'GET', body = {}, via = '' } = {}) {
   const out = { status: 0, body: null };
   const res = {
     writeHead(status) { out.status = status; },
@@ -6021,7 +6163,7 @@ async function callApiAsUser(user, url) {
     getHeader() { return undefined; },
     setHeader() {},
   };
-  await handleApi({ method: 'GET', url, headers: {}, internalBody: {}, internalRequester: user }, res, url.split('?')[0]);
+  await handleApi({ method, url, headers: {}, internalBody: body || {}, internalRequester: user, internalVia: via }, res, url.split('?')[0]);
   return out;
 }
 
@@ -6146,8 +6288,8 @@ async function handleConnectorMcp(req, res) {
     pgPool.query('UPDATE claude_connections SET last_used_at=now() WHERE id=$1', [conn.id]).catch(() => {});
   }
   const reply = await handleMcpMessage(message, {
-    runTool: (name, args) => withConnectorSlot(() => runConnectorTool(name, args, { today: kstToday(), callApi: url => callApiAsUser(user, url) })),
-    onError: (name, error) => console.error('[Claude 연결] 조회 실패:', name, error?.message || error),
+    runTool: (name, args) => withConnectorSlot(() => runConnectorTool(name, args, { today: kstToday(), callApi: (url, options = {}) => callApiAsUser(user, url, { ...options, via: 'Claude' }) })),
+    onError: (name, error) => console.error('[Claude 연결] 실패:', name, error?.message || error),
   });
   if (!reply) { res.writeHead(202, SECURITY_HEADERS); return res.end(); }
   return sendJson(res, 200, reply);
@@ -7151,7 +7293,7 @@ async function handleApi(req, res, pathname) {
     async function pgFetchAdvertisers(tenantId, whereId) {
       const res = await pgPool.query(
         `SELECT a.id, a.name, a.monthly_budget, a.brand_color, a.industry, a.website, a.phone, a.address, a.business_reg_no, a.autopost_pro_industry,
-                a.onboarding_status, a.invite_email,
+                a.onboarding_status, a.invite_email, (to_jsonb(a)->>'mail_notices_enabled') AS mail_notices_enabled,
                 (SELECT u.invite_expires_at FROM app_users u JOIN app_memberships mm ON mm.user_id = u.id
                   WHERE u.tenant_id = a.tenant_id AND u.is_advertiser_account = true AND u.status = 'invited' AND a.id = ANY(mm.advertiser_ids)
                   ORDER BY u.invited_at DESC NULLS LAST LIMIT 1) AS invite_expires_at,
@@ -7173,6 +7315,7 @@ async function handleApi(req, res, pathname) {
         industry: r.industry, website: r.website, phone: r.phone, address: r.address, business_reg_no: r.business_reg_no,
         autopost_pro_industry: r.autopost_pro_industry,
         onboarding_status: r.onboarding_status || ONBOARDING_ACTIVE, invite_email: r.invite_email || null, invite_expires_at: r.invite_expires_at || null,
+        mail_notices_enabled: r.mail_notices_enabled !== 'false',
         created_at: r.created_at, updated_at: r.updated_at, accounts: r.accounts || [],
       }));
     }
@@ -7274,8 +7417,10 @@ async function handleApi(req, res, pathname) {
       } finally {
         client.release();
       }
-      const mail = await sendInvite({ to: email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
-      if (!mail.sent && mail.reason !== 'not_configured') console.warn('[광고주 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
+      // 메일 발송 설정이 있으면 기본으로 보내요. 화면에서 '메일로도 보내기'를 끄면 sendEmail:false가 와요.
+      const mail = body.sendEmail === false ? { sent: false, reason: 'not_requested' }
+        : await sendInviteEmailLogged({ to: email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' }, { tenantId, advertiserId, requester });
+      if (!mail.sent && !['not_configured', 'not_requested'].includes(mail.reason)) console.warn('[광고주 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
       await addLog({ action: 'advertiser_invited', advertiserId: String(advertiserId), email, targetUserId: userId, actorId: requester.id, actorName: actorNameOf(requester), emailSent: mail.sent });
       return sendJson(res, 201, { id: userId, advertiserId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: await inviteMailReady(), validDays: INVITE_VALID_DAYS });
     }
@@ -7311,11 +7456,30 @@ async function handleApi(req, res, pathname) {
       const body = await readJson(req).catch(() => ({}));
       let emailSent = false;
       if (body.sendEmail) {
-        const mail = await sendInvite({ to: target.email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' });
+        const mail = await sendInviteEmailLogged({ to: target.email, companyName: await advertiserInviteCompany(tenantId), url: advertiserInviteUrl(token), inviterName: requester.name, kind: 'advertiser' }, { tenantId, advertiserId: adv.id, requester });
         emailSent = mail.sent;
       }
       await addLog({ action: 'advertiser_invite_reissued', advertiserId: String(adv.id), email: target.email, targetUserId: target.id, actorId: requester.id, actorName: actorNameOf(requester), emailSent });
       return sendJson(res, 200, { id: target.id, advertiserId: adv.id, email: target.email, invitePath: invitePath(token), expiresAt, emailSent, emailConfigured: await inviteMailReady(), validDays: INVITE_VALID_DAYS });
+    }
+    // 광고주별 '메일 알림'(확인 요청·공유 자료 메일) 켜기/끄기
+    const mailNoticeMatch = pathname.match(/^\/api\/advertisers\/([^/]+)\/mail-notices$/);
+    if (mailNoticeMatch && req.method === 'PUT') {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (requester.isAdvertiserAccount || !isCompanyStaff(requester)) return sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다.' });
+      if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
+      const id = decodeURIComponent(mailNoticeMatch[1]);
+      if (!canAccessAdvertiser(requester, id)) return sendJson(res, 403, { error: '이 광고주를 수정할 권한이 없습니다.' });
+      const body = await readJson(req);
+      if (typeof body?.enabled !== 'boolean') return sendJson(res, 400, { error: 'enabled(true/false)가 필요합니다.' });
+      await ensureMailTablesOnce();
+      const tenantId = await getCurrentTenantId();
+      const r = await pgPool.query('UPDATE advertisers SET mail_notices_enabled = $3 WHERE id::text = $1 AND tenant_id = $2 RETURNING id, name', [id, tenantId, body.enabled]);
+      if (!r.rows[0]) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      await addLog({ action: 'advertiser_mail_notices', advertiserId: String(r.rows[0].id), advertiserName: r.rows[0].name, enabled: body.enabled, actorId: requester.id, actorName: actorNameOf(requester) });
+      return sendJson(res, 200, { id: r.rows[0].id, mailNoticesEnabled: body.enabled });
     }
     const advertiserMatch = pathname.match(/^\/api\/advertisers\/([^/]+)$/);
     if (advertiserMatch && (req.method === 'PUT' || req.method === 'PATCH')) {
@@ -9675,8 +9839,9 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           [tenantId, userId, roleIds, advertiserIds]);
         await logScopeChange({ targetUserId: userId, targetName: name, before: prevMembership ? (prevMembership.advertiser_ids ?? null) : [], after: advertiserIds ?? null, requester, via: 'invite' });
         const company = (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
-        const mail = await sendInvite({ to: email, name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
-        if (!mail.sent && mail.reason !== 'not_configured') console.warn('[팀원 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
+        const mail = body.sendEmail === false ? { sent: false, reason: 'not_requested' }
+          : await sendInviteEmailLogged({ to: email, name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name }, { tenantId, requester });
+        if (!mail.sent && !['not_configured', 'not_requested'].includes(mail.reason)) console.warn('[팀원 초대] 메일 발송 실패:', mail.reason, mail.detail || '');
         addLog({ action: prev ? 'invite_reissued' : 'invite_created', email, targetUserId: userId, actorId: requester.id, emailSent: mail.sent });
         return sendJson(res, prev ? 200 : 201, { id: userId, email, invitePath: invitePath(token), expiresAt, emailSent: mail.sent, emailConfigured: await inviteMailReady(), validDays: INVITE_VALID_DAYS });
       }
@@ -9696,7 +9861,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         let emailSent = false;
         if (body.sendEmail) {
           const company = (await pgPool.query('SELECT name FROM tenants WHERE id=$1', [tenantId]).catch(() => ({ rows: [] }))).rows[0]?.name || 'HOWTOM';
-          const mail = await sendInvite({ to: t.email, name: t.name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name });
+          const mail = await sendInviteEmailLogged({ to: t.email, name: t.name, companyName: company, url: inviteUrl(process.env.APP_PUBLIC_URL || 'https://app.howtom.co.kr', token), inviterName: requester.name }, { tenantId, requester });
           emailSent = mail.sent;
         }
         addLog({ action: 'invite_reissued', email: t.email, targetUserId: t.id, actorId: requester.id, emailSent });
@@ -9915,18 +10080,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const requester = req.requester;
       if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
       if (denyUnlessPermitted(res, requester, 'settings.manage')) return true;
-      // 홈페이지에 아직 신청이 한 건도 없으면 테이블이 없을 수 있어 여기서도 만들어 둡니다.
-      await pgPool.query(`CREATE TABLE IF NOT EXISTS homepage_inquiries (
-        id BIGSERIAL PRIMARY KEY, company TEXT NOT NULL, phone TEXT NOT NULL, budget TEXT, message TEXT,
-        ip TEXT, user_agent TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
-      await pgPool.query(`ALTER TABLE homepage_inquiries
-        ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'new',
-        ADD COLUMN IF NOT EXISTS memo TEXT,
-        ADD COLUMN IF NOT EXISTS handled_by TEXT,
-        ADD COLUMN IF NOT EXISTS handled_at TIMESTAMPTZ`);
+      await ensureHomepageInquiriesTable();
       if (req.method === 'GET' && pathname === '/api/homepage-inquiries') {
         const rows = await pgPool.query(
-          `SELECT id::text AS id, company, phone, budget, message, status, memo, handled_by, handled_at, created_at
+          `SELECT id::text AS id, company, phone, budget, message, service, status, memo, handled_by, handled_at, created_at
              FROM homepage_inquiries ORDER BY created_at DESC LIMIT 500`);
         return sendJson(res, 200, { items: rows.rows });
       }
@@ -9944,7 +10101,7 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
              memo = CASE WHEN $3::boolean THEN $4 ELSE memo END,
              handled_by = $5, handled_at = now()
            WHERE id = $1
-           RETURNING id::text AS id, company, phone, budget, message, status, memo, handled_by, handled_at, created_at`,
+           RETURNING id::text AS id, company, phone, budget, message, service, status, memo, handled_by, handled_at, created_at`,
           [inquiryMatch[1], status, body.memo !== undefined, memo, by]);
         if (!result.rows.length) return sendJson(res, 404, { error: '문의를 찾을 수 없습니다.' });
         return sendJson(res, 200, result.rows[0]);
@@ -9954,6 +10111,38 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         return sendJson(res, 200, { ok: true });
       }
       return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+    }
+    // ── 플러스 서비스 소개 화면의 "매니저에게 문의" (2027-01-01) ─────────────
+    // 광고주 계정(또는 광고주를 대신하는 직원)이 남기면 홈페이지 문의함에 같이 쌓고, 담당 매니저에게 알립니다.
+    if (pathname === '/api/service-inquiries') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청입니다.' });
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (requester.status && requester.status !== 'active') return sendJson(res, 403, { error: '비활성 계정입니다.' });
+      const parsed = parseServiceInquiry(await readJson(req));
+      if (parsed.error) return sendJson(res, 400, { error: parsed.error });
+      const { service, label, advertiserId, phone, message } = parsed.value;
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주에 접근할 권한이 없습니다.' });
+      const tenantId = await getCurrentTenantId();
+      const adv = await pgPool.query('SELECT id, name FROM advertisers WHERE id::text = $1 AND tenant_id = $2', [advertiserId, tenantId]);
+      if (!adv.rows[0]) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      await ensureHomepageInquiriesTable();
+      const ins = await pgPool.query(
+        `INSERT INTO homepage_inquiries (company, phone, message, service, advertiser_id)
+         SELECT $1,$2,$3,$4,$5::uuid
+          WHERE NOT EXISTS (SELECT 1 FROM homepage_inquiries WHERE service = $4 AND advertiser_id = $5::uuid AND status = 'new')
+         RETURNING id`,
+        [adv.rows[0].name, phone, message, service, adv.rows[0].id]);
+      if (!ins.rows.length) return sendJson(res, 409, { error: '이미 보낸 문의를 매니저가 확인하고 있어요. 곧 연락드릴게요.' });
+      // 담당 매니저와 문의함을 보는 사람(설정 관리 권한·대표)에게 알려요. 실패해도 접수는 그대로예요.
+      Promise.all([
+        pgPool.query('SELECT user_id::text AS key FROM advertiser_managers WHERE tenant_id = $1 AND advertiser_id = $2', [tenantId, adv.rows[0].id]),
+        userKeysWithPermission(tenantId, 'settings.manage'),
+      ]).then(([managers, keys]) => notifyUsers(tenantId, [...managers.rows.map(x => x.key), ...keys], {
+        title: `${label} 문의`, body: `${adv.rows[0].name}에서 문의를 남겼어요.`, url: '/settings/inquiries',
+      }, userKeyOf(requester))).catch(() => {});
+      return sendJson(res, 201, { ok: true });
     }
     // ── 광고주 포털 계정 관리 (내부 직원이 광고주에게 발급) ──────────────
     // ── 광고주별 HOWTOM 내부 담당자(팀원) - 서버 저장, 팀 전체 공유 ──────────
@@ -10124,6 +10313,11 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         advertiserAccountKeys(tenantId, String(adv.rows[0].id)).then(keys => notifyUsers(tenantId, keys, {
           title: '확인 요청이 왔어요', body: `${APPROVAL_TARGET_LABEL[targetType] || '자료'} · ${title}`, url: '/advertisers/approvals',
         })).catch(() => {});
+        // 메일 발송 설정이 있으면 광고주 포털 계정에 메일로도 알려요(광고주별 메일 알림 스위치·수신 거부를 따름).
+        void sendAdvertiserNotice({
+          tenantId, advertiserId: String(adv.rows[0].id), kind: 'approval_request', dedupeBase: String(ins.rows[0].id), requester,
+          build: ({ companyName, advertiserName, unsubUrl }) => buildApprovalRequestEmail({ companyName, advertiserName, targetLabel: APPROVAL_TARGET_LABEL[targetType] || '자료', title, note, requesterName: actorName, url: `${APP_BASE_URL}/advertisers/approvals`, unsubUrl }),
+        });
         return sendJson(res, 201, approvalRowToJson(ins.rows[0]));
       }
       const approvalMatch = pathname.match(/^\/api\/advertiser-approvals\/([0-9a-fA-F-]{36})$/);
@@ -10314,6 +10508,10 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
           ON CONFLICT (tenant_id, advertiser_id, asset_id) DO NOTHING RETURNING id`, [tenantId, adv.rows[0].id, assetId, cleanText(a.name || '', 300), userKeyOf(requester), actorName || null]);
         if (ins.rows[0]) {
           await addLog({ action: 'asset_shared', advertiserId: String(adv.rows[0].id), assetId, assetName: a.name || assetId, assetTypeLabel: ASSET_TYPE_LABEL[a.assetType] || '', actorId: requester.id, actorName });
+          void sendAdvertiserNotice({
+            tenantId, advertiserId: String(adv.rows[0].id), kind: 'asset_shared', dedupeBase: String(ins.rows[0].id), requester,
+            build: ({ companyName, advertiserName, unsubUrl }) => buildAssetSharedEmail({ companyName, advertiserName, assetName: a.name || '자료', assetTypeLabel: ASSET_TYPE_LABEL[a.assetType] || '', sharerName: actorName, url: `${APP_BASE_URL}/advertisers/shared-materials`, unsubUrl }),
+          });
         }
         const out = await pgPool.query(`${SHARE_SELECT} WHERE s.tenant_id = $1 AND s.advertiser_id = $2 AND s.asset_id = $3`, [tenantId, adv.rows[0].id, assetId]);
         return sendJson(res, ins.rows[0] ? 201 : 200, shareRowToJson(out.rows[0]));
@@ -10632,6 +10830,144 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         reportChecked = true;
       } catch (err) { console.warn('[보고 체크] 보고서 확정 자동 체크 실패:', err?.message || err); }
       return sendJson(res, 200, { ok: true, id: saved.rows[0].id, reportChecked });
+    }
+
+    // ---- 보고서 > 운영 기획안: 직원이 쓰고 공개하면 광고주 계정은 공개한 내용만 봅니다 ----
+    if (pathname === '/api/ad-plans' || pathname.startsWith('/api/ad-plans/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!canReadAdPlans(requester)) return sendJson(res, 403, { error: '기획안을 볼 권한이 없어요.' });
+      const [id = '', action = '', ...rest] = pathname.slice('/api/ad-plans/'.length).split('/');
+      if (rest.length || (id && !/^[0-9a-f-]{36}$/i.test(id)) || (action && !['publish', 'share', 'ai', 'restore'].includes(action))) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      if (req.method !== 'GET' && !canEditAdPlans(requester)) return sendJson(res, 403, { error: '기획안은 제안서 작성 권한이 있는 직원만 고칠 수 있어요.' });
+      await ensureAdPlanTable();
+      const tenantId = await getCurrentTenantId();
+      // Claude에서 저장한 것은 '이름(Claude)'로 남겨 누가 어디서 썼는지 보이게 합니다.
+      const actorName = `${actorNameOf(requester) || ''}${req.internalVia ? `(${req.internalVia})` : ''}`;
+      const loadPlan = async planId => (await pgPool.query(
+        `SELECT p.*, p.id::text AS id, p.advertiser_id::text AS advertiser_id, a.name AS advertiser_name
+         FROM ad_plans p JOIN advertisers a ON a.id=p.advertiser_id WHERE p.id=$1 AND p.tenant_id=$2`, [planId, tenantId])).rows[0];
+      const CONFLICT = { error: '다른 직원이 먼저 고쳤어요. 새로 불러온 뒤 다시 저장해 주세요.' };
+
+      if (id) {
+        const found = await loadPlan(id);
+        // 권한 밖 광고주나 공개하지 않은 기획안은 있는지도 알려주지 않습니다.
+        const visible = found && canAccessAdvertiser(requester, found.advertiser_id) ? adPlanForViewer(found, requester, { withContent: true }) : null;
+        if (!visible) return sendJson(res, 404, { error: '기획안을 찾을 수 없어요.' });
+        const log = name => addLog({ action: name, advertiserId: found.advertiser_id, advertiserName: found.advertiser_name, actor: actorName, title: found.title });
+
+        if (action === 'publish') {
+          if (!['POST', 'DELETE'].includes(req.method)) return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+          if (!canPublishAdPlans(requester)) return sendJson(res, 403, { error: '광고주에게 공개하는 일은 보고서 생성 권한이 있는 직원만 할 수 있어요.' });
+          if (req.method === 'DELETE') {
+            await pgPool.query('UPDATE ad_plans SET published_title=NULL, published_content=NULL, published_revision=NULL, published_by=NULL, published_at=NULL, share_token=NULL WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+            await log('ad_plan_unpublished');
+          } else {
+            if (adPlanAiState(found).status === 'running') return sendJson(res, 409, { error: 'AI가 만들고 있어요. 끝난 뒤에 확인하고 공개해 주세요.' });
+            if (!found.content) return sendJson(res, 400, { error: '본문이 비어 있어요. 내용을 저장한 뒤 공개해 주세요.' });
+            // 직원이 화면에서 확인한 판만 공개합니다. 그 사이 다른 직원이 고쳤으면 막습니다.
+            const body = await readJson(req);
+            const done = await pgPool.query(`UPDATE ad_plans SET published_title=title, published_content=content, published_revision=revision, published_by=$4, published_at=now()
+              WHERE id=$1 AND tenant_id=$2 AND revision=$3`, [id, tenantId, Number.isInteger(body?.revision) ? body.revision : -1, actorName || null]);
+            if (!done.rowCount) return sendJson(res, 409, CONFLICT);
+            await log('ad_plan_published');
+          }
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        // 로그인 없이 보는 링크 만들기·끄기. 이미 있으면 같은 링크를 돌려주고, 끄면 그 주소는 다시 열리지 않습니다.
+        if (action === 'share') {
+          if (!['POST', 'DELETE'].includes(req.method)) return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+          if (!canPublishAdPlans(requester)) return sendJson(res, 403, { error: '공유 링크는 보고서 생성 권한이 있는 직원만 만들거나 끌 수 있어요.' });
+          if (req.method === 'DELETE') {
+            await pgPool.query('UPDATE ad_plans SET share_token=NULL WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+            await log('ad_plan_share_off');
+          } else {
+            if (!found.published_at) return sendJson(res, 400, { error: '먼저 광고주에게 공개한 뒤 링크를 만들 수 있어요.' });
+            const made = await pgPool.query('UPDATE ad_plans SET share_token=$3 WHERE id=$1 AND tenant_id=$2 AND published_at IS NOT NULL AND share_token IS NULL', [id, tenantId, newShareToken()]);
+            if (made.rowCount) await log('ad_plan_share_on');
+          }
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        const aiRunning = adPlanAiState(found).status === 'running';
+        // AI에게 고쳐 달라고 요청하거나, 실패한 요청을 다시 보냅니다.
+        if (action === 'ai') {
+          if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+          const body = await readJson(req);
+          const { value, error } = normalizeAdPlanRequest(body?.request);
+          if (error) return sendJson(res, 400, { error });
+          if (!anthropicConfigured()) return sendJson(res, 400, { error: 'AI가 아직 연결되지 않았어요(ANTHROPIC_API_KEY 미설정).' });
+          const done = await pgPool.query(`UPDATE ad_plans SET ai_status='running', ai_request=$4, ai_error=NULL, ai_started_at=date_trunc('milliseconds', now())
+            WHERE id=$1 AND tenant_id=$2 AND revision=$3 AND (ai_status IS DISTINCT FROM 'running' OR ai_started_at < now() - interval '15 minutes') RETURNING ai_started_at`,
+            [id, tenantId, Number.isInteger(body?.revision) ? body.revision : -1, value]);
+          if (!done.rowCount) return sendJson(res, 409, aiRunning ? { error: 'AI가 이미 만들고 있어요. 잠시만 기다려 주세요.' } : CONFLICT);
+          void runAdPlanAi({ requester, tenantId, id, startedAt: done.rows[0].ai_started_at, actorName });
+          await log('ad_plan_ai_requested');
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        // AI가 고치기 바로 전 내용으로 되돌립니다. 되돌린 뒤 한 번 더 누르면 다시 AI 내용으로 바뀝니다.
+        if (action === 'restore') {
+          if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+          const body = await readJson(req);
+          const done = aiRunning ? { rowCount: 0 } : await pgPool.query(`UPDATE ad_plans SET title=previous->>'title', content=previous->>'content', internal_note=previous->>'internalNote',
+              previous=jsonb_build_object('title', title, 'content', content, 'internalNote', internal_note), updated_by=$4, updated_at=now(), revision=revision+1
+            WHERE id=$1 AND tenant_id=$2 AND revision=$3 AND previous IS NOT NULL`, [id, tenantId, Number.isInteger(body?.revision) ? body.revision : -1, actorName || null]);
+          if (!done.rowCount) return sendJson(res, 409, CONFLICT);
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        if (req.method === 'GET') return sendJson(res, 200, { plan: visible });
+        if (req.method === 'PUT') {
+          if (aiRunning) return sendJson(res, 409, { error: 'AI가 만들고 있어요. 끝난 뒤에 고쳐 주세요.' });
+          const body = await readJson(req);
+          const { value, error } = normalizeAdPlan(body);
+          if (error) return sendJson(res, 400, { error });
+          const done = await pgPool.query(`UPDATE ad_plans SET title=$4, content=$5, internal_note=$6, updated_by=$7, updated_at=now(), revision=revision+1
+            WHERE id=$1 AND tenant_id=$2 AND revision=$3`, [id, tenantId, Number.isInteger(body?.revision) ? body.revision : -1, value.title, value.content, value.internalNote, actorName || null]);
+          if (!done.rowCount) return sendJson(res, 409, CONFLICT);
+          return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(id), requester, { withContent: true }) });
+        }
+        if (req.method === 'DELETE') {
+          if (found.published_at && !canPublishAdPlans(requester)) return sendJson(res, 403, { error: '공개 중인 기획안은 보고서 생성 권한이 있는 직원만 지울 수 있어요.' });
+          await pgPool.query('DELETE FROM ad_plans WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+          await log('ad_plan_deleted');
+          return sendJson(res, 200, { ok: true });
+        }
+        return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+      }
+
+      const body = req.method === 'POST' ? await readJson(req) : {};
+      const advertiserId = cleanText(new URL(req.url, 'http://x').searchParams.get('advertiserId') || body?.advertiserId || '', 60);
+      if (!/^[0-9a-f-]{36}$/i.test(advertiserId)) return sendJson(res, 400, { error: '광고주를 골라 주세요.' });
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      if (req.method === 'GET') {
+        const list = await pgPool.query(`SELECT p.id::text AS id, p.advertiser_id::text AS advertiser_id, a.name AS advertiser_name, p.title, p.revision, p.updated_at, p.updated_by,
+            p.published_title, p.published_revision, p.published_at, p.published_by, p.ai_status, p.ai_error, p.ai_started_at, p.ai_request
+          FROM ad_plans p JOIN advertisers a ON a.id=p.advertiser_id
+          WHERE p.tenant_id=$1 AND p.advertiser_id=$2 ${requester.isAdvertiserAccount ? 'AND p.published_at IS NOT NULL ORDER BY p.published_at DESC' : 'ORDER BY p.updated_at DESC'} LIMIT 200`, [tenantId, advertiserId]);
+        return sendJson(res, 200, { plans: list.rows.map(row => adPlanForViewer(row, requester)), ...(requester.isAdvertiserAccount ? {} : { aiAvailable: anthropicConfigured() }) });
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '지원하지 않는 요청이에요.' });
+      const adv = (await pgPool.query('SELECT id, name FROM advertisers WHERE id=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
+      if (!adv) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      // AI에게 새 기획안 요청: '만드는 중' 기획안을 먼저 만들고, 다 되면 그 자리에 내용을 채웁니다.
+      if (body?.request !== undefined) {
+        const { value: request, error: requestError } = normalizeAdPlanRequest(body.request);
+        if (requestError) return sendJson(res, 400, { error: requestError });
+        if (!anthropicConfigured()) return sendJson(res, 400, { error: 'AI가 아직 연결되지 않았어요(ANTHROPIC_API_KEY 미설정).' });
+        const made = await pgPool.query(`INSERT INTO ad_plans (tenant_id, advertiser_id, title, ai_status, ai_request, ai_started_at, created_by, updated_by)
+          SELECT $1,$2,$3,'running',$4,date_trunc('milliseconds', now()),$5,$5 WHERE NOT EXISTS (SELECT 1 FROM ad_plans WHERE tenant_id=$1 AND advertiser_id=$2 AND ai_status='running' AND ai_started_at > now() - interval '15 minutes')
+          RETURNING id::text AS id, ai_started_at`, [tenantId, advertiserId, `${adv.name} 운영 기획안`, request, actorName || null]);
+        if (!made.rowCount) return sendJson(res, 409, { error: '이 광고주 기획안을 AI가 이미 만들고 있어요. 끝난 뒤에 다시 요청해 주세요.' });
+        void runAdPlanAi({ requester, tenantId, id: made.rows[0].id, startedAt: made.rows[0].ai_started_at, actorName });
+        await addLog({ action: 'ad_plan_ai_requested', advertiserId, advertiserName: adv.name, actor: actorName, title: `${adv.name} 운영 기획안` });
+        return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(made.rows[0].id), requester, { withContent: true }) });
+      }
+      const { value, error } = normalizeAdPlan(body);
+      if (error) return sendJson(res, 400, { error });
+      const saved = await pgPool.query(`INSERT INTO ad_plans (tenant_id, advertiser_id, title, content, internal_note, created_by, updated_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$6) RETURNING id::text AS id`, [tenantId, advertiserId, value.title, value.content, value.internalNote, actorName || null]);
+      await addLog({ action: 'ad_plan_created', advertiserId, advertiserName: adv.name, actor: actorName, title: value.title });
+      return sendJson(res, 200, { plan: adPlanForViewer(await loadPlan(saved.rows[0].id), requester, { withContent: true }) });
     }
 
     if (pathname === '/api/ad-ledger' || pathname.startsWith('/api/ad-ledger/')) {
@@ -11259,6 +11595,75 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
     }
 
     // ---- 업무 > 정산(월 정산: 프로텔컴 파일 → 매출보고·수수료정산·영업수당·세금계산서 발행 목록) ----
+    // ── 메일 보내기: 설정 상태·발송 기록·다시 보내기·시험 메일·수신 거부 목록 (설정 > 메일 발송) ──
+    if (pathname.startsWith('/api/mail/')) {
+      if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      // 받는 사람 주소가 보이는 화면이라 팀원 관리 권한이 있는 회사 직원만 봐요.
+      if (!isCompanyStaff(requester) || requester.isAdvertiserAccount) return sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다.' });
+      // 초대 화면이 '메일로도 보내기'를 보여줄지 정할 때 쓰는 값(설정이 있는지만). 직원이면 누구나 볼 수 있어요.
+      if (req.method === 'GET' && pathname === '/api/mail/configured') return sendJson(res, 200, { configured: Boolean(await mailTransport()) });
+      if (denyUnlessPermitted(res, requester, 'admin.users.manage')) return true;
+      await ensureMailTablesOnce();
+      const tenantId = await getCurrentTenantId();
+      if (req.method === 'GET' && pathname === '/api/mail/status') {
+        const counts = await pgPool.query(
+          `SELECT status, count(*)::int AS n FROM mail_outbox WHERE tenant_id = $1 AND created_at > now() - interval '30 days' GROUP BY status`, [tenantId]);
+        const by = Object.fromEntries(counts.rows.map(r => [r.status, r.n]));
+        const send = await mailTransport();
+        // via: company(회사 Google 주소) | resend | null. 회사 주소 켜기·끄기는 설정 > 내 정보 '회사 주소로 메일 보내기'(대표).
+        return sendJson(res, 200, { ...mailStatusView(), configured: Boolean(send), via: send?.via || null, from: send?.via === 'company' ? send.from : mailStatusView().from, last30Days: { sent: by.sent || 0, failed: by.failed || 0, pending: (by.queued || 0) + (by.sending || 0) + (by.retry || 0) } });
+      }
+      if (req.method === 'GET' && pathname === '/api/mail/log') {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const status = cleanText(q.get('status') || '', 20);
+        const params = [tenantId, MAIL_LOG_LIMIT]; let extra = '';
+        if (status === 'failed') extra = " AND o.status = 'failed'";
+        else if (status === 'pending') extra = " AND o.status IN ('queued','sending','retry')";
+        else if (status === 'sent') extra = " AND o.status = 'sent'";
+        const r = await pgPool.query(
+          `SELECT o.id, o.kind, o.to_email, o.to_name, o.advertiser_id, o.subject, o.status, o.attempts, o.last_error, o.created_at, o.sent_at, o.next_attempt_at, o.created_by_name,
+                  (o.body_text IS NOT NULL OR o.body_html IS NOT NULL) AS has_body, a.name AS advertiser_name
+             FROM mail_outbox o LEFT JOIN advertisers a ON a.id = o.advertiser_id AND a.tenant_id = o.tenant_id
+            WHERE o.tenant_id = $1${extra} ORDER BY o.created_at DESC LIMIT $2`, params);
+        return sendJson(res, 200, { items: r.rows.map(mailRowToJson) });
+      }
+      const resendMatch = pathname.match(/^\/api\/mail\/log\/([0-9a-fA-F-]{36})\/resend$/);
+      if (req.method === 'POST' && resendMatch) {
+        const send = await mailTransport();
+        if (!send) return sendJson(res, 409, { error: '메일 발송 설정이 아직 없어요.' });
+        const ok = await requeueMail(pgPool, tenantId, resendMatch[1]);
+        if (!ok) return sendJson(res, 409, { error: '이 메일은 다시 보낼 수 없어요. 초대 메일은 링크를 다시 만들어 보내 주세요.' });
+        const r = await deliverMail(pgPool, resendMatch[1], { force: true, send });
+        await addLog({ action: 'mail_resent', mailId: resendMatch[1], result: r.status || 'skipped', actorId: requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, 200, { status: r.status || 'retry', error: r.error ? String(r.error).slice(0, 200) : '' });
+      }
+      if (req.method === 'POST' && pathname === '/api/mail/test') {
+        // 시험 메일은 누른 사람 본인 주소로만 보내요(광고주 주소로 시험하지 않게).
+        const send = await mailTransport();
+        if (!send) return sendJson(res, 409, { error: "메일 발송이 아직 꺼져 있어요. 설정 > 내 정보의 '회사 주소로 메일 보내기'를 켜 주세요." });
+        const to = normalizeMailEmail(requester.isOwner ? (ADMIN_EMAIL || requester.email) : requester.email);
+        if (!isValidMailEmail(to)) return sendJson(res, 400, { error: '내 계정의 이메일 주소를 찾지 못했어요.' });
+        const content = buildTestEmail({ companyName: await mailCompanyName(tenantId), requesterName: requester.name || '' });
+        const r = await sendDirectMail(pgPool, { tenantId, kind: 'test', to, toName: requester.name || null, ...content, createdBy: userKeyOf(requester), createdByName: actorNameOf(requester) || null }, { send });
+        await addLog({ action: 'mail_test_sent', email: to, result: r.sent ? 'success' : 'fail', actorId: requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, r.sent ? 200 : 502, r.sent ? { ok: true, to } : { error: `보내지 못했어요(${r.reason}). 발송 기록에서 자세한 이유를 볼 수 있어요.`, to });
+      }
+      if (req.method === 'GET' && pathname === '/api/mail/suppressions') {
+        const r = await pgPool.query('SELECT email, reason, created_at FROM mail_suppressions WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 500', [tenantId]);
+        return sendJson(res, 200, { items: r.rows.map(x => ({ email: x.email, reason: x.reason, createdAt: x.created_at })) });
+      }
+      if (req.method === 'DELETE' && pathname === '/api/mail/suppressions') {
+        const body = await readJson(req).catch(() => ({}));
+        const email = normalizeMailEmail(body?.email);
+        if (!isValidMailEmail(email)) return sendJson(res, 400, { error: '이메일 주소가 올바르지 않아요.' });
+        await unsuppressEmail(pgPool, tenantId, email);
+        await addLog({ action: 'mail_unsuppressed', email, actorId: requester.id, actorName: actorNameOf(requester) });
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: '없는 주소예요.' });
+    }
     // ── 웹 푸시 알림 구독 ──
     if (pathname.startsWith('/api/push/')) {
       if (!pgPool) return sendJson(res, 400, { error: 'DATABASE_URL이 설정되지 않았습니다.' });
@@ -12054,8 +12459,19 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
             `INSERT INTO app_memberships (tenant_id, user_id, role_ids, advertiser_ids) VALUES ($1,$2,$3,$4)`,
             [tenantId, user.id, [roleId], [advertiserId]]
           );
-          addLog({ action: 'advertiser_account_create', advertiserId, email, actorId: requester.id, actorName: actorNameOf(requester) });
-          return sendJson(res, 201, { ...user, advertiser_id: advertiserId });
+          // '안내 메일 보내기'를 고르면 로그인 아이디·주소만 메일로 알려요(비밀번호는 넣지 않음). 실패해도 계정은 그대로예요.
+          let emailSent = false; let emailError = '';
+          if (body.sendNotice === true) {
+            const send = await mailTransport().catch(() => null);
+            if (send) {
+              await ensureMailTablesOnce();
+              const content = buildAccountIssuedEmail({ companyName: await mailCompanyName(tenantId), name, email, loginUrl: `${APP_BASE_URL}/`, issuerName: requester.name || '' });
+              const r = await sendDirectMail(pgPool, { tenantId, kind: 'account_issued', to: email, toName: name, advertiserId, ...content, createdBy: userKeyOf(requester), createdByName: actorNameOf(requester) || null }, { send });
+              emailSent = r.sent; emailError = r.sent ? '' : (r.error || r.reason || '');
+            } else emailError = 'not_configured';
+          }
+          addLog({ action: 'advertiser_account_create', advertiserId, email, actorId: requester.id, actorName: actorNameOf(requester), emailSent });
+          return sendJson(res, 201, { ...user, advertiser_id: advertiserId, emailSent, emailError: emailError.slice(0, 200) });
         } catch (error) {
           if (String(error?.message || '').includes('duplicate')) return sendJson(res, 409, { error: '이미 등록된 이메일입니다.' });
           throw error;
@@ -12438,8 +12854,6 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       const clickGuard = await clickGuardPlanStatus(requester);
       return sendJson(res, 200, { ...status, leadsAllowed, clickGuardAllowed: clickGuard.allowed, message: status.allowed ? null : AUTOMATION_PLAN_REQUIRED });
     }
-    // ── 플러스 서비스 > 백링크 자동화 (회사 직원 전용) ─────────────────────
-    if (pathname.startsWith('/api/backlinks/') && await handleBacklinkApi(req, res, pathname)) return;
     // ── 플러스 서비스 > 카카오 메시지 CRM (유료, 회사 직원 예외) ────────────
     if (pathname.startsWith('/api/message-crm/') && await handleMessageCrmApi(req, res, pathname)) return;
     // ── 콘텐츠·인사이트 > 경쟁사 광고 보드 (무료 한도 + 유료 기능) ──────────
@@ -12860,6 +13274,159 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
         await pgPool.query(`UPDATE automation_notifications SET read_at=now() WHERE ${clauses.join(' AND ')}`, params);
         return sendJson(res, 200, { ok: true });
       }
+    }
+
+    // ── 광고주 계정의 매체 연결 (내 계정 > 매체 연결, 2027-01-02) ───────────────────────
+    // 네이버는 광고주 본인 키로 확인이 통과하면 바로 연결하고, 메타·구글·카카오는 요청만 받아 직원이 승인합니다.
+    // 같은 매체 계정이 다른 광고주에 연결돼 있으면 어느 쪽이든 막습니다. 키 원문은 돌려주지 않습니다(lib/mediaConnect.mjs).
+    if (pathname === '/api/my-media' || pathname.startsWith('/api/my-media/')) {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (!pgPool) return sendJson(res, 503, { error: 'DB가 연결되지 않았습니다.' });
+      const ownIds = requester.isAdvertiserAccount && Array.isArray(requester.advertiserIds) ? requester.advertiserIds : [];
+      if (ownIds.length !== 1) return sendJson(res, 403, { error: '광고주 계정에서만 쓸 수 있어요.' });
+      const advertiserId = String(ownIds[0]);
+      const tenantId = await getCurrentTenantId();
+      const advRow = (await pgPool.query(`SELECT name FROM advertisers WHERE id=$1 AND tenant_id=$2`, [advertiserId, tenantId])).rows[0];
+      if (!advRow) return sendJson(res, 404, { error: '광고주를 찾을 수 없습니다.' });
+      const actor = { actorId: requester.id, actorName: actorNameOf(requester) };
+      const channelsInTenant = async channel => (await pgPool.query(
+        `SELECT advertiser_id, account_id, extra_account_ids, status FROM media_accounts WHERE tenant_id=$1 AND channel=$2`, [tenantId, channel])).rows;
+
+      if (req.method === 'GET' && pathname === '/api/my-media') {
+        const rows = (await pgPool.query(
+          `SELECT channel, status, account_id, extra_account_ids, last_synced_at, last_sync_error FROM media_accounts WHERE tenant_id=$1 AND advertiser_id=$2`,
+          [tenantId, advertiserId])).rows;
+        const byChannel = new Map(rows.map(r => [r.channel, r]));
+        const requests = (await pgPool.query(
+          `SELECT id, channel, account_id, note, status, reject_reason, created_at, decided_at FROM media_connect_requests
+            WHERE tenant_id=$1 AND advertiser_id=$2 ORDER BY created_at DESC LIMIT 20`, [tenantId, advertiserId])).rows;
+        return sendJson(res, 200, {
+          advertiserName: advRow.name,
+          encryptionReady: Boolean(ENCRYPTION_KEY),
+          channels: [...SELF_KEY_CHANNELS, ...REQUEST_CHANNELS].map(channel => {
+            const r = byChannel.get(channel);
+            const ids = r && r.status === 'connected' ? accountIdsOfRow(r) : [];
+            return {
+              channel, label: MEDIA_CONNECT_LABEL[channel], mode: SELF_KEY_CHANNELS.includes(channel) ? 'key' : 'request',
+              connected: ids.length > 0, accountHints: ids.map(accountIdHint),
+              lastSyncedAt: r?.last_synced_at || null, lastSyncError: r?.last_sync_error ? String(r.last_sync_error).slice(0, 300) : null,
+            };
+          }),
+          requests: requests.map(r => ({ id: String(r.id), channel: r.channel, label: MEDIA_CONNECT_LABEL[r.channel] || r.channel, accountId: r.account_id, note: r.note || '', status: r.status, rejectReason: r.reject_reason || null, createdAt: r.created_at, decidedAt: r.decided_at })),
+        });
+      }
+
+      if (req.method === 'PUT' && pathname === '/api/my-media/naver') {
+        if (!ENCRYPTION_KEY) return sendJson(res, 503, { error: '지금은 키를 안전하게 저장할 수 없어요. 담당자에게 알려 주세요.' });
+        if (!myMediaNaverLimiter.allow(advertiserId)) return sendJson(res, 429, { error: '확인을 너무 여러 번 시도했어요. 한 시간 뒤에 다시 해 주세요.' });
+        const { value, error } = normalizeNaverSelfInput(await readJson(req));
+        if (error) return sendJson(res, 400, { error });
+        if (findOtherAdvertiserWithAccount(await channelsInTenant('naver'), { channel: 'naver', accountId: value.customerId, advertiserId })) {
+          await addLog({ action: 'media_self_connect_blocked', advertiserId, advertiserName: advRow.name, channel: 'naver', reason: 'duplicate', ...actor });
+          return sendJson(res, 409, { error: DUPLICATE_ACCOUNT_MESSAGE });
+        }
+        try { await verifyAccount({ channel: 'naver', accountId: value.customerId, apiKey: value.apiKey, secretKey: value.secretKey }, accountCheckers(tenantId)); }
+        catch (err) { return sendJson(res, 400, { error: err?.message || '네이버 계정을 확인하지 못했어요.' }); }
+        await pgPool.query(
+          `INSERT INTO media_accounts (tenant_id, advertiser_id, channel, status, account_id, api_key_encrypted, secret_key_encrypted, extra_account_ids)
+           VALUES ($1,$2,'naver','connected',$3,$4,$5,'{}')
+           ON CONFLICT (advertiser_id, channel) DO UPDATE SET status='connected', account_id=EXCLUDED.account_id,
+             api_key_encrypted=EXCLUDED.api_key_encrypted, secret_key_encrypted=EXCLUDED.secret_key_encrypted, last_sync_error=NULL`,
+          [tenantId, advertiserId, value.customerId, encryptSecret(value.apiKey), encryptSecret(value.secretKey)]);
+        await addLog({ action: 'channel_connected', advertiserId, advertiserName: advRow.name, channel: 'naver', via: 'advertiser_self', ...actor });
+        chatApi.postAlert({ title: `${advRow.name}이(가) 네이버 검색광고를 직접 연결했어요`, lines: [`연결한 사람: ${actor.actorName}`, '키 확인은 통과했어요. 다음 자동 수집부터 성과가 들어와요.'], link: '/advertisers' }).catch(() => {});
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/my-media/requests') {
+        const { value, error } = normalizeConnectRequestInput(await readJson(req));
+        if (error) return sendJson(res, 400, { error });
+        if (findOtherAdvertiserWithAccount(await channelsInTenant(value.channel), { channel: value.channel, accountId: value.accountId, advertiserId })) {
+          await addLog({ action: 'media_self_connect_blocked', advertiserId, advertiserName: advRow.name, channel: value.channel, reason: 'duplicate', ...actor });
+          return sendJson(res, 409, { error: DUPLICATE_ACCOUNT_MESSAGE });
+        }
+        const dup = await pgPool.query(`SELECT 1 FROM media_connect_requests WHERE tenant_id=$1 AND advertiser_id=$2 AND channel=$3 AND account_id=$4 AND status='pending'`,
+          [tenantId, advertiserId, value.channel, value.accountId]);
+        if (dup.rows.length) return sendJson(res, 409, { error: '같은 계정으로 보낸 요청이 이미 확인을 기다리고 있어요.' });
+        const pending = await pgPool.query(`SELECT count(*)::int AS n FROM media_connect_requests WHERE tenant_id=$1 AND advertiser_id=$2 AND status='pending'`, [tenantId, advertiserId]);
+        if ((pending.rows[0]?.n || 0) >= 10) return sendJson(res, 429, { error: '확인을 기다리는 요청이 많아요. 담당자가 처리한 뒤 다시 보내 주세요.' });
+        const ins = await pgPool.query(
+          `INSERT INTO media_connect_requests (tenant_id, advertiser_id, channel, account_id, note, requested_by_id, requested_by_name)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+          [tenantId, advertiserId, value.channel, value.accountId, value.note || null, String(actor.actorId || ''), actor.actorName]);
+        await addLog({ action: 'media_connect_requested', advertiserId, advertiserName: advRow.name, channel: value.channel, accountId: value.accountId, ...actor });
+        chatApi.postAlert({ title: `${advRow.name}이(가) ${MEDIA_CONNECT_LABEL[value.channel]} 연결을 요청했어요`, lines: [`계정 번호: ${value.accountId}`, `요청한 사람: ${actor.actorName}`, '광고주 > 광고주 목록 > 매체 연결 요청에서 확인해 주세요.'], link: '/advertisers/media-requests' }).catch(() => {});
+        return sendJson(res, 201, { id: String(ins.rows[0].id) });
+      }
+
+      const cancelMatch = pathname.match(/^\/api\/my-media\/requests\/([0-9a-fA-F-]{36})$/);
+      if (req.method === 'DELETE' && cancelMatch) {
+        const r = await pgPool.query(`UPDATE media_connect_requests SET status='cancelled', decided_at=now(), decided_by_name=$4
+           WHERE id=$1 AND tenant_id=$2 AND advertiser_id=$3 AND status='pending' RETURNING id`, [cancelMatch[1], tenantId, advertiserId, actor.actorName]);
+        if (!r.rows.length) return sendJson(res, 404, { error: '취소할 수 있는 요청이 없어요.' });
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+    }
+
+    // 직원: 광고주가 보낸 매체 연결 요청 확인·승인·거절 (광고주 > 광고주 목록 > 매체 연결 요청)
+    if (pathname === '/api/media-connect-requests' || pathname.startsWith('/api/media-connect-requests/')) {
+      const requester = req.requester;
+      if (!requester) return sendJson(res, 401, { error: '인증이 필요합니다.' });
+      if (requester.isAdvertiserAccount) return sendJson(res, 403, { error: '직원만 쓸 수 있어요.' });
+      if (denyUnlessPermitted(res, requester, 'advertisers.manage')) return true;
+      if (!pgPool) return sendJson(res, 503, { error: 'DB가 연결되지 않았습니다.' });
+      const tenantId = await getCurrentTenantId();
+
+      if (req.method === 'GET' && pathname === '/api/media-connect-requests') {
+        const status = new URL(req.url, 'http://x').searchParams.get('status') === 'all' ? null : 'pending';
+        const rows = (await pgPool.query(
+          `SELECT r.*, a.name AS advertiser_name, m.account_id AS current_account_id, m.extra_account_ids AS current_extra_ids, m.status AS current_status
+             FROM media_connect_requests r JOIN advertisers a ON a.id = r.advertiser_id
+             LEFT JOIN media_accounts m ON m.advertiser_id = r.advertiser_id AND m.channel = r.channel
+            WHERE r.tenant_id=$1 ${status ? "AND r.status='pending'" : ''} ORDER BY r.created_at DESC LIMIT 100`, [tenantId])).rows
+          .filter(r => canAccessAdvertiser(requester, String(r.advertiser_id)));
+        return sendJson(res, 200, { items: rows.map(r => ({
+          id: String(r.id), advertiserId: String(r.advertiser_id), advertiserName: r.advertiser_name, channel: r.channel, label: MEDIA_CONNECT_LABEL[r.channel] || r.channel,
+          accountId: r.account_id, note: r.note || '', status: r.status, requestedByName: r.requested_by_name, createdAt: r.created_at,
+          decidedByName: r.decided_by_name, decidedAt: r.decided_at, rejectReason: r.reject_reason,
+          currentAccountIds: r.current_status === 'connected' ? accountIdsOfRow({ account_id: r.current_account_id, extra_account_ids: r.current_extra_ids }) : [],
+        })) });
+      }
+
+      const m = pathname.match(/^\/api\/media-connect-requests\/([0-9a-fA-F-]{36})\/(approve|reject)$/);
+      if (req.method !== 'POST' || !m) return sendJson(res, 404, { error: '찾을 수 없습니다.' });
+      const item = (await pgPool.query(`SELECT r.*, a.name AS advertiser_name FROM media_connect_requests r JOIN advertisers a ON a.id = r.advertiser_id WHERE r.id=$1 AND r.tenant_id=$2`, [m[1], tenantId])).rows[0];
+      if (!item) return sendJson(res, 404, { error: '요청을 찾을 수 없어요.' });
+      const advertiserId = String(item.advertiser_id);
+      if (!canAccessAdvertiser(requester, advertiserId)) return sendJson(res, 403, { error: '이 광고주를 다룰 권한이 없습니다.' });
+      if (item.status !== 'pending') return sendJson(res, 409, { error: '이미 처리된 요청이에요.' });
+      const actorName = actorNameOf(requester);
+
+      if (m[2] === 'reject') {
+        const body = await readJson(req);
+        const reason = String(body?.reason ?? '').trim().slice(0, 300) || null;
+        await pgPool.query(`UPDATE media_connect_requests SET status='rejected', decided_by_name=$2, decided_at=now(), reject_reason=$3 WHERE id=$1 AND status='pending'`, [item.id, actorName, reason]);
+        await addLog({ action: 'media_connect_rejected', advertiserId, advertiserName: item.advertiser_name, channel: item.channel, accountId: item.account_id, reason, actorId: requester.id, actorName });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      const others = (await pgPool.query(`SELECT advertiser_id, account_id, extra_account_ids FROM media_accounts WHERE tenant_id=$1 AND channel=$2`, [tenantId, item.channel])).rows;
+      if (findOtherAdvertiserWithAccount(others, { channel: item.channel, accountId: item.account_id, advertiserId })) return sendJson(res, 409, { error: '이 매체 계정은 이미 다른 광고주에 연결돼 있어요. 그 연결을 먼저 정리해 주세요.' });
+      try { await verifyAccount({ channel: item.channel, accountIds: [item.account_id] }, accountCheckers(tenantId)); }
+      catch (err) { return sendJson(res, 400, { error: err?.message || '계정을 확인하지 못했어요.' }); }
+      const current = (await pgPool.query(`SELECT status, account_id, extra_account_ids FROM media_accounts WHERE advertiser_id=$1 AND channel=$2`, [advertiserId, item.channel])).rows[0] || null;
+      const ids = accountIdsAfterApproval(item.channel, current, item.account_id);
+      const split = splitAccountIds(ids);
+      await pgPool.query(
+        `INSERT INTO media_accounts (tenant_id, advertiser_id, channel, status, account_id, extra_account_ids)
+         VALUES ($1,$2,$3,'connected',$4,$5::text[])
+         ON CONFLICT (advertiser_id, channel) DO UPDATE SET status='connected', account_id=EXCLUDED.account_id, extra_account_ids=EXCLUDED.extra_account_ids, last_sync_error=NULL`,
+        [tenantId, advertiserId, item.channel, split.account_id, split.extra_account_ids]);
+      await pgPool.query(`UPDATE media_connect_requests SET status='approved', decided_by_name=$2, decided_at=now() WHERE id=$1`, [item.id, actorName]);
+      await addLog({ action: 'channel_connected', advertiserId, advertiserName: item.advertiser_name, channel: item.channel, via: 'advertiser_request', accountId: item.account_id, actorId: requester.id, actorName });
+      return sendJson(res, 200, { ok: true, accountIds: ids });
     }
 
     // ── 광고주 AI 키 연결 (설정 > AI 사용량) ─────────────────────────────────
@@ -14480,7 +15047,13 @@ function scheduleSyncResultRetry(tenantId, advertiserId, channel, result) {
       return sendJson(res, 200, rows);
     }
 
-    // ---- 광고 캘린더 (schedule-slots, PostgreSQL) --------------------------------------
+    // ---- 광고 소통방: 요청과 대화 --------------------------------------
+    if ((pathname === '/api/ad-talk' || pathname.startsWith('/api/ad-talk/')) && await adTalkApi.handle(req, res, pathname, req.requester)) return;
+    // ---- 광고 소통방 > 일정 (schedule-slots, PostgreSQL) --------------------------------------
+    // 광고주 계정은 일정을 보기만 합니다. 바꾸고 싶은 것은 소통방 요청으로 남깁니다(2027-01-02).
+    if (pathname.startsWith('/api/schedule-slots/') && req.method !== 'GET' && req.requester?.isAdvertiserAccount) {
+      return sendJson(res, 403, { error: '일정은 담당자가 관리해요. 바꾸고 싶은 일정은 광고 소통방에 요청으로 남겨 주세요.' });
+    }
     if (req.method === 'GET' && pathname === '/api/schedule-slots') {
       const tenantId = await getCurrentTenantId();
       const r = await pgPool.query(`SELECT id, data FROM schedule_slots WHERE tenant_id=$1`, [tenantId]);
@@ -15259,6 +15832,68 @@ async function ensureDailyReportTables() {
   await dailyReportTablesReady;
 }
 
+let adPlanTableReady = null;
+/** 보고서 > 운영 기획안 테이블 */
+async function ensureAdPlanTable() {
+  if (!pgPool) return;
+  if (!adPlanTableReady) adPlanTableReady = pgPool.query(AD_PLAN_SCHEMA_SQL).catch(error => { adPlanTableReady = null; throw error; });
+  await adPlanTableReady;
+}
+
+/**
+ * 운영 기획안 AI 초안: 요청한 직원 권한으로 성과를 읽어 Claude에 맡기고, 결과를 같은 기획안에 채웁니다.
+ * 몇 분 걸릴 수 있어 응답을 기다리게 하지 않고 뒤에서 돕니다. 공개는 하지 않습니다.
+ * 시작 시각이 달라졌으면(다시 요청했거나 지웠으면) 늦게 온 결과는 버립니다.
+ */
+async function runAdPlanAi({ requester, tenantId, id, startedAt, actorName }) {
+  try {
+    const plan = (await pgPool.query('SELECT advertiser_id::text AS advertiser_id, title, content, internal_note, ai_request FROM ad_plans WHERE id=$1 AND tenant_id=$2', [id, tenantId])).rows[0];
+    if (!plan) return;
+    const callApi = url => callApiAsUser(requester, url);
+    const today = kstDate();
+    const data = await withConnectorSlot(() => collectAdPlanData({
+      advertiserId: plan.advertiser_id, today,
+      tool: (name, args) => runConnectorTool(name, args, { today, callApi }),
+      sheet: async month => {
+        const r = await callApi(`/api/report-sheets/grid?advertiserId=${plan.advertiser_id}&month=${month}`);
+        if (r.status !== 200) throw new Error(`report-sheets ${r.status}`);
+        return r.body;
+      },
+    }));
+    if (!hasAdPlanData(data)) throw Object.assign(new Error('이 광고주의 최근 광고 성과가 없어 초안을 만들 수 없어요. 매체 연결과 동기화를 확인해 주세요.'), { status: 400 });
+    const current = plan.content ? { title: plan.title, content: plan.content, internalNote: plan.internal_note } : null;
+    const out = await callClaudeJson(AD_PLAN_AI_SYSTEM, adPlanUserPrompt({ request: plan.ai_request, data, current }), AD_PLAN_AI_SCHEMA, { tenantId, advertiserId: plan.advertiser_id, feature: 'ad-plan' });
+    const { value, error } = normalizeAdPlan({ title: String(out?.title || plan.title).slice(0, 120), content: out?.content, internalNote: String(out?.internal_note || '').slice(0, 10_000) });
+    if (error || !value.content) throw Object.assign(new Error(error || 'AI가 빈 기획안을 보냈어요. 다시 요청해 주세요.'), { status: 502 });
+    await pgPool.query(`UPDATE ad_plans SET previous=CASE WHEN content='' THEN previous ELSE jsonb_build_object('title', title, 'content', content, 'internalNote', internal_note) END,
+        title=$4, content=$5, internal_note=$6, ai_status='done', ai_error=NULL, updated_by=$7, updated_at=now(), revision=revision+1
+      WHERE id=$1 AND tenant_id=$2 AND ai_status='running' AND ai_started_at=$3`, [id, tenantId, startedAt, value.title, value.content, value.internalNote, actorName ? `AI(${actorName} 요청)` : 'AI']);
+  } catch (err) {
+    console.error('[운영 기획안 AI]', err?.message || err);
+    // 안내용으로 만든 오류(status 있음)만 화면에 보이고, 그 밖의 오류는 내용을 감춥니다.
+    const message = err?.status ? String(err.message).slice(0, 300) : '성과를 읽거나 초안을 만드는 중에 문제가 생겼어요. 잠시 뒤 다시 요청해 주세요.';
+    await pgPool.query(`UPDATE ad_plans SET ai_status='failed', ai_error=$4 WHERE id=$1 AND tenant_id=$2 AND ai_status='running' AND ai_started_at=$3`, [id, tenantId, startedAt, message]).catch(() => {});
+  }
+}
+
+/** 운영 기획안 공유 페이지(/plan/<토큰>). 로그인 없이 열리므로 공개본에 필요한 칸만 읽습니다. */
+async function handleSharedPlan(req, res, pathname) {
+  if (pathname !== '/plan' && !pathname.startsWith('/plan/')) return false;
+  const send = (status, html) => { res.writeHead(status, { ...SECURITY_HEADERS, ...SHARE_HEADERS }); res.end(req.method === 'HEAD' ? undefined : html); return true; };
+  if (!['GET', 'HEAD'].includes(req.method)) return send(405, shareGonePage());
+  const token = pathname.match(SHARE_PATH)?.[1];
+  if (!token || !pgPool) return send(404, shareGonePage());
+  try {
+    await ensureAdPlanTable();
+    const row = (await pgPool.query(`SELECT p.published_title, p.published_content, p.published_at, a.name AS advertiser_name
+      FROM ad_plans p JOIN advertisers a ON a.id=p.advertiser_id WHERE p.share_token=$1 AND p.published_at IS NOT NULL`, [token])).rows[0];
+    return row ? send(200, sharePlanPage(row, { origin: CONNECTOR_ORIGIN, token })) : send(404, shareGonePage());
+  } catch (error) {
+    console.error('[운영 기획안 공유]', error?.message || error);
+    return send(503, shareGonePage().replace('공유가 끝났거나 주소가 잘못됐어요. 담당자에게 새 링크를 요청해 주세요.', '잠시 문제가 생겼어요. 조금 뒤 다시 열어 주세요.'));
+  }
+}
+
 let confirmedReportTableReady = null;
 /** 보고서 > 일간 광고 데이터: 직원이 확정해 광고주에게 보여주는 보고서 테이블 */
 async function ensureConfirmedReportTable() {
@@ -15950,194 +16585,6 @@ async function handleHowtoPlayApi(req, res, pathname) {
   return send(405, { error: '지원하지 않는 요청입니다.' });
 }
 
-/* ========================================================================
-   소규모 백링크 자동화 (플러스 서비스 > 백링크 자동화, lib/backlinks.mjs)
-   -----------------------------------------------------------------------
-   회사 직원 전용. 채널(워드프레스 자동 발행 / 수동 채널) 등록 → 작업 신청(광고주 URL·키워드·이미지·채널)
-   → 5분마다 도는 작업자가 글을 쓰고(Claude), 검토·승인된 글을 예약 시각에 워드프레스에 올리고,
-   발행된 글에 광고주 링크가 살아 있는지 7일마다 확인합니다. 수동 채널은 글만 만들어 두고, 담당자가
-   직접 올린 뒤 주소를 입력합니다.
-   ======================================================================== */
-let backlinkTablesReady = false;
-async function ensureBacklinkTables() {
-  if (backlinkTablesReady || !pgPool) return;
-  const schemaSql = fs.readFileSync(path.join(baseDir, 'db', 'schema.sql'), 'utf8');
-  const start = schemaSql.indexOf('CREATE TABLE IF NOT EXISTS backlink_channels');
-  const end = schemaSql.indexOf('-- 백링크 자동화 끝');
-  if (start >= 0 && end > start) await pgPool.query(schemaSql.slice(start, end));
-  backlinkTablesReady = true;
-}
-
-function backlinkChannelView(row) {
-  return {
-    id: row.id, name: row.name, kind: row.kind, platform: row.platform, siteUrl: row.site_url,
-    wpUsername: row.wp_username, hasPassword: Boolean(row.wp_app_password_encrypted), wpCategoryId: row.wp_category_id,
-    enabled: row.enabled, notes: row.notes, lastTestAt: row.last_test_at, lastTestOk: row.last_test_ok, lastTestError: row.last_test_error,
-    createdAt: row.created_at,
-  };
-}
-function backlinkPostView(row, withHtml = false) {
-  return {
-    id: row.id, jobId: row.job_id, channelId: row.channel_id, channelName: row.channel_name || '(삭제된 채널)', channelKind: row.channel_kind || 'manual',
-    channelPlatform: row.channel_platform || null, seq: row.seq, keyword: row.keyword, anchor: row.anchor, angle: row.angle,
-    title: row.title, excerpt: row.excerpt, tags: row.tags || [], status: row.status, scheduledAt: row.scheduled_at,
-    publishedAt: row.published_at, publishedUrl: row.published_url, attempts: row.attempts, lastError: row.last_error,
-    linkStatus: row.link_status, linkCheckedAt: row.link_checked_at, ...(withHtml ? { html: row.html || '' } : {}),
-  };
-}
-const BACKLINK_POST_SELECT = `SELECT p.*, c.name AS channel_name, c.kind AS channel_kind, c.platform AS channel_platform
-  FROM backlink_posts p LEFT JOIN backlink_channels c ON c.id = p.channel_id`;
-
-function wpAuthHeader(channel) {
-  const pass = decryptSecret(channel.wp_app_password_encrypted);
-  if (!channel.wp_username || !pass) throw new Error('워드프레스 아이디·응용 프로그램 비밀번호가 없습니다.');
-  return `Basic ${Buffer.from(`${channel.wp_username}:${pass.replace(/\s+/g, '')}`).toString('base64')}`;
-}
-async function wpFetch(channel, pathPart, init = {}) {
-  const base = wordpressApiBase(channel.site_url);
-  if (!base) throw new Error('워드프레스 사이트 주소가 올바르지 않습니다.');
-  await validateSsrfUrl(base);
-  const res = await fetch(`${base}${pathPart}`, { ...init, redirect: 'error', signal: AbortSignal.timeout(30_000), headers: { Authorization: wpAuthHeader(channel), ...(init.headers || {}) } });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`워드프레스 응답 오류(HTTP ${res.status}): ${cleanText(data?.message || '', 200) || '알 수 없는 오류'}`);
-  return data;
-}
-async function testBacklinkChannel(channel) {
-  let ok = false; let error = null;
-  try {
-    if (channel.kind !== 'wordpress') throw new Error('수동 채널은 연결 확인이 필요 없어요.');
-    const me = await wpFetch(channel, '/users/me?context=edit');
-    const caps = me?.capabilities || {};
-    if (caps.publish_posts === false) throw new Error('이 계정은 글 발행 권한이 없습니다.');
-    ok = true;
-  } catch (e) { error = cleanText(e?.message || String(e), 300); }
-  await pgPool.query('UPDATE backlink_channels SET last_test_at=now(), last_test_ok=$2, last_test_error=$3 WHERE id=$1', [channel.id, ok, error]);
-  return { ok, error };
-}
-
-/** 글 하나를 Claude로 씁니다. */
-async function generateBacklinkPost(post) {
-  const jr = await pgPool.query('SELECT * FROM backlink_jobs WHERE id=$1', [post.job_id]);
-  const job = jr.rows[0];
-  if (!job) throw new Error('작업을 찾을 수 없습니다.');
-  const ch = post.channel_id ? (await pgPool.query('SELECT name, platform, kind FROM backlink_channels WHERE id=$1', [post.channel_id])).rows[0] : null;
-  const imgs = await pgPool.query('SELECT COUNT(*)::int AS n FROM backlink_images WHERE job_id=$1', [job.id]);
-  const prev = await pgPool.query(`SELECT title FROM backlink_posts WHERE job_id=$1 AND id<>$2 AND title IS NOT NULL ORDER BY created_at`, [job.id, post.id]);
-  const channelName = ch ? `${ch.name}${ch.kind === 'manual' && ch.platform ? ` (${MANUAL_PLATFORMS[ch.platform] || ch.platform})` : ' (워드프레스)'}` : '블로그';
-  const prompt = buildArticlePrompt({ job, keyword: post.keyword, anchor: post.anchor, angle: post.angle, imageCount: imgs.rows[0].n, channelName, previousTitles: prev.rows.map(r => r.title) });
-  const parsed = await callClaudeJson(BACKLINK_SYSTEM, prompt, BACKLINK_SCHEMA, { feature: 'backlink' });
-  let html = ensureTargetLink(sanitizeArticleHtml(parsed.html), job.target_url, post.anchor);
-  if (job.disclosure) html = `${disclosureHtml(job.brand_name)}\n${html}`;
-  const title = cleanText(parsed.title || post.keyword, 120);
-  const tags = (Array.isArray(parsed.tags) ? parsed.tags : []).map(t => cleanText(t, 30)).filter(Boolean).slice(0, 6);
-  const next = job.require_review ? 'review' : 'scheduled';
-  await pgPool.query(
-    `UPDATE backlink_posts SET title=$2, excerpt=$3, html=$4, tags=$5, status=$6, last_error=NULL, updated_at=now() WHERE id=$1`,
-    [post.id, title, cleanText(parsed.excerpt || '', 200), html, tags, next]
-  );
-}
-
-/** 승인된 글을 워드프레스에 올립니다. 이미지는 미디어로 먼저 올리고 {{IMAGE_n}} 자리에 넣습니다. */
-async function publishBacklinkPostToWordpress(post) {
-  const ch = (await pgPool.query('SELECT * FROM backlink_channels WHERE id=$1', [post.channel_id])).rows[0];
-  if (!ch) throw new Error('채널이 삭제됐습니다.');
-  if (ch.kind !== 'wordpress') throw new Error('워드프레스 채널이 아닙니다.');
-  const job = (await pgPool.query('SELECT brand_name, keywords FROM backlink_jobs WHERE id=$1', [post.job_id])).rows[0];
-  const images = (await pgPool.query('SELECT id, name, mime, data FROM backlink_images WHERE job_id=$1 ORDER BY position', [post.job_id])).rows;
-  const urls = []; let featured = null;
-  for (const img of images) {
-    const ext = img.mime === 'image/png' ? 'png' : img.mime === 'image/webp' ? 'webp' : 'jpg';
-    const fileName = `${crypto.randomBytes(6).toString('hex')}.${ext}`;
-    const media = await wpFetch(ch, '/media', { method: 'POST', headers: { 'Content-Type': img.mime, 'Content-Disposition': `attachment; filename="${fileName}"` }, body: img.data });
-    urls.push(media.source_url || null);
-    if (!featured && media.id) featured = media.id;
-  }
-  const content = fillImagePlaceholders(post.html || '', urls, post.keyword || job?.brand_name || '');
-  const body = { title: post.title, content, excerpt: post.excerpt || '', status: 'publish', ...(featured ? { featured_media: featured } : {}), ...(ch.wp_category_id ? { categories: [ch.wp_category_id] } : {}) };
-  const created = await wpFetch(ch, '/posts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  await pgPool.query(`UPDATE backlink_posts SET status='published', published_at=now(), published_url=$2, remote_id=$3, last_error=NULL, updated_at=now() WHERE id=$1`,
-    [post.id, cleanText(created.link || '', 500) || null, created.id ? String(created.id) : null]);
-}
-
-/** 발행된 글 페이지를 열어 광고주 링크가 있는지 확인합니다(리다이렉트는 3번까지, 매번 내부망 차단 확인). */
-async function checkBacklinkPostLink(post) {
-  const job = (await pgPool.query('SELECT target_url FROM backlink_jobs WHERE id=$1', [post.job_id])).rows[0];
-  let status = 'error'; let error = null;
-  try {
-    let url = post.published_url;
-    let res;
-    for (let i = 0; i < 4; i++) {
-      await validateSsrfUrl(url);
-      res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HowtomLinkCheck/1.0)' } });
-      if (res.status >= 300 && res.status < 400 && res.headers.get('location')) { url = new URL(res.headers.get('location'), url).toString(); continue; }
-      break;
-    }
-    if (!res || !res.ok) throw new Error(`페이지 응답 HTTP ${res?.status ?? '?'}`);
-    const text = (await res.text()).slice(0, 3_000_000);
-    status = pageHasTargetLink(text, job.target_url) ? 'ok' : 'missing';
-  } catch (e) { error = cleanText(e?.message || String(e), 300); }
-  await pgPool.query(`UPDATE backlink_posts SET link_status=$2, link_checked_at=now(), last_error=CASE WHEN $3::text IS NULL THEN last_error ELSE $3 END WHERE id=$1`, [post.id, status, error]);
-  return { status, error };
-}
-
-let backlinkWorkerRunning = false;
-async function runBacklinkWorker() {
-  if (backlinkWorkerRunning || !pgPool) return;
-  backlinkWorkerRunning = true;
-  try {
-    await ensureBacklinkTables();
-    // 멈춘 작업 되살리기(서버 재시작 등): 30분 넘게 작성 중/발행 중이면 다시 시도합니다.
-    await pgPool.query(`UPDATE backlink_posts SET status='queued' WHERE status='generating' AND updated_at < now() - interval '30 minutes'`);
-    await pgPool.query(`UPDATE backlink_posts SET status='scheduled' WHERE status='publishing' AND updated_at < now() - interval '30 minutes'`);
-    // 1) 글 쓰기(한 번에 3개까지)
-    if (ANTHROPIC_API_KEY) {
-      const q = await pgPool.query(
-        `UPDATE backlink_posts SET status='generating', attempts=attempts+1, updated_at=now() WHERE id IN (
-           SELECT p.id FROM backlink_posts p JOIN backlink_jobs j ON j.id=p.job_id
-            WHERE p.status='queued' AND j.status='active' ORDER BY p.scheduled_at NULLS FIRST LIMIT 3 FOR UPDATE OF p SKIP LOCKED)
-         RETURNING *`);
-      for (const post of q.rows) {
-        try { await generateBacklinkPost(post); }
-        catch (e) {
-          const msg = cleanText(e?.message || String(e), 300);
-          await pgPool.query(`UPDATE backlink_posts SET status=CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' END, last_error=$2, updated_at=now() WHERE id=$1`, [post.id, msg]);
-        }
-      }
-    }
-    // 2) 예약 시각이 된 워드프레스 글 발행(한 번에 5개까지)
-    const due = await pgPool.query(
-      `UPDATE backlink_posts SET status='publishing', attempts=attempts+1, updated_at=now() WHERE id IN (
-         SELECT p.id FROM backlink_posts p JOIN backlink_jobs j ON j.id=p.job_id JOIN backlink_channels c ON c.id=p.channel_id
-          WHERE p.status='scheduled' AND p.scheduled_at <= now() AND j.status='active' AND c.kind='wordpress' AND c.enabled
-          ORDER BY p.scheduled_at LIMIT 5 FOR UPDATE OF p SKIP LOCKED)
-       RETURNING *`);
-    for (const post of due.rows) {
-      try { await publishBacklinkPostToWordpress(post); }
-      catch (e) {
-        const msg = cleanText(e?.message || String(e), 300);
-        // 3번까지는 1시간 뒤 다시 시도합니다.
-        await pgPool.query(`UPDATE backlink_posts SET status=CASE WHEN attempts >= 3 THEN 'failed' ELSE 'scheduled' END, scheduled_at=now() + interval '1 hour', last_error=$2, updated_at=now() WHERE id=$1`, [post.id, msg]);
-      }
-    }
-    // 3) 링크 확인: 발행 10분 뒤 첫 확인, 그다음 7일마다(한 번에 20개까지)
-    const checks = await pgPool.query(
-      `SELECT p.* FROM backlink_posts p JOIN backlink_jobs j ON j.id=p.job_id
-        WHERE p.status='published' AND p.published_url IS NOT NULL AND j.status <> 'canceled'
-          AND COALESCE(p.published_at, p.updated_at) < now() - interval '10 minutes'
-          AND (p.link_checked_at IS NULL OR p.link_checked_at < now() - ($1::int * interval '1 day'))
-        ORDER BY p.link_checked_at NULLS FIRST LIMIT 20`, [BACKLINK_RECHECK_DAYS]);
-    for (const post of checks.rows) await checkBacklinkPostLink(post);
-  } catch (error) {
-    console.error('[백링크] 작업자 오류:', error?.message || error);
-  } finally {
-    backlinkWorkerRunning = false;
-  }
-}
-function scheduleBacklinkWorker() {
-  setInterval(() => { void runBacklinkWorker(); }, BACKLINK_WORKER_MINUTES * 60_000);
-  console.log(`[백링크] 작업자 시작 - ${BACKLINK_WORKER_MINUTES}분마다 글 작성·발행·링크 확인을 합니다.`);
-}
-
 // ============================================================
 // 콘텐츠·인사이트 > 경쟁사 광고 보드 (/api/competitor-board/*) — 2026-12-31
 // ------------------------------------------------------------
@@ -16442,7 +16889,6 @@ function scheduleCompetitorRecheck() {
   }, 60_000).unref?.();
 }
 
-/** /api/backlinks/* 처리. 처리했으면 true */
 // ============================================================
 // 플러스 서비스 > 카카오 메시지 CRM (/api/message-crm/*)
 // ------------------------------------------------------------
@@ -16456,7 +16902,7 @@ const messageCrmProvider = createMessageCrmProvider(process.env);
 let messageCrmTablesReady = null;
 async function ensureMessageCrmTables() {
   if (!pgPool) return;
-  if (!messageCrmTablesReady) messageCrmTablesReady = pgPool.query(MESSAGE_CRM_SCHEMA_SQL).catch(error => { messageCrmTablesReady = null; throw error; });
+  if (!messageCrmTablesReady) messageCrmTablesReady = pgPool.query(MESSAGE_CRM_SCHEMA_SQL + MESSAGE_CRM_SMS_MIGRATION_SQL).catch(error => { messageCrmTablesReady = null; throw error; });
   await messageCrmTablesReady;
 }
 function messageCrmProviderStatus() {
@@ -16565,16 +17011,18 @@ async function sendCrmCampaign(campaign) {
     await pgPool.query(`UPDATE crm_campaigns SET status=$2, finished_at=now(), last_error=$3, updated_at=now() WHERE id=$1`, [campaign.id, status, error || null]);
   };
   const settings = (await pgPool.query('SELECT * FROM crm_settings WHERE advertiser_id = $1', [campaign.advertiser_id])).rows[0];
-  if (!settings?.pf_id) return finish('failed', '카카오 채널(발신 프로필 ID)이 설정되지 않아 보내지 않았어요.');
+  if (isSmsKind(campaign.kind)) {
+    if (!settings?.sms_sender) return finish('failed', '문자 발신번호가 설정되지 않아 보내지 않았어요.');
+  } else if (!settings?.pf_id) return finish('failed', '카카오 채널(발신 프로필 ID)이 설정되지 않아 보내지 않았어요.');
   for (let batch = 0; batch < 20; batch += 1) {
-    if (campaign.kind === 'brand' && !adSendAllowedAt(new Date())) return finish('done', '광고 메시지 발송 가능 시간(08:00~20:50)이 지나 남은 고객에게는 보내지 않았어요.');
+    if (isAdKind(campaign.kind) && !adSendAllowedAt(new Date())) return finish('done', '광고 메시지 발송 가능 시간(08:00~20:50)이 지나 남은 고객에게는 보내지 않았어요.');
     // 발송 직전에 다시 확인: 그 사이 수신거부했거나 동의를 철회한 고객은 빼요.
     await pgPool.query(
       `UPDATE crm_recipients r SET status='skipped', status_message='발송 전에 수신거부했거나 광고 수신 동의가 없어 뺐어요.', phone=NULL, updated_at=now()
          FROM crm_customers c
         WHERE r.campaign_id=$1 AND r.status='pending' AND r.customer_id = c.id
-          AND (c.opted_out_at IS NOT NULL OR ($2 = 'brand' AND NOT c.marketing_consent))`,
-      [campaign.id, campaign.kind]);
+          AND (c.opted_out_at IS NOT NULL OR ($2 AND NOT c.marketing_consent))`,
+      [campaign.id, isAdKind(campaign.kind)]);
     const claimed = await pgPool.query(
       `UPDATE crm_recipients r SET status='sending', updated_at=now()
          FROM (SELECT id FROM crm_recipients WHERE campaign_id=$1 AND status='pending' ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED) x
@@ -16683,12 +17131,12 @@ async function handleMessageCrmApi(req, res, pathname) {
     if (parsed.error) return send(400, { error: parsed.error });
     const v = parsed.value;
     const r = await pgPool.query(
-      `INSERT INTO crm_settings (advertiser_id, tenant_id, pf_id, channel_name, opt_out_line, alimtalk_price, brand_price, updated_by, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+      `INSERT INTO crm_settings (advertiser_id, tenant_id, pf_id, channel_name, opt_out_line, alimtalk_price, brand_price, updated_by, sms_sender, sms_price, lms_price, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
        ON CONFLICT (advertiser_id) DO UPDATE SET pf_id=EXCLUDED.pf_id, channel_name=EXCLUDED.channel_name, opt_out_line=EXCLUDED.opt_out_line,
-         alimtalk_price=EXCLUDED.alimtalk_price, brand_price=EXCLUDED.brand_price, updated_by=EXCLUDED.updated_by, updated_at=now()
+         alimtalk_price=EXCLUDED.alimtalk_price, brand_price=EXCLUDED.brand_price, sms_sender=EXCLUDED.sms_sender, sms_price=EXCLUDED.sms_price, lms_price=EXCLUDED.lms_price, updated_by=EXCLUDED.updated_by, updated_at=now()
        RETURNING *`,
-      [advId, tenantId, v.pfId, v.channelName, v.optOutLine, v.alimtalkPrice, v.brandPrice, actor]);
+      [advId, tenantId, v.pfId, v.channelName, v.optOutLine, v.alimtalkPrice, v.brandPrice, actor, v.smsSender, v.smsPrice, v.lmsPrice]);
     await addLog({ action: 'message_crm_settings_saved', advertiserId: String(advId), advertiserName: adv.rows[0].name, actorName: actor });
     return send(200, { settings: settingsRowToJson(r.rows[0]) });
   }
@@ -16869,7 +17317,7 @@ async function handleMessageCrmApi(req, res, pathname) {
 
   // ── 받는 사람 수 미리 보기 ──
   if (pathname === '/api/message-crm/audience-count' && method === 'GET') {
-    const kind = q.get('kind') === 'brand' ? 'brand' : 'alimtalk';
+    const kind = CRM_KINDS.includes(q.get('kind')) ? q.get('kind') : 'alimtalk';
     const params = [tenantId, advId];
     const where = audienceWhere(kind, { tags: (q.get('tags') || '').split(',') }, params);
     const r = await pgPool.query(`SELECT count(*)::int AS n FROM crm_customers c WHERE c.tenant_id=$1 AND c.advertiser_id=$2 AND ${where}`, params);
@@ -16916,7 +17364,7 @@ async function handleMessageCrmApi(req, res, pathname) {
       if (needApprove()) return true;
       if (cur.status !== 'requested') return send(409, { error: '승인 대기 중인 발송만 승인할 수 있어요.' });
       const settings = await loadSettings();
-      const blocker = approvalBlocker({ campaign: cur, settings, providerConfigured: messageCrmProvider.configured() });
+      const blocker = approvalBlocker({ campaign: cur, settings, providerConfigured: messageCrmProvider.configured(), providerKinds: messageCrmProvider.kinds });
       if (blocker) return send(400, { error: blocker });
       if (messageCrmProvider.prepare) {
         let prepared;
@@ -16938,7 +17386,7 @@ async function handleMessageCrmApi(req, res, pathname) {
         const upd = await client.query(
           `UPDATE crm_campaigns SET status='approved', approved_by=$2, approved_by_name=$3, approved_at=now(), scheduled_at=COALESCE(scheduled_at, now()), unit_price=$4, updated_at=now()
             WHERE id=$1 AND status='requested' RETURNING *`,
-          [cur.id, userKeyOf(requester), actor, cur.kind === 'brand' ? settings.brand_price : settings.alimtalk_price]);
+          [cur.id, userKeyOf(requester), actor, unitPriceFor(cur.kind, cur.body_snapshot, settings)]);
         approved = upd.rows[0];
         if (!approved) { await client.query('ROLLBACK'); return send(409, { error: '이미 처리된 발송이에요. 화면을 새로 고쳐 주세요.' }); }
         // 받는 사람을 지금 정해 둡니다(승인 뒤 새로 들어온 고객은 이번 발송에 들어가지 않아요).
@@ -16983,236 +17431,6 @@ async function handleMessageCrmApi(req, res, pathname) {
       return send(200, { campaign: campaignRowToJson(fresh) });
     }
     return send(405, { error: '지원하지 않는 요청입니다.' });
-  }
-  return send(404, { error: '없는 주소입니다.' });
-}
-
-async function handleBacklinkApi(req, res, pathname) {
-  const requester = req.requester;
-  if (!requester) { sendJson(res, 401, { error: '인증이 필요합니다.' }); return true; }
-  if (requester.isAdvertiserAccount || automationPlanScope(requester).gated) { sendJson(res, 403, { error: '백링크 자동화는 회사 직원만 쓸 수 있어요.' }); return true; }
-  if (!hasPermission(requester, 'content.create')) { sendJson(res, 403, { error: '이 작업을 수행할 권한이 없습니다. (콘텐츠 제작 권한 필요)' }); return true; }
-  await ensureBacklinkTables();
-  const tenantId = await getCurrentTenantId();
-  const method = req.method;
-  const q = new URL(req.url, 'http://x').searchParams;
-  const send = (status, payload) => { sendJson(res, status, payload); return true; };
-  const canManageChannels = hasPermission(requester, 'settings.manage') || hasPermission(requester, 'automation.manage');
-
-  // ── 채널 ──
-  if (pathname === '/api/backlinks/channels' && method === 'GET') {
-    const r = await pgPool.query('SELECT * FROM backlink_channels WHERE tenant_id=$1 ORDER BY enabled DESC, kind, name', [tenantId]);
-    return send(200, { channels: r.rows.map(backlinkChannelView), canManageChannels, encryptionReady: Boolean(ENCRYPTION_KEY), aiReady: Boolean(ANTHROPIC_API_KEY) });
-  }
-  const readChannelBody = async (cur) => {
-    const body = await readJson(req);
-    const kind = (cur?.kind) || (body.kind === 'wordpress' ? 'wordpress' : body.kind === 'manual' ? 'manual' : null);
-    if (!kind) return { error: '채널 종류를 골라 주세요.' };
-    const name = cleanText(body.name ?? cur?.name ?? '', 60);
-    if (!name) return { error: '채널 이름을 입력해 주세요.' };
-    const siteUrl = body.siteUrl !== undefined ? (normalizeUrl(body.siteUrl) || null) : (cur?.site_url ?? null);
-    if (kind === 'wordpress' && !siteUrl) return { error: '워드프레스 사이트 주소를 입력해 주세요.' };
-    const platform = kind === 'manual' ? (MANUAL_PLATFORMS[body.platform] ? body.platform : (cur?.platform || 'other')) : null;
-    const wpUsername = kind === 'wordpress' ? cleanText(body.wpUsername ?? cur?.wp_username ?? '', 80) || null : null;
-    let wpPass = cur?.wp_app_password_encrypted ?? null;
-    if (kind === 'wordpress' && typeof body.wpAppPassword === 'string' && body.wpAppPassword.trim()) {
-      if (!ENCRYPTION_KEY) return { error: '서버 암호화 키(SECRET_ENCRYPTION_KEY)가 없어 비밀번호를 저장할 수 없어요.' };
-      wpPass = encryptSecret(body.wpAppPassword.trim());
-    }
-    if (kind === 'wordpress' && (!wpUsername || !wpPass)) return { error: '워드프레스 아이디와 응용 프로그램 비밀번호를 입력해 주세요.' };
-    const cat = Number(body.wpCategoryId ?? cur?.wp_category_id);
-    return { value: { kind, name, siteUrl, platform, wpUsername, wpPass, wpCategoryId: Number.isInteger(cat) && cat > 0 ? cat : null,
-      enabled: body.enabled !== undefined ? body.enabled !== false : (cur?.enabled ?? true), notes: cleanText(body.notes ?? cur?.notes ?? '', 300) || null } };
-  };
-  if (pathname === '/api/backlinks/channels' && method === 'POST') {
-    if (!canManageChannels) return send(403, { error: '채널 등록은 설정·자동화 관리 권한이 있어야 해요.' });
-    const parsed = await readChannelBody(null);
-    if (parsed.error) return send(400, { error: parsed.error });
-    const v = parsed.value;
-    const r = await pgPool.query(
-      `INSERT INTO backlink_channels (tenant_id, name, kind, platform, site_url, wp_username, wp_app_password_encrypted, wp_category_id, enabled, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [tenantId, v.name, v.kind, v.platform, v.siteUrl, v.wpUsername, v.wpPass, v.wpCategoryId, v.enabled, v.notes]);
-    let channel = r.rows[0];
-    if (channel.kind === 'wordpress') { await testBacklinkChannel(channel); channel = (await pgPool.query('SELECT * FROM backlink_channels WHERE id=$1', [channel.id])).rows[0]; }
-    return send(200, { channel: backlinkChannelView(channel) });
-  }
-  const chMatch = pathname.match(/^\/api\/backlinks\/channels\/([0-9a-f-]{36})(\/test)?$/i);
-  if (chMatch) {
-    if (!canManageChannels) return send(403, { error: '채널 관리는 설정·자동화 관리 권한이 있어야 해요.' });
-    const cur = (await pgPool.query('SELECT * FROM backlink_channels WHERE id=$1 AND tenant_id=$2', [chMatch[1], tenantId])).rows[0];
-    if (!cur) return send(404, { error: '채널을 찾을 수 없습니다.' });
-    if (chMatch[2] && method === 'POST') return send(200, await testBacklinkChannel(cur));
-    if (!chMatch[2] && method === 'PUT') {
-      const parsed = await readChannelBody(cur);
-      if (parsed.error) return send(400, { error: parsed.error });
-      const v = parsed.value;
-      const r = await pgPool.query(
-        `UPDATE backlink_channels SET name=$2, platform=$3, site_url=$4, wp_username=$5, wp_app_password_encrypted=$6, wp_category_id=$7, enabled=$8, notes=$9, updated_at=now()
-          WHERE id=$1 RETURNING *`, [cur.id, v.name, v.platform, v.siteUrl, v.wpUsername, v.wpPass, v.wpCategoryId, v.enabled, v.notes]);
-      return send(200, { channel: backlinkChannelView(r.rows[0]) });
-    }
-    if (!chMatch[2] && method === 'DELETE') {
-      // 아직 안 올린 글은 취소하고 채널을 지웁니다(올린 글 기록은 남깁니다).
-      await pgPool.query(`UPDATE backlink_posts SET status='canceled', updated_at=now() WHERE channel_id=$1 AND status IN ('queued','review','scheduled','failed')`, [cur.id]);
-      await pgPool.query('DELETE FROM backlink_channels WHERE id=$1', [cur.id]);
-      return send(200, { ok: true });
-    }
-  }
-
-  // ── 작업 ──
-  if (pathname === '/api/backlinks/jobs' && method === 'GET') {
-    const params = [tenantId]; const clauses = ['j.tenant_id=$1'];
-    const advertiserId = cleanText(q.get('advertiserId') || '', 60);
-    if (advertiserId) { params.push(advertiserId); clauses.push(`j.advertiser_id::text=$${params.length}`); }
-    if (!requester.isOwner && requester.advertiserIds) { params.push(requester.advertiserIds); clauses.push(`j.advertiser_id = ANY($${params.length}::uuid[])`); }
-    const r = await pgPool.query(
-      `SELECT j.*, a.name AS advertiser_name,
-              (SELECT COUNT(*)::int FROM backlink_images i WHERE i.job_id=j.id) AS image_count,
-              COALESCE((SELECT json_agg(json_build_object('status', p.status, 'link_status', p.link_status)) FROM backlink_posts p WHERE p.job_id=j.id), '[]') AS posts
-         FROM backlink_jobs j LEFT JOIN advertisers a ON a.id=j.advertiser_id
-        WHERE ${clauses.join(' AND ')} ORDER BY j.created_at DESC LIMIT 100`, params);
-    return send(200, { jobs: r.rows.map(j => ({
-      id: j.id, advertiserId: j.advertiser_id, advertiserName: j.advertiser_name || '', targetUrl: j.target_url, brandName: j.brand_name,
-      keywords: j.keywords, status: j.status, postsPerChannel: j.posts_per_channel, intervalDays: j.interval_days, requireReview: j.require_review,
-      disclosure: j.disclosure, imageCount: j.image_count, createdAt: j.created_at, createdBy: j.created_by, summary: summarizePosts(j.posts || []),
-    })) });
-  }
-  if (pathname === '/api/backlinks/jobs' && method === 'POST') {
-    const body = await readJson(req);
-    const advertiserId = cleanText(body.advertiserId || '', 60);
-    if (!advertiserId) return send(400, { error: '광고주를 골라 주세요.' });
-    if (!canAccessAdvertiser(requester, advertiserId)) return send(403, { error: '이 광고주에 접근할 권한이 없습니다.' });
-    const adv = (await pgPool.query('SELECT name FROM advertisers WHERE id::text=$1 AND tenant_id=$2', [advertiserId, tenantId])).rows[0];
-    if (!adv) return send(404, { error: '광고주를 찾을 수 없습니다.' });
-    const parsed = normalizeJobInput(body);
-    if (parsed.error) return send(400, { error: parsed.error });
-    const v = parsed.value;
-    const chans = await pgPool.query('SELECT id, kind FROM backlink_channels WHERE tenant_id=$1 AND enabled AND id = ANY($2::uuid[])', [tenantId, v.channelIds]);
-    if (chans.rows.length !== v.channelIds.length) return send(400, { error: '고른 채널 중 꺼져 있거나 없는 채널이 있어요. 새로고침해 주세요.' });
-    const images = parseImages(body.images);
-    const brandName = v.brandName || adv.name;
-    const client = await pgPool.connect();
-    try {
-      await client.query('BEGIN');
-      const job = (await client.query(
-        `INSERT INTO backlink_jobs (tenant_id, advertiser_id, target_url, brand_name, keywords, notes, posts_per_channel, interval_days, require_review, disclosure, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-        [tenantId, advertiserId, v.targetUrl, brandName, v.keywords, v.notes || null, v.postsPerChannel, v.intervalDays, v.requireReview, v.disclosure, requester.name || requester.email || null])).rows[0];
-      for (const [i, img] of images.entries()) {
-        await client.query('INSERT INTO backlink_images (job_id, position, name, mime, data) VALUES ($1,$2,$3,$4,$5)', [job.id, i, img.name, img.mime, img.bytes]);
-      }
-      const plan = planSchedule({ channelIds: v.channelIds, postsPerChannel: v.postsPerChannel, intervalDays: v.intervalDays });
-      for (const [i, p] of plan.entries()) {
-        const a = pickAngle(i, v.keywords, brandName, v.targetUrl);
-        await client.query(`INSERT INTO backlink_posts (job_id, channel_id, seq, keyword, anchor, angle, scheduled_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [job.id, p.channelId, p.seq, a.keyword, a.anchor, a.angle, p.scheduledAt]);
-      }
-      await client.query('COMMIT');
-      setTimeout(() => { void runBacklinkWorker(); }, 500);
-      return send(200, { jobId: job.id, posts: plan.length, images: images.length, skippedImages: (Array.isArray(body.images) ? body.images.length : 0) - images.length });
-    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
-    finally { client.release(); }
-  }
-  const loadJob = async (id) => {
-    const j = (await pgPool.query('SELECT j.*, a.name AS advertiser_name FROM backlink_jobs j LEFT JOIN advertisers a ON a.id=j.advertiser_id WHERE j.id=$1 AND j.tenant_id=$2', [id, tenantId])).rows[0];
-    if (!j || !canAccessAdvertiser(requester, String(j.advertiser_id))) return null;
-    return j;
-  };
-  const jobMatch = pathname.match(/^\/api\/backlinks\/jobs\/([0-9a-f-]{36})(\/status)?$/i);
-  if (jobMatch) {
-    const job = await loadJob(jobMatch[1]);
-    if (!job) return send(404, { error: '작업을 찾을 수 없습니다.' });
-    if (!jobMatch[2] && method === 'GET') {
-      const posts = await pgPool.query(`${BACKLINK_POST_SELECT} WHERE p.job_id=$1 ORDER BY p.scheduled_at, p.seq`, [job.id]);
-      const images = await pgPool.query('SELECT id, name, mime, position FROM backlink_images WHERE job_id=$1 ORDER BY position', [job.id]);
-      return send(200, {
-        job: { id: job.id, advertiserId: job.advertiser_id, advertiserName: job.advertiser_name || '', targetUrl: job.target_url, brandName: job.brand_name, keywords: job.keywords,
-          notes: job.notes, status: job.status, postsPerChannel: job.posts_per_channel, intervalDays: job.interval_days, requireReview: job.require_review, disclosure: job.disclosure, createdAt: job.created_at, createdBy: job.created_by },
-        images: images.rows.map(i => ({ id: i.id, name: i.name, mime: i.mime, position: i.position })),
-        posts: posts.rows.map(p => backlinkPostView(p, true)),
-      });
-    }
-    if (jobMatch[2] && method === 'POST') {
-      const body = await readJson(req);
-      const status = ['active', 'paused', 'canceled'].includes(body.status) ? body.status : null;
-      if (!status) return send(400, { error: '상태 값이 올바르지 않습니다.' });
-      if (job.status === 'canceled') return send(400, { error: '취소한 작업은 다시 켤 수 없어요.' });
-      await pgPool.query('UPDATE backlink_jobs SET status=$2, updated_at=now() WHERE id=$1', [job.id, status]);
-      if (status === 'canceled') await pgPool.query(`UPDATE backlink_posts SET status='canceled', updated_at=now() WHERE job_id=$1 AND status IN ('queued','review','scheduled','failed')`, [job.id]);
-      return send(200, { ok: true });
-    }
-  }
-  const imgMatch = pathname.match(/^\/api\/backlinks\/images\/([0-9a-f-]{36})$/i);
-  if (imgMatch && method === 'GET') {
-    const r = (await pgPool.query('SELECT i.mime, i.data, j.advertiser_id FROM backlink_images i JOIN backlink_jobs j ON j.id=i.job_id WHERE i.id=$1 AND j.tenant_id=$2', [imgMatch[1], tenantId])).rows[0];
-    if (!r || !canAccessAdvertiser(requester, String(r.advertiser_id))) return send(404, { error: '이미지를 찾을 수 없습니다.' });
-    res.writeHead(200, { 'Content-Type': r.mime, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
-    res.end(r.data);
-    return true;
-  }
-
-  // ── 글 ──
-  const postMatch = pathname.match(/^\/api\/backlinks\/posts\/([0-9a-f-]{36})(?:\/(approve|regenerate|publish-now|manual-published|check-link|cancel))?$/i);
-  if (postMatch) {
-    const post = (await pgPool.query(`${BACKLINK_POST_SELECT} WHERE p.id=$1`, [postMatch[1]])).rows[0];
-    const job = post ? await loadJob(post.job_id) : null;
-    if (!post || !job) return send(404, { error: '글을 찾을 수 없습니다.' });
-    const action = postMatch[2] || '';
-    const body = method === 'GET' ? {} : await readJson(req);
-    const reload = async () => backlinkPostView((await pgPool.query(`${BACKLINK_POST_SELECT} WHERE p.id=$1`, [post.id])).rows[0], true);
-    const editable = ['review', 'scheduled', 'failed'].includes(post.status);
-    if (!action && method === 'PUT') {
-      if (!editable) return send(400, { error: '지금 상태에서는 글을 고칠 수 없어요.' });
-      const title = cleanText(body.title ?? post.title ?? '', 120);
-      if (!title) return send(400, { error: '제목을 입력해 주세요.' });
-      const html = sanitizeArticleHtml(body.html ?? post.html ?? '');
-      if (countTargetLinks(html, job.target_url) < 1) return send(400, { error: '본문에 광고주 링크가 없어요. 링크를 1개 넣어 주세요.' });
-      await pgPool.query('UPDATE backlink_posts SET title=$2, html=$3, updated_at=now() WHERE id=$1', [post.id, title, html]);
-      return send(200, { post: await reload() });
-    }
-    if (action === 'approve' && method === 'POST') {
-      if (post.status !== 'review' && post.status !== 'failed') return send(400, { error: '검토 필요·실패 상태의 글만 승인할 수 있어요.' });
-      if (!post.html) return send(400, { error: '아직 글이 없어요. 다시 쓰기를 눌러 주세요.' });
-      await pgPool.query(`UPDATE backlink_posts SET status='scheduled', attempts=0, last_error=NULL, scheduled_at=GREATEST(COALESCE(scheduled_at, now()), now()), updated_at=now() WHERE id=$1`, [post.id]);
-      return send(200, { post: await reload() });
-    }
-    if (action === 'regenerate' && method === 'POST') {
-      if (!['review', 'scheduled', 'failed'].includes(post.status)) return send(400, { error: '지금 상태에서는 다시 쓸 수 없어요.' });
-      await pgPool.query(`UPDATE backlink_posts SET status='queued', attempts=0, last_error=NULL, updated_at=now() WHERE id=$1`, [post.id]);
-      setTimeout(() => { void runBacklinkWorker(); }, 300);
-      return send(200, { post: await reload() });
-    }
-    if (action === 'publish-now' && method === 'POST') {
-      if (post.channel_kind !== 'wordpress') return send(400, { error: '수동 채널은 직접 올린 뒤 주소를 입력해 주세요.' });
-      if (post.status !== 'scheduled' && post.status !== 'review' && post.status !== 'failed') return send(400, { error: '지금 상태에서는 발행할 수 없어요.' });
-      if (!post.html) return send(400, { error: '아직 글이 없어요.' });
-      await pgPool.query(`UPDATE backlink_posts SET status='publishing', attempts=attempts+1, updated_at=now() WHERE id=$1`, [post.id]);
-      try { await publishBacklinkPostToWordpress(post); }
-      catch (e) {
-        const msg = cleanText(e?.message || String(e), 300);
-        await pgPool.query(`UPDATE backlink_posts SET status='failed', last_error=$2, updated_at=now() WHERE id=$1`, [post.id, msg]);
-        return send(502, { error: msg });
-      }
-      return send(200, { post: await reload() });
-    }
-    if (action === 'manual-published' && method === 'POST') {
-      const url = normalizeUrl(body.url);
-      if (!url) return send(400, { error: '올린 글의 주소를 정확히 입력해 주세요.' });
-      if (!['review', 'scheduled', 'failed', 'published'].includes(post.status)) return send(400, { error: '지금 상태에서는 주소를 입력할 수 없어요.' });
-      await pgPool.query(`UPDATE backlink_posts SET status='published', published_url=$2, published_at=COALESCE(published_at, now()), link_status=NULL, link_checked_at=NULL, last_error=NULL, updated_at=now() WHERE id=$1`, [post.id, url]);
-      return send(200, { post: await reload() });
-    }
-    if (action === 'check-link' && method === 'POST') {
-      if (!post.published_url) return send(400, { error: '발행 주소가 없어요.' });
-      await checkBacklinkPostLink(post);
-      return send(200, { post: await reload() });
-    }
-    if (action === 'cancel' && method === 'POST') {
-      if (!['queued', 'review', 'scheduled', 'failed'].includes(post.status)) return send(400, { error: '지금 상태에서는 취소할 수 없어요.' });
-      await pgPool.query(`UPDATE backlink_posts SET status='canceled', updated_at=now() WHERE id=$1`, [post.id]);
-      return send(200, { post: await reload() });
-    }
   }
   return send(404, { error: '없는 주소입니다.' });
 }
@@ -17643,7 +17861,6 @@ if (pgPool) scheduleNaverBizmoneyCheck();
 if (pgPool) scheduleGoogleBudgetCheck();
 if (pgPool) scheduleMetaLeadSheetSync();
 if (pgPool) scheduleClickGuard();
-if (pgPool) scheduleBacklinkWorker();
 if (pgPool) scheduleMessageCrmWorker();
 if (pgPool) scheduleCompetitorRecheck();
 if (pgPool) scheduleRentcarAlerts();
@@ -17664,6 +17881,40 @@ function scheduleDashboardSnapshot() {
 }
 if (pgPool) scheduleDashboardSnapshot();
 
+/** 메일 아래 '알림 메일 그만 받기' 링크. GET은 확인 화면(메일 검사기가 링크를 열어도 꺼지지 않게), POST(버튼·원클릭 수신 거부)가 실제로 끕니다. */
+async function handleMailUnsubscribe(req, res) {
+  const page = (status, opts) => { res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(unsubscribePage(opts)); };
+  try {
+    const token = new URL(req.url, 'http://x').searchParams.get('t') || '';
+    const target = verifyUnsubscribeToken(token, JWT_SECRET);
+    if (!pgPool || !target) return page(400, { state: 'invalid' });
+    const tenantId = await getCurrentTenantId();
+    if (String(tenantId) !== target.tenantId) return page(400, { state: 'invalid' });
+    if (req.method === 'GET') return page(200, { state: 'confirm', email: target.email, token });
+    if (req.method !== 'POST') return page(405, { state: 'invalid' });
+    await ensureMailTablesOnce();
+    await suppressEmail(pgPool, tenantId, target.email, 'unsubscribe');
+    await addLog({ action: 'mail_unsubscribed', email: target.email });
+    return page(200, { state: 'done', email: target.email });
+  } catch (error) {
+    console.error('[메일] 수신 거부 처리 실패:', error?.message || error);
+    return page(500, { state: 'invalid' });
+  }
+}
+// 메일 재시도: 1분마다 보낼 차례가 된 메일(실패 후 다시 보낼 예정)을 보냅니다. 여러 번 겹쳐 돌지 않게 막아요.
+let mailWorkerBusy = false;
+function scheduleMailWorker() {
+  setInterval(() => {
+    if (mailWorkerBusy) return;
+    mailWorkerBusy = true;
+    mailTransport().then(async send => { if (!send) return { processed: 0 }; await ensureMailTablesOnce(); return processDueMail(pgPool, { send }); })
+      .then(r => { if (r.processed) console.log(`[메일] 다시 보내기 ${r.processed}건 처리`); })
+      .catch(error => console.warn('[메일] 재시도 작업 실패:', error?.message || error))
+      .finally(() => { mailWorkerBusy = false; });
+  }, 60_000).unref?.();
+}
+if (pgPool) scheduleMailWorker();
+
 http.createServer(async (req,res)=>{
   let pathname;
   try {
@@ -17678,6 +17929,8 @@ http.createServer(async (req,res)=>{
     return;
   }
   if (await handleConnector(req, res, pathname)) return;
+  if (pathname === '/mail/unsubscribe') return handleMailUnsubscribe(req, res);
+  if (await handleSharedPlan(req, res, pathname)) return;
   if (pathname.startsWith('/api/')) return handleApi(req, res, pathname);
   let file = path.join(root, pathname === '/' ? 'index.html' : pathname);
   if (!file.startsWith(root)) { res.writeHead(403, SECURITY_HEADERS); return res.end('Forbidden'); }

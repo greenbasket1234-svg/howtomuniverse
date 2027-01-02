@@ -4,6 +4,9 @@ import { createSendonProvider, sendonMessageKey } from '../../lib/sendonProvider
 // @ts-expect-error 서버 모듈(mjs)
 import { createMessageCrmProvider } from '../../lib/messageCrmProvider.mjs';
 
+// @ts-expect-error 서버 모듈(mjs)
+import { parseTemplateInput, parseCampaignInput, audienceWhere, approvalBlocker, unitPriceFor } from '../../lib/messageCrm.mjs';
+
 const ENV = { SENDON_ID: 'howtom', SENDON_API_KEY: 'key' };
 type Call = { method: string; path: string; body: Record<string, unknown> | undefined; auth: string };
 function fake(handler: (c: Call) => unknown, status = 200) {
@@ -78,5 +81,43 @@ describe('발송사 고르기', () => {
     expect(createMessageCrmProvider({}).missingEnv()).toEqual(['SENDON_ID', 'SENDON_API_KEY']);
     expect(createMessageCrmProvider({ SOLAPI_API_KEY: 'a', SOLAPI_API_SECRET: 'b' }).name).toBe('solapi');
     expect(createMessageCrmProvider({ ...ENV, SOLAPI_API_KEY: 'a', SOLAPI_API_SECRET: 'b' }).name).toBe('sendon');
+  });
+});
+
+describe('센드온 문자', () => {
+  const settings = { sms_sender: '0212345678', opt_out_line: '무료수신거부 080-123-4567', sms_price: 10, lms_price: 30 };
+  const tpl = (kind: string, body: string) => parseTemplateInput({ kind, name: 't', body });
+  it('90바이트까지 단문, 넘으면 제목 있는 장문. 광고 여부를 같이 보냄', async () => {
+    const { calls, provider } = fake(() => ok({ groupId: 'G1' }));
+    await provider.send([msg({ kind: 'sms', from: '0212345678', text: '가'.repeat(45), title: '안내' })]);
+    await provider.send([msg({ kind: 'sms_ad', from: '0212345678', text: '가'.repeat(46), title: '세일' })]);
+    expect(calls[0]).toMatchObject({ path: '/v2/messages/sms', body: { type: 'SMS', from: '0212345678', to: ['01012345678'], isAd: false } });
+    expect(calls[0].body).not.toHaveProperty('title');
+    expect(calls[1].body).toMatchObject({ type: 'LMS', title: '세일', isAd: true });
+    await expect(provider.send([msg({ kind: 'sms', from: null, text: 'a' })])).rejects.toMatchObject({ definitelyNotSent: true });
+  });
+  it('문자 본문 검사: 치환·이모지·(광고) 표시', () => {
+    expect(tpl('sms', '예약 안내').value).toMatchObject({ kind: 'sms', reviewStatus: 'approved' });
+    expect(tpl('sms', '#{이름}님').error).toContain('치환');
+    expect(tpl('sms', '안녕 😀').error).toContain('이모지');
+    expect(tpl('sms_ad', '세일').error).toContain('(광고)');
+  });
+  it('광고 문자는 080 번호·동의·시간을 지키고, 안내 문자는 발신번호만', () => {
+    const ad = { kind: 'sms_ad', name: 't', body: '(광고) 세일' };
+    const now = new Date('2027-01-02T03:00:00Z');
+    expect(parseCampaignInput({}, { template: ad, settings, now }).value.bodySnapshot).toContain('080-123-4567');
+    expect(parseCampaignInput({}, { template: ad, settings: { ...settings, opt_out_line: '수신거부: 채널 차단' }, now }).error).toContain('080');
+    expect(parseCampaignInput({}, { template: ad, settings: { ...settings, sms_sender: null }, now }).error).toContain('발신번호');
+    expect(audienceWhere('sms_ad', {}, [])).toContain('marketing_consent');
+    expect(audienceWhere('sms', {}, [])).not.toContain('marketing_consent');
+    const campaign = { kind: 'sms', body_snapshot: '예약 안내' };
+    const night = new Date('2027-01-02T14:00:00Z');
+    expect(approvalBlocker({ campaign, settings, providerConfigured: true, now: night })).toBeNull();
+    expect(approvalBlocker({ campaign, settings, providerConfigured: true, providerKinds: ['alimtalk', 'brand'] })).toContain('발송사');
+    expect(approvalBlocker({ campaign: { kind: 'sms_ad', body_snapshot: '(광고) 080-123-4567' }, settings, providerConfigured: true, now: night })).toContain('오전 8시');
+  });
+  it('단가는 단문·장문 따로', () => {
+    expect(unitPriceFor('sms', '가'.repeat(45), settings)).toBe(10);
+    expect(unitPriceFor('sms', '가'.repeat(46), settings)).toBe(30);
   });
 });
