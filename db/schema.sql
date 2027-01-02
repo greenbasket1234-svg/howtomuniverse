@@ -1981,3 +1981,6 @@ CREATE TABLE IF NOT EXISTS ad_plans (
   previous JSONB
 );
 CREATE INDEX IF NOT EXISTS idx_ad_plans_adv ON ad_plans(tenant_id, advertiser_id, updated_at DESC);
+-- 로그인 없이 보는 공유 링크(/plan/<토큰>). 비어 있으면 링크가 없습니다.
+ALTER TABLE ad_plans ADD COLUMN IF NOT EXISTS share_token TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ad_plans_share ON ad_plans(share_token) WHERE share_token IS NOT NULL;

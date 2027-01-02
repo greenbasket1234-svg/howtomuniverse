@@ -17,6 +17,10 @@
 .adp-head p{margin:5px 0 0;font-size:13px;color:var(--text-secondary)}
 .adp-tools,.adp-actions{display:flex;gap:8px;flex-wrap:wrap}.adp-actions{justify-content:flex-end}
 .adp-tools .btn,.adp-actions .btn{white-space:nowrap}
+.adp-share{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-bottom:18px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:#f8f9fc}
+.adp-share label{flex:1 1 280px;min-width:0;display:grid;gap:6px;font-size:13px;font-weight:600;color:var(--text-secondary)}
+.adp-share input{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--border-strong);border-radius:9px;background:#fff;font:inherit;font-weight:400;font-size:14px;color:var(--text-primary);text-overflow:ellipsis}
+.adp-share a.btn{text-decoration:none}
 .adp-internal{margin-bottom:20px;padding:13px 16px;border:1px solid #f2dfa6;border-radius:10px;background:#fffbeb;font-size:14px;color:var(--text-primary)}
 .adp-internal b{font-size:12.5px;color:#92400e}.adp-internal p{margin:5px 0 0;white-space:pre-wrap;line-height:1.65}
 .adp-field textarea.adp-ask{height:130px}

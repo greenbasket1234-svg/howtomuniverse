@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, FileText, Pencil, Plus, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { Copy, Eye, EyeOff, FileText, Link2, Pencil, Plus, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { AdPlanView } from '../components/adPlans/AdPlanView';
 import { useAuth } from '../context/AuthContext';
@@ -143,8 +143,27 @@ function StaffAdPlans() {
     if (!window.confirm(`${p.advertiserName} 광고주 화면에 '${p.title}'을(를) 공개할까요? 내부 메모는 보이지 않아요. 숫자와 내용을 확인했는지 한 번 더 봐 주세요.`)) return;
     void run(async () => { await adPlansApi.publish(p.id, p.revision ?? 0); reload(p.id); return `${p.advertiserName} 광고주 화면에 공개했어요.`; }, '공개하지 못했어요.');
   };
+  const shareUrl = (path: string) => `${window.location.origin}${path}`;
+  const copyLink = async (path: string) => {
+    try { await navigator.clipboard.writeText(shareUrl(path)); setNotice('링크를 복사했어요. 카톡에 붙여넣으면 제목이 함께 보여요.'); }
+    catch { setNotice('자동으로 복사하지 못했어요. 아래 주소를 길게 눌러 복사해 주세요.'); }
+  };
+  const share = (p: AdPlan) => {
+    if (!window.confirm('로그인 없이 볼 수 있는 링크를 만들까요? 링크를 받은 사람은 누구나 공개한 내용을 볼 수 있어요.')) return;
+    void run(async () => {
+      const made = await adPlansApi.share(p.id); reload(p.id);
+      if (!made.sharePath) return '링크를 만들었어요.';
+      // 일부 휴대폰은 서버를 다녀온 뒤 자동 복사를 막습니다. 그때는 아래 '링크 복사'를 누르게 안내합니다.
+      try { await navigator.clipboard.writeText(shareUrl(made.sharePath)); return '링크를 만들고 복사했어요. 카톡에 붙여넣으면 제목이 함께 보여요.'; }
+      catch { return "링크를 만들었어요. '링크 복사'를 눌러 주세요."; }
+    }, '링크를 만들지 못했어요.');
+  };
+  const unshare = (p: AdPlan) => {
+    if (!window.confirm('이 링크를 끌까요? 이미 보낸 링크도 열리지 않아요.')) return;
+    void run(async () => { await adPlansApi.unshare(p.id); reload(p.id); return '링크를 껐어요.'; }, '링크를 끄지 못했어요.');
+  };
   const unpublish = (p: AdPlan) => {
-    if (!window.confirm('공개를 취소할까요? 광고주 화면에서 바로 사라져요.')) return;
+    if (!window.confirm('공개를 취소할까요? 광고주 화면에서 사라지고, 보낸 공유 링크도 더는 열리지 않아요.')) return;
     void run(async () => { await adPlansApi.unpublish(p.id); reload(p.id); return '공개를 취소했어요.'; }, '공개를 취소하지 못했어요.');
   };
   const remove = (p: AdPlan) => {
@@ -223,11 +242,22 @@ function StaffAdPlans() {
                   {canEdit && aiAvailable && plan.aiStatus !== 'running' && plan.content && <button className="btn secondary" disabled={busy} onClick={() => go(() => setAsk({ planId: plan.id, revision: plan.revision ?? 0, text: '' }))}><Sparkles size={15}/> AI로 고치기</button>}
                   {canEdit && plan.aiStatus !== 'running' && plan.canRestore && <button className="btn secondary" disabled={busy} onClick={() => restore(plan)}><Undo2 size={15}/> 이전 내용으로</button>}
                   {canPublish && plan.aiStatus !== 'running' && (!plan.publishedAt || plan.hasUnpublishedChanges) && <button className="btn primary" disabled={busy || !plan.content} onClick={() => publish(plan)}><Eye size={15}/> {plan.publishedAt ? '수정본 다시 공개' : '광고주에게 공개'}</button>}
+                  {canPublish && plan.publishedAt && !plan.sharePath && <button className="btn secondary" disabled={busy} onClick={() => share(plan)}><Link2 size={15}/> 공유 링크 만들기</button>}
                   {canPublish && plan.publishedAt && <button className="btn secondary" disabled={busy} onClick={() => unpublish(plan)}><EyeOff size={15}/> 공개 취소</button>}
                   {canEdit && plan.aiStatus !== 'running' && <button className="btn secondary" disabled={busy} onClick={() => startEdit(plan)}><Pencil size={15}/> 고치기</button>}
                   {canEdit && (canPublish || !plan.publishedAt) && <button className="btn secondary" disabled={busy} onClick={() => remove(plan)} aria-label="기획안 지우기"><Trash2 size={15}/></button>}
                 </div>
               </header>
+              {plan.sharePath && (
+                <div className="adp-share">
+                  <label><span>공유 링크 · 로그인 없이 누구나 볼 수 있어요</span><input readOnly value={shareUrl(plan.sharePath)} onFocus={e => e.target.select()}/></label>
+                  <div className="adp-tools">
+                    <button className="btn primary" onClick={() => void copyLink(plan.sharePath!)}><Copy size={15}/> 링크 복사</button>
+                    <a className="btn secondary" href={plan.sharePath} target="_blank" rel="noopener noreferrer">열어 보기</a>
+                    {canPublish && <button className="btn secondary" disabled={busy} onClick={() => unshare(plan)}>링크 끄기</button>}
+                  </div>
+                </div>
+              )}
               {plan.aiStatus === 'running' && <div className="adp-ai" role="status"><Sparkles size={17}/><div><b>AI가 {plan.content ? '고치는' : '쓰는'} 중이에요</b><p>{plan.aiRequest}</p></div></div>}
               {plan.aiStatus === 'failed' && <div className="adp-ai bad" role="alert"><div><b>{plan.aiError}</b><p>{plan.aiRequest}</p></div>
                 {canEdit && aiAvailable && !ask && <button className="btn secondary sm" disabled={busy} onClick={() => setAsk({ planId: plan.id, revision: plan.revision ?? 0, text: plan.aiRequest ?? '' })}>다시 요청</button>}</div>}
